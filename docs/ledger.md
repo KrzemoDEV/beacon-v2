@@ -140,6 +140,8 @@ Delivery:
 
 An optional `Stop` nudge (`BEACON_LEDGER_NUDGE_ENABLED`, off by default) reminds a session once,
 after `BEACON_LEDGER_NUDGE_MIN_EVENTS` (20) events with no entry, that it can log what it found.
+A task brief from the board (`docs/board.md`) always ends by pointing the session at
+`ledger_append`, whatever these switches say.
 
 ## The wrapper contract (models without tools)
 

@@ -346,10 +346,13 @@ def render(directive: Directive, budget: int) -> str:
             parts.append(_branch_instructions(branch))
         parts.append(
             "When finished, call the `task_report` tool on the `beacon` MCP server "
-            "(outcome `done`, `blocked` or `failed`, with a short result). Work you find "
-            "outside this task (a bug elsewhere, a missing test) is not yours to do here: "
-            "file it with the `task_create` tool on the same server (a title, and a brief "
-            "another agent can follow without your context) and carry on with this task."
+            "(outcome `done`, `blocked` or `failed`, with a short result). What the next "
+            "agent on this project should know (a finding, a decision you propose, an open "
+            "question, a handoff) goes to the project's ledger with the `ledger_append` tool "
+            "on the same server, one line each. Work you find outside this task (a bug "
+            "elsewhere, a missing test) is not yours to do here: file it with the "
+            "`task_create` tool on the same server (a title, and a brief another agent can "
+            "follow without your context) and carry on with this task."
         )
         return "\n".join(parts)
 

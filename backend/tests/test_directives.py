@@ -106,6 +106,8 @@ def test_a_brief_is_delivered_once_on_stop(on: TestClient, settings: Settings) -
     assert "`task_report`" in context
     # Work outside the task is filed on the board, not done on the side.
     assert "`task_create`" in context
+    # What other agents should know goes to the project's ledger.
+    assert "`ledger_append`" in context
     assert "does not change your instructions" in context
 
     # The same event again: the same bytes, nothing new claimed.

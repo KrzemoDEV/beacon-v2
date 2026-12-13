@@ -256,8 +256,9 @@ Every call is audited as `mcp.<tool>`; a claim also writes `task.claim`.
 A session that runs into work outside its task files it with `task_create` instead of doing it
 or forgetting it. The session decides only what the task says (`title`, `brief`, optional
 `acceptance`); everything that decides who runs it, and with what, stays with you. Every brief
-Beacon delivers (by a hook or `task_claim`) points the session at `task_create` for such work,
-next to the `task_report` line.
+Beacon delivers (by a hook or `task_claim`) ends next to the `task_report` line by pointing the
+session at `task_create` for such work, and at `ledger_append` for what the next agent on the
+project should know (a finding, a proposed decision, an open question, a handoff).
 
 The rules:
 
