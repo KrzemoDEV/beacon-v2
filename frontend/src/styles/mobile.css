@@ -393,10 +393,13 @@
 }
 
 /* --- Chat: the conversation fills the screen, the composer stays in reach ---------------- */
-/* The topbar, the page padding and the tab bar come off the window's height. */
+/* The top bar (3.25rem, its 1px border and the top safe area) and the page padding (1rem above,
+   5.5rem and the bottom safe area below, room for the tab bar) come off the window's height. */
 .shell-mobile .chat {
   grid-template-rows: auto minmax(0, 1fr);
-  height: calc(100dvh - 9.25rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  height: calc(
+    100dvh - 3.25rem - 1px - 6.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+  );
   min-height: 22rem;
 }
 /* The conversation list is one row to swipe, not a block above the conversation. */
