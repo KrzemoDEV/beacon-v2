@@ -12,9 +12,11 @@
   gap: 0;
   padding: 0;
   overflow: hidden;
-  /* The page minus the top bar and the content padding: the log scrolls, the
-     header and the composer stay put. */
-  height: calc(100vh - var(--topbar-height) - 3.25rem);
+  /* The page minus the top bar (and its 1px bottom border) and the content
+     padding: the log scrolls, the header and the composer stay put. The
+     height includes the card's border, or the page scrolls 3px too far. */
+  box-sizing: border-box;
+  height: calc(100vh - var(--topbar-height) - 1px - 3.25rem);
   min-height: 32rem;
 }
 @media (max-width: 860px) {
@@ -34,6 +36,9 @@
 
 /* --- Conversations --------------------------------------------------------- */
 .chat-list {
+  /* A scrolling list holds .visually-hidden text: positioned, so that text is
+     placed inside the list instead of stretching the page. */
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -135,6 +140,10 @@
 
 /* --- The message log --------------------------------------------------------- */
 .chat-log {
+  /* Positioned for the same reason as .chat-list: each of your messages has a
+     hidden "You:" label, which would otherwise make the page as long as the
+     whole conversation. */
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
