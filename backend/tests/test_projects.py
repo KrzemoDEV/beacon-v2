@@ -68,6 +68,7 @@ def test_kb_paths_need_the_kb_link(user_client: TestClient, kb_path: str) -> Non
         "/api/projects", json={"slug": "demo", "name": "Demo", "kb_path": kb_path}
     )
     assert response.status_code == 409
+    assert response.json()["code"] == "kb_off"
     assert "KB integration is off" in response.json()["detail"]
 
 
@@ -131,6 +132,7 @@ def test_a_repo_belongs_to_one_project(user_client: TestClient) -> None:
     assert user_client.post("/api/projects/one/repos", json={"remote_url": url}).status_code == 200
     response = user_client.post("/api/projects/two/repos", json={"remote_url": url})
     assert response.status_code == 409
+    assert response.json()["code"] == "repo_taken"
     assert "another project" in response.json()["detail"]
 
 

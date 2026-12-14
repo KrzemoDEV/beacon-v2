@@ -279,7 +279,7 @@ async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: st
         select(ProjectRepo.project_id).where(ProjectRepo.remote_url_normalized == remote)
     )
     if owner is not None and owner != project.project_id:
-        raise Conflict(f"{remote} already belongs to another project")
+        raise Conflict(f"{remote} already belongs to another project", code="repo_taken")
 
     if owner is None:
         db.add(

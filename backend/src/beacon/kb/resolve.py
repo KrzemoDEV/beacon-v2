@@ -70,7 +70,7 @@ async def resolve(
         raise NotFound(f"no Beacon page #{write_id}")
     previous = row.state
     if previous not in ALLOWED[action]:
-        raise Conflict(f"cannot {action} a page in state {previous!r}")
+        raise Conflict(f"cannot {action} a page in state {previous!r}", code="wrong_write_state")
     if action != "detach" and not kb.writable:
         raise Conflict("KB writes are off (BEACON_KB_WRITE_URL is not set)")
 

@@ -151,6 +151,7 @@ def test_with_github_off_the_review_is_409(
         response = client.get(URL)
 
     assert response.status_code == 409
+    assert response.json()["code"] == "github_off"
     assert "GitHub is off" in response.json()["detail"]
     assert fake.api_requests() == []
 
@@ -162,7 +163,19 @@ def test_without_a_pull_request_the_review_is_409(gh: Settings, fake: FakeGitHub
         response = client.get(URL)
 
     assert response.status_code == 409
+    assert response.json()["code"] == "no_pull_request"
     assert "no pull request yet" in response.json()["detail"]
+
+
+def test_a_task_without_a_branch_has_no_review_page(gh: Settings, fake: FakeGitHub) -> None:
+    add_task(gh)
+    fetch(gh, "UPDATE tasks SET repo = NULL, base_branch = NULL, work_branch = NULL RETURNING 1")
+
+    with panel(gh, fake) as client:
+        response = client.get(URL)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "no_branch"
 
 
 def test_an_unknown_task_is_404(client: TestClient) -> None:
@@ -405,6 +418,7 @@ def test_a_submit_while_another_is_in_flight_is_409_and_sends_nothing(
     response = client.post(f"{URL}/submit", json={"event": "COMMENT"})
 
     assert response.status_code == 409
+    assert response.json()["code"] == "submit_in_flight"
     assert "being submitted" in response.json()["detail"]
     assert fake.repo(SLUG).reviews == []
     assert [row.state for row in review_rows(gh)] == ["pending"]
@@ -523,6 +537,17 @@ def test_a_question_without_a_session_is_409(client: TestClient, gh: Settings) -
 
     assert response.status_code == 409
     assert fetch(gh, "SELECT count(*) FROM directives")[0][0] == 0
+
+
+def test_a_question_about_a_task_without_a_branch_is_no_branch(
+    client: TestClient, gh: Settings
+) -> None:
+    fetch(gh, "UPDATE tasks SET repo = NULL, base_branch = NULL, work_branch = NULL RETURNING 1")
+
+    response = client.post(f"{URL}/consult", json={"path": "src/app.py", "question": "Why?"})
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "no_branch"
 
 
 # --- who may do it, and the record -------------------------------------------------------

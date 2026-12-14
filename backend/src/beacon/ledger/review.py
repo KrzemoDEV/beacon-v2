@@ -103,7 +103,7 @@ async def _decide(
     if proposal.type not in DECIDABLE or proposal.status != "proposed":
         raise Conflict(f"#{proposal.seq} is not a proposed decision or convention")
     if proposal.retracted:
-        raise Conflict(f"#{proposal.seq} was retracted")
+        raise Conflict(f"#{proposal.seq} was retracted", code="entry_retracted")
     # An append-only row cannot say "decided", so look for the verdict entry
     # that supersedes it.
     if await queries.verdicts(
@@ -114,7 +114,7 @@ async def _decide(
         up_to_seq=next_seq,
         include_hidden=True,
     ):
-        raise Conflict(f"#{proposal.seq} was already decided")
+        raise Conflict(f"#{proposal.seq} was already decided", code="already_decided")
     result = await append.append_as(
         db,
         actor,
@@ -173,12 +173,15 @@ async def retract(
     if target.type == "retraction":
         raise Conflict("a retraction cannot be retracted; write a new entry instead")
     if target.retracted:
-        raise Conflict(f"#{target.seq} is already retracted")
+        raise Conflict(f"#{target.seq} is already retracted", code="entry_retracted")
     reason = _one_line(reason)[:MAX_REASON]
     # The reason becomes part of an entry, so it passes the same scanner.
     rule = secret_scan.scan([reason], secret_scan.ENTRY_RULES)
     if rule is not None:
-        raise Unprocessable(f"the reason looks like it contains a secret (rule {rule.name!r})")
+        raise Unprocessable(
+            f"the reason looks like it contains a secret (rule {rule.name!r})",
+            code="secret_detected",
+        )
     summary = f"Retracted #{target.seq}" + (f": {reason}" if reason else "")
     result = await append.append_as(
         db,

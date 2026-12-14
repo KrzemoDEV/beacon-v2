@@ -232,7 +232,7 @@ async def _check_project(db: AsyncSession, project_id: str | None) -> None:
     if row is None:
         raise NotFound(f"no project {project_id!r}")
     if row.archived_at is not None:
-        raise Conflict("that project is archived")
+        raise Conflict("that project is archived", code="project_archived")
 
 
 async def _check_dependency(db: AsyncSession, task_id: str | None, depends_on: str) -> None:

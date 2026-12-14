@@ -36,7 +36,7 @@ class PathCheck:
 
 def require_kb(kb: KnowledgeBase | None) -> KnowledgeBase:
     if kb is None:
-        raise Conflict(KB_OFF)
+        raise Conflict(KB_OFF, code="kb_off")
     return kb
 
 

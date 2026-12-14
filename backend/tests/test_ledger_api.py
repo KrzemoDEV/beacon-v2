@@ -31,6 +31,7 @@ def test_append_then_retry_then_secret(client: TestClient) -> None:
 
     leaked = client.post(URL, json=body(summary="use ghp_" + "x1" * 20), headers=s_headers(token))
     assert leaked.status_code == 422
+    assert leaked.json()["code"] == "secret_detected"
     assert "github-token" in leaked.json()["detail"]
     assert client.post(URL, json=body(), headers=s_headers(token)).json()["seq"] == 2
 
@@ -168,7 +169,9 @@ def test_archived_projects_are_read_only(client: TestClient) -> None:
     login(client)
     client.post("/api/projects/demo/archive")
     logout(client)
-    assert client.post(URL, json=body(), headers=s_headers(token)).status_code == 409
+    refused = client.post(URL, json=body(), headers=s_headers(token))
+    assert refused.status_code == 409
+    assert refused.json()["code"] == "project_archived"
     assert client.get(URL, headers=s_headers(token)).status_code == 200
 
 

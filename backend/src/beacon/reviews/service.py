@@ -117,14 +117,14 @@ async def pr_ref(db: AsyncSession, settings: Settings, task_id: str) -> PrRef:
         NotFound: no such task.
     """
     if not settings.github_enabled:
-        raise Conflict(GITHUB_OFF)
+        raise Conflict(GITHUB_OFF, code="github_off")
     task = await db.get(Task, task_id, populate_existing=True)
     if task is None:
         raise NotFound(f"no task {task_id!r}")
     if task.repo is None:
-        raise Conflict(NO_BRANCH)
+        raise Conflict(NO_BRANCH, code="no_branch")
     if task.pr_number is None:
-        raise Conflict(NO_PULL)
+        raise Conflict(NO_PULL, code="no_pull_request")
     ref = PrRef(task_id=task.task_id, repo=task.repo, number=task.pr_number)
     await db.rollback()
     return ref

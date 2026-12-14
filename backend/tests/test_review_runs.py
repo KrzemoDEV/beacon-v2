@@ -202,6 +202,7 @@ def test_a_second_run_while_one_is_open_is_409(client: TestClient, on: Settings)
     response = client.post(URL)
 
     assert response.status_code == 409
+    assert response.json()["code"] == "run_open"
     assert len(run_rows(on)) == 1
 
 
@@ -253,6 +254,7 @@ def test_with_the_review_model_off_a_run_is_409(
         response = client.post(URL)
 
     assert response.status_code == 409
+    assert response.json()["code"] == "review_model_off"
     assert run_rows(gh) == []
     assert fetch(gh, "SELECT count(*) FROM jobs")[0][0] == 0
 
@@ -264,6 +266,7 @@ def test_without_a_pull_request_a_run_is_409(on: Settings, fake: FakeGitHub) -> 
         response = client.post(URL)
 
     assert response.status_code == 409
+    assert response.json()["code"] == "no_pull_request"
     assert run_rows(on) == []
 
 

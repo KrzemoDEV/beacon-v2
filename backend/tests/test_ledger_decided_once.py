@@ -59,6 +59,7 @@ def test_a_second_verdict_on_the_same_proposal_is_refused(
     again = client.post(f"{URL}/{proposal}/{second}", json={})
 
     assert again.status_code == 409
+    assert again.json()["code"] == "already_decided"
     assert "already" in again.json()["detail"]
     assert _verdict_count(settings) == 1
 
@@ -187,4 +188,5 @@ def test_a_retracted_verdict_still_counts_as_the_proposals_verdict(
     again = client.post(f"{URL}/{proposal}/accept", json={})
 
     assert again.status_code == 409
+    assert again.json()["code"] == "already_decided"
     assert _verdict_count(settings) == 1

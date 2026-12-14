@@ -285,3 +285,15 @@ def test_the_base_branch_is_editable_only_while_the_task_is_queued(
     rows = user_client.get("/api/audit").json()
     updates = [r["actor_kind"] for r in rows if r["action"] == "task.update"]
     assert updates == ["human"]
+
+
+def test_a_task_cannot_be_filed_under_an_archived_project(
+    user_client: TestClient, settings: Settings
+) -> None:
+    add_project(settings, repos=[REPO])
+    fetch(settings, "UPDATE projects SET archived_at = now() RETURNING 1")
+
+    response = user_client.post("/api/tasks", json={**BRIEF, "project_id": "p1"})
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "project_archived"

@@ -56,7 +56,7 @@ async def consult(
     if task is None:
         raise NotFound(f"no task {task_id!r}")
     if task.work_branch is None:
-        raise Conflict(NO_BRANCH)
+        raise Conflict(NO_BRANCH, code="no_branch")
     session_id = await last_session(db, task_id)
     if session_id is None:
         raise Conflict("no session has held this task yet: there is nobody to ask")

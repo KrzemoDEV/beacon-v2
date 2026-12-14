@@ -90,11 +90,13 @@ def test_retraction_rules(client: TestClient, settings: Settings) -> None:
     assert retract(decision).status_code == 403  # decisions: humans only
     leaked = retract(mine, reason="key was sk-" + "q" * 30)
     assert leaked.status_code == 422
+    assert leaked.json()["code"] == "secret_detected"
     done = retract(mine, reason="misread the log")
     assert done.status_code == 200, done.text
     assert done.json()["type"] == "retraction"
     assert done.json()["summary"] == f"Retracted #{mine['seq']}: misread the log"
-    assert retract(mine).status_code == 409
+    again = retract(mine)
+    assert (again.status_code, again.json()["code"]) == (409, "entry_retracted")
 
     tail = client.get(URL, headers=s_headers(token)).json()
     assert mine["id"] not in {e["id"] for e in tail}  # hidden from agents
@@ -198,3 +200,15 @@ def test_what_the_kb_link_will_use(client: TestClient, settings: Settings) -> No
     assert run_db(settings, missing) == []
     current = client.get("/api/projects/demo/ledger/current").json()[0]
     assert current["kb_ref"] == "projects/demo/ADR-001"
+
+
+def test_a_retracted_proposal_cannot_be_accepted(client: TestClient) -> None:
+    token = world(client)
+    proposal = _propose(client, token)
+    login(client)
+    assert client.post(f"{URL}/{proposal['id']}/retract", json={}).status_code == 200
+
+    response = client.post(f"{URL}/{proposal['id']}/accept", json={})
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "entry_retracted"

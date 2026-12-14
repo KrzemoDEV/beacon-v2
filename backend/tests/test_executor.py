@@ -291,6 +291,7 @@ def test_approve_runs_it_as_the_operator(
     # A second click: 409, and nothing runs again.
     again = ai_client_app.post(f"/api/proposals/{row.proposal_id}/approve")
     assert again.status_code == 409
+    assert again.json()["code"] == "proposal_not_pending"
     assert recorder.calls == [("human", "s1")]
 
 
@@ -307,7 +308,8 @@ def test_reject_tells_the_model(
     assert "rejected proposal" in notice[0].content
     assert "do not retry" in notice[0].content
     assert audit(ai_settings)[-1] == ("proposal.rejected", "human", "ok")
-    assert ai_client_app.post(f"/api/proposals/{row.proposal_id}/approve").status_code == 409
+    after_reject = ai_client_app.post(f"/api/proposals/{row.proposal_id}/approve")
+    assert (after_reject.status_code, after_reject.json()["code"]) == (409, "proposal_not_pending")
 
 
 def test_unknown_proposal_is_404(ai_client_app: TestClient) -> None:
@@ -513,6 +515,7 @@ def test_expired_proposals_cannot_be_approved(
     # Past its time but not swept yet: still refused.
     response = ai_client_app.post(f"/api/proposals/{row.proposal_id}/approve")
     assert response.status_code == 409
+    assert response.json()["code"] == "proposal_expired"
     assert "expired" in response.json()["detail"]
 
     async def sweep(db: AsyncSession) -> None:
@@ -522,6 +525,9 @@ def test_expired_proposals_cannot_be_approved(
     [row] = proposals(ai_settings)
     assert (row.status, row.decided_by_kind) == ("expired", "system")
     assert audit(ai_settings)[-1] == ("proposal.expired", "system", "ok")
+    # Once swept, the refusal is still "expired", not "not pending".
+    swept = ai_client_app.post(f"/api/proposals/{row.proposal_id}/approve")
+    assert (swept.status_code, swept.json()["code"]) == (409, "proposal_expired")
     assert recorder.calls == []
     # A second sweep finds nothing to do.
     run_db(ai_settings, sweep)

@@ -4,15 +4,53 @@ Services (projects, and later the board) raise these instead of
 ``HTTPException``, so the same rule can be called from an HTTP route, the
 worker, or a chat action without knowing about HTTP. One exception handler
 in ``main.py`` turns them into responses; ``status_code`` says which.
+
+A refusal the panel must tell apart from the others without reading the
+message carries a ``code`` too (see ``ErrorCode``).
 """
+
+from typing import Literal
+
+# Every machine-readable refusal code, lower snake_case and stable: the panel
+# switches on these, so never rename one. A new code is added here, with a
+# one-line comment, before it is raised.
+ErrorCode = Literal[
+    # Session replies
+    "directives_off",  # replies to sessions are switched off on this server
+    "tool_unsupported",  # Beacon cannot send text to this session's tool
+    "too_many_pending",  # the session already has the most replies it may have waiting
+    "secret_detected",  # the text looks like it holds a secret
+    "reply_not_pending",  # the reply was delivered, cancelled or expired already
+    # Code review
+    "github_off",  # the GitHub link is off, so there is no pull request to review
+    "no_branch",  # the task has no branch (it was created without a repository)
+    "no_pull_request",  # the task's branch has no pull request yet
+    "review_model_off",  # no model is set up to review code
+    "run_open",  # a model review of this task is already queued or running
+    "submit_in_flight",  # a review of this task is being submitted right now
+    # Ledger
+    "already_decided",  # the proposal already has a verdict
+    "entry_retracted",  # the entry was retracted
+    "project_archived",  # the project is archived and takes no changes
+    # Knowledge base
+    "kb_off",  # the KB link is off
+    "kb_writes_off",  # the KB is read-only (no write URL)
+    "wrong_write_state",  # the Beacon page is not in a state this action applies to
+    # Projects
+    "repo_taken",  # the repository already belongs to another project
+    # Chat proposals
+    "proposal_expired",  # the proposal passed its time before it was answered
+    "proposal_not_pending",  # the proposal was approved, rejected or run already
+]
 
 
 class DomainError(Exception):
     status_code = 400
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, *, code: ErrorCode | None = None) -> None:
         super().__init__(message)
         self.message = message
+        self.code = code
 
 
 class Invalid(DomainError):

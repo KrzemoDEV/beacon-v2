@@ -175,8 +175,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def domain_error(request: Request, exc: DomainError) -> JSONResponse:
         # Services raise NotFound/Conflict/...; this is the one place that
         # turns them into HTTP, in the same {"detail": ...} shape FastAPI
-        # uses for its own errors.
-        return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
+        # uses for its own errors. A refusal that has a machine-readable
+        # code adds it next to the message.
+        body = {"detail": exc.message}
+        if exc.code is not None:
+            body["code"] = exc.code
+        return JSONResponse(body, status_code=exc.status_code)
 
     for router in (
         health.router,

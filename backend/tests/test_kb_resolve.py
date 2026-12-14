@@ -97,6 +97,7 @@ def test_overwrite_after_a_human_edit(
     # Overwriting again makes no sense: the page is fine now.
     again = kb_client.post(f"/api/kb/writes/{row['id']}/resolve", json={"action": "overwrite"})
     assert again.status_code == 409
+    assert again.json()["code"] == "wrong_write_state"
 
 
 def test_detach_then_resume(kb_client: TestClient, fake: FakeKb, settings: Settings) -> None:
@@ -135,7 +136,8 @@ def test_a_second_edit_after_resolving_is_a_new_conflict(
 def test_refusals(kb_client: TestClient, fake: FakeKb) -> None:
     write_id = digest_row(kb_client)["id"]
     url = f"/api/kb/writes/{write_id}/resolve"
-    assert kb_client.post(url, json={"action": "resume"}).status_code == 409  # state ok
+    wrong_state = kb_client.post(url, json={"action": "resume"})  # state ok
+    assert (wrong_state.status_code, wrong_state.json()["code"]) == (409, "wrong_write_state")
     assert kb_client.post(url, json={"action": "delete"}).status_code == 422
     assert (
         kb_client.post("/api/kb/writes/999999/resolve", json={"action": "detach"}).status_code
@@ -144,10 +146,12 @@ def test_refusals(kb_client: TestClient, fake: FakeKb) -> None:
     # Read-only KB: detaching still works (no KB traffic), overwriting does not.
     use_kb(kb_client, fake.kb(writable=False))
     assert kb_client.post(url, json={"action": "detach"}).status_code == 200
-    assert kb_client.post(url, json={"action": "overwrite"}).status_code == 409
+    writes_off = kb_client.post(url, json={"action": "overwrite"})
+    assert (writes_off.status_code, writes_off.json()["code"]) == (409, "kb_writes_off")
     # KB off: nothing.
     use_kb(kb_client, None)
-    assert kb_client.post(url, json={"action": "resume"}).status_code == 409
+    kb_off = kb_client.post(url, json={"action": "resume"})
+    assert (kb_off.status_code, kb_off.json()["code"]) == (409, "kb_off")
     assert card(kb_client)["enabled"] is False
 
 

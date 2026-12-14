@@ -126,14 +126,18 @@ async def append_entry(
     """Append a client's entry (an agent session or the panel user)."""
     check_scope(principal, project)
     if project.archived_at is not None:
-        raise Conflict(f"project {project.slug!r} is archived; its ledger is read-only")
+        raise Conflict(
+            f"project {project.slug!r} is archived; its ledger is read-only",
+            code="project_archived",
+        )
     # Before any lock or write: a refused secret consumes no seq and leaves
     # no trace (the value is not even logged).
     rule = secret_scan.scan(entry_texts(entry), secret_scan.ENTRY_RULES)
     if rule is not None:
         raise Unprocessable(
             f"the entry looks like it contains a secret (rule {rule.name!r}); "
-            "remove it and send the entry again"
+            "remove it and send the entry again",
+            code="secret_detected",
         )
     provenance = await provenance_for(db, principal)
 

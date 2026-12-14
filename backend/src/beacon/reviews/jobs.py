@@ -139,16 +139,16 @@ async def start_run(
     """
     check_human(actor)
     if not settings.review_ai_enabled:
-        raise Conflict(MODEL_OFF)
+        raise Conflict(MODEL_OFF, code="review_model_off")
     if not settings.github_enabled:
-        raise Conflict(GITHUB_OFF)
+        raise Conflict(GITHUB_OFF, code="github_off")
     # The task's lock makes "is one open? then add one" a single step.
     task = await board.lock_task(db, task_id)
     if task.pr_number is None or task.pr_head_sha is None:
-        raise Conflict(NO_PULL)
+        raise Conflict(NO_PULL, code="no_pull_request")
     await _fail_stale(db, task_id)
     if await db.scalar(select(exists().where(ReviewRun.task_id == task_id, _is_open()))):
-        raise Conflict("a model review of this task is already queued or running")
+        raise Conflict("a model review of this task is already queued or running", code="run_open")
     run = ReviewRun(
         run_id=new_id(),
         task_id=task_id,

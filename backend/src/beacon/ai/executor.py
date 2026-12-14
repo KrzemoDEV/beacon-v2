@@ -219,8 +219,13 @@ async def claim(
         raise NotFound(f"no proposal {proposal_id!r}")
     if row.status == ProposalStatus.PENDING.value:
         # Past its time, not swept yet (the worker's proposal_expiry job).
-        raise Conflict("this proposal has expired")
-    raise Conflict(f"this proposal is {row.status}, not pending")
+        raise Conflict("this proposal has expired", code="proposal_expired")
+    # Once swept the status itself says "expired": the same refusal for the panel.
+    expired = row.status == ProposalStatus.EXPIRED.value
+    raise Conflict(
+        f"this proposal is {row.status}, not pending",
+        code="proposal_expired" if expired else "proposal_not_pending",
+    )
 
 
 async def expire(db: AsyncSession, row: Proposal) -> None:

@@ -98,6 +98,7 @@ def test_switched_off_is_409_and_stores_nothing(settings: Settings) -> None:
         response = client.post(URL, json={"text": TEXT})
 
     assert response.status_code == 409
+    assert response.json()["code"] == "directives_off"
     assert "BEACON_DIRECTIVES_ENABLED" in response.json()["detail"]
     assert _count(settings) == 0
 
@@ -111,6 +112,7 @@ def test_a_session_beacon_cannot_answer_is_409(
     response = client.post("/api/sessions/other-tool/messages", json={"text": TEXT})
 
     assert response.status_code == 409
+    assert response.json()["code"] == "tool_unsupported"
     assert _count(settings) == 0
 
 
@@ -169,6 +171,7 @@ def test_a_reply_that_looks_like_a_secret_is_refused(
     response = client.post(URL, json={"text": text})
 
     assert response.status_code == 422
+    assert response.json()["code"] == "secret_detected"
     assert repr(rule) in response.json()["detail"]
     assert _count(settings) == 0
 
@@ -177,7 +180,9 @@ def test_at_most_twenty_replies_wait_per_session(app: tuple[TestClient, str]) ->
     client, _ = app
     sent = [send(client, f"reply {n}") for n in range(messages.MAX_PENDING)]
 
-    assert client.post(URL, json={"text": "one too many"}).status_code == 409
+    refused = client.post(URL, json={"text": "one too many"})
+    assert refused.status_code == 409
+    assert refused.json()["code"] == "too_many_pending"
 
     client.post(f"{URL}/{sent[0]['message_id']}/cancel")
     assert client.post(URL, json={"text": "room again"}).status_code == 201
@@ -254,6 +259,7 @@ def test_a_pending_reply_can_be_cancelled_once(
     assert first.status_code == 200
     assert first.json()["status"] == "cancelled"
     assert again.status_code == 409
+    assert again.json()["code"] == "reply_not_pending"
     assert "cancelled" in again.json()["detail"]
     audited = fetch(settings, "SELECT action FROM audit WHERE action LIKE 'session.%' ORDER BY id")
     actions = [r.action for r in audited]
@@ -268,6 +274,7 @@ def test_a_delivered_reply_cannot_be_cancelled(app: tuple[TestClient, str]) -> N
     response = client.post(f"{URL}/{message['message_id']}/cancel")
 
     assert response.status_code == 409
+    assert response.json()["code"] == "reply_not_pending"
     assert client.get(URL).json()[0]["status"] == "delivered"
 
 

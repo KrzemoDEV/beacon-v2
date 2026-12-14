@@ -168,7 +168,7 @@ async def _claim(
         await db.flush()
     except IntegrityError:
         await db.rollback()
-        raise Conflict(SUBMIT_IN_FLIGHT) from None
+        raise Conflict(SUBMIT_IN_FLIGHT, code="submit_in_flight") from None
     await db.commit()
     return claim
 

@@ -62,12 +62,7 @@ OPEN = [state.value for state in OPEN_STATES]
 
 
 class DispatchRefused(Conflict):
-    """The action cannot be sent (409); ``code`` is a protocol error code
-    when the agent would have refused it the same way."""
-
-    def __init__(self, message: str, code: str = "unsupported") -> None:
-        super().__init__(message)
-        self.code = code
+    """The action cannot be sent (409)."""
 
 
 def machine_principal(conn_or_machine: Connection | Machine) -> Principal:

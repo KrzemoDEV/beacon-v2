@@ -46,10 +46,12 @@ def test_status_when_off(user_client: TestClient, settings: Settings) -> None:
     assert status["writes_enabled"] is False
     assert status["search_enabled"] is False
     assert status["adapter"] is None
-    assert user_client.get("/api/kb/validate?path=projects/demo").status_code == 409
+    validate = user_client.get("/api/kb/validate?path=projects/demo")
+    assert (validate.status_code, validate.json()["code"]) == (409, "kb_off")
     assert _create(user_client, "demo") == 201
     response = user_client.patch("/api/projects/demo", json={"kb_path": "projects/demo"})
     assert response.status_code == 409
+    assert response.json()["code"] == "kb_off"
 
     async def kb_jobs(db: AsyncSession) -> list[Job]:
         return list(await db.scalars(select(Job).where(Job.kind.like("kb.%"))))

@@ -125,13 +125,16 @@ async def send(
     _check_human(actor)
     session = await _session(db, session_id)
     if not can_answer(session.tool, "Stop"):
-        raise Conflict(f"Beacon cannot send text to a {session.tool!r} session")
+        raise Conflict(
+            f"Beacon cannot send text to a {session.tool!r} session", code="tool_unsupported"
+        )
     # Before any write: a refused secret leaves no trace (not even in a log).
     rule = secret_scan.scan([message.text], secret_scan.OUTBOUND_RULES)
     if rule is not None:
         raise Unprocessable(
             f"the message looks like it contains a secret (rule {rule.name!r}); "
-            "remove it and send the message again"
+            "remove it and send the message again",
+            code="secret_detected",
         )
     now = utcnow()
     # Not locked: two replies sent at the same moment may pass one over the
@@ -144,7 +147,8 @@ async def send(
     if (waiting or 0) >= MAX_PENDING:
         raise Conflict(
             f"{MAX_PENDING} replies are already waiting for this session; "
-            "cancel one or wait for the session's next hook"
+            "cancel one or wait for the session's next hook",
+            code="too_many_pending",
         )
     queued = await directives.queue(
         db,
@@ -159,7 +163,10 @@ async def send(
     )
     if queued is None:
         # queue stores nothing while the switch is off.
-        raise Conflict("replies to sessions are switched off (BEACON_DIRECTIVES_ENABLED)")
+        raise Conflict(
+            "replies to sessions are switched off (BEACON_DIRECTIVES_ENABLED)",
+            code="directives_off",
+        )
     audit.record(
         db, actor, "session.message", target=session_id, payload={"message_id": queued.directive_id}
     )
@@ -250,7 +257,10 @@ async def cancel(db: AsyncSession, actor: Principal, session_id: str, message_id
             expires_at=row.expires_at,
             now=now,
         )
-        raise Conflict(f"only a pending message can be cancelled (this one is {status.value})")
+        raise Conflict(
+            f"only a pending message can be cancelled (this one is {status.value})",
+            code="reply_not_pending",
+        )
     audit.record(
         db, actor, "session.message_cancel", target=session_id, payload={"message_id": message_id}
     )
