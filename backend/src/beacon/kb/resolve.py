@@ -72,7 +72,7 @@ async def resolve(
     if previous not in ALLOWED[action]:
         raise Conflict(f"cannot {action} a page in state {previous!r}", code="wrong_write_state")
     if action != "detach" and not kb.writable:
-        raise Conflict("KB writes are off (BEACON_KB_WRITE_URL is not set)")
+        raise Conflict("KB writes are off (BEACON_KB_WRITE_URL is not set)", code="kb_writes_off")
 
     outcome = None
     if action == "detach":
