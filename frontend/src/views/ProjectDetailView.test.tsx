@@ -134,7 +134,8 @@ test("delete needs the slug typed, then returns to the list", async () => {
   expect(button).toBeEnabled();
   await userEvent.click(button);
 
-  expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+  // Level 2: the page's own heading; the shell's page header is the h1 "Projects".
+  expect(await screen.findByRole("heading", { level: 2, name: "Projects" })).toBeInTheDocument();
   expect(router.state.location.pathname).toBe("/projects");
   expect(fetchMock).toHaveBeenCalledWith(
     "/api/projects/demo?confirm=demo",

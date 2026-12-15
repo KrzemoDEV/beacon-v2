@@ -75,3 +75,19 @@ export function aiLine({ data, error }: Read<AiStatus>): StatusLine {
   // Configured, but the server has not probed it yet.
   return UNKNOWN;
 }
+
+/**
+ * The enrolled machines that are not reporting (silent past the threshold, or never reported),
+ * with how long they have been quiet ("19 h"; null when they never reported). Oldest silence first.
+ */
+export function offlineMachines(
+  machines: MachineSummary[],
+  staleAfterSeconds: number,
+  now: number,
+): { name: string; quietFor: string | null }[] {
+  return machines
+    .filter((m) => !m.revoked_at)
+    .filter((m) => !m.last_seen_at || (now - Date.parse(m.last_seen_at)) / 1000 > staleAfterSeconds)
+    .sort((a, b) => Date.parse(a.last_seen_at ?? "0") - Date.parse(b.last_seen_at ?? "0"))
+    .map((m) => ({ name: m.name, quietFor: m.last_seen_at ? ago(m.last_seen_at, now) : null }));
+}

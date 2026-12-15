@@ -37,10 +37,51 @@ redraw them. Import from the folder: `import { Button, StatusPill } from "../com
   rule outside `:where()`.
 - Icons are passed in (`icon={<CheckIcon />}`): the components do not import them.
 
-## Not here
+## Overlays and inputs
 
-Overlays and inputs (Popover, BottomSheet, FullscreenModal, ChoiceRow, Select, SearchField,
-MarkdownEditor, Menu) are the next package; the shell, navigation and login are another.
+Small choices follow one rule: **a Popover under the button on a desktop, a BottomSheet on a phone**,
+from the same children (`useIsMobile`). A job that needs the whole screen is a `FullscreenModal`.
+
+| Component | Use |
+|---|---|
+| `Popover` | A panel anchored to its trigger (title, body, footer). Not modal. `trigger={(props) => <Button {...props}>...</Button>}` carries `aria-expanded` / `aria-controls`; `children` may be `({ close }) => ...`. Controlled with `open` / `onOpenChange`, or not. `placement` (`below` / `above`) is a preference: it flips and is kept inside the window. `align="end"` lines it up with the trigger's right edge |
+| `BottomSheet` | `{ open, onClose, title, children, footer?, labelledBy? }`: modal dialog, grab handle, Close, Esc, scrim, focus trapped and returned, page scroll locked |
+| `ResponsiveOverlay` | The rule above as a component: `trigger`, `title`, `hint`, `footer`, `children={({ close, panelId, sheet }) => ...}`. Use it for "Move to...", a model choice, "Add to project". `haspopup="menu" \| "listbox"` is for the content that is itself the popup (Menu, Select) |
+| `Menu` + `MenuItem` | The ⋯ menu: `aria-haspopup="menu"`, arrow keys, Home / End, type-ahead, Esc; a sheet on a phone. `destructive` items are red. Choosing an item closes the menu and returns the focus to the button *before* `onSelect` runs, so a dialog that `onSelect` opens returns the focus to the button too |
+| `ChoiceRow` + `ChoiceGroup` | A row option (lamp or icon, title, description, a `mark` such as "now"). A radio in a `ChoiceGroup` (a `radiogroup`: roving Tab stop, arrows choose) or `role="menuitem"` for a list of actions |
+| `Select` | `{ label, value, onChange, options, searchable?, footer? }`; options are `SelectItem`s (`value`, `label`, `meta`, `count`, `tone`, `group`, `disabled`). A button (`aria-haspopup="listbox"`) opening a listbox; the focus stays on the list or the search field and `aria-activedescendant` names the highlight. Search appears with more than 8 options. On a phone the list, not the search field, takes the focus (the keyboard would cover it) |
+| `SearchField` | Search box; extra `input` attributes pass through (that is how `Select` makes it a combobox). `shortcut="/"` focuses it from anywhere on the page |
+| `FullscreenModal` | `{ open, title, subtitle?, onCancel, primary: { label, shortLabel?, onClick, disabled?, loading? }, dirty?, confirmDiscard?, shortcutHint?, aside?, children }`. Esc / Cancel / the X call `onCancel` (after `confirmDiscard()` when `dirty`; it may return a promise). Ctrl/⌘+Enter runs the primary action. The caller owns `open` |
+| `MarkdownEditor` + `MarkdownHelp` | A labelled text area with a toolbar of exactly what `parseMarkdown` renders (heading, bold, code, bulleted / numbered list, checklist, code block, table), modes Write / Preview / Split (Split is the desktop default; where the editor itself is narrower than two 280 px columns, and on a phone, only Write and Preview), the preview rendered by `Markdown`, a count against `maxLength`. `MarkdownHelp` is the syntax card for a side column |
+| `TextField`, `TitleInput`, `NumberStepper` | Labelled inputs; `onChange` gets the value, not the event. `NumberStepper` is a `spinbutton` (min / max, − / +, typing, Up / Down) |
+
+How the pieces work (all in `overlay/`, one implementation each, tested once in `overlay/overlay.test.tsx`):
+
+- `Portal`: every overlay is drawn into the one `#overlay-root` under `<body>`. Stacking is in `ui.css`
+  (modal 60, sheet 70, popover 80, above the phone's bars).
+- `useFocusTrap(ref, active, { modal, restore })`: focus moves in (an element with `data-autofocus`, else the
+  first item of a menu, else the first control of `data-overlay-body`, else the container). `modal` (the
+  default; a popover passes `false`) locks the page with `lockPage` and traps Tab, with the handler on
+  `document` so it also holds when the focus is on `<body>`. `restore` returns the focus to the opener when
+  the overlay goes, or to `<main>` if the opener is gone.
+- `lockPage(layer)` (`pageLock.ts`): body scroll lock and `inert` on the app and on the layers below the
+  topmost one, released by the last layer (counted). A popover opened over a modal stays live.
+- `useBackDismiss(onBack)`: `FullscreenModal` and `BottomSheet` push a history entry while open and route the
+  browser's Back (a phone's Back gesture) to their cancel (so `confirmDiscard` asks); a normal close removes
+  the entry. The entry keeps the URL and the router's own state, so react-router sees the same location.
+- `useEscapeKey`: a stack ordered by render order, so Esc closes only the innermost overlay.
+- `useOverlayScope`: an overlay rendered inside a popover (a Select, a Menu) counts as inside it for the
+  outside-press and focus-leaving rules, although it is drawn elsewhere.
+- `useOutsideDismiss`, `useOverlayTrigger` (open state, the trigger's props, the anchor = the element that was clicked, so a
+  trigger needs no ref), `placePopover` (the pure flip / clamp, tested with rectangles) and `matchTypeahead`.
+- A popover closes on Esc, a press outside, the focus leaving and its trigger being removed; only Esc and its own actions return the
+  focus to the trigger. Tab off its last control closes it and goes on after the trigger.
+- `MarkdownEditor` edits through `document.execCommand("insertText")` so the browser's undo stack and the
+  selection keep working; where it is missing it falls back to `setRangeText`, which edits the same way
+  but starts a new undo history. The edits themselves are pure functions in `markdownEdit.ts`.
+- Motion (the sheet's slide, the popover's fade) is only declared inside `prefers-reduced-motion: no-preference`.
+- The internal glyphs of these components (close, check, chevron, search) come from `components/icons.tsx`;
+  icons a *caller* chooses are still passed in.
 
 ## The `components/StatusPill.tsx` adapter
 

@@ -1,0 +1,799 @@
+/*
+ * The app shell and the screens outside it ("dark signal"): the desktop sidebar and page header,
+ * the phone's top bar, bottom bar and More sheet, the gate screens (login, not configured,
+ * unreachable) and the shared page error and reconnecting notice. The components are in
+ * src/components/shell/.
+ *
+ * Classes start with `app-` (the shell) or `gate-` (a screen outside the shell). `.shell`,
+ * `.shell-mobile` and `.content` keep their older names: the views' stylesheets refer to them.
+ * A hue comes from `.ui-hue` + `data-tone` (styles/ui.css) where a component sets both.
+ *
+ * One breakpoint, 860 px: the same number as MOBILE_QUERY in useIsMobile.ts; change both together.
+ */
+
+/* --- Layout ------------------------------------------------------------------------------ */
+/* The sizes below include their padding: the panel's stylesheet does not set this globally. */
+.app-sidebar,
+.app-header,
+.app-phone-header,
+.app-tabbar,
+.gate-screen,
+.gate-card {
+  box-sizing: border-box;
+}
+.shell {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  min-height: 100vh;
+}
+.main-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.content {
+  flex: 1;
+  min-width: 0;
+  padding: 22px 32px 32px;
+}
+
+/* A link that jumps over the navigation to the page's content: out of sight until it has focus. */
+.app-skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 100;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+.app-skip-link:focus {
+  transform: none;
+}
+/* The content takes focus from the skip link by script only; it is not a control. */
+.content:focus {
+  outline: none;
+}
+
+/* --- Sidebar ----------------------------------------------------------------------------- */
+.app-sidebar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  height: 100vh;
+  padding: 20px 16px;
+  overflow-y: auto;
+  background: var(--color-rail);
+}
+.app-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 2px 6px 0;
+}
+.app-brand-mark,
+.app-phone-mark,
+.gate-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
+}
+.app-brand-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  font-size: 20px;
+}
+.app-brand-name {
+  margin: 0;
+  font: 700 15px / 1.1 var(--font-sans);
+  color: var(--color-ink);
+}
+.app-brand-sub {
+  margin: 3px 0 0;
+  font: 600 10.5px / 1 var(--font-sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.app-nav-group {
+  margin: 0;
+  padding: 16px 10px 8px;
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.app-nav > div:first-child .app-nav-group {
+  padding-top: 4px;
+}
+.app-nav-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A page: neutral at rest; the current one takes its section hue and the accent bar. */
+.app-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 42px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  font: 500 var(--text-base) / 1 var(--font-sans);
+  color: var(--color-ink-muted);
+  text-decoration: none;
+}
+.app-nav-item:hover {
+  background: var(--color-raised);
+  color: var(--color-ink);
+}
+.app-nav-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 16px;
+  color: var(--color-ink-muted);
+  background: var(--color-raised);
+}
+.app-nav-item:hover .app-nav-icon {
+  color: var(--color-ink);
+}
+.app-nav-label {
+  flex: 1;
+}
+.app-nav-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font: 600 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+  background: var(--color-raised);
+}
+.app-nav-item[data-badge="accent"] .app-nav-count {
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
+}
+.app-nav-item[aria-current="page"] {
+  background: var(--color-raised);
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.app-nav-item[aria-current="page"] .app-nav-icon {
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 16%, transparent);
+}
+.app-nav-item[aria-current="page"] .app-nav-count {
+  background: var(--color-overlay);
+}
+.app-nav-item[aria-current="page"][data-badge="accent"] .app-nav-count {
+  background: var(--color-accent);
+}
+/* The accent bar sits in the sidebar's padding, at the edge of the screen. */
+.app-nav-item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: -12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--color-accent);
+}
+
+/* --- System status (sidebar foot and More sheet) ------------------------------------------ */
+.app-status {
+  display: grid;
+  gap: 9px;
+  margin-top: auto;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.app-status-title {
+  margin: 0;
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.app-status-rows {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-status-row {
+  --hue: var(--color-done);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font: 500 var(--text-sm) / 1.3 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.app-status-row[data-tone="warn"] {
+  --hue: var(--color-waiting);
+}
+.app-status-row[data-tone="bad"] {
+  --hue: var(--color-error);
+}
+.app-status-row[data-tone="unknown"] {
+  --hue: var(--color-idle);
+}
+.app-status-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--hue);
+  text-align: right;
+}
+.app-status-version {
+  margin: 0;
+  font: 500 11px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+
+/* --- Page header (desktop) ---------------------------------------------------------------- */
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 22px 32px 0;
+  background: var(--color-ground);
+}
+.app-header-kicker {
+  margin: 0;
+  font: 500 var(--text-sm) / 1.2 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.app-page-title {
+  margin: 0;
+  font: 700 var(--text-xl) / 1.15 var(--font-sans);
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+}
+/* Focus is moved here by script on a page nobody asked for; it is not a control. */
+.app-page-title:focus {
+  outline: none;
+}
+.app-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+/* Where the page's own actions are drawn (TopbarActions). */
+.app-header-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-header-slot:empty {
+  display: none;
+}
+
+/* A small rounded badge: the connection, and "N need you". */
+.app-signal {
+  --hue: var(--color-done);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 12%, transparent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.app-signal[data-tone="reconnecting"] {
+  --hue: var(--color-waiting);
+}
+.app-signal[data-tone="connecting"] {
+  --hue: var(--color-idle);
+}
+.app-signal[data-tone="accent"] {
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
+}
+.app-signal-lamp {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hue) 25%, transparent);
+}
+.app-signal[data-tone="accent"] .app-signal-lamp {
+  background: var(--color-accent-ink);
+  box-shadow: none;
+}
+
+/* --- Reconnecting notice and page error --------------------------------------------------- */
+.app-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-waiting) 8%, transparent);
+}
+.app-notice p {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.app-notice-age {
+  font-family: var(--font-mono);
+}
+.app-error-line {
+  font: 500 12px / 1.4 var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+/* --- Phone: top bar, bottom bar, More sheet ----------------------------------------------- */
+.shell-mobile {
+  display: block;
+  min-height: 100dvh;
+}
+.app-phone-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: calc(14px + env(safe-area-inset-top)) 16px 12px;
+  background: var(--color-ground);
+}
+.app-phone-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  font-size: 18px;
+}
+.app-phone-header .app-page-title {
+  min-width: 0;
+  font-size: 24px;
+  line-height: 1.1;
+}
+.app-phone-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+/* Room under the page for the bar, so the last line is not covered by it. */
+.shell-mobile .content {
+  padding: 4px 16px calc(92px + env(safe-area-inset-bottom));
+}
+
+.app-tabbar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: space-around;
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  background: var(--color-rail);
+  box-shadow: 0 -1px 0 var(--color-line);
+  transition: transform 0.22s ease;
+}
+.app-tabbar[data-state="hidden"] {
+  transform: translateY(100%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-tabbar {
+    transition: none;
+  }
+}
+.app-tab {
+  position: relative;
+  display: grid;
+  flex: 1;
+  justify-items: center;
+  align-content: center;
+  gap: 4px;
+  min-width: 44px;
+  height: 60px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 0;
+  font: 600 11px / 1 var(--font-sans);
+  color: var(--color-ink-muted);
+  background: transparent;
+  text-decoration: none;
+  cursor: pointer;
+}
+.app-tab-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  font-size: 21px;
+}
+.app-tab[aria-current="page"],
+.app-tab[data-state="active"] {
+  color: var(--color-ink);
+}
+.app-tab[aria-current="page"] .app-tab-icon,
+.app-tab[data-state="active"] .app-tab-icon {
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 16%, transparent);
+}
+.app-tab-count {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 6px);
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  font: 700 10.5px / 1 var(--font-mono);
+  color: var(--color-ink);
+  background: var(--color-overlay);
+  box-shadow: 0 0 0 2px var(--color-rail);
+}
+.app-tab[data-badge="accent"] .app-tab-count {
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
+}
+
+.app-sheet-content {
+  display: grid;
+  gap: 16px;
+}
+.app-sheet-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A page link of the sheet: 56 px, the icon grey at rest, in its hue with the bar when current. */
+.app-sheet-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 56px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 12px;
+  color: var(--color-ink);
+  text-decoration: none;
+}
+.app-sheet-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  font-size: 19px;
+  color: var(--color-ink-muted);
+  background: var(--color-raised);
+}
+.app-sheet-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.app-sheet-label {
+  font: 600 var(--text-md) / 1.2 var(--font-sans);
+}
+.app-sheet-caption {
+  overflow: hidden;
+  font: 400 12.5px / 1.35 var(--font-sans);
+  color: var(--color-ink-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-sheet-chevron {
+  display: grid;
+  flex: none;
+  color: var(--color-ink-muted);
+}
+.app-sheet-row[aria-current="page"] {
+  background: var(--color-raised);
+}
+.app-sheet-row[aria-current="page"] .app-sheet-icon {
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 16%, transparent);
+}
+.app-sheet-row[aria-current="page"][data-tone="neutral"] .app-sheet-icon {
+  color: var(--color-ink);
+  background: var(--color-overlay);
+}
+.app-sheet-row[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--color-accent);
+}
+.app-sheet-content .app-status {
+  margin-top: 0;
+  background: var(--color-raised);
+}
+.app-sheet-logout {
+  width: 100%;
+}
+
+/* --- Gate screens: login, not configured, unreachable ------------------------------------- */
+.gate-screen {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  place-items: center;
+  min-height: 100vh;
+  padding: 48px 24px 24px;
+  background: var(--color-ground);
+}
+.gate-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  width: 420px;
+  max-width: 100%;
+  padding: 28px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+/* The two screens with values to copy are wider. */
+.gate-card[data-wide] {
+  width: 540px;
+}
+.gate-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.gate-mark {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  font-size: 22px;
+}
+.gate-name {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+}
+.gate-name b {
+  font: 700 16px / 1.1 var(--font-sans);
+  color: var(--color-ink);
+}
+.gate-name small {
+  font: 600 10.5px / 1 var(--font-sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.gate-status {
+  margin-left: auto;
+}
+.gate-text {
+  display: grid;
+  gap: 6px;
+}
+.gate-title {
+  margin: 0;
+  font: 700 var(--text-xl) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+}
+.gate-body {
+  margin: 0;
+  font: 400 var(--text-base) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+/* A body that announces a failure is not red: the pill and the title say what is wrong. */
+.gate-body[role="alert"] {
+  color: var(--color-ink-muted);
+}
+.gate-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+.gate-actions {
+  display: grid;
+  gap: 10px;
+}
+.gate-actions > * {
+  width: 100%;
+}
+.gate-foot {
+  padding-top: 16px;
+  border-top: 1px solid var(--color-line);
+  font: 400 12.5px / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.gate-foot code {
+  padding: 2px 5px;
+  border-radius: 5px;
+  font: 500 12px / 1 var(--font-mono);
+  color: var(--color-ink);
+  background: var(--color-raised);
+  white-space: nowrap;
+}
+.gate-keyhint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--color-ink-muted);
+}
+.gate-keyhint kbd {
+  padding: 3px 6px;
+  border-radius: 5px;
+  font: 600 11px / 1 var(--font-mono);
+  color: var(--color-ink);
+  background: var(--color-raised);
+}
+.gate-note {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  text-align: center;
+  color: var(--color-ink-muted);
+}
+.gate-note:empty {
+  display: none;
+}
+.gate-retry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.gate-retry b {
+  font: 600 var(--text-sm) / 1 var(--font-mono);
+  color: var(--color-ink);
+}
+
+/* The server's version under a gate card. */
+.gate-version {
+  margin: 0;
+  font: 500 11px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+
+/* The password field. */
+.gate-field {
+  display: grid;
+  gap: 6px;
+}
+.gate-label {
+  font: 600 var(--text-sm) / 1.3 var(--font-sans);
+  color: var(--color-ink);
+}
+.gate-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--color-control);
+  border-radius: var(--radius-md);
+  font: 400 var(--text-base) / 1 var(--font-sans);
+  color: var(--color-ink);
+  background: var(--color-ground);
+}
+.gate-input:focus-visible {
+  border-color: var(--color-accent);
+  outline: 1px solid var(--color-accent);
+  outline-offset: 0;
+}
+.gate-input[aria-invalid="true"],
+.gate-input[aria-invalid="true"]:focus-visible {
+  border-color: var(--color-error);
+  outline-color: var(--color-error);
+}
+.gate-error,
+.gate-hint {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+}
+.gate-error {
+  color: var(--color-error);
+}
+.gate-hint {
+  color: var(--color-ink-muted);
+}
+
+/* "Checking your login": the mark and one line, instead of a bare "Loading…". */
+.gate-checking {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 22px 16px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.gate-checking-text {
+  display: grid;
+  gap: 5px;
+}
+.gate-checking-text b {
+  font: 700 var(--text-md) / 1.1 var(--font-sans);
+  color: var(--color-ink);
+}
+.gate-checking-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 var(--text-base) / 1.2 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+
+/* --- Phone ---------------------------------------------------------------------------------- */
+@media (max-width: 860px) {
+  /* The card takes the width with 16 px gutters and nothing scrolls sideways at 320 px. */
+  .gate-screen {
+    display: block;
+    padding: 12vh 16px 24px;
+  }
+  .gate-card {
+    width: 100%;
+    padding: 22px 18px;
+    gap: 18px;
+  }
+  .gate-card[data-wide] {
+    width: 100%;
+  }
+  .gate-version {
+    margin-top: 20px;
+    text-align: center;
+  }
+  .gate-title {
+    font-size: 24px;
+  }
+  .gate-body {
+    font-size: var(--text-md);
+  }
+  .gate-keyhint {
+    display: none;
+  }
+  .gate-checking {
+    margin: 0 auto;
+    width: fit-content;
+  }
+}

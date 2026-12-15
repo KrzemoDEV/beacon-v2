@@ -409,7 +409,9 @@ sample data (see [About the images](#about-the-images)).
 
 Up to 860 px wide the sidebar gives way to a short top bar and a **tab bar** at the bottom of the
 screen: Sessions, Tasks, Chat and Review (with their counts), and **More** for Machines, Projects,
-Audit, Settings, the system status and Log out. Tables turn into short cards, so nothing scrolls
+Audit and Settings (a sheet that says what is in each, with the system status and Log out). The bar
+slides away while you scroll down and returns on the first scroll up, and it stays put near the top
+and at the end of a page. Tables turn into short cards, so nothing scrolls
 sideways, and Sessions shows a filter (*Needs you*, *Working*, *All*) over cards that carry the
 Ack button, in place of the summary tiles and the table; it opens on *Needs you* when something
 does. Chat fills the screen with the message box at the bottom. Buttons and fields are at least

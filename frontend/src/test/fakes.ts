@@ -21,8 +21,14 @@ import { panelRoutes } from "../routes";
 /** Stand-in for the browser's EventSource, which jsdom does not provide. */
 export class FakeEventSource {
   static instances: FakeEventSource[] = [];
+  // The readyState constants of the real class: the panel compares with `EventSource.CLOSED`.
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSED = 2;
   onerror: (() => void) | null = null;
   closed = false;
+  /** 2 (CLOSED) after `fail(true)`: the browser gave up, as it does on an HTTP error answer. */
+  readyState = 0;
   private listeners = new Map<string, ((event: MessageEvent<string>) => void)[]>();
 
   constructor(readonly url: string) {
@@ -33,6 +39,15 @@ export class FakeEventSource {
   }
   close() {
     this.closed = true;
+    this.readyState = FakeEventSource.CLOSED;
+  }
+  /**
+   * The connection failed. A network drop leaves the browser retrying (`gaveUp` false); an HTTP error
+   * answer (a proxy's 502 while the server restarts) closes the stream for good.
+   */
+  fail(gaveUp = false) {
+    this.readyState = gaveUp ? FakeEventSource.CLOSED : FakeEventSource.CONNECTING;
+    this.onerror?.();
   }
   /** Deliver a server-sent event to the listeners. */
   emit(type: string, data: unknown) {

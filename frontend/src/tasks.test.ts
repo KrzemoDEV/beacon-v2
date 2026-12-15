@@ -7,6 +7,7 @@ import {
   columnOf,
   groupByLane,
   leaseFraction,
+  openTaskCount,
   shortId,
   useNow,
   waitingOn,
@@ -124,4 +125,19 @@ describe("useNow", () => {
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
+});
+
+test("open tasks are everything not done, cancelled or failed", () => {
+  expect(
+    openTaskCount({
+      queued: 2,
+      assigned: 1,
+      in_progress: 3,
+      blocked: 1,
+      review: 2,
+      done: 40,
+      failed: 5,
+      cancelled: 7,
+    }),
+  ).toBe(9);
 });

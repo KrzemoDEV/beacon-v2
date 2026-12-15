@@ -16,6 +16,7 @@ export type AuditRow = components["schemas"]["AuditRow"];
 export type TaskSummary = components["schemas"]["TaskSummary"];
 export type TaskDetail = components["schemas"]["TaskDetail"];
 export type TaskStatus = components["schemas"]["TaskStatus"];
+export type TaskCounts = components["schemas"]["TaskCounts"];
 export type TaskSpec = components["schemas"]["TaskSpec"];
 export type TaskPatch = components["schemas"]["TaskPatch"];
 export type Assignment = components["schemas"]["AssignmentOut"];
@@ -260,6 +261,7 @@ export const api = {
       { method: "DELETE" },
     ),
   unassignedRepos: () => request<UnassignedRepo[]>("/api/repos/unassigned"),
+  taskCounts: () => request<TaskCounts>("/api/tasks/counts"),
   tasks: () => request<TaskSummary[]>("/api/tasks"),
   task: (taskId: string) => request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}`),
   taskAssignments: (taskId: string) =>

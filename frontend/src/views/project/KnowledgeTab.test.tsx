@@ -251,11 +251,14 @@ test("a refused preview shows the reason", async () => {
   expect(await within(drawer).findByRole("alert")).toHaveTextContent("needs an embedding model");
 });
 
-test("the prompt panel takes the focus, and Escape or the backdrop closes it", async () => {
+test("the prompt preview is a full-screen modal: focus goes in, Escape or Close ends it", async () => {
   routeFetch({ ...base, "GET /api/projects/demo/knowledge": () => json(200, overview()) });
   renderWithProviders("/projects/demo?tab=knowledge");
-  const drawer = await openPrompt();
-  expect(drawer).toHaveFocus();
+  const modal = await openPrompt();
+  expect(modal).toHaveAttribute("aria-modal", "true");
+  expect(modal).toContainElement(document.activeElement as HTMLElement);
+  // No second, unstyled scrim button is left in the page.
+  expect(screen.queryByRole("button", { name: "Close prompt preview" })).not.toBeInTheDocument();
 
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -263,6 +266,25 @@ test("the prompt panel takes the focus, and Escape or the backdrop closes it", a
   expect(screen.getByRole("button", { name: "Prompt preview" })).toHaveFocus();
 
   await openPrompt();
-  await userEvent.click(screen.getByRole("button", { name: "Close prompt preview" }));
+  await userEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+test("Ctrl+Enter in the form builds the prompt, as the primary button does", async () => {
+  const fetchMock = routeFetch({
+    ...base,
+    "GET /api/projects/demo/knowledge": () => json(200, overview()),
+    "POST /api/projects/demo/knowledge/preview": () =>
+      json(200, { passages: [], prompt: "just the brief", budget: 10000 }),
+  });
+  renderWithProviders("/projects/demo?tab=knowledge");
+  const modal = await openPrompt();
+  await userEvent.click(within(modal).getByRole("button", { name: "Unit tests" }));
+  await userEvent.click(within(modal).getByLabelText("Brief"));
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(await within(modal).findByLabelText("Prompt")).toHaveTextContent("just the brief");
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/projects/demo/knowledge/preview",
+    expect.objectContaining({ method: "POST" }),
+  );
 });

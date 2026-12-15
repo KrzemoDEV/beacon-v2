@@ -119,7 +119,7 @@ test("the Audit page has an Audit log tab and an LLM calls tab, the log first", 
   expect(screen.queryByText(/Nothing has been recorded/)).toBeNull();
 });
 
-test("the sidebar's Audit item and the breadcrumb stay active on the LLM calls tab", async () => {
+test("the sidebar's Audit item and the page title stay active on the LLM calls tab", async () => {
   routeFetch({
     "GET /api/llm/status": () => json(200, llmStatus({ configured: false })),
   });
@@ -128,7 +128,7 @@ test("the sidebar's Audit item and the breadcrumb stay active on the LLM calls t
 
   const nav = screen.getByRole("navigation", { name: "Main" });
   expect(within(nav).getByRole("link", { name: "Audit" })).toHaveAttribute("aria-current", "page");
-  expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("SystemAudit");
+  expect(screen.getByRole("heading", { level: 1, name: "Audit" })).toBeInTheDocument();
 });
 
 test("the log tab does not ask for LLM calls", async () => {

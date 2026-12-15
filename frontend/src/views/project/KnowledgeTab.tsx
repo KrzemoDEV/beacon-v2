@@ -4,13 +4,13 @@ import { BrowseNav, useExplorerParams } from "./knowledge/Explorer";
 import { InventoryTiles } from "./knowledge/InventoryTiles";
 import { MemoryBrowser } from "./knowledge/MemoryBrowser";
 import { PagesBrowser } from "./knowledge/PagesBrowser";
-import { PromptDrawer } from "./knowledge/PromptDrawer";
+import { PromptModal } from "./knowledge/PromptModal";
 
 /**
  * What Beacon keeps for the project: counts of everything on top, then an
  * explorer over the retrieval memory the chat searches and the shared KB
  * pages (the text a hosted model may be given). The prompt a delegate would
- * get for a task opens in a side panel.
+ * get for a task opens in a full-screen modal.
  */
 export function KnowledgeTab({ slug }: { slug: string }) {
   const { browse, setBrowse } = useExplorerParams();
@@ -50,7 +50,7 @@ export function KnowledgeTab({ slug }: { slug: string }) {
         <PagesBrowser slug={slug} nav={nav} />
       )}
       {promptOpen && (
-        <PromptDrawer
+        <PromptModal
           slug={slug}
           onClose={() => {
             setPromptOpen(false);

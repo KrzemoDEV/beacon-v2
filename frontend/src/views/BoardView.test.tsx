@@ -120,7 +120,7 @@ test("a streamed session update replaces its row", async () => {
   expect(await within(await monitor()).findByText("waiting")).toBeInTheDocument();
   expect(within(await monitor()).queryByText("working")).not.toBeInTheDocument();
   expect(within(await needsYou()).getByText("waiting")).toBeInTheDocument();
-  expect(document.title).toBe("(1) Beacon");
+  expect(document.title).toBe("(1) Sessions · Beacon");
 });
 
 test("a row shows its tool, what the session wants to run and the task it holds", async () => {

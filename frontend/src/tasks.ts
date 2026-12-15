@@ -4,6 +4,7 @@ import {
   api,
   type Assignment,
   type SessionSummary,
+  type TaskCounts,
   type TaskStatus,
   type TaskSummary,
 } from "./api/client";
@@ -16,12 +17,26 @@ export const tasksKey = ["tasks"] as const;
 export const taskKey = (taskId: string) => ["tasks", taskId] as const;
 export const taskAssignmentsKey = (taskId: string) => ["tasks", taskId, "assignments"] as const;
 
+// The true totals per status (the sidebar's "open tasks" badge). Under ["tasks"], so a `task` frame
+// refreshes it with everything else.
+export const taskCountsKey = ["tasks", "counts"] as const;
+
 // Lease expiries and grant countdowns move with nothing happening, so the
 // board is also re-read on an interval, like the sessions list.
 const REFRESH_MS = 30_000;
 
 export function useTasks() {
   return useQuery({ queryKey: tasksKey, queryFn: api.tasks, refetchInterval: REFRESH_MS });
+}
+
+export function useTaskCounts() {
+  return useQuery({ queryKey: taskCountsKey, queryFn: api.taskCounts, refetchInterval: REFRESH_MS });
+}
+
+/** Tasks that are not finished: everything except done, cancelled and failed. */
+export function openTaskCount(byStatus: TaskCounts["by_status"]): number {
+  const { queued, assigned, in_progress, blocked, review } = byStatus;
+  return queued + assigned + in_progress + blocked + review;
 }
 
 export function useTask(taskId: string) {

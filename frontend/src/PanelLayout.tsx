@@ -1,23 +1,19 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router";
-import { api, type SessionSummary } from "./api/client";
-import { chatKey } from "./chat";
-import { BeaconMark, BellIcon, DotIcon, LogOutIcon, RingIcon } from "./components/icons";
-import { MoreSheet, TabBar, useCloseOnNavigate } from "./components/MobileChrome";
-import { SystemStatus } from "./components/SystemStatus";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { Outlet, useLocation, useMatches } from "react-router";
+import { api } from "./api/client";
+import { AppSidebar } from "./components/shell/AppSidebar";
+import { MoreSheet } from "./components/shell/MoreSheet";
+import { PageHeader, PhoneHeader } from "./components/shell/PageHeader";
+import { PhoneTabBar } from "./components/shell/TabBar";
+import { ReconnectingNotice } from "./components/shell/ReconnectingNotice";
+import { pageHeading, panelHandle } from "./components/shell/pageHeading";
+import { useHidingTabBar } from "./components/shell/tabBarVisibility";
+import { useNavBadges } from "./components/shell/useNavBadges";
+import { usePanelStream, type Connection } from "./components/shell/usePanelStream";
 import { TopbarSlotContext } from "./components/TopbarActions";
-import { kbKey } from "./kb";
-import { ledgerKey, useLedgerHealth } from "./ledger";
-import { Badge, NAV, placeOf } from "./navigation";
-import { projectSessionsRootKey, sessionsKey, useSessions } from "./queries";
-import { sessionMessagesKey } from "./sessionMessages";
-import { sessionKey } from "./sessionQueries";
-import { applySessionUpdate } from "./sessions";
-import { tasksKey } from "./tasks";
+import { useLedgerHealth } from "./ledger";
+import { MORE_ITEMS } from "./navigation";
 import { useIsMobile } from "./useIsMobile";
-
-export type Connection = "connecting" | "live" | "reconnecting";
 
 /** What the layout hands to the page below it (read with `useOutletContext`). */
 export type PanelContext = {
@@ -27,129 +23,72 @@ export type PanelContext = {
 };
 
 /**
- * The app shell (sidebar, top bar, system status) plus the single live stream.
- *
- * The EventSource lives here, not in a page, so it stays open while you move
- * between pages and the alert count and tab title keep following it.
+ * The app shell: the sidebar and page header on a desktop, the top bar, bottom bar and More sheet
+ * on a phone, and the single live stream (`usePanelStream`). A page below it says whether it draws
+ * its own `h1` with its route's `handle` (`PanelHandle`).
  */
 export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
-  const queryClient = useQueryClient();
-  const [connection, setConnection] = useState<Connection>("connecting");
   // A ref, not state: the stream handler reads the current value without the
   // effect having to re-subscribe whenever the pointer moves.
   const pointerOverTable = useRef(false);
+  const { connection, reconnectingSince } = usePanelStream(onLoggedOut, pointerOverTable);
 
-  useEffect(() => {
-    const stream = new EventSource("/api/stream");
-    // The server says hello on every (re)connect. Anything published while
-    // we were disconnected was missed, so re-read everything on screen.
-    stream.addEventListener("hello", () => {
-      setConnection("live");
-      void queryClient.invalidateQueries();
-    });
-    // The server lost its database LISTEN connection and got it back:
-    // the stream stayed open, but updates may have been missed in between.
-    stream.addEventListener("resync", () => void queryClient.invalidateQueries());
-    // One session changed: write it straight into the cache, no refetch.
-    // A session without a project is removed from the list instead: the list
-    // shows linked sessions only, and this frame is how the panel learns that
-    // a repository left its project.
-    // Other kinds of frame are ignored, so the server can add new ones.
-    stream.addEventListener("session", (event) => {
-      const { session } = JSON.parse((event as MessageEvent<string>).data) as {
-        session: SessionSummary;
-      };
-      queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
-        applySessionUpdate(current ?? [], session, {
-          inPlace: pointerOverTable.current,
-        }),
-      );
-      if (session.project_id === null) {
-        // It may still be open on its own page (which keeps working for any
-        // stored session) or listed under the project it just left.
-        void queryClient.invalidateQueries({ queryKey: sessionKey(session.session_id) });
-        void queryClient.invalidateQueries({ queryKey: projectSessionsRootKey });
-      }
-    });
-    // A task changed (from the panel, a session's report or the worker's
-    // lease sweep). The frame names only the task, so re-read the board and
-    // any open task: every ["tasks", ...] query.
-    stream.addEventListener(
-      "task",
-      () => void queryClient.invalidateQueries({ queryKey: tasksKey }),
-    );
-    // A ledger changed. The frame carries ids only (entries are untrusted
-    // text), so re-read every ledger query: lists, review queue, health.
-    stream.addEventListener(
-      "ledger",
-      () => void queryClient.invalidateQueries({ queryKey: ledgerKey }),
-    );
-    // The KB link's state changed (a poll, a write, a conflict, an ADR page).
-    // The frame holds no page content: re-read every KB query.
-    stream.addEventListener("kb", () => void queryClient.invalidateQueries({ queryKey: kbKey }));
-    // A conversation changed (in another tab, or a continuation after an
-    // Approve click). Ids only: re-read the chat queries.
-    stream.addEventListener(
-      "chat",
-      () => void queryClient.invalidateQueries({ queryKey: chatKey }),
-    );
-    // A proposal was made, decided, run or expired: its card changes.
-    stream.addEventListener(
-      "proposal",
-      () => void queryClient.invalidateQueries({ queryKey: chatKey }),
-    );
-    // A reply to a session was sent, cancelled or delivered. The frame names
-    // the session and the message, but a list is cheap to re-read: refresh
-    // every reply list on screen.
-    stream.addEventListener(
-      "session_message",
-      () => void queryClient.invalidateQueries({ queryKey: sessionMessagesKey }),
-    );
-    stream.onerror = () => {
-      // EventSource retries by itself. It cannot see the HTTP status, so ask
-      // whether the failure is an expired login rather than a network blip.
-      setConnection("reconnecting");
-      api
-        .me()
-        .then((state) => {
-          if (!state.authenticated) onLoggedOut();
-        })
-        .catch(() => undefined);
-    };
-    return () => stream.close();
-  }, [queryClient, onLoggedOut]);
-
-  // Reading the same ["sessions"] query as the board: one cache entry, no
-  // second request. Here (not in the board) so the title works on every page.
-  const sessions = useSessions().data;
-  const alerting = sessions?.filter((s) => s.alerting).length ?? 0;
-  useEffect(() => {
-    document.title = alerting > 0 ? `(${alerting}) Beacon` : "Beacon";
-  }, [alerting]);
-
+  // The same queries as the pages read: one cache entry each, no second request. Here (not in a
+  // page) so the counts and the tab title work on every page.
+  const { badges, alerting } = useNavBadges();
   const health = useLedgerHealth().data;
-  // The server's count of the review queue: the same number the Review page lists.
-  const pending = health?.pending_reviews ?? 0;
 
-  // Where page actions go (TopbarActions). State, not a ref: pages read it
-  // through context and must re-render once the element exists.
+  // Where the page's own actions go (TopbarActions). State, not a ref: pages read it through
+  // context and must re-render once the element exists.
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
-
-  const badges: Partial<Record<string, ReactNode>> = {
-    "/sessions": alerting > 0 && <Badge count={alerting} label="need you" accent />,
-    "/review": pending > 0 && <Badge count={pending} label="waiting for review" />,
-  };
 
   const mobile = useIsMobile();
   const { pathname } = useLocation();
+  const heading = pageHeading(pathname, useMatches().map((match) => panelHandle(match.handle)));
+  // "(2) Sessions · Beacon": the page, so a tab, the history and a screen reader name it, and the
+  // number of sessions that need you in front.
+  useEffect(() => {
+    const page = heading.title === "Beacon" ? "Beacon" : `${heading.title} · Beacon`;
+    document.title = alerting > 0 ? `(${alerting}) ${page}` : page;
+  }, [alerting, heading.title]);
+
   const [moreOpen, setMoreOpen] = useState(false);
-  const closeMore = () => setMoreOpen(false);
-  useCloseOnNavigate(closeMore);
+  // Going to another page closes the sheet (a link in it, or the browser's back button). Resetting
+  // state while rendering, guarded by a comparison, is React's way to do it without an effect.
+  const [seenPath, setSeenPath] = useState(pathname);
+  if (seenPath !== pathname) {
+    setSeenPath(pathname);
+    setMoreOpen(false);
+  }
+  // A sheet that was open when the window became a desktop is gone, not waiting for the next phone.
+  if (!mobile && moreOpen) setMoreOpen(false);
+  const { hidden: barHidden, reveal: revealBar } = useHidingTabBar(pathname, mobile);
+  const moreCurrent = MORE_ITEMS.some(({ to }) => to === heading.current);
+
   const logOut = () => api.logout().finally(onLoggedOut);
+
+  const main = useRef<HTMLElement>(null);
+  // A skip link is a jump within the page; the router has nothing to do with it (no fragment in
+  // the address, no scroll restoration), so it moves the focus itself.
+  const skipToContent = (event: MouseEvent) => {
+    event.preventDefault();
+    main.current?.focus();
+  };
+  const skipLink = (
+    <a href="#main-content" className="app-skip-link" onClick={skipToContent}>
+      Skip to main content
+    </a>
+  );
 
   const context: PanelContext = { connection, pointerOverTable };
   const content = (
-    <main className="content">
+    <main className="content" id="main-content" ref={main} tabIndex={-1}>
+      {/* The live region is on the page from the start; the notice is written into it. */}
+      <div role="status" className="app-live">
+        {connection === "reconnecting" && reconnectingSince !== null && (
+          <ReconnectingNotice since={reconnectingSince} />
+        )}
+      </div>
       {health && health.default_partition_rows > 0 && (
         <p role="alert" className="banner">
           {health.default_partition_rows} ledger status entries landed in the default partition: the
@@ -161,25 +100,31 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
     </main>
   );
 
-  // A phone gets a short top bar and a tab bar at the bottom instead of the
-  // sidebar (which would fill the first screen); see styles/mobile.css.
+  // A phone gets a short top bar and a tab bar at the bottom instead of the sidebar (which would
+  // fill the first screen); see styles/shell.css.
   if (mobile) {
     return (
       <TopbarSlotContext value={actionsSlot}>
         <div className="shell shell-mobile">
-          <header className="m-topbar">
-            <h1 className="m-title">{placeOf(pathname)?.label ?? "Beacon"}</h1>
-            <span className="spacer" />
-            <div className="topbar-actions" ref={setActionsSlot} />
-            <span
-              className={`live-dot live-dot-${connection}`}
-              role="img"
-              aria-label={CONNECTION_LABEL[connection]}
-            />
-          </header>
+          {skipLink}
+          <PhoneHeader heading={heading} connection={connection} actionsRef={setActionsSlot} />
           {content}
-          <TabBar badges={badges} moreOpen={moreOpen} onMore={() => setMoreOpen(true)} />
-          {moreOpen && <MoreSheet connection={connection} onClose={closeMore} onLogOut={logOut} />}
+          <PhoneTabBar
+            badges={badges}
+            current={heading.current}
+            hidden={barHidden}
+            onReveal={revealBar}
+            moreOpen={moreOpen}
+            moreCurrent={moreCurrent}
+            onMore={() => setMoreOpen(true)}
+          />
+          <MoreSheet
+            open={moreOpen}
+            onClose={() => setMoreOpen(false)}
+            current={heading.current}
+            connection={connection}
+            onLogOut={logOut}
+          />
         </div>
       </TopbarSlotContext>
     );
@@ -188,85 +133,19 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
   return (
     <TopbarSlotContext value={actionsSlot}>
       <div className="shell">
-        <div className="sidebar">
-          <div className="brand">
-            <BeaconMark className="brand-mark" />
-            <div>
-              <h1 className="brand-name">Beacon</h1>
-              <p className="brand-sub">Control room</p>
-            </div>
-          </div>
-          <nav className="nav" aria-label="Main">
-            {NAV.map(({ group, items }) => (
-              <div key={group}>
-                <p className="nav-group" id={`nav-${group.toLowerCase()}`}>
-                  {group}
-                </p>
-                <ul className="nav-list" aria-labelledby={`nav-${group.toLowerCase()}`}>
-                  {items.map(({ to, label, icon: Icon }) => (
-                    <li key={to}>
-                      {/* NavLink sets aria-current="page" on the active link by itself. */}
-                      <NavLink to={to} className="nav-item">
-                        <Icon />
-                        {label}
-                        {badges[to]}
-                      </NavLink>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </nav>
-          <SystemStatus connection={connection} />
-        </div>
+        {skipLink}
+        <AppSidebar badges={badges} current={heading.current} connection={connection} />
         <div className="main-col">
-          <header className="topbar">
-            <Breadcrumb />
-            <span className="spacer" />
-            <div className="topbar-actions" ref={setActionsSlot} />
-            <span className={`pill pill-live pill-live-${connection}`}>
-              {connection === "live" ? <DotIcon /> : <RingIcon />}
-              {CONNECTION_LABEL[connection]}
-            </span>
-            {alerting > 0 && (
-              <Link to="/sessions" className="pill pill-accent">
-                <BellIcon />
-                {alerting} need you
-              </Link>
-            )}
-            <button type="button" className="btn-ghost" onClick={logOut}>
-              <LogOutIcon />
-              Log out
-            </button>
-          </header>
+          <PageHeader
+            heading={heading}
+            connection={connection}
+            alerting={alerting}
+            onLogOut={logOut}
+            actionsRef={setActionsSlot}
+          />
           {content}
         </div>
       </div>
     </TopbarSlotContext>
   );
-}
-
-const CONNECTION_LABEL: Record<Connection, string> = {
-  live: "Live",
-  connecting: "Connecting",
-  reconnecting: "Reconnecting",
-};
-
-/** "Monitor / Sessions": the group and page the current path belongs to. */
-function Breadcrumb() {
-  const place = placeOf(useLocation().pathname);
-  return (
-    <nav className="breadcrumb" aria-label="Breadcrumb">
-      {place && (
-        <ol>
-          <li>{place.group}</li>
-          <li aria-current="page">{place.label}</li>
-        </ol>
-      )}
-    </nav>
-  );
-}
-
-export function NotFound() {
-  return <p className="empty">Page not found.</p>;
 }

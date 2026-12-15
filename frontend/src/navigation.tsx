@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType } from "react";
 import {
   BoardIcon,
   ChatIcon,
@@ -9,32 +9,38 @@ import {
   PulseIcon,
   SlidersIcon,
 } from "./components/icons";
+import type { Tone } from "./components/ui";
 
-export type NavItem = { to: string; label: string; icon: ComponentType };
+/** A page of the panel. `tone` is its section hue, shown only while it is the current page. */
+export type NavEntry = { to: string; label: string; icon: ComponentType; tone: Tone };
 
-/** The panel's pages, in their groups: the sidebar, and the breadcrumb are read from this. */
-export const NAV: { group: string; items: NavItem[] }[] = [
+/**
+ * The panel's pages, in their groups: the sidebar, the phone's bars and the page header's kicker
+ * are read from this. Sessions, Tasks, Machines, Projects and Chat have a section hue; Review is
+ * the signal; Audit and Settings stay neutral (guide: "Section hues").
+ */
+export const NAV: { group: string; items: NavEntry[] }[] = [
   {
     group: "Monitor",
     items: [
-      { to: "/sessions", label: "Sessions", icon: PulseIcon },
-      { to: "/tasks", label: "Tasks", icon: BoardIcon },
-      { to: "/machines", label: "Machines", icon: MonitorIcon },
-      { to: "/projects", label: "Projects", icon: FolderIcon },
+      { to: "/sessions", label: "Sessions", icon: PulseIcon, tone: "sessions" },
+      { to: "/tasks", label: "Tasks", icon: BoardIcon, tone: "tasks" },
+      { to: "/machines", label: "Machines", icon: MonitorIcon, tone: "machines" },
+      { to: "/projects", label: "Projects", icon: FolderIcon, tone: "projects" },
     ],
   },
   {
     group: "Orchestrate",
     items: [
-      { to: "/chat", label: "Chat", icon: ChatIcon },
-      { to: "/review", label: "Review", icon: CheckSquareIcon },
+      { to: "/chat", label: "Chat", icon: ChatIcon, tone: "chat" },
+      { to: "/review", label: "Review", icon: CheckSquareIcon, tone: "accent" },
     ],
   },
   {
     group: "System",
     items: [
-      { to: "/audit", label: "Audit", icon: ListIcon },
-      { to: "/settings", label: "Settings", icon: SlidersIcon },
+      { to: "/audit", label: "Audit", icon: ListIcon, tone: "neutral" },
+      { to: "/settings", label: "Settings", icon: SlidersIcon, tone: "neutral" },
     ],
   },
 ];
@@ -52,28 +58,8 @@ export function placeOf(pathname: string) {
   return ALL.find(({ to }) => pathname === to || pathname.startsWith(`${to}/`));
 }
 
-/** The pages that are not in the tab bar, in sidebar order. */
-export const MORE_ITEMS: NavItem[] = ALL.filter(({ to }) => !TAB_PATHS.includes(to));
+/** The pages in the tab bar (sidebar order, which is also the bar's order). */
+export const TAB_ITEMS: NavEntry[] = ALL.filter(({ to }) => TAB_PATHS.includes(to));
 
-/** A count next to a nav item. The number is shown; the words are for screen readers. */
-export function Badge({
-  count,
-  label,
-  accent = false,
-}: {
-  count: number;
-  label: string;
-  accent?: boolean;
-}): ReactNode {
-  // The leading space keeps the link's name "Sessions 4 need you" (the flex
-  // layout does not draw it).
-  return (
-    <>
-      {" "}
-      <span className={accent ? "badge badge-accent" : "badge"}>
-        {count}
-        <span className="visually-hidden"> {label}</span>
-      </span>
-    </>
-  );
-}
+/** The pages that are not in the tab bar, in sidebar order. */
+export const MORE_ITEMS: NavEntry[] = ALL.filter(({ to }) => !TAB_PATHS.includes(to));
