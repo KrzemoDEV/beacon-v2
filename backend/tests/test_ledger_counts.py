@@ -182,6 +182,47 @@ def test_a_session_sees_only_its_own_buckets(client: TestClient) -> None:
     assert mixed.status_code == 403
 
 
+def test_a_quarantined_pending_proposal_still_needs_you(client: TestClient) -> None:
+    token = world(client)
+    post_event(client, session_id="s-2", git_remote=REMOTE)
+    s2 = s_headers(token, "s-2")
+    displaced = _post(client, s2, type="decision", subject="q", summary="first idea")
+    pending = _post(client, s2, type="decision", subject="q", summary="second idea")
+    finding = _post(client, s2, summary="poisoned finding")
+    login(client)
+    _human(client, "/api/ledger/quarantine", project="demo", source_kind="session", source_id="s-2")
+
+    decision = client.get(COUNTS).json()["by_type"]["decision"]
+    listed = {b: _seqs(client.get(f"{URL}?status={b}")) for b in STATUS_BUCKETS}
+    queue = [i["proposal"]["seq"] for i in client.get("/api/ledger/review").json()]
+    health = client.get("/api/ledger/health").json()["pending_reviews"]
+    logout(client)
+    agent = _seqs(client.get(f"{URL}?status=needs_you", headers=s_headers(token)))
+
+    # The review queue shows it, so it needs you, and only that: each entry
+    # is in one status bucket at most.
+    assert listed["needs_you"] == queue == [pending["seq"]]
+    assert listed["hidden"] == [displaced["seq"], finding["seq"]]
+    assert (decision["needs_you"], decision["hidden"]) == (1, 1)
+    assert health == decision["needs_you"]
+    every = [seq for seqs in listed.values() for seq in seqs]
+    assert len(every) == len(set(every))
+    assert agent == []  # an agent still never sees a quarantined entry
+
+
+def test_a_retracted_proposal_stays_hidden(client: TestClient) -> None:
+    token = world(client)
+    proposal = _post(client, s_headers(token), type="decision", subject="q", summary="an idea")
+    login(client)
+    _human(client, f"{URL}/{proposal['id']}/retract")
+
+    decision = client.get(COUNTS).json()["by_type"]["decision"]
+
+    assert (decision["needs_you"], decision["hidden"]) == (0, 1)
+    assert _seqs(client.get(f"{URL}?status=hidden")) == [proposal["seq"]]
+    assert client.get("/api/ledger/review").json() == []
+
+
 @pytest.mark.parametrize(
     "query",
     ["status=nonsense", "status=needs_you,bogus", "status=", "status=accepted,", "status=Hidden"],

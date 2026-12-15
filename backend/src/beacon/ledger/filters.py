@@ -9,12 +9,17 @@ of ``queries.entries_sql`` (the entry columns plus the ``retracted`` and
 and ``:vis`` (the visibilities the reader may load) that every such query
 already has.
 
-The buckets:
+The buckets (an entry is in one of them at most):
 
-* ``hidden``: retracted, or from a quarantined source. It wins over every
-  other bucket, so the others all start with "not hidden".
 * ``needs_you``: the proposal waiting in a subject's pending slot
-  (``ledger_current.pending_seq``), the one the review queue shows.
+  (``ledger_current.pending_seq``), the one the review queue shows. That
+  includes one from a quarantined source: the queue, the pending badge and
+  the project's ``pending_proposals`` count it, so this bucket does too
+  (owner decision, 2026-12-15). A retracted proposal never sits there (the
+  retraction clears the slot).
+* ``hidden``: retracted, or from a quarantined source, except the pending
+  proposal above. It wins over every bucket below, which all start with
+  "not retracted and not quarantined".
 * ``accepted`` / ``rejected``: a decision or convention with that status
   (a human's verdict, or the knowledge base's own ending).
 * ``decided``: a proposal a human already gave a verdict on (an
@@ -23,6 +28,10 @@ The buckets:
 
 An entry in none of them (another type, a proposal a newer one displaced, a
 ``superseded`` decision) counts only under "all".
+
+These buckets are about the panel's view. A reader that does not see hidden
+entries (a session) never gets a retracted or quarantined row at all: the
+list filters those out before any bucket applies.
 """
 
 from typing import Literal, assert_never, get_args
@@ -32,6 +41,7 @@ from beacon.ledger.schema import DECIDABLE
 StatusBucket = Literal["needs_you", "accepted", "rejected", "hidden", "decided"]
 STATUS_BUCKETS: tuple[StatusBucket, ...] = get_args(StatusBucket)
 
+# Retracted, or from a quarantined source: what agents never see.
 HIDDEN = "(t.retracted OR t.quarantined)"
 _DECIDABLE = "t.type IN ({})".format(", ".join(f"'{t}'" for t in sorted(DECIDABLE)))
 
@@ -41,6 +51,8 @@ _PENDING_SEQS = (
     "SELECT c.pending_seq FROM ledger_current c "
     "WHERE c.project_id = :pid AND c.pending_seq IS NOT NULL"
 )
+# The proposal in its subject's pending slot.
+_PENDING = f"t.status = 'proposed' AND t.seq IN ({_PENDING_SEQS})"
 _VERDICT_TARGETS = (
     "SELECT unnest(v.supersedes) FROM ledger v WHERE v.project_id = :pid "
     "AND v.status IN ('accepted', 'rejected') AND v.trust = 'human' "
@@ -74,10 +86,9 @@ def bucket_sql(bucket: StatusBucket, *, include_hidden: bool) -> str:
     visible = f"NOT {HIDDEN}"
     match bucket:
         case "hidden":
-            return HIDDEN
+            return f"(t.retracted OR (t.quarantined AND NOT ({_PENDING})))"
         case "needs_you":
-            pending = f"t.status = 'proposed' AND t.seq IN ({_PENDING_SEQS})"
-            return f"{visible} AND {_DECIDABLE} AND {pending}"
+            return f"NOT t.retracted AND {_DECIDABLE} AND {_PENDING}"
         case "accepted":
             return f"{visible} AND {_DECIDABLE} AND t.status = 'accepted'"
         case "rejected":

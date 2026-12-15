@@ -70,69 +70,78 @@
 
 @layer shared {
   /* --- Tokens -------------------------------------------------------------- */
+  /* The canonical "dark signal" set (the "dark signal" style guide).
+     Use var(--…), never a hex. tokens.test.ts fails when a stylesheet uses a custom
+     property that is not declared. */
   :root {
     color-scheme: dark;
 
-    /* Surfaces, darkest first. */
-    --sidebar: #111419;
-    --bg: #161a20; /* the page and the top bar */
-    --surface: #1b2027; /* cards */
-    --surface-2: #222831; /* card headers, the active nav item, raised rows */
-    --surface-3: #2a313b; /* hover on a raised surface */
-    --line: #2c343c; /* card borders */
-    --line-soft: #232a32; /* rules inside a card, the sidebar edge */
-    --line-strong: #58626f; /* decorative: dashed fences, badge rings, quotes, meters */
-    /* Borders of interactive controls (outlined buttons, inputs, selects, textareas, the
-       choice and toggle groups, link chips): at least 3:1 on every surface above, the
-       WCAG 1.4.11 minimum for the edge of a control. Keep it out of decoration. */
-    --control-border: #737e8d;
+    /* Surfaces, darkest first: tone separates, not borders. */
+    --color-ground: #0b0e13; /* the page */
+    --color-rail: #0f1218; /* sidebar, phone bars */
+    --color-surface: #141821; /* cards, panels */
+    --color-raised: #1b202a; /* hover row, active nav, inputs, tab track */
+    --color-overlay: #252b37; /* hover on raised, the active segment */
+    --color-line: #222833; /* a hairline inside a card (rare) */
+    --color-control: #6e798b; /* edge of a control: 3:1 on surface and raised */
 
-    /* Text. */
-    --fg: #e4e9ef;
-    --muted: #98a3b3;
-    --faint: #6c7888;
+    /* Ink. Faint is decoration only (3.8:1): never text that matters. */
+    --color-ink: #e9edf3;
+    --color-ink-muted: #9ca5b5;
+    --color-ink-faint: #6b7588;
 
-    /* The one accent: primary button, active nav bar, focus ring, "need you". */
-    --accent: #f0c840;
-    --accent-fg: #1d1a0c; /* text on the accent */
+    /* The one signal: "needs you", the primary action, the focus ring, the active-page bar. */
+    --color-accent: #f6c744;
+    --color-accent-ink: #1a1505; /* text on the accent */
 
-    /* Session statuses (the names predate the dark theme; keep them). */
-    --working: #6ea4ed;
-    --idle: #98a3b3;
-    --waiting: #ee7b4c;
-    --error: #f27288;
-    --done: #72d5b9;
+    /* Status hues (session and task statuses, results). Always with a word. */
+    --color-working: #5aa2ff; /* working, assigned, in progress, running */
+    --color-waiting: #ffa24c; /* waiting, blocked, warning */
+    --color-error: #ff5d6e; /* error, failed, negative */
+    --color-done: #3ddc97; /* done, merged, passed, positive */
+    --color-idle: #8e98aa; /* idle, queued, cancelled, unknown */
+    --color-review: #c3a6ff; /* task in review */
 
-    /* Task statuses. */
-    --queued: #98a3b3;
-    --assigned: #6ea4ed;
-    --in-progress: #6ea4ed;
-    --blocked: #ee7b4c;
-    --review: #e4e9ef;
-    --failed: #f27288;
-    --cancelled: #6c7888;
+    /* Section hues: the active nav item, section headers, KPI chips, category tags. */
+    --color-sessions: #3fd0e6;
+    --color-tasks: #a78bfa;
+    --color-machines: #34d3b4;
+    --color-projects: #e879f9;
+    --color-chat: #818cf8;
 
-    /* Decoration only (a card's or a tile's colour): a hue the statuses lack. */
-    --violet: #b59cf5;
+    /* Type: the system fonts, no web font. */
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --text-xs: 12px; /* kickers, badges */
+    --text-sm: 13px; /* meta */
+    --text-base: 14px; /* desktop body */
+    --text-md: 15px; /* phone body, row titles */
+    --text-lg: 18px; /* card titles */
+    --text-xl: 22px; /* page title (24 on the phone) */
+    --text-2xl: 32px; /* KPI numerals */
 
-    /* System status tones. */
-    --ok: var(--done);
-    --warn: var(--waiting);
-    --bad: var(--error);
-
-    --radius: 10px; /* cards */
-    --radius-sm: 6px; /* buttons, chips, inputs */
+    --radius-md: 10px; /* buttons, inputs, chips */
+    --radius-lg: 14px; /* cards, tiles */
+    --radius-xl: 20px; /* phone sheets */
     --radius-pill: 999px;
-    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+    /* Spacing: a 4 px scale for the primitives. */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+
+    /* Shell dimensions (owned by the layout, see PanelLayout). */
     --sidebar-width: 16.25rem;
     --topbar-height: 3.75rem;
 
-    font-family: var(--sans);
+    font-family: var(--font-sans);
     font-size: 16px;
     line-height: 1.45;
-    background: var(--bg);
-    color: var(--fg);
+    background: var(--color-ground);
+    color: var(--color-ink);
   }
 
   /* --- Base ---------------------------------------------------------------- */
@@ -155,27 +164,27 @@
     font-weight: 650;
   }
   a {
-    color: var(--fg);
+    color: var(--color-ink);
     text-decoration: underline;
-    text-decoration-color: color-mix(in srgb, var(--fg) 45%, transparent);
+    text-decoration-color: color-mix(in srgb, var(--color-ink) 45%, transparent);
     text-underline-offset: 3px;
   }
   a:hover {
     text-decoration-color: currentColor;
   }
   .link-accent {
-    color: var(--accent);
+    color: var(--color-accent);
   }
   code {
-    font-family: var(--mono);
+    font-family: var(--font-mono);
     font-size: 0.9em;
     padding: 0.05rem 0.3rem;
-    border: 1px solid var(--line);
+    border: 1px solid var(--color-line);
     border-radius: 4px;
-    background: var(--surface-2);
+    background: var(--color-raised);
   }
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
   .visually-hidden {
@@ -207,8 +216,8 @@
     display: flex;
     flex-direction: column;
     overflow-y: auto;
-    background: var(--sidebar);
-    border-right: 1px solid var(--line-soft);
+    background: var(--color-rail);
+    border-right: 1px solid var(--color-line);
   }
   .brand {
     display: flex;
@@ -216,11 +225,11 @@
     gap: 0.75rem;
     min-height: var(--topbar-height);
     padding: 0 1rem;
-    border-bottom: 1px solid var(--line-soft);
+    border-bottom: 1px solid var(--color-line);
   }
   .brand-mark {
     font-size: 2rem;
-    color: var(--accent);
+    color: var(--color-accent);
   }
   .brand-name {
     font-size: 1rem;
@@ -232,7 +241,7 @@
     font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .nav {
     flex: 1;
@@ -244,7 +253,7 @@
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .nav-list {
     display: grid;
@@ -262,22 +271,22 @@
     border-radius: 0.65rem;
     font-size: 1rem;
     font-weight: 500;
-    color: var(--fg);
+    color: var(--color-ink);
     text-decoration: none;
   }
   .nav-item .icon {
     font-size: 1.1rem;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .nav-item:hover {
-    background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+    background: color-mix(in srgb, var(--color-raised) 60%, transparent);
   }
   .nav-item[aria-current="page"] {
-    background: var(--surface-2);
+    background: var(--color-raised);
     font-weight: 650;
   }
   .nav-item[aria-current="page"] .icon {
-    color: var(--fg);
+    color: var(--color-ink);
   }
   /* The yellow bar on the active item. */
   .nav-item[aria-current="page"]::before {
@@ -288,7 +297,7 @@
     bottom: 0.55rem;
     width: 3px;
     border-radius: 2px;
-    background: var(--accent);
+    background: var(--color-accent);
   }
   .nav-item .badge {
     margin-left: auto;
@@ -296,7 +305,7 @@
 
   .sys-status {
     padding: 1rem;
-    border-top: 1px solid var(--line-soft);
+    border-top: 1px solid var(--color-line);
   }
   .sys-status > ul {
     display: grid;
@@ -317,7 +326,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.55rem;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .sys-value {
     display: inline-flex;
@@ -330,9 +339,9 @@
   }
   .sys-version {
     margin: 0;
-    font-family: var(--mono);
+    font-family: var(--font-mono);
     font-size: 0.75rem;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   /* A thin progress bar (machines reporting). */
   .meter {
@@ -341,13 +350,13 @@
     height: 3px;
     margin: 0.35rem 0 0.25rem;
     border-radius: 2px;
-    background: var(--line);
+    background: var(--color-line);
     overflow: hidden;
   }
   .meter > span {
     display: block;
     height: 100%;
-    background: var(--faint);
+    background: var(--color-ink-faint);
   }
 
   .main-col {
@@ -364,8 +373,8 @@
     gap: 0.6rem;
     min-height: var(--topbar-height);
     padding: 0 1.5rem;
-    background: var(--bg);
-    border-bottom: 1px solid var(--line-soft);
+    background: var(--color-ground);
+    border-bottom: 1px solid var(--color-line);
   }
   .breadcrumb ol {
     display: flex;
@@ -375,17 +384,17 @@
     padding: 0;
     list-style: none;
     font-size: 1rem;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .breadcrumb li + li::before {
     content: "/";
     margin-right: 0.5rem;
-    color: var(--faint);
+    color: var(--color-ink-faint);
   }
   .breadcrumb [aria-current="page"] {
     font-size: 1.0625rem;
     font-weight: 700;
-    color: var(--fg);
+    color: var(--color-ink);
   }
   .topbar-actions {
     display: flex;
@@ -411,16 +420,16 @@
     font: inherit;
     font-weight: 600;
     line-height: 1.3;
-    color: var(--fg);
+    color: var(--color-ink);
     background: transparent;
-    border: 1px solid var(--control-border);
-    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-control);
+    border-radius: var(--radius-md);
     text-decoration: none;
     cursor: pointer;
   }
   button:hover,
   .btn:hover {
-    background: var(--surface-2);
+    background: var(--color-raised);
   }
   button:disabled {
     opacity: 0.5;
@@ -428,35 +437,35 @@
   }
   .btn-outline {
     background: transparent;
-    border-color: var(--control-border);
+    border-color: var(--color-control);
   }
   .btn-primary {
-    color: var(--accent-fg);
-    background: var(--accent);
-    border-color: var(--accent);
+    color: var(--color-accent-ink);
+    background: var(--color-accent);
+    border-color: var(--color-accent);
   }
   .btn-primary:hover {
-    background: color-mix(in srgb, var(--accent) 85%, white);
+    background: color-mix(in srgb, var(--color-accent) 85%, white);
   }
   .btn-ghost {
-    color: var(--muted);
+    color: var(--color-ink-muted);
     border-color: transparent;
   }
   .btn-ghost:hover {
-    color: var(--fg);
+    color: var(--color-ink);
     background: transparent;
   }
   .btn-danger {
-    color: var(--error);
+    color: var(--color-error);
     border-color: transparent;
   }
   .btn-danger:hover {
-    background: color-mix(in srgb, var(--error) 12%, transparent);
+    background: color-mix(in srgb, var(--color-error) 12%, transparent);
   }
   .btn-link {
     padding: 0;
     border: 0;
-    color: var(--accent);
+    color: var(--color-accent);
     text-decoration: underline;
     text-underline-offset: 3px;
   }
@@ -474,9 +483,9 @@
     display: grid;
     gap: 0.5rem;
     padding: var(--card-pad);
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
   }
   .card button {
     justify-self: start;
@@ -493,13 +502,13 @@
   }
   .card-header {
     margin-top: calc(-1 * var(--card-pad));
-    background: var(--surface-2);
-    border-bottom: 1px solid var(--line);
-    border-radius: var(--radius) var(--radius) 0 0;
+    background: var(--color-raised);
+    border-bottom: 1px solid var(--color-line);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
   .card-footer {
     margin-bottom: calc(-1 * var(--card-pad));
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--color-line);
   }
   .card-title {
     font-size: 1rem;
@@ -518,19 +527,19 @@
     gap: 0.4rem;
     align-items: center;
     font-size: 0.8125rem;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .panel {
     margin-top: 1rem;
     padding: 0.85rem 1rem;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
   }
 
   /* --- Pills (rounded, icon + word) ----------------------------------------- */
   .pill {
-    --tone: var(--muted);
+    --tone: var(--color-ink-muted);
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
@@ -539,9 +548,9 @@
     font-weight: 600;
     line-height: 1.4;
     white-space: nowrap;
-    color: var(--fg);
+    color: var(--color-ink);
     background: transparent;
-    border: 1px solid var(--line);
+    border: 1px solid var(--color-line);
     border-radius: var(--radius-pill);
     text-decoration: none;
   }
@@ -559,36 +568,36 @@
     border-color: color-mix(in srgb, var(--tone) 55%, transparent);
   }
   .pill-working {
-    --tone: var(--working);
+    --tone: var(--color-working);
   }
   .pill-idle {
-    --tone: var(--idle);
+    --tone: var(--color-idle);
   }
   .pill-waiting {
-    --tone: var(--waiting);
+    --tone: var(--color-waiting);
   }
   .pill-error {
-    --tone: var(--error);
+    --tone: var(--color-error);
   }
   .pill-done {
-    --tone: var(--done);
+    --tone: var(--color-done);
   }
   .pill-accent {
-    --tone: var(--accent);
+    --tone: var(--color-accent);
     padding-block: 0.3rem;
   }
   .pill-live {
     padding-block: 0.3rem;
-    background: var(--bg);
+    background: var(--color-ground);
   }
   .pill-live .icon {
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .pill-live-live .icon {
-    color: var(--ok);
+    color: var(--color-done);
   }
   .pill-live-reconnecting .icon {
-    color: var(--warn);
+    color: var(--color-waiting);
   }
 
   /* --- Chips (square-ish labels) -------------------------------------------- */
@@ -599,32 +608,32 @@
     padding: 0.1rem 0.45rem;
     font-size: 0.8125rem;
     font-weight: 600;
-    color: var(--fg);
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
+    color: var(--color-ink);
+    background: var(--color-raised);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-md);
     text-decoration: none;
   }
   /* A chip that is a link is a control: its edge gets the control border, and the
      hover brightens it. */
   a.chip {
-    border-color: var(--control-border);
+    border-color: var(--color-control);
   }
   a.chip:hover {
-    border-color: var(--muted);
+    border-color: var(--color-ink-muted);
   }
   .chip-project .icon {
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .chip-tool,
   .chip-tool-call {
-    font-family: var(--mono);
+    font-family: var(--font-mono);
   }
   .chip-task {
     font-weight: 600;
   }
   .chip-stale {
-    color: var(--muted);
+    color: var(--color-ink-muted);
     background: transparent;
   }
   .chip-remove {
@@ -634,31 +643,31 @@
     border: none;
   }
   .chip-ledger {
-    color: var(--working);
+    color: var(--color-working);
   }
   .chip-quarantined {
-    color: var(--error);
-    border-color: color-mix(in srgb, var(--error) 55%, transparent);
+    color: var(--color-error);
+    border-color: color-mix(in srgb, var(--color-error) 55%, transparent);
   }
   /* KB link: page and ADR request states (with the state word in the chip). */
   .chip-kb-ok,
   .chip-kb-created {
-    color: var(--done);
+    color: var(--color-done);
   }
   .chip-kb-conflict,
   .chip-kb-error,
   .chip-kb-failed {
-    color: var(--error);
+    color: var(--color-error);
   }
   .chip-kb-detached,
   .chip-kb-frozen,
   .chip-kb-pending {
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   /* Task status (TaskStatusChip): a coloured square and the status in capitals,
      so it never reads as a session's rounded status pill. */
   .task-chip {
-    --tone: var(--queued);
+    --tone: var(--color-idle);
     font-size: 0.6875rem;
     font-weight: 700;
     letter-spacing: 0.08em;
@@ -672,26 +681,26 @@
     background: var(--tone);
   }
   .task-assigned {
-    --tone: var(--assigned);
+    --tone: var(--color-working);
   }
   .task-in_progress {
-    --tone: var(--in-progress);
+    --tone: var(--color-working);
   }
   .task-blocked {
-    --tone: var(--blocked);
+    --tone: var(--color-waiting);
   }
   .task-review {
-    --tone: var(--review);
-    border-color: var(--review);
+    --tone: var(--color-review);
+    border-color: var(--color-review);
   }
   .task-done {
-    --tone: var(--done);
+    --tone: var(--color-done);
   }
   .task-failed {
-    --tone: var(--failed);
+    --tone: var(--color-error);
   }
   .task-cancelled {
-    --tone: var(--cancelled);
+    --tone: var(--color-idle);
   }
 
   /* --- Badge (a small count) ------------------------------------------------- */
@@ -704,13 +713,13 @@
     padding: 0 0.35rem;
     font-size: 0.75rem;
     font-weight: 700;
-    color: var(--fg);
-    border: 1.5px solid var(--line-strong);
+    color: var(--color-ink);
+    border: 1.5px solid var(--color-ink-faint);
     border-radius: var(--radius-pill);
   }
   .badge-accent {
-    color: var(--accent);
-    border-color: var(--accent);
+    color: var(--color-accent);
+    border-color: var(--color-accent);
   }
 
   /* --- Text ------------------------------------------------------------------ */
@@ -719,31 +728,31 @@
     font-weight: 700;
     letter-spacing: 0.1em;
     text-transform: uppercase;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .meta,
   .hint {
     font-size: 0.8125rem;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .mono {
-    font-family: var(--mono);
+    font-family: var(--font-mono);
     font-size: 0.8125rem;
   }
   .tone-ok {
-    color: var(--fg);
+    color: var(--color-ink);
   }
   .tone-ok .icon {
-    color: var(--ok);
+    color: var(--color-done);
   }
   .tone-warn .icon {
-    color: var(--warn);
+    color: var(--color-waiting);
   }
   .tone-bad {
-    color: var(--bad);
+    color: var(--color-error);
   }
   .tone-unknown {
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   pre.text {
     margin: 0.5rem 0;
@@ -785,10 +794,10 @@
     padding: 0.5rem 0.65rem;
     overflow-x: auto;
     white-space: pre;
-    font-family: var(--mono);
-    background: var(--bg);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+    font-family: var(--font-mono);
+    background: var(--color-ground);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
   }
   .md .table-wrap {
     margin: 0;
@@ -808,7 +817,7 @@
   }
   .raw-text summary {
     width: fit-content;
-    color: var(--muted);
+    color: var(--color-ink-muted);
     cursor: pointer;
   }
   .raw-text pre {
@@ -818,10 +827,10 @@
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-family: var(--mono);
-    background: var(--bg);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+    font-family: var(--font-mono);
+    background: var(--color-ground);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
   }
 
   /* --- Forms ---------------------------------------------------------------- */
@@ -830,23 +839,23 @@
   textarea {
     padding: 0.45rem 0.65rem;
     font: inherit;
-    color: var(--fg);
-    background: var(--bg);
-    border: 1px solid var(--control-border);
-    border-radius: var(--radius-sm);
+    color: var(--color-ink);
+    background: var(--color-ground);
+    border: 1px solid var(--color-control);
+    border-radius: var(--radius-md);
   }
   /* A native select keeps the browser's own look (a grey capsule) unless the
      arrow is drawn here, so it matches the inputs beside it. */
   select {
     appearance: none;
     padding-right: 1.9rem;
-    background: var(--bg)
+    background: var(--color-ground)
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none' stroke='%2398a3b3' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E")
       no-repeat right 0.65rem center;
   }
   input::placeholder,
   textarea::placeholder {
-    color: var(--muted); /* --faint is 3.6:1 on a card, below the 4.5:1 text needs */
+    color: var(--color-ink-muted); /* --color-ink-faint is 3.6:1 on a card, below the 4.5:1 text needs */
   }
   /* Checkbox and radio are drawn here: the browser's own unchecked box has an
      outline we cannot colour, and it is fainter than 3:1 on a dark card. */
@@ -857,8 +866,8 @@
     box-sizing: border-box;
     width: 1.0625rem;
     height: 1.0625rem;
-    background: var(--bg);
-    border: 1.5px solid var(--control-border);
+    background: var(--color-ground);
+    border: 1.5px solid var(--color-control);
   }
   input[type="checkbox"] {
     border-radius: 4px;
@@ -867,14 +876,14 @@
     border-radius: 50%;
   }
   input[type="checkbox"]:checked {
-    background: var(--accent)
+    background: var(--color-accent)
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%231d1a0c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.5l2.5 2.5 4.5-5.5'/%3E%3C/svg%3E")
       center / 80% no-repeat;
-    border-color: var(--accent);
+    border-color: var(--color-accent);
   }
   input[type="radio"]:checked {
-    background: radial-gradient(circle, var(--accent) 0 40%, var(--bg) 45%);
-    border-color: var(--accent);
+    background: radial-gradient(circle, var(--color-accent) 0 40%, var(--color-ground) 45%);
+    border-color: var(--color-accent);
   }
   /* Windows high contrast replaces the colours above, so the accent fill and the check
      mark would vanish and a checked box would look unchecked: use the system's own
@@ -886,12 +895,12 @@
     }
   }
   fieldset {
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-md);
   }
   legend {
     font-size: 0.8125rem;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .row-form {
     display: flex;
@@ -903,12 +912,12 @@
     display: grid;
     gap: 0.15rem;
     font-size: 0.8125rem;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .field-error {
     flex-basis: 100%;
     margin: 0;
-    color: var(--error);
+    color: var(--color-error);
   }
   .field-note {
     flex-basis: 100%;
@@ -929,30 +938,30 @@
     padding: 0.55rem 0.75rem;
     text-align: left;
     vertical-align: top;
-    border-bottom: 1px solid var(--line-soft);
+    border-bottom: 1px solid var(--color-line);
   }
   th {
     font-size: 0.6875rem;
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--muted);
-    background: var(--surface-2);
+    color: var(--color-ink-muted);
+    background: var(--color-raised);
   }
 
   /* --- States --------------------------------------------------------------- */
   .empty {
     margin-top: 2rem;
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   [role="alert"] {
-    color: var(--error);
+    color: var(--color-error);
   }
   .banner {
     padding: 0.6rem 0.8rem;
-    background: color-mix(in srgb, var(--error) 10%, transparent);
-    border: 1px solid color-mix(in srgb, var(--error) 55%, transparent);
-    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--color-error) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-error) 55%, transparent);
+    border-radius: var(--radius-md);
   }
   .center {
     max-width: 32rem;
@@ -986,7 +995,7 @@
     margin: 0;
   }
   .facts dt {
-    color: var(--muted);
+    color: var(--color-ink-muted);
   }
   .facts dd {
     margin: 0;
@@ -997,13 +1006,13 @@
     gap: 0.25rem;
   }
   .tab {
-    color: var(--muted);
+    color: var(--color-ink-muted);
     background: none;
     border: 1px solid transparent;
   }
   .tab.active {
-    color: var(--fg);
-    background: var(--surface-2);
+    color: var(--color-ink);
+    background: var(--color-raised);
   }
   /* A list of cards (ledger entries on the Review page and a project's Ledger tab). */
   .ledger-list {
@@ -1019,18 +1028,18 @@
   /* --- Page head: one task's or one session's ----------------------------------
      The view sets --tone (the status colour) on the .hero; tiles set their own. */
   .hero {
-    --tone: var(--muted);
+    --tone: var(--color-ink-muted);
     display: grid;
     gap: 1rem;
     padding: 1.1rem 1.25rem 1.25rem;
     background: linear-gradient(
       120deg,
-      color-mix(in srgb, var(--tone) 12%, var(--surface)),
-      var(--surface) 55%
+      color-mix(in srgb, var(--tone) 12%, var(--color-surface)),
+      var(--color-surface) 55%
     );
-    border: 1px solid var(--line);
+    border: 1px solid var(--color-line);
     border-top: 3px solid var(--tone);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
   }
   .hero .bar {
     margin-top: 0;
@@ -1048,13 +1057,13 @@
     margin: 0;
   }
   .tiles > div {
-    --tone: var(--muted);
+    --tone: var(--color-ink-muted);
     min-width: 0;
     padding: 0.6rem 0.8rem;
-    background: color-mix(in srgb, var(--tone) 9%, var(--surface-2));
-    border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--line));
+    background: color-mix(in srgb, var(--tone) 9%, var(--color-raised));
+    border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--color-line));
     border-left: 3px solid var(--tone);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
   }
   .tiles dt {
     font-size: 0.6875rem;
@@ -1096,7 +1105,7 @@
     gap: 0.25rem;
     font-size: 0.8125rem;
     font-weight: 600;
-    color: var(--done);
+    color: var(--color-done);
   }
   .copy-failed {
     flex-basis: 100%;
@@ -1117,7 +1126,7 @@
   .id-line .copy-value {
     font-size: 0.875rem;
     padding: 0.15rem 0.45rem;
-    color: var(--fg);
-    background: var(--bg);
+    color: var(--color-ink);
+    background: var(--color-ground);
   }
 }

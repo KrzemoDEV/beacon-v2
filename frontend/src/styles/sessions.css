@@ -10,19 +10,19 @@
  */
 
 .st-working {
-  --tone: var(--working);
+  --tone: var(--color-working);
 }
 .st-idle {
-  --tone: var(--idle);
+  --tone: var(--color-idle);
 }
 .st-waiting {
-  --tone: var(--waiting);
+  --tone: var(--color-waiting);
 }
 .st-error {
-  --tone: var(--error);
+  --tone: var(--color-error);
 }
 .st-done {
-  --tone: var(--done);
+  --tone: var(--color-done);
 }
 
 /* --- Page ------------------------------------------------------------------ */
@@ -43,9 +43,9 @@
 .kpi-strip {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 .kpi {
@@ -54,13 +54,13 @@
   gap: 0.35rem;
   min-width: 0;
   padding: 0 1.1rem 1rem;
-  border-left: 1px solid var(--line-soft);
+  border-left: 1px solid var(--color-line);
 }
 .kpi:first-child {
   border-left: 0;
 }
 .kpi-highlight {
-  background: var(--surface-2);
+  background: var(--color-raised);
 }
 .kpi-head {
   display: flex;
@@ -68,10 +68,10 @@
   justify-content: space-between;
   margin: 0 -1.1rem 0.4rem;
   padding: 0.8rem 1.1rem 0.4rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .kpi-highlight .kpi-head {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--color-line);
 }
 .kpi-head h3 {
   margin: 0;
@@ -85,14 +85,14 @@
 .kpi-of {
   font-size: 1rem;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .kpi-note {
   margin: 0;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .kpi-note strong {
-  color: var(--fg);
+  color: var(--color-ink);
 }
 .kpi-chips {
   display: flex;
@@ -102,7 +102,7 @@
 }
 .kpi a {
   align-self: start;
-  color: var(--fg);
+  color: var(--color-ink);
 }
 
 .kpi .meter {
@@ -119,7 +119,7 @@
   height: 6px;
   border-radius: 3px;
   overflow: hidden;
-  background: var(--line);
+  background: var(--color-line);
 }
 .seg {
   flex: 0 1 0;
@@ -132,10 +132,10 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .legend strong {
-  color: var(--fg);
+  color: var(--color-ink);
 }
 .swatch {
   display: inline-block;
@@ -188,7 +188,7 @@
 }
 .monitor th {
   padding: 0.6rem 1rem;
-  border-top: 1px solid var(--line-soft);
+  border-top: 1px solid var(--color-line);
 }
 .monitor th {
   white-space: nowrap;
@@ -207,7 +207,7 @@
   position: relative;
 }
 .session-row:hover td {
-  background: var(--surface-2);
+  background: var(--color-raised);
 }
 /* The coloured left edge: a session that needs you. The pill says the same in words. */
 .session-row.alerting td:first-child {
@@ -240,7 +240,7 @@
 .seen {
   display: block;
   margin-top: 0.3rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .chip-stale {
   margin-left: 0.4rem;
@@ -265,7 +265,7 @@
 }
 .project {
   display: block;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .project a {
   color: inherit;
@@ -309,26 +309,26 @@ td.row-actions > * + * {
   overflow-wrap: anywhere;
 }
 .msg-verb {
-  font-family: var(--sans);
+  font-family: var(--font-sans);
   font-weight: 650;
   color: var(--tone);
 }
 .chip-tool-call {
   padding-block: 0.15rem;
-  background: var(--bg);
+  background: var(--color-ground);
 }
 .chip-tool-call .icon {
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .session-row .chip-task,
 .needs-item .chip-task,
 .session-body .chip-task {
   display: inline-flex;
   margin-top: 0.4rem;
-  background: var(--bg);
+  background: var(--color-ground);
 }
 .chip-task .icon {
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .chip-task {
   text-decoration: underline;
@@ -338,8 +338,8 @@ td.row-actions > * + * {
 /* --- Needs you ---------------------------------------------------------------- */
 .needs-card .board-head {
   flex-wrap: nowrap;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--line);
+  background: var(--color-raised);
+  border-bottom: 1px solid var(--color-line);
 }
 .board-head > div {
   min-width: 0;
@@ -358,9 +358,9 @@ td.row-actions > * + * {
   display: grid;
   gap: 0.6rem;
   padding: 0.9rem 1.25rem 0.9rem 1.1rem;
-  border-top: 1px solid var(--line-soft);
+  border-top: 1px solid var(--color-line);
   border-left: 3px solid var(--tone);
-  background: color-mix(in srgb, var(--tone) 7%, var(--surface));
+  background: color-mix(in srgb, var(--tone) 7%, var(--color-surface));
 }
 .needs-top {
   display: grid;
@@ -388,7 +388,7 @@ td.row-actions > * + * {
 .needs-card .card-footer {
   margin: 0;
   padding: 0.8rem 1.25rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 
 /* --- One session ------------------------------------------------------------ */
@@ -425,19 +425,19 @@ td.row-actions > * + * {
   }
 }
 .session-stats .stat-machine {
-  --tone: var(--working);
+  --tone: var(--color-working);
 }
 .session-stats .stat-project {
-  --tone: var(--accent);
+  --tone: var(--color-accent);
 }
 .session-stats .stat-tool {
-  --tone: var(--violet);
+  --tone: var(--color-tasks);
 }
 .session-stats .stat-branch {
-  --tone: var(--waiting);
+  --tone: var(--color-waiting);
 }
 .session-stats .stat-seen {
-  --tone: var(--done);
+  --tone: var(--color-done);
 }
 .session-stats .stat-branch dd {
   font-size: 0.9375rem;
@@ -446,7 +446,7 @@ td.row-actions > * + * {
 /* Every card has a colour of its own: its top edge and a square before its title.
    Decoration only: each card names itself. */
 .session-detail .board-card {
-  --tone: var(--line-strong);
+  --tone: var(--color-ink-faint);
   border-top: 3px solid var(--tone);
 }
 .session-detail .board-head .card-title {
@@ -463,19 +463,19 @@ td.row-actions > * + * {
   background: var(--tone);
 }
 .session-detail .session-last {
-  --tone: var(--accent);
+  --tone: var(--color-accent);
 }
 .session-detail .session-events {
-  --tone: var(--violet);
+  --tone: var(--color-tasks);
 }
 .session-detail .session-task {
-  --tone: var(--in-progress);
+  --tone: var(--color-working);
 }
 .session-detail .session-workspace {
-  --tone: var(--waiting);
+  --tone: var(--color-waiting);
 }
 .session-detail .reply-card {
-  --tone: var(--done);
+  --tone: var(--color-done);
 }
 .session-task-body {
   display: grid;
@@ -500,19 +500,19 @@ td.row-actions > * + * {
    done, a notice waits, a failure is red. Decoration: the chip or the kicker
    says it in words. */
 .msg-kind-prompt {
-  --kind-tone: var(--accent);
+  --kind-tone: var(--color-accent);
 }
 .msg-kind-finished {
-  --kind-tone: var(--done);
+  --kind-tone: var(--color-done);
 }
 .msg-kind-notice {
-  --kind-tone: var(--waiting);
+  --kind-tone: var(--color-waiting);
 }
 .msg-kind-failed {
-  --kind-tone: var(--error);
+  --kind-tone: var(--color-error);
 }
 :is(.step, .last-message) .chip-tool-call .icon {
-  color: var(--kind-tone, var(--working));
+  color: var(--kind-tone, var(--color-working));
 }
 
 /* The last message in full: lead (chip, verb), formatted text, raw text on request,
@@ -522,10 +522,10 @@ td.row-actions > * + * {
   gap: 0.6rem;
   justify-items: start;
   padding-left: 0.9rem;
-  border-left: 3px solid var(--kind-tone, var(--line-strong));
+  border-left: 3px solid var(--kind-tone, var(--color-ink-faint));
 }
 .last-message > .kicker {
-  color: var(--kind-tone, var(--muted));
+  color: var(--kind-tone, var(--color-ink-muted));
 }
 .last-lead {
   display: flex;
@@ -535,7 +535,7 @@ td.row-actions > * + * {
 
 /* A path: the directory is background, the file name is the point. */
 .path-dir {
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .path-name {
   font-weight: 650;
@@ -554,15 +554,15 @@ td.row-actions > * + * {
   margin-left: -1px;
 }
 .view-toggle button:first-child {
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
 }
 .view-toggle button:last-child {
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
 }
 .view-toggle button[aria-pressed="true"] {
   font-weight: 700;
-  background: var(--surface-3);
-  border-color: var(--fg);
+  background: var(--color-overlay);
+  border-color: var(--color-ink);
   /* Above its neighbour, so the whole outline of the pressed button shows. */
   position: relative;
 }
@@ -582,7 +582,7 @@ td.row-actions > * + * {
   align-items: start;
   gap: 0.75rem;
   padding: 0.6rem 1.25rem;
-  border-top: 1px solid var(--line-soft);
+  border-top: 1px solid var(--color-line);
 }
 /* A prompt or an answer stands out of the tool calls around it: a tint and a
    bar in its colour, and its chip in the same colour. */
@@ -594,30 +594,30 @@ td.row-actions > * + * {
 .step.msg-kind-prompt .chip-tool-call,
 .step.msg-kind-finished .chip-tool-call {
   color: var(--kind-tone);
-  border-color: color-mix(in srgb, var(--kind-tone) 50%, var(--line));
+  border-color: color-mix(in srgb, var(--kind-tone) 50%, var(--color-line));
 }
 .step-time {
   line-height: var(--step-line);
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .step-state {
   display: inline-flex;
   align-items: center;
   height: var(--step-line);
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .step-done .step-state {
-  color: var(--done);
+  color: var(--color-done);
 }
 .step-running .step-state {
-  color: var(--working);
+  color: var(--color-working);
   animation: pulse 1.6s ease-in-out infinite;
 }
 .step-waiting .step-state {
-  color: var(--waiting);
+  color: var(--color-waiting);
 }
 .step-failed .step-state {
-  color: var(--error);
+  color: var(--color-error);
 }
 @media (prefers-reduced-motion: reduce) {
   .step-running .step-state {
@@ -645,7 +645,7 @@ td.row-actions > * + * {
 }
 /* The trailing "…" of a message the reporter cut. */
 .cut {
-  color: var(--muted);
+  color: var(--color-ink-muted);
   cursor: help;
 }
 .last-cut {
@@ -662,21 +662,21 @@ td.row-actions > * + * {
   overflow-wrap: anywhere;
 }
 .cmd-prompt {
-  color: var(--muted);
+  color: var(--color-ink-muted);
   user-select: none;
 }
 .cmd-full {
   max-height: 16rem;
   padding: 0.5rem 0.65rem;
   overflow: auto;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  background: var(--color-ground);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
 }
 .step-prose blockquote {
   margin: 0;
   padding-left: 0.75rem;
-  border-left: 2px solid var(--line-strong);
+  border-left: 2px solid var(--color-ink-faint);
 }
 @media (max-width: 700px) {
   .step {
@@ -737,9 +737,9 @@ td.row-actions > * + * {
   gap: 0.4rem;
   justify-items: start;
   padding: 0.6rem 0.75rem;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  background: var(--color-ground);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
 }
 .reply-head {
   display: flex;

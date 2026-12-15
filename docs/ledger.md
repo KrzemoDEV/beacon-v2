@@ -196,14 +196,15 @@ Changes are announced on the panel's event stream as kind `ledger` with ids only
 
 The entry list (`GET /api/projects/{slug}/ledger/entries`) pages either way (`after_seq`,
 `before_seq`, `order`), fetches up to 100 entries by id (`ids=`), lists questions nobody answered
-(`unanswered=true`) and filters by status bucket (`status=`, comma-separated):
+(`unanswered=true`) and filters by status bucket (`status=`, comma-separated). An entry is in one
+bucket at most:
 
 | Bucket | Entries |
 |---|---|
-| `hidden` | retracted, or from a quarantined source; wins over every other bucket |
-| `needs_you` | the proposal waiting in its subject's pending slot (the review queue's) |
-| `accepted`, `rejected` | decisions and conventions with that status |
-| `decided` | proposals a human already accepted or rejected |
+| `needs_you` | the proposal waiting in its subject's pending slot, as the review queue shows it, even from a quarantined source |
+| `hidden` | retracted, or from a quarantined source (except the pending proposal above) |
+| `accepted`, `rejected` | decisions and conventions with that status, neither retracted nor quarantined |
+| `decided` | proposals a human already accepted or rejected, neither retracted nor quarantined |
 
 Only the panel may ask for `hidden` (a session gets 403). `GET /api/projects/{slug}/ledger/counts`
 (panel only) counts every type × bucket over the whole ledger from the same SQL, so each count
