@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from beacon.api import ledger as api
 from beacon.errors import DomainError
-from beacon.ledger import append
+from beacon.ledger import review
 from beacon.ledger.digest import MAX_BUDGET, MIN_BUDGET
 from beacon.ledger.schema import (
     MAX_PART_TEXT,
@@ -109,12 +109,12 @@ async def ledger_append(
     try:
         entry = EntryIn.model_validate(content)
         project = await api.scoped_project(call.db, call.principal, None)
-        result = await append.append_entry(
+        result = await review.record_entry(
             call.db, call.principal, project, entry, settings=call.settings
         )
     except (DomainError, ValidationError) as exc:
         raise _refused(exc) from None
-    out = api.entry_out(result.entry, project.slug)
+    out = await api.one_out(call.db, call.principal, project, result.entry)
     return api.AppendOut(**out.model_dump(), duplicate=result.duplicate)
 
 

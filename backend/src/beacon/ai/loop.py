@@ -392,12 +392,15 @@ async def run_turn(state: TurnState, user_text: str | None) -> AsyncIterator[Tur
             if state.cancel.is_set():
                 # The calls not run yet get a result too, or the history
                 # would hold calls without answers.
+                skipped = read.refused("not run: the operator left")
                 await _append(
                     state,
                     "tool",
-                    fence.to_json({"error": "not run: the operator left"}),
+                    skipped.content,
                     tool_call_id=call.id,
                     tool_name=call.name,
+                    preview=skipped.preview,
+                    tool_ok=skipped.ok,
                 )
                 continue
             yield TurnEvent(
@@ -410,6 +413,9 @@ async def run_turn(state: TurnState, user_text: str | None) -> AsyncIterator[Tur
                 output, events = read.refused(exc.message), []
             if output.untrusted:
                 state.read_untrusted = True
+            # Stored and streamed alike, so a reload shows the same line.
+            # One line, clipped: refusals quote error messages of any length.
+            preview = _preview(output.preview)
             await _append(
                 state,
                 "tool",
@@ -417,10 +423,12 @@ async def run_turn(state: TurnState, user_text: str | None) -> AsyncIterator[Tur
                 tool_call_id=call.id,
                 tool_name=call.name,
                 untrusted=output.untrusted,
+                preview=preview,
+                tool_ok=output.ok,
             )
             yield TurnEvent(
                 "tool_result",
-                {"id": call.id, "name": call.name, "ok": output.ok, "preview": output.preview},
+                {"id": call.id, "name": call.name, "ok": output.ok, "preview": preview},
             )
             for event in events:
                 yield event

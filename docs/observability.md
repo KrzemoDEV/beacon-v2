@@ -29,7 +29,7 @@ the trace in Phoenix.
 
 | Setting | Effect |
 |---|---|
-| none of the below | No Phoenix traffic at all. `GET /api/llm/status` answers `{"configured": false}`; the list and detail endpoints answer 409. |
+| none of the below | No Phoenix traffic at all. `GET /api/llm/status` answers `{"configured": false}`; the list, detail and summary endpoints answer 409. |
 | `BEACON_PHOENIX_URL` | The tab lists the calls Phoenix holds. |
 | `+ BEACON_PHOENIX_API_KEY` | Sent as a bearer token (a Phoenix with login needs one). Use the read-only key from `docker/phoenix-keys.sh`. |
 | `+ BEACON_PHOENIX_PROJECT` | The Phoenix project to read; default `default`. Set it to the project your proxy exports to. Beacon asks for it by name, so a name with a `/` in it is refused at start (Phoenix's REST API cannot reach such a project). |
@@ -153,9 +153,25 @@ the OpenTelemetry v2 path in 1.109 delivered them.
 ## What the tab shows, and what it never shows
 
 The list is metadata only: time, the model the client asked for, the upstream model, how long it
-took, tokens in and out, why it stopped, which route and which client address called. Opening a
-row asks for that one call and shows the prompt and the answer as plain text, clipped to 8,000
-characters each; text from sessions, repositories and models is data, never markup.
+took, tokens in and out, why it stopped, which route and which caller sent it. Chat completions and
+embeddings (`/v1/embeddings`) are both listed (Phoenix's span kinds `LLM` and `EMBEDDING`); the
+proxy's own spans are not. An embedding has no finish reason, so one that did not fail counts as
+`ok`. Opening a row asks for that one call and shows the prompt and the answer as plain text,
+clipped to 8,000 characters each; text from sessions, repositories and models is data, never
+markup.
+
+**The caller** is the name the client gave in the OpenAI `user` field, else the address the proxy
+recorded. Beacon names each of its own requests (`beacon.chat`, `beacon.alert`, `beacon.summary`,
+`beacon.kb-index`, `beacon.search`, `beacon.review`; see [`ai.md`](ai.md)). Beacon reads the name
+from the span attribute `user.id` (LiteLLM's Phoenix callback), `llm.user` (its OpenTelemetry
+callback) or `metadata.user_api_key_end_user_id`, in that order. A name another client sets is its
+own text, shown as text.
+
+**The summary** (`GET /api/llm/summary`) totals the calls of the last hour, day or week: calls by status,
+the models with failed calls, tokens (and the largest call) and p50 / p95 durations overall and per
+model (nearest rank). Phoenix cannot total spans itself, so Beacon reads the window's calls with the
+same reader as the list (at most 5,000, for at most about 30 s; beyond that it says the summary is
+incomplete and covers the newest calls) and reuses a summary for a minute.
 
 Whether a prompt and answer exist at all is decided where the span is made: LiteLLM records no
 message content unless you set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` (for
@@ -196,7 +212,9 @@ endpoint, and the same reasoning applies to the trace store:
   schema, so back up the database first.
 - Phoenix is under the Elastic License 2.0: free to self-host and to use, not to offer as a
   managed service. Beacon only talks to it over HTTP and does not ship it.
-- The panel does not poll: open the tab again, or use its refresh, to see newer calls.
+- The panel does not poll: open the tab again, or use its refresh, to see newer calls. The
+  reachability check is cached for 15 s; asking with `?fresh=true` (the panel's "Retry") checks
+  again, at most every 2 s.
 
 ## API
 
@@ -204,6 +222,7 @@ All need a panel login. See the OpenAPI schema (`/openapi.json`) for the exact m
 
 | Endpoint | Answer |
 |---|---|
-| `GET /api/llm/status` | `configured`, `reachable`, a `detail` (why it is unreachable, or that the project has no calls yet), the project and the browse URL. 200 even when off. |
+| `GET /api/llm/status?fresh=` | `configured`, `reachable`, a `detail` (why it is unreachable, or that the project has no calls yet), the project, the browse URL and `checked_at` (when Phoenix was last asked). 200 even when off. |
 | `GET /api/llm/calls?limit=&cursor=` | One page of calls, newest first, and `next_cursor`. 409 when off; 422 for a cursor Phoenix rejects; 502 when Phoenix does not answer. |
 | `GET /api/llm/calls/{span_id}` | One call with its prompt and answer text (when captured), secrets masked. 409 when off; 422 for an id that is not 16 hex characters; 404 for an unknown call; 502 when Phoenix does not answer. |
+| `GET /api/llm/summary?window=1h\|24h\|7d` | Totals over the window (default `24h`): `since`, `until`, `computed_at`, `complete`, `calls` by status, `errors_by_model`, `tokens`, `duration`. Numbers and model names only. 409 when off; 422 for another window; 502 when Phoenix does not answer; zeros when the project has no calls yet. |

@@ -13,17 +13,18 @@
 """
 
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.errors import BadGateway, Conflict, NotFound
-from beacon.kb import adr, knowledge, link, panel_url, resolve
-from beacon.kb.base import KbError, KnowledgeBase
+from beacon.kb import adr, knowledge, link, panel_url, resolve, writes
+from beacon.kb.base import KbError, KnowledgeBase, modified_at
 from beacon.ledger import queries
 from beacon.models import KbAdrRequest, KbPage, KbSyncState, KbWrite
 
@@ -110,6 +111,9 @@ class AdrPreview(BaseModel):
     number: int
     template_path: str | None
     markdown: str
+    # The ADR page of the decision accepting this one would replace (the new
+    # page names it; Beacon never edits the old one). None: nothing to name.
+    supersedes_kb_ref: str | None
 
 
 @router.get("/projects/{slug}/decisions/{seq}/adr-preview", response_model=AdrPreview)
@@ -127,6 +131,7 @@ async def adr_preview(slug: str, seq: int, db: Db, kb: Kb, settings: SettingsDep
         raise NotFound(f"no decision #{seq} in {slug!r}")
     if entry.visibility == "private":
         raise Conflict("private decisions never go to the KB")
+    supersedes = await adr.superseded_by_accepting(db, project.project_id, entry)
     try:
         draft = await adr.draft(
             db,
@@ -136,11 +141,16 @@ async def adr_preview(slug: str, seq: int, db: Db, kb: Kb, settings: SettingsDep
             None,
             today=datetime.now(UTC).date(),
             panel_url=panel_url(settings),
+            supersedes_ref=supersedes,
         )
     except KbError as exc:
         raise BadGateway(f"the KB could not be read: {exc}") from None
     return AdrPreview(
-        path=draft.path, number=draft.number, template_path=draft.template_path, markdown=draft.text
+        path=draft.path,
+        number=draft.number,
+        template_path=draft.template_path,
+        markdown=draft.text,
+        supersedes_kb_ref=supersedes,
     )
 
 
@@ -196,8 +206,18 @@ class KbWriteOut(BaseModel):
     state: str
     written_at: datetime | None
     conflict_at: datetime | None
+    # Set in ``conflict`` state: someone else "edited" or "deleted" the page.
+    conflict_reason: writes.ConflictReason | None
+    # When that edit happened, as the KB reports it (``conflict_at`` is when
+    # Beacon noticed). None until the poller has listed the edited page.
+    edited_at: datetime | None
+    # When ``state`` last changed (conflict, error, detached, resumed...).
+    state_changed_at: datetime | None
     last_error: str | None
+    # Entries the last render left out because they looked like secrets.
     withheld_count: int
+    # ``private`` ledger entries the last render left out (a count only).
+    private_left_out: int
 
 
 class ProjectKb(BaseModel):
@@ -208,8 +228,10 @@ class ProjectKb(BaseModel):
     last_poll_at: datetime | None
     adrs: list[KbPageOut]
     canonical: list[KbPageOut]
-    # Beacon's own pages: the digest, then the newest daily logs.
+    # Beacon's own pages: the digest, then the newest daily logs (and every
+    # page that needs a human); ``owned_total`` counts them all.
     owned: list[KbWriteOut]
+    owned_total: int
     adr_requests: list[AdrRequestOut]
 
 
@@ -219,7 +241,7 @@ OWNED_SHOWN = 10
 REQUESTS_SHOWN = 20
 
 
-def kb_write_out(row: KbWrite) -> KbWriteOut:
+def kb_write_out(row: KbWrite, edited_at: datetime | None = None) -> KbWriteOut:
     return KbWriteOut(
         id=row.id,
         path=row.path,
@@ -228,9 +250,31 @@ def kb_write_out(row: KbWrite) -> KbWriteOut:
         state=row.state,
         written_at=row.written_at,
         conflict_at=row.conflict_at,
+        conflict_reason=cast(writes.ConflictReason | None, row.conflict_reason),
+        edited_at=edited_at,
+        state_changed_at=row.state_changed_at,
         last_error=row.last_error,
         withheld_count=row.withheld_count,
+        private_left_out=row.private_left_out,
     )
+
+
+async def kb_writes_out(db: AsyncSession, rows: list[KbWrite]) -> list[KbWriteOut]:
+    """``kb_write_out`` for each row, with ``edited_at`` for the pages someone
+    edited: the ``kb_pages`` time of the page, once the poller has seen a time
+    other than Beacon's own write (until then the edit's time is unknown)."""
+    edited = {row.path: row for row in rows if row.conflict_reason == "edited"}
+    times: dict[str, datetime] = {}
+    if edited:
+        listed = await db.execute(
+            select(KbPage.path, KbPage.last_modified).where(
+                KbPage.path.in_(edited), KbPage.deleted_at.is_(None)
+            )
+        )
+        for path, last_modified in listed:
+            if last_modified != edited[path].recorded_last_modified:
+                times[path] = modified_at(last_modified)
+    return [kb_write_out(row, times.get(row.path)) for row in rows]
 
 
 @router.get("/projects/{slug}/kb", response_model=ProjectKb)
@@ -262,7 +306,8 @@ async def project_kb(slug: str, db: Db, kb: Kb, settings: SettingsDep) -> Projec
         last_poll_at=state.last_poll_at if state else None,
         adrs=[_page_out(row) for row in adrs],
         canonical=[_page_out(row) for row in canonical],
-        owned=[kb_write_out(row) for row in shown],
+        owned=await kb_writes_out(db, shown),
+        owned_total=len(owned),
         adr_requests=[adr_request_out(row) for row in requests],
     )
 
@@ -291,4 +336,5 @@ async def resolve_write(
         db, kb, write_id, body.action, actor, now=datetime.now(UTC), settings=settings
     )
     await db.commit()
-    return kb_write_out(row)
+    [out] = await kb_writes_out(db, [row])
+    return out

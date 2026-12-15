@@ -15,7 +15,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from beacon.ai import store
-from beacon.ai.runner import ChatRunner, TurnHandle
+from beacon.ai.runner import ChatRunner, TurnHandle, is_answering
 from beacon.ai.schemas import ProposalOut
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.stream import sse_frame
@@ -38,9 +38,11 @@ class ConversationOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
+    # Proposals still waiting for Approve / Reject (pending and not expired).
+    pending_proposals: int
 
     @classmethod
-    def build(cls, row: Conversation) -> "ConversationOut":
+    def build(cls, row: Conversation, pending_proposals: int) -> "ConversationOut":
         return cls(
             conversation_id=row.conversation_id,
             title=row.title,
@@ -48,6 +50,7 @@ class ConversationOut(BaseModel):
             created_at=row.created_at,
             updated_at=row.updated_at,
             archived_at=row.archived_at,
+            pending_proposals=pending_proposals,
         )
 
 
@@ -65,6 +68,11 @@ class MessageOut(BaseModel):
     # The content carries fenced session text.
     untrusted: bool
     state: str
+    # A tool message: the server's one-line summary of the result (plain
+    # text, may quote an error message) and whether the tool answered.
+    # None on other roles and on tool messages stored before they existed.
+    preview: str | None
+    tool_ok: bool | None
     created_at: datetime
 
     @classmethod
@@ -82,11 +90,16 @@ class MessageOut(BaseModel):
             completion_tokens=row.completion_tokens,
             untrusted=row.untrusted,
             state=row.state,
+            preview=row.preview,
+            tool_ok=row.tool_ok,
             created_at=row.created_at,
         )
 
 
 class ConversationDetail(ConversationOut):
+    # A turn is running right now (in any tab or process, or the follow-up
+    # after an Approve click): its answer is still being written.
+    answering: bool
     messages: list[MessageOut]
     proposals: list[ProposalOut]
 
@@ -116,8 +129,9 @@ async def list_conversations(
     query = select(Conversation).where(Conversation.archived_at.is_(None))
     if before is not None:
         query = query.where(Conversation.updated_at < before)
-    rows = await db.scalars(query.order_by(Conversation.updated_at.desc()).limit(limit))
-    return [ConversationOut.build(row) for row in rows]
+    rows = (await db.scalars(query.order_by(Conversation.updated_at.desc()).limit(limit))).all()
+    pending = await store.pending_counts(db, [row.conversation_id for row in rows])
+    return [ConversationOut.build(row, pending.get(row.conversation_id, 0)) for row in rows]
 
 
 @router.post("/conversations", response_model=ConversationOut, status_code=201)
@@ -127,7 +141,13 @@ async def create_conversation(
     check_model(settings, body.model)
     row = await store.create_conversation(db, body.title, body.model)
     await db.commit()
-    return ConversationOut.build(row)
+    # A conversation created a moment ago has proposed nothing yet.
+    return ConversationOut.build(row, pending_proposals=0)
+
+
+async def _pending(db: Db, conversation_id: str) -> int:
+    counts = await store.pending_counts(db, [conversation_id])
+    return counts.get(conversation_id, 0)
 
 
 async def detail(db: Db, conversation_id: str) -> ConversationDetail:
@@ -135,7 +155,8 @@ async def detail(db: Db, conversation_id: str) -> ConversationDetail:
     messages = await store.messages(db, conversation_id)
     proposals = await store.proposals(db, conversation_id)
     return ConversationDetail(
-        **ConversationOut.build(row).model_dump(),
+        **ConversationOut.build(row, await _pending(db, conversation_id)).model_dump(),
+        answering=await is_answering(db, conversation_id),
         messages=[MessageOut.build(m) for m in messages],
         proposals=[ProposalOut.build(p) for p in proposals],
     )
@@ -161,8 +182,9 @@ async def update_conversation(
         row.model = body.model
     row.updated_at = utcnow()
     await store.announce(db, conversation_id)
+    pending = await _pending(db, conversation_id)
     await db.commit()
-    return ConversationOut.build(row)
+    return ConversationOut.build(row, pending)
 
 
 class MessageIn(BaseModel):

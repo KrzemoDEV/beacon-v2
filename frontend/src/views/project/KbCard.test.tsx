@@ -34,6 +34,10 @@ function owned(overrides: Partial<KbWrite> = {}): KbWrite {
     state: "ok",
     written_at: "2026-11-28T11:00:00Z",
     conflict_at: null,
+    conflict_reason: null,
+    private_left_out: 0,
+    state_changed_at: null,
+    edited_at: null,
     last_error: null,
     withheld_count: 0,
     ...overrides,
@@ -57,6 +61,7 @@ function card(overrides: Partial<ProjectKb> = {}): ProjectKb {
     ],
     canonical: [{ path: "projects/demo/index", title: "Demo", adr_number: null, status: null }],
     owned: [owned()],
+    owned_total: 0,
     adr_requests: [],
     ...overrides,
   };

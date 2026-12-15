@@ -7,8 +7,11 @@ What the REST API does (checked against a live server):
   (``GET /v1/projects``) is paged: Beacon asks for the configured project by
   name, and reads one entry of the list only to tell such a 404 from a server
   that is not Phoenix;
-* ``GET /v1/projects/{name}/spans?limit=&cursor=&sort=&order=&attribute=``
+* ``GET /v1/projects/{name}/spans?limit=&cursor=&sort=&order=&span_kind=``
   -> ``{data: [span, ...], next_cursor}``; ``?span_id=`` selects one span;
+  ``span_kind`` may repeat (any of them matches); ``start_time`` (inclusive)
+  and ``end_time`` (exclusive) bound the start of a span (from Phoenix's API
+  description, not yet checked against a live server);
 * a key, when the server has authentication, is sent as a Bearer token;
 * an unknown project is ``404`` on the spans route too, a cursor it did not
   issue is ``422``;
@@ -31,6 +34,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 import httpx2
@@ -38,18 +42,22 @@ import httpx2
 from beacon.config import Settings
 from beacon.llm import spans
 from beacon.llm.spans import Call, CallDetail
+from beacon.llm.summary import SummaryCache
 
 log = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_SECONDS = 10.0
 STATUS_TIMEOUT_SECONDS = 2.0
 STATUS_CACHE_SECONDS = 15.0
+# ``reachability(fresh=True)`` still reuses a check younger than this.
+FRESH_FLOOR_SECONDS = 2.0
 PROJECT_CACHE_SECONDS = 60.0
 # A page of 100 calls with their prompts is a few MB; more is not Phoenix.
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_CURSOR_CHARS = 2048
-# Only the LLM calls (not the proxy's own spans) are listed.
-CALLS_FILTER = "gen_ai.operation.name:chat"
+# Only the model calls (chat and embeddings, not the proxy's own spans) are
+# listed: one request, as Phoenix matches any of the repeated kinds.
+CALLS_FILTER = list(spans.CALL_SPAN_KINDS)
 # Phoenix creates a project with its first span, so until the proxy has
 # exported one the configured project is a 404 on the project and spans routes.
 # That means "no calls yet" (the status says why), not a failure.
@@ -73,6 +81,8 @@ class InvalidCursor(PhoenixError):
 class Reachability:
     reachable: bool
     detail: str | None
+    # When the server was asked (the answer may come from the cache).
+    checked_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +121,11 @@ class PhoenixClient:
         self.transport = transport
         self._status: tuple[float, Reachability] | None = None
         self._project_id: tuple[float, str | None] | None = None
+        # One check at a time: requests that arrive meanwhile take its answer
+        # from the cache instead of asking the server again.
+        self._status_lock = asyncio.Lock()
+        # ``GET /api/llm/summary``: totals per window, read through calls_page().
+        self.summaries = SummaryCache(self)
 
     @property
     def configured(self) -> bool:
@@ -121,7 +136,7 @@ class PhoenixClient:
     async def _get(
         self,
         path: str,
-        params: dict[str, str | int],
+        params: dict[str, str | int | list[str]],
         *,
         timeout_seconds: float = REQUEST_TIMEOUT_SECONDS,
     ) -> object:
@@ -169,22 +184,26 @@ class PhoenixClient:
 
     # --- status -----------------------------------------------------------------
 
-    async def reachability(self) -> Reachability:
+    async def reachability(self, *, fresh: bool = False) -> Reachability:
         """Whether the server answers ``GET /v1/projects/{project}`` within 2 s
         (a Phoenix without the project is an answer too). Cached 15 s, so a
-        panel polling the status does not hammer the server."""
-        now = time.monotonic()
-        if self._status is not None and now - self._status[0] < STATUS_CACHE_SECONDS:
-            return self._status[1]
-        try:
-            project_id = await self._lookup_project(STATUS_TIMEOUT_SECONDS)
-        except PhoenixError as exc:
-            result = Reachability(False, exc.reason)
-        else:
-            self._project_id = (now, project_id)
-            result = Reachability(True, self._missing_project_note(project_id))
-        self._status = (now, result)
-        return result
+        panel polling the status does not hammer the server; ``fresh`` asks
+        again unless the last check is under 2 s old."""
+        max_age = FRESH_FLOOR_SECONDS if fresh else STATUS_CACHE_SECONDS
+        async with self._status_lock:
+            now = time.monotonic()
+            if self._status is not None and now - self._status[0] < max_age:
+                return self._status[1]
+            checked_at = datetime.now(UTC)
+            try:
+                project_id = await self._lookup_project(STATUS_TIMEOUT_SECONDS)
+            except PhoenixError as exc:
+                result = Reachability(False, exc.reason, checked_at)
+            else:
+                self._project_id = (now, project_id)
+                result = Reachability(True, self._missing_project_note(project_id), checked_at)
+            self._status = (now, result)
+            return result
 
     def _missing_project_note(self, project_id: str | None) -> str | None:
         if project_id is not None:
@@ -228,27 +247,48 @@ class PhoenixClient:
 
     async def list_calls(self, *, limit: int, cursor: str | None) -> CallPage:
         """One page of LLM calls, newest first (the server sorts)."""
-        params: dict[str, str | int] = {
-            "limit": limit,
-            "sort": "start_time",
-            "order": "desc",
-            "attribute": CALLS_FILTER,
-        }
+        params = _calls_params(limit)
         if cursor is not None:
             params["cursor"] = cursor
         try:
-            data, next_cursor = _page(await self._get(self._spans_path(), params))
+            calls, next_cursor = await self._calls(params)
         except PhoenixError as exc:
             if cursor is not None and exc.status == 422:
                 raise InvalidCursor("the cursor is not valid", status=422) from None
-            if exc.status == HTTP_PROJECT_NOT_FOUND:
-                return CallPage([], None)
             _log_failure(exc)
+            raise
+        return CallPage(await self._with_urls(calls), next_cursor)
+
+    async def _calls(
+        self, params: dict[str, str | int | list[str]]
+    ) -> tuple[list[Call], str | None]:
+        """One page of spans read as calls, and the next cursor; nothing for a
+        project the server does not have yet."""
+        try:
+            data, next_cursor = _page(await self._get(self._spans_path(), params))
+        except PhoenixError as exc:
+            if exc.status == HTTP_PROJECT_NOT_FOUND:
+                return [], None
             raise
         calls = [call for span in data if (call := spans.parse_call(span)) is not None]
         if len(calls) < len(data):
             log.warning("skipped %d unreadable spans", len(data) - len(calls))
-        return CallPage(await self._with_urls(calls), next_cursor)
+        return calls, next_cursor
+
+    async def calls_page(
+        self, *, limit: int, since: datetime, until: datetime, cursor: str | None
+    ) -> tuple[list[Call], str | None]:
+        """One page of the calls started in ``[since, until)``, newest first,
+        and the next cursor (the summary's scan)."""
+        params = _calls_params(limit)
+        params |= {"start_time": since.isoformat(), "end_time": until.isoformat()}
+        if cursor is not None:
+            params["cursor"] = cursor
+        try:
+            return await self._calls(params)
+        except PhoenixError as exc:
+            _log_failure(exc)
+            raise
 
     async def get_call(self, span_id: str) -> CallDetail | None:
         """One call with its messages; None when the server has no such span.
@@ -282,6 +322,11 @@ class PhoenixClient:
         # model_copy() in tests skips the settings validator: strip again.
         base = f"{browse.rstrip('/')}/projects/{quote(project_id, safe='')}/traces"
         return [replace(call, url=f"{base}/{call.trace_id}") for call in calls]
+
+
+def _calls_params(limit: int) -> dict[str, str | int | list[str]]:
+    """The query of a page of calls, newest first (a list value repeats the key)."""
+    return {"limit": limit, "sort": "start_time", "order": "desc", "span_kind": CALLS_FILTER}
 
 
 def _log_failure(exc: PhoenixError) -> None:

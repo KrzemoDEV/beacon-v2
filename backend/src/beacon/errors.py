@@ -41,6 +41,8 @@ ErrorCode = Literal[
     # Chat proposals
     "proposal_expired",  # the proposal passed its time before it was answered
     "proposal_not_pending",  # the proposal was approved, rejected or run already
+    # Tasks
+    "criteria_changed",  # the acceptance criterion's text changed since the panel read it
 ]
 
 

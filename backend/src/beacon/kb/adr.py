@@ -22,6 +22,14 @@ unique per decision, and queues ``kb.create_adr``. The job:
    is the truth;
 4. stores ``kb_ref`` on the request and in the ledger's compacted view.
 
+When the acceptance replaces a decision that was in force (and not
+retracted), the request records that entry (``supersedes_entry_id``, read at
+acceptance: by the time the job runs the compacted view has moved on). The
+job looks up that entry's ADR page when it renders the new one, so a page
+created meanwhile is found, and the new page says ``Supersedes: [[<old
+page>]]`` under ``## Decision`` (``supersedes_ref`` keeps what it named).
+The old page is left as it is: marking it superseded is the human's edit.
+
 A failure is retried with growing delays; after ``MAX_ATTEMPTS`` the
 request is ``failed`` and the panel offers Retry. Retrying never creates a
 second page: the request is unique per decision, and a page left by an
@@ -37,6 +45,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import ColumnElement, SQLColumnExpression, exists, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -47,7 +56,8 @@ from beacon.kb import events, frontmatter, guard, paths, sanitize, writes
 from beacon.kb.base import KbConflict, KbError, KnowledgeBase
 from beacon.ledger import append, queries, review
 from beacon.ledger.queries import Entry
-from beacon.models import KbAdrRequest, LedgerCurrent, Project
+from beacon.ledger.schema import DECIDABLE
+from beacon.models import KbAdrRequest, LedgerCurrent, LedgerEntry, LedgerRetracted, Project
 from beacon.worker import jobs
 
 log = logging.getLogger(__name__)
@@ -59,6 +69,8 @@ NUMBER_TRIES = 5
 # How many of the newest ADRs a retry reads to find its own earlier page.
 MARKER_CHECK = 3
 MARKER = "beacon-entry"
+# Every verdict, whatever its seq (``queries.verdicts`` takes an upper bound).
+_ANY_SEQ = 2**63 - 1
 
 BUILTIN_TEMPLATE = """---
 frontmatter:
@@ -246,8 +258,21 @@ def render(template: str | None, *, number: int, today: date, content: AdrConten
     return f"---\n{frontmatter.dumps(page_meta)}---\n{text}"
 
 
+def supersedes_line(kb_ref: str) -> str:
+    """``Supersedes: [[<page>]]``, or the path as inert text when it cannot
+    go into a link as it is."""
+    if paths.linkable(kb_ref):
+        return f"Supersedes: [[{kb_ref}]]"
+    return f"Supersedes: {sanitize.inline(kb_ref)}"
+
+
 def content_of(
-    accepted: Entry, proposal: Entry | None, today: date, panel_url: str | None, slug_: str
+    accepted: Entry,
+    proposal: Entry | None,
+    today: date,
+    panel_url: str | None,
+    slug_: str,
+    supersedes_ref: str | None = None,
 ) -> AdrContent:
     source = proposal or accepted
     body_text = "\n\n".join(
@@ -268,6 +293,9 @@ def content_of(
         f"{sanitize.inline(accepted.summary)}\n\nAccepted in Beacon by the panel user on "
         f"{today.isoformat()}."
     )
+    if supersedes_ref is not None:
+        # Only named here: the old page is the human's and is never edited.
+        decision += f"\n\n{supersedes_line(supersedes_ref)}"
     lines = []
     for entry in [e for e in (proposal, accepted) if e is not None]:
         line = (
@@ -295,12 +323,14 @@ async def request_adr(db: AsyncSession, project: Project, accepted: Entry) -> No
     acceptance). Nothing for an unlinked project or a private decision."""
     if project.kb_path is None or accepted.visibility == "private" or accepted.subject is None:
         return
+    supersedes_entry_id = await _in_force_before(db, project.project_id, accepted)
     request_id = await db.scalar(
         insert(KbAdrRequest)
         .values(
             project_id=project.project_id,
             ledger_seq=accepted.seq,
             entry_id=accepted.id,
+            supersedes_entry_id=supersedes_entry_id,
             subject=accepted.subject,
             state="pending",
             attempts=0,
@@ -313,6 +343,77 @@ async def request_adr(db: AsyncSession, project: Project, accepted: Entry) -> No
     )
     if request_id is not None:
         await enqueue(db, request_id, "first")
+
+
+async def _in_force_before(db: AsyncSession, project_id: str, accepted: Entry) -> str | None:
+    """The accepted entry that was in force on ``accepted``'s subject just
+    before it. The acceptance has moved the compacted view's slot already,
+    so this reads the log: the slot holds the newest accepted entry and is
+    cleared when that entry is retracted, so the newest earlier acceptance
+    is the one in force unless it was retracted (then nothing was)."""
+    previous = await db.execute(
+        select(LedgerEntry.id, _retracted(project_id, LedgerEntry.id))
+        .where(
+            LedgerEntry.project_id == project_id,
+            LedgerEntry.subject == accepted.subject,
+            LedgerEntry.type.in_(DECIDABLE),
+            LedgerEntry.status == "accepted",
+            LedgerEntry.seq < accepted.seq,
+        )
+        .order_by(LedgerEntry.seq.desc())
+        .limit(1)
+    )
+    row = previous.first()
+    if row is None or row.retracted:
+        return None
+    entry_id: str = row.id
+    return entry_id
+
+
+def _retracted(project_id: str, entry_id: str | SQLColumnExpression[str]) -> ColumnElement[bool]:
+    """Whether the entry was retracted, as a column named ``retracted``."""
+    return (
+        exists()
+        .where(LedgerRetracted.project_id == project_id, LedgerRetracted.entry_id == entry_id)
+        .label("retracted")
+    )
+
+
+async def adr_page_of(db: AsyncSession, project_id: str, entry_id: str | None) -> str | None:
+    """The ADR page Beacon created for the accepted entry ``entry_id``, while
+    that entry is not retracted. None while its request is still pending."""
+    if entry_id is None:
+        return None
+    found = await db.execute(
+        select(KbAdrRequest.kb_ref, _retracted(project_id, entry_id)).where(
+            KbAdrRequest.project_id == project_id, KbAdrRequest.entry_id == entry_id
+        )
+    )
+    row = found.first()
+    if row is None or row.retracted:
+        return None
+    kb_ref: str | None = row.kb_ref
+    return kb_ref
+
+
+async def superseded_by_accepting(db: AsyncSession, project_id: str, entry: Entry) -> str | None:
+    """The ADR page accepting the proposal ``entry`` now would replace: the
+    page of the decision in force on its subject. None once the proposal has
+    a verdict (or ``entry`` is not a proposal): there is nothing left to
+    accept, and the accepted slot may hold the entry's own decision."""
+    if entry.status != "proposed" or entry.subject is None:
+        return None
+    if await queries.verdicts(
+        db,
+        project_id,
+        [entry.id],
+        include_private=True,
+        up_to_seq=_ANY_SEQ,
+        include_hidden=True,
+    ):
+        return None
+    current = await db.get(LedgerCurrent, (project_id, entry.subject))
+    return await adr_page_of(db, project_id, current.accepted_entry_id if current else None)
 
 
 async def enqueue(db: AsyncSession, request_id: int, key: str, delay: float = 0) -> None:
@@ -369,6 +470,7 @@ async def draft(
     *,
     today: date,
     panel_url: str | None,
+    supersedes_ref: str | None = None,
     page_paths: set[str] | None = None,
 ) -> Draft:
     """The page that would be created now (also the panel's preview)."""
@@ -381,7 +483,7 @@ async def draft(
         page = await kb.read(template_path)
         template = page.text if page is not None else None
     number = next_number(page_paths, project.kb_path)
-    content = content_of(accepted, proposal, today, panel_url, project.slug)
+    content = content_of(accepted, proposal, today, panel_url, project.slug, supersedes_ref)
     path = page_path(
         project.kb_path, number, accepted.summary, style_of(page_paths, project.kb_path)
     )
@@ -420,6 +522,9 @@ async def create(
     or None when an earlier attempt's page was adopted)."""
     assert project.kb_path is not None
     accepted, proposal = await _entries(db, request)
+    # Looked up now, not at acceptance: the replaced decision's own page may
+    # have been created since (two acceptances close together).
+    supersedes_ref = await adr_page_of(db, request.project_id, request.supersedes_entry_id)
     for _ in range(NUMBER_TRIES):
         page_paths = {meta.path for meta in await kb.list_pages()}
         earlier = await _earlier_page(kb, page_paths, project.kb_path, request.entry_id)
@@ -433,6 +538,7 @@ async def create(
             proposal,
             today=today,
             panel_url=panel_url,
+            supersedes_ref=supersedes_ref,
             page_paths=page_paths,
         )
         try:
@@ -441,6 +547,7 @@ async def create(
             # The number was taken between the listing and the write (or the
             # read-back differed): list again and take the next one.
             continue
+        request.supersedes_ref = supersedes_ref
         return planned.path, planned.number, guard.sha256(planned.text.encode())
     raise KbError(f"no free ADR number after {NUMBER_TRIES} tries")
 

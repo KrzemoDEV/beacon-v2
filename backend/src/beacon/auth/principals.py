@@ -23,7 +23,6 @@ Kinds (PLAN-004 §2.3):
 
 import time
 from dataclasses import dataclass
-from typing import Literal
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -31,13 +30,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import machines
 from beacon.ingest import hmac_tokens
-from beacon.models import AgentSession
+from beacon.models import ActorKind, AgentSession
 
-# Literal: a str that type-checks only as one of these exact values. mypy
-# rejects Principal(kind="admin", ...) before the code ever runs.
-PrincipalKind = Literal[
-    "human", "machine", "session", "orchestrator", "policy", "agent_conn", "system"
-]
+# A Literal (``models.ActorKind``): a str that type-checks only as one of the
+# stored actor kinds. mypy rejects Principal(kind="admin", ...) before the
+# code ever runs.
+PrincipalKind = ActorKind
 
 
 # frozen=True: instances cannot be changed after creation (assigning to a

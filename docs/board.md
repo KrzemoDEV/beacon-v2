@@ -41,6 +41,35 @@ session holds a lease. Leaving them ends the attempt, and the attempt's outcome 
 `undelivered`). `review` is not held: a reviewed task must not be requeued just because its
 session went quiet afterwards.
 
+The task list (`GET /api/tasks`) stops at 500 tasks, live work first. True totals per status,
+overall and per project, over every task ever, come from `GET /api/tasks/counts`. Each task in
+the list carries `result_excerpt`: the first 200 characters of its result on one line (the reason
+of a `blocked` task, for example).
+
+## Acceptance criteria
+
+A task's criteria are the task-list items of its `acceptance` text: a line that, at any indent,
+is a bullet (`-`, `*`, `+`) or an ordered marker (`1.`, `1)`), a box (`[ ]`, `[x]`) and some text.
+Items inside a fenced code block do not count. They are numbered from 1 in order
+(`backend/src/beacon/domain/criteria.py` has the exact rule; the panel uses the same one).
+
+Each criterion has two ticks, stored apart from the text (the box written in the text means
+nothing):
+
+- **the session's**, set with `task_report`'s `criteria_met` (the numbers the work meets). The
+  brief shows each criterion with its number (`- [1] tests pass`), and the numbers are read
+  against that brief, not today's text: if you edited `acceptance` meanwhile, each number follows
+  its criterion's text, and a number whose criterion was reworded or removed (or that the brief
+  never had) refuses the report. Without a delivered brief there is nothing to tick. Each report
+  replaces the session's ticks. A session can tick only the task it holds, and never the owner's
+  column. A new assignment clears the session's ticks: they spoke for an earlier attempt;
+- **yours**, set in Review with `PUT /api/tasks/{task_id}/criteria/{n}`
+  (`{"checked": true, "text_sha": "..."}`). `text_sha` is the criterion's hash as the panel
+  showed it; if the text changed since, the check is refused (409, code `criteria_changed`).
+
+A tick belongs to its text, not its number: editing `acceptance` keeps the ticks of every
+criterion whose text is unchanged (even if it moved) and drops the ticks of the others.
+
 ## Leases
 
 An assignment is a lease, not a column on the task. A session dying mid-task is the normal case; a
@@ -248,6 +277,8 @@ orchestrator, never taken by a session.
 - `done` always lands in `review`, so a human judges the result against the task's acceptance
   criteria;
 - the result is untrusted text: the panel shows it as plain text, never as markup.
+- `criteria_met` ticks the session's column of that task's acceptance criteria (see
+  [Acceptance criteria](#acceptance-criteria)).
 
 Every call is audited as `mcp.<tool>`; a claim also writes `task.claim`.
 
@@ -278,7 +309,7 @@ The rules:
 
 Every write is one `audit` row stamped with its principal: `task.create` (you, the orchestrator,
 or a session filing a task), `task.update`, `task.assign`, `task.claim` (the session),
-`task.release`, `task.status`, `task.grant`, `task.grant_revoke`, `task.report` (the session),
-`task.deliver` and `task.sweep` (`system`). Replies: `session.message` and
+`task.release`, `task.status`, `task.grant`, `task.grant_revoke`, `task.criteria_check` (you),
+`task.report` (the session), `task.deliver` and `task.sweep` (`system`). Replies: `session.message` and
 `session.message_cancel` (you), `session.message_deliver` (`system`), each naming the session and
 the message, never the text.

@@ -5,8 +5,9 @@ The migration, not this file, is what creates the tables; the test
 ``test_models_match_migrations`` fails if the two drift apart.
 """
 
+from collections.abc import Sequence
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal, get_args
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
@@ -85,7 +86,8 @@ task_status = Enum(
 Timestamp = DateTime(timezone=True)
 
 
-def _in(values: list[str]) -> str:
+def _in(values: Sequence[str]) -> str:
+    """``('a', 'b')``: a list of fixed words for an ``IN`` in a CHECK."""
     return "(" + ", ".join(f"'{value}'" for value in values) + ")"
 
 
@@ -307,6 +309,21 @@ class HookOutput(Base):
     created_at: Mapped[datetime] = mapped_column(Timestamp, index=True)
 
 
+# Who an audited write was made by (PLAN-004 §2.3; ``auth/principals.py``)
+# and how it ended. The CHECK constraints are built from these lists and the
+# audit API validates its filters against them, so a new kind is added here
+# (plus a migration for the constraints), nowhere else.
+ActorKind = Literal["human", "machine", "session", "orchestrator", "policy", "agent_conn", "system"]
+# refused: the KB link declined a write (a conflict or a secret).
+AuditOutcome = Literal["ok", "denied", "error", "refused"]
+# get_args() turns a Literal into the tuple of its values.
+ACTOR_KINDS: tuple[ActorKind, ...] = get_args(ActorKind)
+AUDIT_OUTCOMES: tuple[AuditOutcome, ...] = get_args(AuditOutcome)
+
+# The same list as the audit table's CHECK, for every table that records an actor.
+ACTOR_KINDS_SQL = _in(ACTOR_KINDS)
+
+
 class AuditEntry(Base):
     """One write anybody made, stamped with who made it. Append-only.
 
@@ -330,13 +347,8 @@ class AuditEntry(Base):
     outcome: Mapped[str] = mapped_column(Text)
 
     __table_args__ = (
-        CheckConstraint(
-            "actor_kind IN ('human', 'machine', 'session', 'orchestrator', 'policy', "
-            "'agent_conn', 'system')",
-            name="actor_kind",
-        ),
-        # refused: the KB link declined a write (a conflict or a secret).
-        CheckConstraint("outcome IN ('ok', 'denied', 'error', 'refused')", name="outcome"),
+        CheckConstraint(f"actor_kind IN {ACTOR_KINDS_SQL}", name="actor_kind"),
+        CheckConstraint(f"outcome IN {_in(AUDIT_OUTCOMES)}", name="outcome"),
     )
 
 
@@ -395,11 +407,6 @@ class WorkerHeartbeat(Base):
 
 # --- the Board (tasks, leases, directives, tool grants) -----------------------
 
-# The actor kinds of PLAN-004 §2.3, the same list as the audit table's CHECK.
-ACTOR_KINDS_SQL = (
-    "('human', 'machine', 'session', 'orchestrator', 'policy', 'agent_conn', 'system')"
-)
-
 
 class Task(Base):
     """A piece of work on the board, waiting for or held by a session."""
@@ -424,6 +431,12 @@ class Task(Base):
         Text, ForeignKey("tasks.task_id", ondelete="RESTRICT")
     )
     acceptance: Mapped[str | None] = mapped_column(Text)
+    # The ticks of the acceptance criteria (domain/criteria.py): a list of
+    # {n, text_sha, session_at, session_id, owner_at}, one per criterion
+    # the session or the owner ticked. Always replaced, never edited in place.
+    acceptance_checks: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb")
+    )
     # How many times the task was assigned (an undelivered brief is refunded).
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     max_attempts: Mapped[int] = mapped_column(Integer, server_default=text("3"))
@@ -899,6 +912,8 @@ class LedgerQuarantine(Base):
 KB_PAGE_KINDS = ["adr", "canonical", "other"]
 KB_WRITE_KINDS = ["digest", "daily_log"]
 KB_WRITE_STATES = ["ok", "conflict", "detached", "frozen", "error"]
+# Why a Beacon page is in conflict: someone else edited it, or deleted it.
+KB_CONFLICT_REASONS = ["edited", "deleted"]
 KB_ADR_STATES = ["pending", "created", "failed"]
 
 
@@ -975,13 +990,21 @@ class KbWrite(Base):
     written_at: Mapped[datetime | None] = mapped_column(Timestamp)
     state: Mapped[str] = mapped_column(Text, server_default=text("'ok'"))
     conflict_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # Set while ``state`` is ``conflict`` (one of KB_CONFLICT_REASONS).
+    conflict_reason: Mapped[str | None] = mapped_column(Text)
+    # When ``state`` last changed (created, conflict, error, detached, resumed...).
+    state_changed_at: Mapped[datetime | None] = mapped_column(Timestamp)
     last_error: Mapped[str | None] = mapped_column(Text)
     # Entries left out of the last render because they looked like secrets.
     withheld_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    # ``private`` ledger entries the last render left out. A count only: the
+    # page and this table never hold their text or ids.
+    private_left_out: Mapped[int] = mapped_column(Integer, server_default=text("0"))
 
     __table_args__ = (
         CheckConstraint(f"kind IN {_in(KB_WRITE_KINDS)}", name="kind"),
         CheckConstraint(f"state IN {_in(KB_WRITE_STATES)}", name="state"),
+        CheckConstraint(f"conflict_reason IN {_in(KB_CONFLICT_REASONS)}", name="conflict_reason"),
     )
 
 
@@ -1003,6 +1026,13 @@ class KbAdrRequest(Base):
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     adr_number: Mapped[int | None] = mapped_column(Integer)
     kb_ref: Mapped[str | None] = mapped_column(Text)
+    # The accepted entry this decision replaced (the one in force when it was
+    # accepted, not retracted), recorded at acceptance: the job runs after the
+    # accepted slot moved on. NULL: it replaced nothing.
+    supersedes_entry_id: Mapped[str | None] = mapped_column(Text)
+    # That entry's ADR page as the new page names it, looked up when the page
+    # is created (its own request may still have been pending at acceptance).
+    supersedes_ref: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(Timestamp)
     done_at: Mapped[datetime | None] = mapped_column(Timestamp)
@@ -1090,6 +1120,10 @@ class ChatMessage(Base):
     completion_tokens: Mapped[int | None] = mapped_column(Integer)
     # The content carries fenced session text (a session's own words).
     untrusted: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # A tool message's one-line summary (the server-built ``preview`` the
+    # stream sent) and whether the tool answered; NULL on other roles.
+    preview: Mapped[str | None] = mapped_column(Text)
+    tool_ok: Mapped[bool | None] = mapped_column(Boolean)
     # An assistant message is written as "interrupted" when it starts and
     # becomes "complete" when it ends, so a crash mid-stream leaves it marked.
     state: Mapped[str] = mapped_column(Text, server_default=text("'complete'"))

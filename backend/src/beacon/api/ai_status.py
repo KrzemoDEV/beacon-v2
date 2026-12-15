@@ -4,6 +4,8 @@
 answer the panel needs, not an error. The API key is never part of it.
 """
 
+from datetime import datetime
+
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
@@ -20,6 +22,9 @@ class AiStatus(BaseModel):
     reachable: bool | None = None
     # Why it is not reachable, in the endpoint's words.
     detail: str | None = None
+    # When the endpoint was last asked (the answer is cached for 15 s);
+    # None when not configured.
+    checked_at: datetime | None = None
     default_model: str | None = None
     fast_model: str | None = None
     embed_model: str | None = None
@@ -36,15 +41,20 @@ def get_ai(request: Request) -> AiClient:
 
 
 @router.get("/status", response_model=AiStatus)
-async def ai_status(request: Request, settings: SettingsDep, db: Db) -> AiStatus:
+async def ai_status(
+    request: Request, settings: SettingsDep, db: Db, fresh: bool = False
+) -> AiStatus:
+    """``fresh=true`` asks the endpoint again instead of taking the cached
+    answer (the panel's "Check again"), unless the last check is under 2 s old."""
     ai = get_ai(request)
     if not ai.configured:
         return AiStatus(configured=False)
-    reach = await ai.reachability()
+    reach = await ai.reachability(fresh=fresh)
     return AiStatus(
         configured=True,
         reachable=reach.reachable,
         detail=reach.detail,
+        checked_at=reach.checked_at,
         default_model=settings.ai_model,
         fast_model=settings.ai_fast,
         embed_model=settings.ai_embed_model,

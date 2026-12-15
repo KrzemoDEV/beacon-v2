@@ -9,12 +9,15 @@ An agent never replays the log. It gets, in this order, as much as fits:
 
 Two halves:
 
-* ``render_digest`` is a **pure function** of a ``DigestInputs`` value: no
+* ``layout_digest`` is a **pure function** of a ``DigestInputs`` value: no
   database, no clock. The same inputs always give the same bytes, which is
   what a golden-file test can pin down and what makes a retried hook
   harmless. ``DigestInputs`` is a frozen dataclass, so nothing can change
-  the inputs halfway through rendering.
-* ``build_digest`` reads the database and fills ``DigestInputs``.
+  the inputs halfway through rendering. Its ``DigestLayout`` keeps the
+  sections apart for the panel's preview; ``render_digest`` is its text,
+  which is all an agent gets.
+* ``digest_inputs`` reads the database and fills ``DigestInputs``;
+  ``build_digest`` (agents) and ``preview_digest`` (the panel) render it.
 
 **Untrusted data.** Every entry is text an agent wrote. It reaches the
 prompt only inside a named fence, as one line per entry: type, trust,
@@ -32,7 +35,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.ledger import queries
+from beacon.ledger import counts, queries
 from beacon.ledger.queries import Entry
 from beacon.models import LedgerCursor, Project
 
@@ -160,9 +163,46 @@ def how_to_write(session_id: str | None) -> str:
     )
 
 
-def render_digest(inputs: DigestInputs) -> str:
-    """The digest text, never longer than ``inputs.budget`` characters.
-    Empty when not even the frame fits."""
+@dataclass(frozen=True)
+class DigestSection:
+    title: str
+    # Rendered entry lines, as they appear in the text.
+    lines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class DigestLayout:
+    """A digest's parts, in the order the text has them. Agents get ``text``;
+    the panel's preview also shows the sections, so both come from here."""
+
+    budget: int
+    # The header, the how-to line (when it fits) and the fence's first line.
+    # Empty: not even the frame fits the budget, and the text is empty.
+    head: tuple[str, ...] = ()
+    sections: tuple[DigestSection, ...] = ()
+    # "(nothing new since your last read)", when it applies and fits.
+    note: str | None = None
+    footer: tuple[str, ...] = ()
+    # How many entries the sections show, and how many were left out.
+    shown: int = 0
+    omitted: int = 0
+
+    @property
+    def text(self) -> str:
+        if not self.head:
+            return ""
+        body = [line for s in self.sections for line in (s.title, *s.lines)]
+        if self.note is not None:
+            body.append(self.note)
+        text = "\n".join([*self.head, *body, FENCE_END, *self.footer])
+        # The budget is a hard limit; the arithmetic in ``layout_digest``
+        # should already keep inside it, this is the last line of defence.
+        return text[: self.budget]
+
+
+def layout_digest(inputs: DigestInputs) -> DigestLayout:
+    """What fits in ``inputs.budget``: the frame first, then the sections in
+    order of importance, each entry at most once."""
     head = [header(inputs), how_to_write(inputs.session_id), FENCE_BEGIN]
     used = sum(len(line) + 1 for line in head) + len(FENCE_END) + FOOTER_RESERVE
     if used * 2 > inputs.budget:
@@ -170,8 +210,8 @@ def render_digest(inputs: DigestInputs) -> str:
         del head[1]
         used = sum(len(line) + 1 for line in head) + len(FENCE_END) + FOOTER_RESERVE
     if used > inputs.budget:
-        return ""
-    body: list[str] = []
+        return DigestLayout(budget=inputs.budget)
+    sections: list[DigestSection] = []
     shown: set[int] = set()
     omitted = 0
 
@@ -180,38 +220,52 @@ def render_digest(inputs: DigestInputs) -> str:
         fresh = [line for line in lines if line.seq not in shown]
         if not fresh:
             return
+        # The title is paid for with the first line that fits; a section
+        # none of whose lines fit has no title either.
         title_cost = len(title) + 1
+        kept: list[str] = []
         for line in fresh:
             text = render_line(line)
             cost = len(text) + 1 + title_cost
             if used + cost > inputs.budget:
                 omitted += 1
                 continue
-            if title_cost:
-                body.append(title)
-                used += title_cost
-                title_cost = 0
-            body.append(text)
-            used += len(text) + 1
+            used += cost
+            title_cost = 0
+            kept.append(text)
             shown.add(line.seq)
+        if kept:
+            sections.append(DigestSection(title, tuple(kept)))
 
     section("Current decisions and conventions (accepted by a human):", inputs.current)
     section("Open questions and proposed decisions:", inputs.open_items)
     section("New since your last read, newest first:", inputs.tail)
+    note = None
     if not inputs.tail:
-        note = "(nothing new since your last read)"
-        if used + len(note) + 1 <= inputs.budget:
-            body.append(note)
-            used += len(note) + 1
+        nothing_new = "(nothing new since your last read)"
+        if used + len(nothing_new) + 1 <= inputs.budget:
+            note = nothing_new
+            used += len(nothing_new) + 1
     # Tail entries that were never loaded (past TAIL_LOAD) count as omitted.
     omitted += max(0, inputs.tail_total - len(inputs.tail))
     footer = []
     if omitted:
         footer.append(f"{omitted} older entries omitted — beacon-log tail / ledger_search")
-    text = "\n".join([*head, *body, FENCE_END, *footer])
-    # The budget is a hard limit; the arithmetic above should already keep
-    # inside it, this is the last line of defence.
-    return text[: inputs.budget]
+    return DigestLayout(
+        budget=inputs.budget,
+        head=tuple(head),
+        sections=tuple(sections),
+        note=note,
+        footer=tuple(footer),
+        shown=len(shown),
+        omitted=omitted,
+    )
+
+
+def render_digest(inputs: DigestInputs) -> str:
+    """The digest text, never longer than ``inputs.budget`` characters.
+    Empty when not even the frame fits."""
+    return layout_digest(inputs).text
 
 
 # --- reading the database -------------------------------------------------------
@@ -266,7 +320,7 @@ def _as_now(line: DigestLine, verdict: Entry | None) -> DigestLine:
     return replace(line, status=f"{verdict.status} by #{verdict.seq}")
 
 
-async def build_digest(
+async def digest_inputs(
     db: AsyncSession,
     project: Project,
     *,
@@ -275,8 +329,8 @@ async def build_digest(
     session_id: str | None = None,
     git_head: str | None = None,
     now: datetime | None = None,
-) -> Digest:
-    """The digest every agent reads. It holds ``shared`` entries only, never a
+) -> DigestInputs:
+    """What a digest is rendered from. ``shared`` entries only, never a
     ``private`` one, whoever asks (the panel's preview included)."""
     now = now or datetime.now(UTC)
     pid = project.project_id
@@ -331,4 +385,48 @@ async def build_digest(
         tail=tuple(_as_now(DigestLine.of(e), decided.get(e.id)) for e in tail),
         tail_total=total,
     )
-    return Digest(text=render_digest(inputs), as_of_seq=as_of)
+    return inputs
+
+
+async def build_digest(
+    db: AsyncSession,
+    project: Project,
+    *,
+    budget: int,
+    consumer_ids: Sequence[str] = (),
+    session_id: str | None = None,
+    git_head: str | None = None,
+    now: datetime | None = None,
+) -> Digest:
+    """The digest every agent reads."""
+    inputs = await digest_inputs(
+        db,
+        project,
+        budget=budget,
+        consumer_ids=consumer_ids,
+        session_id=session_id,
+        git_head=git_head,
+        now=now,
+    )
+    return Digest(text=render_digest(inputs), as_of_seq=inputs.as_of_seq)
+
+
+@dataclass(frozen=True)
+class DigestPreview:
+    layout: DigestLayout
+    as_of_seq: int
+    # Entries every agent's digest leaves out because they are private.
+    private_withheld: int
+
+
+async def preview_digest(
+    db: AsyncSession, project: Project, *, budget: int, now: datetime
+) -> DigestPreview:
+    """The panel's view of the digest: the text an agent with no cursor
+    gets (``build_digest`` without readers), in its sections."""
+    inputs = await digest_inputs(db, project, budget=budget, now=now)
+    return DigestPreview(
+        layout=layout_digest(inputs),
+        as_of_seq=inputs.as_of_seq,
+        private_withheld=await counts.private_count(db, project.project_id, now=now),
+    )

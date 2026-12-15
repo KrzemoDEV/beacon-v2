@@ -74,6 +74,8 @@ class ChunkPage:
     chunks: list[ChunkSummary]
     # Pass as ``before`` for the next page; None on the last one.
     next_before: int | None
+    # Every chunk the filters match, on all pages (``before`` aside).
+    total: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,7 +169,8 @@ async def chunks(
     left as None keeps every chunk; the others are combined with AND:
     ``kinds`` (any of them), ``skipped`` (search would skip the chunk, or
     would find it), ``embedded`` (has its embedding, or waits for the worker),
-    ``since`` (``source_at`` at or after it)."""
+    ``since`` (``source_at`` at or after it). ``total`` counts every chunk
+    the filters match, whichever page this is."""
     # Only fixed SQL text is joined here; every value is a bound parameter.
     where = ["e.project_id = :pid"]
     params: dict[str, Any] = {
@@ -179,9 +182,6 @@ async def chunks(
     if kinds is not None:
         where.append("e.source_kind = ANY(:kinds)")
         params["kinds"] = list(kinds)
-    if before is not None:
-        where.append("e.id < :before")
-        params["before"] = before
     if skipped is not None:
         where.append(CHUNK_SKIPPED if skipped else f"NOT {CHUNK_SKIPPED}")
     if embedded is not None:
@@ -189,10 +189,15 @@ async def chunks(
     if since is not None:
         where.append("e.source_at >= :since")
         params["since"] = since
+    filters = " AND ".join(where)
+    total = await db.scalar(text(f"SELECT count(*) {CHUNK_FROM} WHERE {filters}"), params)
+    if before is not None:
+        filters += " AND e.id < :before"
+        params["before"] = before
     sql = f"""
         SELECT {_CHUNK_COLUMNS}, left(e.content, :preview) AS preview
         {CHUNK_FROM}
-        WHERE {" AND ".join(where)}
+        WHERE {filters}
         ORDER BY e.id DESC
         LIMIT :limit
     """
@@ -200,7 +205,7 @@ async def chunks(
     rows = (await db.execute(text(sql), params)).all()
     page = [_summary(row) for row in rows[:PAGE_SIZE]]
     next_before = page[-1].id if len(rows) > PAGE_SIZE else None
-    return ChunkPage(chunks=page, next_before=next_before)
+    return ChunkPage(chunks=page, next_before=next_before, total=total or 0)
 
 
 def _summary(row: Row[Any]) -> ChunkSummary:

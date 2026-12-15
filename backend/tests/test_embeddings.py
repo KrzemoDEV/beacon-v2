@@ -298,6 +298,8 @@ def test_the_backlog_drains(ai_settings: Settings, fake_ai: FakeOpenAI) -> None:
     # Two batches of at most 32, documents without the query prefix.
     assert [len(r["input"]) for r in fake_ai.embed_requests] == [32, 8]
     assert all(not t.startswith("Instruct") for r in fake_ai.embed_requests for t in r["input"])
+    # The indexer's calls read "beacon.kb-index" in the traces, not "beacon.search".
+    assert {r["user"] for r in fake_ai.embed_requests} == {"beacon.kb-index"}
     [row] = fetch(prefixed, "SELECT embed_model, embedded_at FROM embeddings LIMIT 1")
     assert row.embed_model == "test-embed" and row.embedded_at is not None
 
@@ -327,12 +329,12 @@ def test_a_failure_after_a_batch_keeps_that_batch(
     real = AiClient.embed
     calls = 0
 
-    async def flaky(self: AiClient, texts: list[str], *, query: bool = False) -> Any:
+    async def flaky(self: AiClient, texts: list[str], **options: Any) -> Any:
         nonlocal calls
         calls += 1
         if calls == 2:
             raise AiFailed("embedder fell over")
-        return await real(self, texts, query=query)
+        return await real(self, texts, **options)
 
     monkeypatch.setattr(AiClient, "embed", flaky)
     assert drain(ai_settings) == 32

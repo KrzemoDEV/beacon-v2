@@ -11,7 +11,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.auth.principals import OWNER
 from beacon.config import Settings
 from beacon.ledger import append, digest, review
-from beacon.ledger.digest import FENCE_BEGIN, FENCE_END, DigestInputs, DigestLine, render_digest
+from beacon.ledger.digest import (
+    FENCE_BEGIN,
+    FENCE_END,
+    DigestInputs,
+    DigestLayout,
+    DigestLine,
+    layout_digest,
+    render_digest,
+)
 from beacon.main import create_app
 from beacon.models import Project
 from tests.board_helpers import fetch, run_db
@@ -114,6 +122,44 @@ def test_the_budget_is_never_exceeded(budget: int) -> None:
 
 def test_a_budget_too_small_for_the_frame_gives_nothing() -> None:
     assert render_digest(_inputs(budget=100)) == ""
+
+
+def _fenced(text: str) -> list[str]:
+    lines = text.split("\n")
+    return lines[lines.index(FENCE_BEGIN) + 1 : lines.index(FENCE_END)]
+
+
+def _section_lines(layout: DigestLayout) -> list[str]:
+    return [line for s in layout.sections for line in (s.title, *s.lines)]
+
+
+def test_the_golden_digest_in_sections() -> None:
+    layout = layout_digest(_inputs())
+
+    assert [(s.title, len(s.lines)) for s in layout.sections] == [
+        ("Current decisions and conventions (accepted by a human):", 1),
+        ("Open questions and proposed decisions:", 2),
+        # #1840 was shown already, among the open questions.
+        ("New since your last read, newest first:", 2),
+    ]
+    assert (layout.shown, layout.omitted, layout.note) == (5, 0, None)
+    assert _section_lines(layout) == _fenced(GOLDEN.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("budget", [600, 1_000, 2_500, 10_000])
+@pytest.mark.parametrize("tail_size", [0, 3, 400])
+def test_the_sections_are_exactly_what_the_fence_holds(budget: int, tail_size: int) -> None:
+    tail = tuple(_line(seq, summary="x" * 120) for seq in range(tail_size, 0, -1))
+    inputs = _inputs(budget=budget, tail=tail, tail_total=tail_size + 50)
+
+    layout = layout_digest(inputs)
+    text = render_digest(inputs)
+
+    assert layout.text == text
+    expected = _section_lines(layout) + ([layout.note] if layout.note else [])
+    assert _fenced(text) == expected
+    assert layout.shown == sum(len(s.lines) for s in layout.sections)
+    assert f"{layout.omitted} older entries omitted" in text
 
 
 def test_a_thousand_entries_from_the_database(settings: Settings) -> None:
@@ -260,6 +306,50 @@ def test_the_digest_endpoint(client: TestClient, settings: Settings) -> None:
     assert "shared one" in preview.text and "hidden one" not in preview.text
     assert fetch(settings, "SELECT count(*) FROM ledger_cursors")[0][0] == before
     logout(client)
+
+
+PREVIEW = "/api/projects/demo/ledger/digest/preview"
+
+
+def test_the_preview_is_the_agents_digest_in_sections(client: TestClient) -> None:
+    token = world(client)
+    for fields in [
+        {"summary": "shared one"},
+        {"summary": "hidden one", "visibility": "private"},
+        {"type": "question", "summary": "Who owns the cron job?"},
+    ]:
+        client.post(URL, json=body(**fields), headers=s_headers(token))
+    login(client)
+
+    preview = client.get(f"{PREVIEW}?budget_chars=2000").json()
+    plain = client.get("/api/projects/demo/ledger/digest?budget_chars=2000")
+
+    assert preview["text"] == plain.text
+    assert (preview["as_of_seq"], preview["budget"], preview["chars"]) == (3, 2000, len(plain.text))
+    assert [s["title"] for s in preview["sections"]] == [
+        "Open questions and proposed decisions:",
+        "New since your last read, newest first:",
+    ]
+    fenced = [line for s in preview["sections"] for line in (s["title"], *s["lines"])]
+    assert fenced == _fenced(plain.text)
+    assert (preview["shown"], preview["omitted"], preview["private_withheld"]) == (2, 0, 1)
+    assert "hidden one" not in preview["text"]
+
+
+def test_the_preview_defaults_to_the_cli_budget_and_bounds_it(client: TestClient) -> None:
+    world(client)
+    login(client)
+
+    assert client.get(PREVIEW).json()["budget"] == digest.CLI_DEFAULT_BUDGET
+    assert client.get(f"{PREVIEW}?budget_chars={digest.MIN_BUDGET - 1}").status_code == 422
+    assert client.get(f"{PREVIEW}?budget_chars={digest.MAX_BUDGET + 1}").status_code == 422
+    assert client.get("/api/projects/nope/ledger/digest/preview").status_code == 404
+
+
+def test_only_the_panel_user_reads_the_preview(client: TestClient) -> None:
+    token = world(client)
+    assert client.get(PREVIEW).status_code == 401
+    assert client.get(PREVIEW, headers=s_headers(token)).status_code == 401
 
 
 @pytest.fixture

@@ -5,6 +5,7 @@ import json
 import logging
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx2
@@ -14,6 +15,7 @@ from pydantic import SecretStr, ValidationError
 
 from beacon.config import Settings
 from beacon.llm import phoenix as phoenix_module
+from beacon.llm import summary as summary_module
 from beacon.llm.phoenix import PhoenixClient
 from beacon.llm.spans import MAX_MESSAGE_CHARS
 from beacon.main import create_app
@@ -23,6 +25,7 @@ from tests.fakes.fake_phoenix import (
     LIST_PAGE,
     PROJECT_ID,
     FakePhoenix,
+    embedding_span,
     llm_span,
     span_id,
     trace_id,
@@ -89,10 +92,13 @@ def test_off_status_is_200_and_asks_nobody(user_client: TestClient) -> None:
         "detail": None,
         "project": None,
         "browse_url": None,
+        "checked_at": None,
     }
 
 
-@pytest.mark.parametrize("path", ["/api/llm/calls", f"/api/llm/calls/{span_id(1)}"])
+@pytest.mark.parametrize(
+    "path", ["/api/llm/calls", f"/api/llm/calls/{span_id(1)}", "/api/llm/summary"]
+)
 def test_off_calls_are_a_409_that_names_the_setting(user_client: TestClient, path: str) -> None:
     response = user_client.get(path)
 
@@ -101,7 +107,8 @@ def test_off_calls_are_a_409_that_names_the_setting(user_client: TestClient, pat
 
 
 @pytest.mark.parametrize(
-    "path", ["/api/llm/status", "/api/llm/calls", f"/api/llm/calls/{span_id(1)}"]
+    "path",
+    ["/api/llm/status", "/api/llm/calls", f"/api/llm/calls/{span_id(1)}", "/api/llm/summary"],
 )
 def test_the_routes_need_a_login(
     client: TestClient, fake: FakePhoenix, path: str, phoenix_settings: Settings
@@ -163,24 +170,60 @@ def test_a_blank_key_is_none_and_a_real_one_stays_out_of_reprs() -> None:
 
 
 def test_status_of_a_reachable_server(llm: TestClient, fake: FakePhoenix) -> None:
+    before = datetime.now(UTC)
     response = llm.get("/api/llm/status")
 
-    assert response.json() == {
+    body = response.json()
+    checked_at = datetime.fromisoformat(body.pop("checked_at"))
+    assert body == {
         "configured": True,
         "reachable": True,
         "detail": None,
         "project": "default",
         "browse_url": BROWSE,
     }
+    assert before <= checked_at <= datetime.now(UTC)
     assert KEY not in response.text
 
 
 def test_status_is_cached(llm: TestClient, fake: FakePhoenix) -> None:
-    llm.get("/api/llm/status")
+    first = llm.get("/api/llm/status").json()
     fake.failure = "status:500"
 
     # The cached answer: the panel polls, the server is not hammered.
-    assert llm.get("/api/llm/status").json()["reachable"] is True
+    second = llm.get("/api/llm/status").json()
+    assert second["reachable"] is True
+    assert second["checked_at"] == first["checked_at"]
+    assert len(fake.requests) == 1
+
+
+def test_a_fresh_status_asks_the_server_again(
+    llm: TestClient, fake: FakePhoenix, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = llm.get("/api/llm/status").json()
+    fake.failure = "status:500"
+    # The last check is older than the floor (shortened to "any age").
+    monkeypatch.setattr(phoenix_module, "FRESH_FLOOR_SECONDS", 0.0)
+
+    second = llm.get("/api/llm/status", params={"fresh": "true"}).json()
+
+    assert second["reachable"] is False
+    assert datetime.fromisoformat(second["checked_at"]) > datetime.fromisoformat(
+        first["checked_at"]
+    )
+    assert len(fake.requests) == 2
+
+
+def test_a_fresh_status_within_two_seconds_of_the_last_check_is_the_cached_one(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    first = llm.get("/api/llm/status").json()
+    fake.failure = "status:500"
+
+    # "Retry" pressed in a loop does not reach the server more than every 2 s.
+    for _ in range(3):
+        again = llm.get("/api/llm/status", params={"fresh": "true"}).json()
+        assert again == first
     assert len(fake.requests) == 1
 
 
@@ -266,19 +309,35 @@ def test_the_list_maps_the_spans_newest_first(llm: TestClient, fake: FakePhoenix
     }
 
 
-def test_the_list_asks_for_newest_first_chat_spans_of_the_project(
+def test_the_list_asks_for_newest_first_model_calls_of_the_project(
     llm: TestClient, fake: FakePhoenix
 ) -> None:
     llm.get("/api/llm/calls")
 
     (request,) = fake.spans_requests()
     assert request.url.path == "/v1/projects/default/spans"
-    assert dict(request.url.params) == {
-        "limit": "25",
-        "sort": "start_time",
-        "order": "desc",
-        "attribute": "gen_ai.operation.name:chat",
-    }
+    # Chat and embeddings in one request: Phoenix matches any repeated kind.
+    assert request.url.params.multi_items() == [
+        ("limit", "25"),
+        ("sort", "start_time"),
+        ("order", "desc"),
+        ("span_kind", "LLM"),
+        ("span_kind", "EMBEDDING"),
+    ]
+
+
+def test_embedding_calls_are_listed_with_the_chat_calls_and_not_the_proxy_spans(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    proxy_span = llm_span(5) | {"name": "Received Proxy Server Request", "span_kind": "UNKNOWN"}
+    fake.spans = [proxy_span, embedding_span(4, caller="beacon.kb-index"), llm_span(3)]
+
+    calls = llm.get("/api/llm/calls").json()["calls"]
+
+    assert [c["span_id"] for c in calls] == [span_id(4), span_id(3)]
+    embedding = calls[0]
+    assert (embedding["model"], embedding["route"]) == ("embed-small", "/v1/embeddings")
+    assert (embedding["status"], embedding["caller"]) == ("ok", "beacon.kb-index")
 
 
 def test_the_list_never_carries_prompt_or_answer_text(llm: TestClient) -> None:
@@ -871,7 +930,9 @@ def test_without_a_key_no_authorization_header_is_sent(
 # --- failures -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", ["/api/llm/calls", f"/api/llm/calls/{span_id(1)}"])
+@pytest.mark.parametrize(
+    "path", ["/api/llm/calls", f"/api/llm/calls/{span_id(1)}", "/api/llm/summary"]
+)
 @pytest.mark.parametrize(
     "failure",
     [
@@ -958,3 +1019,217 @@ def test_a_server_that_drips_its_answer_is_cut_off_by_the_overall_deadline(
 
     assert body["reachable"] is False
     assert body["detail"] == "the tracing server did not answer in time"
+
+
+# --- the summary ----------------------------------------------------------------------
+
+
+def ago(minutes: float) -> str:
+    """A span start time ``minutes`` before now (the summary's windows end now)."""
+    return (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat()
+
+
+def without_counts(span: dict[str, Any]) -> dict[str, Any]:
+    for key in list(span["attributes"]):
+        if key.startswith("gen_ai.usage."):
+            del span["attributes"][key]
+    return span
+
+
+def as_model(model: str) -> dict[str, str]:
+    return {"gen_ai.request.model": model}
+
+
+def test_the_summary_of_an_empty_window_is_all_zeros(llm: TestClient, fake: FakePhoenix) -> None:
+    fake.spans = [llm_span(1, start_time=ago(8 * 24 * 60))]  # older than a week
+
+    response = llm.get("/api/llm/summary")
+
+    assert response.status_code == 200
+    body = response.json()
+    since, until = datetime.fromisoformat(body.pop("since")), datetime.fromisoformat(body["until"])
+    assert until - since == timedelta(hours=24)  # the default window
+    assert datetime.fromisoformat(body.pop("computed_at")) >= until
+    del body["until"]
+    assert body == {
+        "complete": True,
+        "calls": {"total": 0, "ok": 0, "error": 0, "unknown": 0},
+        "errors_by_model": [],
+        "tokens": {
+            "prompt": 0,
+            "completion": 0,
+            "total": 0,
+            "calls_without_counts": 0,
+            "largest": None,
+        },
+        "duration": {"p50_ms": None, "p95_ms": None, "by_model": []},
+    }
+
+
+def test_the_summary_counts_statuses_tokens_and_errors_by_model(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    fake.spans = [
+        without_counts(llm_span(8, start_time=ago(1))),
+        llm_span(6, start_time=ago(2), status_code="ERROR", extra=as_model("reviewer")),
+        llm_span(5, start_time=ago(3), finish_reason="length", extra=as_model("reviewer")),
+        llm_span(4, start_time=ago(4), finish_reason=None),
+        llm_span(3, start_time=ago(5), status_code="ERROR"),
+        embedding_span(2, start_time=ago(6)),
+        llm_span(1, start_time=ago(7)),
+    ]
+
+    body = llm.get("/api/llm/summary").json()
+
+    assert body["complete"] is True
+    # The embedding has no finish reason and still counts as ok.
+    assert body["calls"] == {"total": 7, "ok": 3, "error": 3, "unknown": 1}
+    assert body["errors_by_model"] == [
+        {"model": "reviewer", "errors": 2, "calls": 2},
+        {"model": "orchestrator", "errors": 1, "calls": 4},
+    ]
+    assert body["tokens"] == {
+        # 26 + 25 + 24 + 23 + 12 (the embedding) + 21
+        "prompt": 131,
+        "completion": 25,
+        "total": 156,
+        "calls_without_counts": 1,
+        "largest": {"span_id": span_id(6), "total_tokens": 31},
+    }
+    # Numbers only: no prompt or answer text, as in the list.
+    assert "secret question" not in json.dumps(body)
+    assert "secret answer" not in json.dumps(body)
+
+
+def test_the_summary_has_nearest_rank_percentiles_overall_and_per_model(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    chats = [llm_span(n, start_time=ago(n), duration_ms=n * 100) for n in range(1, 11)]
+    embeddings = [
+        embedding_span(20, start_time=ago(20), duration_ms=40),
+        embedding_span(21, start_time=ago(21), duration_ms=60),
+    ]
+    fake.spans = chats + embeddings
+
+    duration = llm.get("/api/llm/summary").json()["duration"]
+
+    # Overall: 40, 60, 100, 200, ..., 1000 (12 values).
+    assert (duration["p50_ms"], duration["p95_ms"]) == (400, 1000)
+    assert duration["by_model"] == [
+        {"model": "orchestrator", "calls": 10, "p50_ms": 500, "p95_ms": 1000},
+        {"model": "embed-small", "calls": 2, "p50_ms": 40, "p95_ms": 60},
+    ]
+
+
+def test_the_summary_asks_for_the_model_calls_of_the_window_newest_first(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    llm.get("/api/llm/summary", params={"window": "1h"})
+
+    (request,) = fake.spans_requests()
+    params = request.url.params
+    assert (params["sort"], params["order"]) == ("start_time", "desc")
+    assert params.get_list("span_kind") == ["LLM", "EMBEDDING"]
+    since = datetime.fromisoformat(params["start_time"])
+    assert datetime.fromisoformat(params["end_time"]) - since == timedelta(hours=1)
+
+
+@pytest.mark.parametrize("window", ["2d", "", "1H"])
+def test_only_the_three_windows_are_accepted(llm: TestClient, window: str) -> None:
+    assert llm.get("/api/llm/summary", params={"window": window}).status_code == 422
+
+
+def test_the_summary_stops_at_the_call_cap_and_says_so(
+    llm: TestClient, fake: FakePhoenix, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(summary_module, "SUMMARY_MAX_CALLS", 3)
+    monkeypatch.setattr(summary_module, "SUMMARY_PAGE_SIZE", 2)
+    fake.spans = [llm_span(n, start_time=ago(10 - n)) for n in range(9, 4, -1)]
+
+    body = llm.get("/api/llm/summary").json()
+
+    assert body["complete"] is False
+    assert body["calls"]["total"] == 3
+    # The newest three: 9, 8 and 7.
+    assert body["tokens"]["total"] == (25 + 9) + (25 + 8) + (25 + 7)
+    assert len(fake.spans_requests()) == 2  # no page beyond the cap
+
+
+def test_a_window_with_exactly_the_cap_is_complete(
+    llm: TestClient, fake: FakePhoenix, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(summary_module, "SUMMARY_MAX_CALLS", 3)
+    monkeypatch.setattr(summary_module, "SUMMARY_PAGE_SIZE", 2)
+    fake.spans = [llm_span(n, start_time=ago(10 - n)) for n in range(3, 0, -1)]
+
+    body = llm.get("/api/llm/summary").json()
+
+    assert body["complete"] is True
+    assert body["calls"]["total"] == 3
+
+
+@pytest.mark.parametrize(
+    ("after", "complete"),
+    [
+        pytest.param(llm_span(1, start_time=ago(9)), False, id="another-call"),
+        # The server has a next page, but nothing on it is a readable call.
+        pytest.param({"span_kind": "LLM", "start_time": ago(9)}, True, id="nothing-readable"),
+    ],
+)
+def test_a_full_last_page_asks_for_one_more_call_to_tell_if_the_window_is_complete(
+    llm: TestClient,
+    fake: FakePhoenix,
+    monkeypatch: pytest.MonkeyPatch,
+    after: dict[str, Any],
+    complete: bool,
+) -> None:
+    monkeypatch.setattr(summary_module, "SUMMARY_MAX_CALLS", 3)
+    monkeypatch.setattr(summary_module, "SUMMARY_PAGE_SIZE", 3)
+    fake.spans = [llm_span(n, start_time=ago(10 - n)) for n in range(4, 1, -1)] + [after]
+
+    body = llm.get("/api/llm/summary").json()
+
+    assert body["complete"] is complete
+    assert body["calls"]["total"] == 3
+    assert [r.url.params["limit"] for r in fake.spans_requests()] == ["3", "1"]
+
+
+def test_the_summary_is_reused_for_a_minute_per_window(llm: TestClient, fake: FakePhoenix) -> None:
+    fake.spans = [llm_span(1, start_time=ago(1))]
+    first = llm.get("/api/llm/summary").json()
+    fake.spans = []
+
+    assert llm.get("/api/llm/summary").json() == first
+    assert len(fake.spans_requests()) == 1
+    # Another window is its own scan.
+    assert llm.get("/api/llm/summary", params={"window": "1h"}).json()["calls"]["total"] == 0
+    assert len(fake.spans_requests()) == 2
+
+
+def test_a_project_that_does_not_exist_yet_has_an_all_zero_summary(open_app: OpenApp) -> None:
+    with open_app(phoenix_project="nothing-yet") as c:
+        response = c.get("/api/llm/summary")
+
+    assert response.status_code == 200
+    assert response.json()["calls"]["total"] == 0
+    assert response.json()["complete"] is True
+
+
+def test_a_failure_on_a_later_page_is_a_502_not_a_partial_summary(
+    llm: TestClient, fake: FakePhoenix, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(summary_module, "SUMMARY_PAGE_SIZE", 1)
+    fake.spans = [llm_span(2, start_time=ago(1)), llm_span(1, start_time=ago(2))]
+    real = fake._spans
+
+    def second_page_fails(request: httpx2.Request) -> httpx2.Response:
+        if request.url.params.get("cursor"):
+            return httpx2.Response(500, text="internal detail")
+        return real(request)
+
+    monkeypatch.setattr(fake, "_spans", second_page_fails)
+
+    response = llm.get("/api/llm/summary")
+
+    assert response.status_code == 502
+    assert response.json() == GENERIC_FAILURE

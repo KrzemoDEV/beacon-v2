@@ -211,6 +211,9 @@ class MemoryPage(_FromService):
     chunks: list[ChunkSummary]
     # Pass as ``before`` for the next page; None on the last one.
     next_before: int | None
+    # Every chunk the kind / skipped / embedded / since filters match, on all
+    # pages (``before`` does not change it).
+    total: int
 
 
 class SourceOut(_FromService):

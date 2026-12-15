@@ -1,6 +1,6 @@
 """The project KB card and Overwrite / Detach / Resume of a Beacon page."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -11,12 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
 from beacon.kb import poller, writer
-from beacon.models import AuditEntry
+from beacon.models import AuditEntry, KbWrite, Project
 from tests.board_helpers import run_db
 from tests.fakes.fake_kb import FakeKb
 from tests.kb_helpers import seeded_kb, use_kb
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+LATER = NOW + timedelta(hours=3)
 DIGEST = "projects/demo/80-Agents/digest"
 
 
@@ -36,13 +37,13 @@ def kb_client(user_client: TestClient, fake: FakeKb, settings: Settings) -> Test
     return user_client
 
 
-def cycle(settings: Settings, fake: FakeKb) -> None:
+def cycle(settings: Settings, fake: FakeKb, now: datetime = NOW) -> None:
     """One poll and one writer run, as the worker would do them."""
 
     async def go(db: AsyncSession) -> None:
         kb = fake.kb()
-        await poller.poll(db, kb, now=NOW)
-        await writer.run(db, kb, now=NOW, zone=ZoneInfo("UTC"), settings=settings)
+        await poller.poll(db, kb, now=now)
+        await writer.run(db, kb, now=now, zone=ZoneInfo("UTC"), settings=settings)
 
     run_db(settings, go)
 
@@ -158,3 +159,104 @@ def test_refusals(kb_client: TestClient, fake: FakeKb) -> None:
 def test_the_card_needs_login_and_a_project(client: TestClient) -> None:
     assert client.get("/api/projects/demo/kb").status_code == 401
     assert client.post("/api/kb/writes/1/resolve", json={"action": "detach"}).status_code == 401
+
+
+def _at(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value is not None else None
+
+
+def test_a_page_edited_by_someone_else_says_when(
+    kb_client: TestClient, fake: FakeKb, settings: Settings
+) -> None:
+    row = digest_row(kb_client)
+    assert (row["conflict_reason"], row["edited_at"]) == (None, None)
+    assert _at(row["state_changed_at"]) == NOW  # the page was created
+
+    stamp = fake.human_edit(DIGEST, "# Mine now\n")
+    cycle(settings, fake, LATER)
+    row = digest_row(kb_client)
+    assert (row["state"], row["conflict_reason"]) == ("conflict", "edited")
+    # The KB's lastModified of the edit (milliseconds), not when Beacon noticed.
+    assert _at(row["edited_at"]) == datetime.fromtimestamp(stamp / 1000, UTC)
+    assert _at(row["state_changed_at"]) == LATER
+    assert _at(row["written_at"]) == NOW
+
+
+def test_an_edit_the_poller_has_not_seen_yet_has_no_edit_time(
+    kb_client: TestClient, fake: FakeKb, settings: Settings
+) -> None:
+    """The writer can find the edit before the poller does; until the poller
+    lists the page, the only stored time is Beacon's own write."""
+    cycle(settings, fake)  # the poller now knows the page as Beacon wrote it
+    fake.human_edit(DIGEST, "# Mine now\n")
+
+    async def write_only(db: AsyncSession) -> None:
+        await writer.run(db, fake.kb(), now=LATER, zone=ZoneInfo("UTC"), settings=settings)
+
+    run_db(settings, write_only)
+    row = digest_row(kb_client)
+    assert (row["state"], row["conflict_reason"], row["edited_at"]) == (
+        "conflict",
+        "edited",
+        None,
+    )
+    cycle(settings, fake, LATER)
+    assert digest_row(kb_client)["edited_at"] is not None
+
+
+def test_a_page_deleted_by_someone_else(
+    kb_client: TestClient, fake: FakeKb, settings: Settings
+) -> None:
+    fake.delete_page(DIGEST)
+    cycle(settings, fake, LATER)
+    row = digest_row(kb_client)
+    assert (row["state"], row["conflict_reason"], row["edited_at"]) == (
+        "conflict",
+        "deleted",
+        None,
+    )
+    assert _at(row["state_changed_at"]) == LATER
+
+
+def test_detach_and_resume_say_when(
+    kb_client: TestClient, fake: FakeKb, settings: Settings
+) -> None:
+    fake.human_edit(DIGEST, "# Mine now\n")
+    cycle(settings, fake, LATER)
+    url = f"/api/kb/writes/{digest_row(kb_client)['id']}/resolve"
+
+    before = datetime.now(UTC)
+    detached = kb_client.post(url, json={"action": "detach"}).json()
+    assert (detached["state"], detached["conflict_reason"]) == ("detached", None)
+    detached_at = _at(detached["state_changed_at"])
+    assert detached_at is not None and detached_at >= before
+    # The writer leaves a detached page alone, and its time with it.
+    cycle(settings, fake, LATER + timedelta(minutes=5))
+    assert _at(digest_row(kb_client)["state_changed_at"]) == detached_at
+
+    before = datetime.now(UTC)
+    resumed = kb_client.post(url, json={"action": "resume"}).json()
+    resumed_at = _at(resumed["state_changed_at"])
+    assert resumed["state"] == "ok"
+    assert resumed_at is not None and resumed_at >= before
+
+
+def test_the_card_counts_every_owned_page(kb_client: TestClient, settings: Settings) -> None:
+    async def old_logs(db: AsyncSession) -> None:
+        project_id = await db.scalar(select(Project.project_id).where(Project.slug == "demo"))
+        assert project_id is not None
+        for n in range(1, 13):
+            db.add(
+                KbWrite(
+                    path=f"projects/demo/80-Agents/log/2026-10-{n:02d}",
+                    project_id=project_id,
+                    kind="daily_log",
+                    day=date(2026, 10, n),
+                    state="frozen",
+                )
+            )
+
+    run_db(settings, old_logs)
+    body = card(kb_client)
+    assert len(body["owned"]) == 10  # the digest and the newest logs only
+    assert body["owned_total"] == 13

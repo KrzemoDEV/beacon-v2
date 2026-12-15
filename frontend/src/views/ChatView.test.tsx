@@ -39,6 +39,8 @@ function detail(overrides: Partial<ConversationDetail> = {}): ConversationDetail
     updated_at: "2026-11-28T12:00:00Z",
     archived_at: null,
     messages: [],
+    answering: false,
+    pending_proposals: 0,
     proposals: [],
     ...overrides,
   };
@@ -52,6 +54,7 @@ function summary(overrides: Partial<Conversation> = {}): Conversation {
     created_at: "2026-11-28T12:00:00Z",
     updated_at: "2026-11-28T12:00:00Z",
     archived_at: null,
+    pending_proposals: 0,
     ...overrides,
   };
 }
@@ -75,6 +78,8 @@ function message(
     completion_tokens: null,
     untrusted: false,
     state: "complete",
+    preview: null,
+    tool_ok: null,
     created_at: "2026-11-28T12:00:00Z",
     ...overrides,
   };

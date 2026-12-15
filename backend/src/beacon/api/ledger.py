@@ -20,6 +20,7 @@ calling session's project", so ``beacon-log`` needs only a session id.
 """
 
 import time
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal, get_args
 
@@ -35,7 +36,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from pydantic import Field as PydanticField
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,7 +56,9 @@ from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.errors import Forbidden, Invalid, NotFound
 from beacon.hookout.contributors import ledger as ledger_hook
-from beacon.ledger import append, digest, partitions, queries, review
+from beacon.ledger import append, counts, digest, links, partitions, queries, review
+from beacon.ledger.filters import STATUS_BUCKETS, StatusBucket
+from beacon.ledger.links import EntryLinks
 from beacon.ledger.queries import Entry
 from beacon.ledger.schema import EntryIn, EntryType
 from beacon.models import AgentSession, LedgerCurrent, LedgerQuarantine, Project
@@ -143,14 +146,24 @@ async def scoped_project(db: AsyncSession, principal: Principal, slug: str | Non
     return project
 
 
-def parse_types(types: str | None) -> list[str] | None:
+def parse_types(types: str | None) -> tuple[str, ...]:
     if not types:
-        return None
-    wanted = [t.strip() for t in types.split(",") if t.strip()]
+        return ()
+    wanted = tuple(t.strip() for t in types.split(",") if t.strip())
     unknown = set(wanted) - TYPE_VALUES
     if unknown:
         raise Invalid(f"unknown entry type(s): {', '.join(sorted(unknown))}")
     return wanted
+
+
+def parse_statuses(statuses: str | None, principal: Principal) -> tuple[StatusBucket, ...]:
+    """The buckets asked for (the query's pattern already refused unknown
+    ones). Only the panel user sees hidden entries, so only it may ask."""
+    wanted = set((statuses or "").split(","))
+    buckets = tuple(b for b in STATUS_BUCKETS if b in wanted)
+    if "hidden" in buckets and principal.kind != "human":
+        raise Forbidden("only the panel user sees hidden (retracted or quarantined) entries")
+    return buckets
 
 
 # --- what goes out --------------------------------------------------------------
@@ -202,6 +215,11 @@ class EntryOut(BaseModel):
     # Panel only: flagged, not hidden. Agents never receive such entries.
     retracted: bool
     quarantined: bool
+    # Later entries that point at this one, among those the reader may see
+    # (a session never learns of a private or hidden one this way).
+    retracted_by_seq: int | None
+    answered_by_seqs: list[int]
+    decided_by_seq: int | None
 
 
 class AppendOut(EntryOut):
@@ -209,7 +227,7 @@ class AppendOut(EntryOut):
     duplicate: bool
 
 
-def entry_out(entry: Entry, slug: str) -> EntryOut:
+def entry_out(entry: Entry, slug: str, entry_links: EntryLinks) -> EntryOut:
     git = (
         GitOut(repo=entry.git_repo, branch=entry.git_branch, commit=entry.git_commit)
         if entry.git_repo or entry.git_branch or entry.git_commit
@@ -248,7 +266,32 @@ def entry_out(entry: Entry, slug: str) -> EntryOut:
         expires_at=entry.expires_at,
         retracted=entry.retracted,
         quarantined=entry.quarantined,
+        retracted_by_seq=entry_links.retracted_by_seq,
+        answered_by_seqs=list(entry_links.answered_by_seqs),
+        decided_by_seq=entry_links.decided_by_seq,
     )
+
+
+async def entries_out(
+    db: AsyncSession, principal: Principal, project: Project, entries: Sequence[Entry]
+) -> list[EntryOut]:
+    """``entries`` with their reverse links, computed under what
+    ``principal`` may see."""
+    found = await links.reverse_links(
+        db,
+        project.project_id,
+        entries,
+        include_private=sees_private(principal),
+        include_hidden=principal.kind == "human",
+    )
+    return [entry_out(e, project.slug, found.get(e.id, links.NO_LINKS)) for e in entries]
+
+
+async def one_out(
+    db: AsyncSession, principal: Principal, project: Project, entry: Entry
+) -> EntryOut:
+    [out] = await entries_out(db, principal, project, [entry])
+    return out
 
 
 class CurrentOut(BaseModel):
@@ -273,10 +316,10 @@ async def _append(
     principal: Principal,
 ) -> AppendOut:
     project = await scoped_project(db, principal, slug)
-    result = await append.append_entry(db, principal, project, body, settings=settings)
+    result = await review.record_entry(db, principal, project, body, settings=settings)
+    out = await one_out(db, principal, project, result.entry)
     await db.commit()
     response.status_code = status.HTTP_200_OK if result.duplicate else status.HTTP_201_CREATED
-    out = entry_out(result.entry, project.slug)
     return AppendOut(**out.model_dump(), duplicate=result.duplicate)
 
 
@@ -325,34 +368,49 @@ async def _tail(
     db: AsyncSession,
     principal: Principal,
     *,
-    after_seq: int,
+    filters: queries.EntryFilter,
     limit: int,
-    types: str | None,
-    machine_id: str | None,
-    session_id_filter: str | None,
     order: Literal["asc", "desc"],
 ) -> list[EntryOut]:
     project = await scoped_project(db, principal, slug)
-    entries = await queries.tail(
+    entries = await queries.entries(
         db,
         project.project_id,
         now=utcnow(),
-        after_seq=after_seq,
+        filters=filters,
         limit=limit,
-        types=parse_types(types),
         include_private=sees_private(principal),
         include_hidden=principal.kind == "human",
-        machine_id=machine_id,
-        session_id=session_id_filter,
         newest_first=order == "desc",
     )
-    return [entry_out(e, project.slug) for e in entries]
+    return await entries_out(db, principal, project, entries)
 
 
 TailLimit = Annotated[int, Query(ge=1, le=MAX_TAIL)]
 AfterSeq = Annotated[int, Query(ge=0)]
 TypesQuery = Annotated[str | None, Query(max_length=200, description="comma-separated types")]
 Order = Annotated[Literal["asc", "desc"], Query()]
+
+_BUCKET = "|".join(STATUS_BUCKETS)
+StatusQuery = Annotated[
+    str | None,
+    Query(
+        alias="status",
+        max_length=200,
+        # An unknown bucket fails the pattern: 422, like any bad query value.
+        pattern=f"^({_BUCKET})(,({_BUCKET}))*$",
+        description=f"comma-separated, any of: {', '.join(STATUS_BUCKETS)}",
+    ),
+]
+MAX_IDS = 100
+IdsQuery = Annotated[
+    str | None,
+    Query(
+        max_length=MAX_IDS * 27,
+        pattern=rf"^[0-9A-Za-z]{{26}}(,[0-9A-Za-z]{{26}}){{0,{MAX_IDS - 1}}}$",
+        description=f"comma-separated entry ids (at most {MAX_IDS}), e.g. link targets",
+    ),
+]
 
 
 @router.get("/projects/{slug}/ledger/entries", response_model=list[EntryOut])
@@ -361,25 +419,30 @@ async def tail(
     db: Db,
     principal: LedgerPrincipal,
     after_seq: AfterSeq = 0,
+    before_seq: Annotated[int | None, Query(ge=1, description="older than this seq")] = None,
     limit: TailLimit = 100,
     types: TypesQuery = None,
+    statuses: StatusQuery = None,
+    unanswered: Annotated[bool, Query(description="questions nobody answered yet")] = False,
+    ids: IdsQuery = None,
     machine_id: Annotated[str | None, Query(max_length=200)] = None,
     session: Annotated[str | None, Query(max_length=200, description="filter by session")] = None,
     order: Order = "asc",
 ) -> list[EntryOut]:
-    """Entries after `after_seq` (both the permanent log and live status
-    entries), filtered by type, machine and session."""
-    return await _tail(
-        slug,
-        db,
-        principal,
+    """Entries between `after_seq` and `before_seq` (both the permanent log
+    and live status entries), filtered by type, status bucket, id, machine
+    and session. `status=hidden` is for the panel user only (403)."""
+    filters = queries.EntryFilter(
         after_seq=after_seq,
-        limit=limit,
-        types=types,
+        before_seq=before_seq,
+        types=parse_types(types),
         machine_id=machine_id,
-        session_id_filter=session,
-        order=order,
+        session_id=session,
+        ids=tuple(i.upper() for i in ids.split(",")) if ids else None,
+        statuses=parse_statuses(statuses, principal),
+        unanswered=unanswered,
     )
+    return await _tail(slug, db, principal, filters=filters, limit=limit, order=order)
 
 
 @router.get("/ledger/entries", response_model=list[EntryOut])
@@ -392,17 +455,8 @@ async def tail_own(
     order: Order = "asc",
 ) -> list[EntryOut]:
     """The tail of the calling session's own project."""
-    return await _tail(
-        None,
-        db,
-        principal,
-        after_seq=after_seq,
-        limit=limit,
-        types=types,
-        machine_id=None,
-        session_id_filter=None,
-        order=order,
-    )
+    filters = queries.EntryFilter(after_seq=after_seq, types=parse_types(types))
+    return await _tail(None, db, principal, filters=filters, limit=limit, order=order)
 
 
 @router.get("/projects/{slug}/ledger/entries/{entry_id}", response_model=EntryOut)
@@ -424,7 +478,7 @@ async def get_entry(
     )
     if entry is None:
         raise NotFound(f"no entry {entry_id!r} you can see in {slug!r}")
-    return entry_out(entry, project.slug)
+    return await one_out(db, principal, project, entry)
 
 
 @router.get("/projects/{slug}/ledger/current", response_model=list[CurrentOut])
@@ -442,9 +496,11 @@ async def current(
         include_private=sees_private(principal),
         include_hidden=principal.kind == "human",
     )
+    shown = {e.id: e for i in items for e in (i.accepted, i.pending, i.latest) if e is not None}
+    outs = {o.id: o for o in await entries_out(db, principal, project, list(shown.values()))}
 
     def out(entry: Entry | None) -> EntryOut | None:
-        return entry_out(entry, project.slug) if entry is not None else None
+        return outs[entry.id] if entry is not None else None
 
     return [
         CurrentOut(
@@ -476,7 +532,7 @@ async def search_entries(
         include_private=sees_private(principal),
         include_hidden=principal.kind == "human",
     )
-    return [entry_out(e, project.slug) for e in entries]
+    return await entries_out(db, principal, project, entries)
 
 
 async def read_digest(
@@ -593,6 +649,86 @@ async def digest_own(
     )
 
 
+class TypeCountsOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    all: int
+    # All but the decided proposals: the list's "any status" view.
+    any_status: int
+    needs_you: int
+    accepted: int
+    rejected: int
+    hidden: int
+    decided: int
+
+
+class LedgerCountsOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    total: int
+    last_recorded_at: datetime | None
+    # Every entry type, zeros included.
+    by_type: dict[EntryType, TypeCountsOut]
+
+
+@router.get("/projects/{slug}/ledger/counts", response_model=LedgerCountsOut)
+async def ledger_counts(slug: str, db: Db, actor: HumanPrincipal) -> LedgerCountsOut:
+    """Type × status counts over the whole ledger, for the panel's tabs. Each
+    equals the length of the list `?types=<type>&status=<bucket>` returns.
+    Panel only: they count private and hidden entries."""
+    project = await projects.get_by_slug(db, slug)
+    result = await counts.panel_counts(db, project.project_id, now=utcnow())
+    return LedgerCountsOut.model_validate(result)
+
+
+class DigestSectionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    title: str
+    lines: list[str]
+
+
+class DigestPreviewOut(BaseModel):
+    # Exactly what an agent with no read cursor gets.
+    text: str
+    as_of_seq: int
+    budget: int
+    chars: int
+    # The text's sections, line for line as the text has them.
+    sections: list[DigestSectionOut]
+    # Entries shown, and entries left out for lack of room.
+    shown: int
+    omitted: int
+    # Entries no agent's digest has because they are private.
+    private_withheld: int
+
+
+@router.get("/projects/{slug}/ledger/digest/preview", response_model=DigestPreviewOut)
+async def digest_preview(
+    slug: str,
+    db: Db,
+    actor: HumanPrincipal,
+    budget_chars: Annotated[
+        int, Query(ge=digest.MIN_BUDGET, le=digest.MAX_BUDGET, description="characters")
+    ] = digest.CLI_DEFAULT_BUDGET,
+) -> DigestPreviewOut:
+    """The agents' digest in its sections, with what was left out (panel only)."""
+    project = await projects.get_by_slug(db, slug)
+    preview = await digest.preview_digest(db, project, budget=budget_chars, now=utcnow())
+    layout = preview.layout
+    text = layout.text
+    return DigestPreviewOut(
+        text=text,
+        as_of_seq=preview.as_of_seq,
+        budget=layout.budget,
+        chars=len(text),
+        sections=[DigestSectionOut.model_validate(s) for s in layout.sections],
+        shown=layout.shown,
+        omitted=layout.omitted,
+        private_withheld=preview.private_withheld,
+    )
+
+
 SearchQuery = Annotated[str, Query(min_length=1, max_length=200)]
 SearchLimit = Annotated[int, Query(ge=1, le=50)]
 
@@ -638,7 +774,7 @@ async def accept(
     project = await projects.get_by_slug(db, slug)
     result = await review.accept(db, actor, project, entry_id, body.reason)
     await db.commit()
-    return entry_out(result.entry, project.slug)
+    return await one_out(db, actor, project, result.entry)
 
 
 @router.post("/projects/{slug}/ledger/entries/{entry_id}/reject", response_model=EntryOut)
@@ -649,7 +785,7 @@ async def reject(
     project = await projects.get_by_slug(db, slug)
     result = await review.reject(db, actor, project, entry_id, body.reason)
     await db.commit()
-    return entry_out(result.entry, project.slug)
+    return await one_out(db, actor, project, result.entry)
 
 
 @router.post("/projects/{slug}/ledger/entries/{entry_id}/retract", response_model=EntryOut)
@@ -661,7 +797,7 @@ async def retract(
     project = await projects.get_by_slug(db, slug)
     result = await review.retract(db, principal, project, entry_id, body.reason)
     await db.commit()
-    return entry_out(result.entry, project.slug)
+    return await one_out(db, principal, project, result.entry)
 
 
 class ReviewItemOut(BaseModel):
@@ -670,24 +806,44 @@ class ReviewItemOut(BaseModel):
     proposal: EntryOut
     # The decision the proposal would replace, if one is accepted.
     accepted: EntryOut | None
+    # Where that decision lives in the knowledge base (its ADR page).
+    kb_ref: str | None
 
 
 @router.get("/ledger/review", response_model=list[ReviewItemOut])
 async def review_queue(db: Db, actor: HumanPrincipal) -> list[ReviewItemOut]:
-    """Pending proposals across every project, oldest first."""
+    """Pending proposals across every project but the archived ones, oldest
+    first."""
+    items = await queries.review_queue(db)
+    found: dict[str, EntryLinks] = {}
+    for project_id in {item.project_id for item in items}:
+        mine = [e for i in items if i.project_id == project_id for e in (i.proposal, i.accepted)]
+        found |= await links.reverse_links(
+            db,
+            project_id,
+            [e for e in mine if e is not None],
+            include_private=True,
+            include_hidden=True,
+        )
+
+    def out(entry: Entry, slug: str) -> EntryOut:
+        return entry_out(entry, slug, found.get(entry.id, links.NO_LINKS))
+
     return [
         ReviewItemOut(
             project=item.slug,
             subject=item.subject,
-            proposal=entry_out(item.proposal, item.slug),
-            accepted=entry_out(item.accepted, item.slug) if item.accepted else None,
+            proposal=out(item.proposal, item.slug),
+            accepted=out(item.accepted, item.slug) if item.accepted else None,
+            kb_ref=item.kb_ref,
         )
-        for item in await queries.review_queue(db)
+        for item in items
     ]
 
 
 class LedgerHealth(BaseModel):
-    # Proposals waiting for a decision (the panel's badge).
+    # Proposals waiting for a decision (the panel's badge); not in archived
+    # projects, like the review queue.
     pending_reviews: int
     # Status rows that landed in ephemeral_default: the ledger.partitions job
     # has not run for a while. Should be 0.
@@ -699,7 +855,8 @@ async def ledger_health(db: Db, actor: HumanPrincipal) -> LedgerHealth:
     pending = await db.scalar(
         select(func.count())
         .select_from(LedgerCurrent)
-        .where(LedgerCurrent.pending_seq.is_not(None))
+        .join(Project, Project.project_id == LedgerCurrent.project_id)
+        .where(LedgerCurrent.pending_seq.is_not(None), Project.archived_at.is_(None))
     )
     return LedgerHealth(
         pending_reviews=int(pending or 0),

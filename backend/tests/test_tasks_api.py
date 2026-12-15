@@ -33,6 +33,7 @@ def _create(client: TestClient, **fields: Any) -> dict[str, Any]:
         ("POST", "/api/tasks/x/release"),
         ("POST", "/api/tasks/x/status"),
         ("GET", "/api/tasks/x/assignments"),
+        ("PUT", "/api/tasks/x/criteria/1"),
     ],
 )
 def test_every_route_needs_the_login(client: TestClient, method: str, path: str) -> None:

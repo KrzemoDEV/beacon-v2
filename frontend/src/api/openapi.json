@@ -107,6 +107,17 @@
             "title": "Path",
             "type": "string"
           },
+          "supersedes_kb_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Kb Ref"
+          },
           "template_path": {
             "anyOf": [
               {
@@ -123,7 +134,8 @@
           "path",
           "number",
           "template_path",
-          "markdown"
+          "markdown",
+          "supersedes_kb_ref"
         ],
         "title": "AdrPreview",
         "type": "object"
@@ -497,6 +509,18 @@
       },
       "AiStatus": {
         "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
           "configured": {
             "title": "Configured",
             "type": "boolean"
@@ -584,6 +608,13 @@
       },
       "AppendOut": {
         "properties": {
+          "answered_by_seqs": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Answered By Seqs",
+            "type": "array"
+          },
           "answers": {
             "anyOf": [
               {
@@ -624,6 +655,17 @@
               }
             ],
             "title": "Covers Until Seq"
+          },
+          "decided_by_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Seq"
           },
           "derived_from": {
             "items": {
@@ -683,6 +725,17 @@
           "retracted": {
             "title": "Retracted",
             "type": "boolean"
+          },
+          "retracted_by_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retracted By Seq"
           },
           "seq": {
             "title": "Seq",
@@ -799,6 +852,9 @@
           "expires_at",
           "retracted",
           "quarantined",
+          "retracted_by_seq",
+          "answered_by_seqs",
+          "decided_by_seq",
           "duplicate"
         ],
         "title": "AppendOut",
@@ -907,6 +963,55 @@
           "brief_pending"
         ],
         "title": "AssignmentOut",
+        "type": "object"
+      },
+      "AuditCounts": {
+        "description": "Facet counts: each set is counted under the *other* filter only, so\nthe panel's outcome tabs show what picking a tab would give under the\nchosen actors, and the reverse. Every stored word is a key (0 if none).",
+        "properties": {
+          "by_actor_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "human",
+                "machine",
+                "session",
+                "orchestrator",
+                "policy",
+                "agent_conn",
+                "system"
+              ]
+            },
+            "title": "By Actor Kind",
+            "type": "object"
+          },
+          "by_outcome": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "ok",
+                "denied",
+                "error",
+                "refused"
+              ]
+            },
+            "title": "By Outcome",
+            "type": "object"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_outcome",
+          "by_actor_kind"
+        ],
+        "title": "AuditCounts",
         "type": "object"
       },
       "AuditRow": {
@@ -1426,6 +1531,10 @@
       },
       "ConversationDetail": {
         "properties": {
+          "answering": {
+            "title": "Answering",
+            "type": "boolean"
+          },
           "archived_at": {
             "anyOf": [
               {
@@ -1465,6 +1574,10 @@
             ],
             "title": "Model"
           },
+          "pending_proposals": {
+            "title": "Pending Proposals",
+            "type": "integer"
+          },
           "proposals": {
             "items": {
               "$ref": "#/components/schemas/ProposalOut"
@@ -1489,6 +1602,8 @@
           "created_at",
           "updated_at",
           "archived_at",
+          "pending_proposals",
+          "answering",
           "messages",
           "proposals"
         ],
@@ -1560,6 +1675,10 @@
             ],
             "title": "Model"
           },
+          "pending_proposals": {
+            "title": "Pending Proposals",
+            "type": "integer"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -1576,9 +1695,78 @@
           "model",
           "created_at",
           "updated_at",
-          "archived_at"
+          "archived_at",
+          "pending_proposals"
         ],
         "title": "ConversationOut",
+        "type": "object"
+      },
+      "CriterionCheck": {
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "text_sha": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Text Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checked",
+          "text_sha"
+        ],
+        "title": "CriterionCheck",
+        "type": "object"
+      },
+      "CriterionOut": {
+        "properties": {
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "owner_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Checked At"
+          },
+          "session_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Checked At"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "text_sha": {
+            "title": "Text Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "n",
+          "text",
+          "text_sha",
+          "session_checked_at",
+          "owner_checked_at"
+        ],
+        "title": "CriterionOut",
         "type": "object"
       },
       "CurrentOut": {
@@ -1667,6 +1855,78 @@
           "data"
         ],
         "title": "DataPart",
+        "type": "object"
+      },
+      "DigestPreviewOut": {
+        "properties": {
+          "as_of_seq": {
+            "title": "As Of Seq",
+            "type": "integer"
+          },
+          "budget": {
+            "title": "Budget",
+            "type": "integer"
+          },
+          "chars": {
+            "title": "Chars",
+            "type": "integer"
+          },
+          "omitted": {
+            "title": "Omitted",
+            "type": "integer"
+          },
+          "private_withheld": {
+            "title": "Private Withheld",
+            "type": "integer"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/DigestSectionOut"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "shown": {
+            "title": "Shown",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "as_of_seq",
+          "budget",
+          "chars",
+          "sections",
+          "shown",
+          "omitted",
+          "private_withheld"
+        ],
+        "title": "DigestPreviewOut",
+        "type": "object"
+      },
+      "DigestSectionOut": {
+        "properties": {
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "lines"
+        ],
+        "title": "DigestSectionOut",
         "type": "object"
       },
       "DraftEdit": {
@@ -2020,6 +2280,13 @@
       },
       "EntryOut": {
         "properties": {
+          "answered_by_seqs": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Answered By Seqs",
+            "type": "array"
+          },
           "answers": {
             "anyOf": [
               {
@@ -2060,6 +2327,17 @@
               }
             ],
             "title": "Covers Until Seq"
+          },
+          "decided_by_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Seq"
           },
           "derived_from": {
             "items": {
@@ -2115,6 +2393,17 @@
           "retracted": {
             "title": "Retracted",
             "type": "boolean"
+          },
+          "retracted_by_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retracted By Seq"
           },
           "seq": {
             "title": "Seq",
@@ -2230,7 +2519,10 @@
           "provenance",
           "expires_at",
           "retracted",
-          "quarantined"
+          "quarantined",
+          "retracted_by_seq",
+          "answered_by_seqs",
+          "decided_by_seq"
         ],
         "title": "EntryOut",
         "type": "object"
@@ -3022,6 +3314,21 @@
             ],
             "title": "Conflict At"
           },
+          "conflict_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "edited",
+                  "deleted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict Reason"
+          },
           "day": {
             "anyOf": [
               {
@@ -3033,6 +3340,18 @@
               }
             ],
             "title": "Day"
+          },
+          "edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited At"
           },
           "id": {
             "title": "Id",
@@ -3057,9 +3376,25 @@
             "title": "Path",
             "type": "string"
           },
+          "private_left_out": {
+            "title": "Private Left Out",
+            "type": "integer"
+          },
           "state": {
             "title": "State",
             "type": "string"
+          },
+          "state_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Changed At"
           },
           "withheld_count": {
             "title": "Withheld Count",
@@ -3086,8 +3421,12 @@
           "state",
           "written_at",
           "conflict_at",
+          "conflict_reason",
+          "edited_at",
+          "state_changed_at",
           "last_error",
-          "withheld_count"
+          "withheld_count",
+          "private_left_out"
         ],
         "title": "KbWriteOut",
         "type": "object"
@@ -3142,6 +3481,53 @@
           "not_shared"
         ],
         "title": "KnowledgeOverview",
+        "type": "object"
+      },
+      "LedgerCountsOut": {
+        "properties": {
+          "by_type": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TypeCountsOut"
+            },
+            "propertyNames": {
+              "enum": [
+                "finding",
+                "decision",
+                "convention",
+                "question",
+                "answer",
+                "status",
+                "handoff",
+                "checkpoint",
+                "retraction"
+              ]
+            },
+            "title": "By Type",
+            "type": "object"
+          },
+          "last_recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Recorded At"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "last_recorded_at",
+          "by_type"
+        ],
+        "title": "LedgerCountsOut",
         "type": "object"
       },
       "LedgerHealth": {
@@ -3340,6 +3726,34 @@
           "url"
         ],
         "title": "LlmCall",
+        "type": "object"
+      },
+      "LlmCallCounts": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "ok",
+          "error",
+          "unknown"
+        ],
+        "title": "LlmCallCounts",
         "type": "object"
       },
       "LlmCallDetail": {
@@ -3545,6 +3959,64 @@
         "title": "LlmCallPage",
         "type": "object"
       },
+      "LlmDurations": {
+        "properties": {
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/LlmModelDuration"
+            },
+            "title": "By Model",
+            "type": "array"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          }
+        },
+        "required": [
+          "p50_ms",
+          "p95_ms",
+          "by_model"
+        ],
+        "title": "LlmDurations",
+        "type": "object"
+      },
+      "LlmLargestCall": {
+        "properties": {
+          "span_id": {
+            "title": "Span Id",
+            "type": "string"
+          },
+          "total_tokens": {
+            "title": "Total Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "span_id",
+          "total_tokens"
+        ],
+        "title": "LlmLargestCall",
+        "type": "object"
+      },
       "LlmMessage": {
         "properties": {
           "role": {
@@ -3568,6 +4040,85 @@
         "title": "LlmMessage",
         "type": "object"
       },
+      "LlmModelDuration": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          }
+        },
+        "required": [
+          "model",
+          "calls",
+          "p50_ms",
+          "p95_ms"
+        ],
+        "title": "LlmModelDuration",
+        "type": "object"
+      },
+      "LlmModelErrors": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "required": [
+          "model",
+          "errors",
+          "calls"
+        ],
+        "title": "LlmModelErrors",
+        "type": "object"
+      },
       "LlmStatus": {
         "properties": {
           "browse_url": {
@@ -3580,6 +4131,18 @@
               }
             ],
             "title": "Browse Url"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
           },
           "configured": {
             "title": "Configured",
@@ -3624,9 +4187,100 @@
           "reachable",
           "detail",
           "project",
-          "browse_url"
+          "browse_url",
+          "checked_at"
         ],
         "title": "LlmStatus",
+        "type": "object"
+      },
+      "LlmSummary": {
+        "properties": {
+          "calls": {
+            "$ref": "#/components/schemas/LlmCallCounts"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "duration": {
+            "$ref": "#/components/schemas/LlmDurations"
+          },
+          "errors_by_model": {
+            "items": {
+              "$ref": "#/components/schemas/LlmModelErrors"
+            },
+            "title": "Errors By Model",
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/LlmTokens"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "computed_at",
+          "complete",
+          "calls",
+          "errors_by_model",
+          "tokens",
+          "duration"
+        ],
+        "title": "LlmSummary",
+        "type": "object"
+      },
+      "LlmTokens": {
+        "properties": {
+          "calls_without_counts": {
+            "title": "Calls Without Counts",
+            "type": "integer"
+          },
+          "completion": {
+            "title": "Completion",
+            "type": "integer"
+          },
+          "largest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LlmLargestCall"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "prompt",
+          "completion",
+          "total",
+          "calls_without_counts",
+          "largest"
+        ],
+        "title": "LlmTokens",
         "type": "object"
       },
       "LoginRequest": {
@@ -3862,11 +4516,16 @@
               }
             ],
             "title": "Next Before"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [
           "chunks",
-          "next_before"
+          "next_before",
+          "total"
         ],
         "title": "MemoryPage",
         "type": "object"
@@ -4003,6 +4662,17 @@
             ],
             "title": "Model"
           },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview"
+          },
           "prompt_tokens": {
             "anyOf": [
               {
@@ -4063,6 +4733,17 @@
             ],
             "title": "Tool Name"
           },
+          "tool_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Ok"
+          },
           "untrusted": {
             "title": "Untrusted",
             "type": "boolean"
@@ -4081,6 +4762,8 @@
           "completion_tokens",
           "untrusted",
           "state",
+          "preview",
+          "tool_ok",
           "created_at"
         ],
         "title": "MessageOut",
@@ -4381,6 +5064,10 @@
             "title": "Owned",
             "type": "array"
           },
+          "owned_total": {
+            "title": "Owned Total",
+            "type": "integer"
+          },
           "writes_enabled": {
             "title": "Writes Enabled",
             "type": "boolean"
@@ -4395,6 +5082,7 @@
           "adrs",
           "canonical",
           "owned",
+          "owned_total",
           "adr_requests"
         ],
         "title": "ProjectKb",
@@ -4546,6 +5234,30 @@
           }
         },
         "title": "ProjectPatch",
+        "type": "object"
+      },
+      "ProjectTaskCounts": {
+        "properties": {
+          "by_status": {
+            "$ref": "#/components/schemas/StatusCounts"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          }
+        },
+        "required": [
+          "project_id",
+          "by_status"
+        ],
+        "title": "ProjectTaskCounts",
         "type": "object"
       },
       "ProposalOut": {
@@ -4989,6 +5701,17 @@
               }
             ]
           },
+          "kb_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kb Ref"
+          },
           "project": {
             "title": "Project",
             "type": "string"
@@ -5005,7 +5728,8 @@
           "project",
           "subject",
           "proposal",
-          "accepted"
+          "accepted",
+          "kb_ref"
         ],
         "title": "ReviewItemOut",
         "type": "object"
@@ -5983,6 +6707,54 @@
         "title": "StatusChange",
         "type": "object"
       },
+      "StatusCounts": {
+        "properties": {
+          "assigned": {
+            "title": "Assigned",
+            "type": "integer"
+          },
+          "blocked": {
+            "title": "Blocked",
+            "type": "integer"
+          },
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "in_progress": {
+            "title": "In Progress",
+            "type": "integer"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "review": {
+            "title": "Review",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued",
+          "assigned",
+          "in_progress",
+          "blocked",
+          "review",
+          "done",
+          "failed",
+          "cancelled"
+        ],
+        "title": "StatusCounts",
+        "type": "object"
+      },
       "SubmitIn": {
         "additionalProperties": false,
         "properties": {
@@ -6007,6 +6779,26 @@
           "event"
         ],
         "title": "SubmitIn",
+        "type": "object"
+      },
+      "TaskCounts": {
+        "properties": {
+          "by_project": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectTaskCounts"
+            },
+            "title": "By Project",
+            "type": "array"
+          },
+          "by_status": {
+            "$ref": "#/components/schemas/StatusCounts"
+          }
+        },
+        "required": [
+          "by_status",
+          "by_project"
+        ],
+        "title": "TaskCounts",
         "type": "object"
       },
       "TaskDetail": {
@@ -6063,6 +6855,21 @@
           "created_by_kind": {
             "title": "Created By Kind",
             "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/CriterionOut"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "criteria_owner_checked": {
+            "title": "Criteria Owner Checked",
+            "type": "integer"
+          },
+          "criteria_total": {
+            "title": "Criteria Total",
+            "type": "integer"
           },
           "depends_on": {
             "anyOf": [
@@ -6191,6 +6998,17 @@
             ],
             "title": "Result"
           },
+          "result_excerpt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Excerpt"
+          },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
           },
@@ -6242,10 +7060,14 @@
           "pr_url",
           "pr_state",
           "pr_head_sha",
+          "result_excerpt",
+          "criteria_total",
+          "criteria_owner_checked",
           "brief",
           "acceptance",
           "result",
-          "grants"
+          "grants",
+          "criteria"
         ],
         "title": "TaskDetail",
         "type": "object"
@@ -6587,6 +7409,14 @@
             "title": "Created By Kind",
             "type": "string"
           },
+          "criteria_owner_checked": {
+            "title": "Criteria Owner Checked",
+            "type": "integer"
+          },
+          "criteria_total": {
+            "title": "Criteria Total",
+            "type": "integer"
+          },
           "depends_on": {
             "anyOf": [
               {
@@ -6696,6 +7526,17 @@
             ],
             "title": "Repo"
           },
+          "result_excerpt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Excerpt"
+          },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
           },
@@ -6746,7 +7587,10 @@
           "pr_number",
           "pr_url",
           "pr_state",
-          "pr_head_sha"
+          "pr_head_sha",
+          "result_excerpt",
+          "criteria_total",
+          "criteria_owner_checked"
         ],
         "title": "TaskSummary",
         "type": "object"
@@ -6824,6 +7668,49 @@
           "text"
         ],
         "title": "TranscriptTurn",
+        "type": "object"
+      },
+      "TypeCountsOut": {
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "all": {
+            "title": "All",
+            "type": "integer"
+          },
+          "any_status": {
+            "title": "Any Status",
+            "type": "integer"
+          },
+          "decided": {
+            "title": "Decided",
+            "type": "integer"
+          },
+          "hidden": {
+            "title": "Hidden",
+            "type": "integer"
+          },
+          "needs_you": {
+            "title": "Needs You",
+            "type": "integer"
+          },
+          "rejected": {
+            "title": "Rejected",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "all",
+          "any_status",
+          "needs_you",
+          "accepted",
+          "rejected",
+          "hidden",
+          "decided"
+        ],
+        "title": "TypeCountsOut",
         "type": "object"
       },
       "UnassignedRepo": {
@@ -6930,7 +7817,20 @@
   "paths": {
     "/api/ai/status": {
       "get": {
+        "description": "``fresh=true`` asks the endpoint again instead of taking the cached\nanswer (the panel's \"Check again\"), unless the last check is under 2 s old.",
         "operationId": "ai_status_api_ai_status_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "fresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Fresh",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -6941,6 +7841,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Ai Status",
@@ -6954,6 +7864,59 @@
         "description": "One page of the log. Pass the smallest ``id`` you have as ``before_id``\nfor the next (older) page; ids only grow, so pages never overlap.",
         "operationId": "list_audit_api_audit_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "ok",
+                      "denied",
+                      "error",
+                      "refused"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "human",
+                      "machine",
+                      "session",
+                      "orchestrator",
+                      "policy",
+                      "agent_conn",
+                      "system"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor Kind"
+            }
+          },
           {
             "in": "query",
             "name": "before_id",
@@ -7011,6 +7974,93 @@
           }
         },
         "summary": "List Audit",
+        "tags": [
+          "audit"
+        ]
+      }
+    },
+    "/api/audit/counts": {
+      "get": {
+        "description": "How many rows the filters match, and the counts behind each tab and chip.",
+        "operationId": "count_audit_api_audit_counts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "ok",
+                      "denied",
+                      "error",
+                      "refused"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "human",
+                      "machine",
+                      "session",
+                      "orchestrator",
+                      "policy",
+                      "agent_conn",
+                      "system"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditCounts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Count Audit",
         "tags": [
           "audit"
         ]
@@ -8346,7 +9396,7 @@
     },
     "/api/ledger/review": {
       "get": {
-        "description": "Pending proposals across every project, oldest first.",
+        "description": "Pending proposals across every project but the archived ones, oldest\nfirst.",
         "operationId": "review_queue_api_ledger_review_get",
         "responses": {
           "200": {
@@ -8591,7 +9641,20 @@
     },
     "/api/llm/status": {
       "get": {
+        "description": "``fresh=true`` asks the server again instead of taking the cached\nanswer (the panel's \"Retry\"), unless the last check is under 2 s old.",
         "operationId": "llm_status_api_llm_status_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "fresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Fresh",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -8602,9 +9665,68 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Llm Status",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/llm/summary": {
+      "get": {
+        "description": "Totals over the calls of the last hour, day or week: counts by status,\nerrors by model, tokens and durations. Numbers only, no prompt text.",
+        "operationId": "llm_summary_api_llm_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "24h",
+              "enum": [
+                "1h",
+                "24h",
+                "7d"
+              ],
+              "title": "Window",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Llm Summary",
         "tags": [
           "llm"
         ]
@@ -9713,6 +10835,49 @@
         ]
       }
     },
+    "/api/projects/{slug}/ledger/counts": {
+      "get": {
+        "description": "Type \u00d7 status counts over the whole ledger, for the panel's tabs. Each\nequals the length of the list `?types=<type>&status=<bucket>` returns.\nPanel only: they count private and hidden entries.",
+        "operationId": "ledger_counts_api_projects__slug__ledger_counts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerCountsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ledger Counts",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
     "/api/projects/{slug}/ledger/current": {
       "get": {
         "description": "The compacted view: per subject, the latest, the accepted and the\npending entry.",
@@ -9935,9 +11100,66 @@
         ]
       }
     },
+    "/api/projects/{slug}/ledger/digest/preview": {
+      "get": {
+        "description": "The agents' digest in its sections, with what was left out (panel only).",
+        "operationId": "digest_preview_api_projects__slug__ledger_digest_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "characters",
+            "in": "query",
+            "name": "budget_chars",
+            "required": false,
+            "schema": {
+              "default": 6000,
+              "description": "characters",
+              "maximum": 10000,
+              "minimum": 500,
+              "title": "Budget Chars",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigestPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Digest Preview",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
     "/api/projects/{slug}/ledger/entries": {
       "get": {
-        "description": "Entries after `after_seq` (both the permanent log and live status\nentries), filtered by type, machine and session.",
+        "description": "Entries between `after_seq` and `before_seq` (both the permanent log\nand live status entries), filtered by type, status bucket, id, machine\nand session. `status=hidden` is for the panel user only (403).",
         "operationId": "tail_api_projects__slug__ledger_entries_get",
         "parameters": [
           {
@@ -9958,6 +11180,25 @@
               "minimum": 0,
               "title": "After Seq",
               "type": "integer"
+            }
+          },
+          {
+            "description": "older than this seq",
+            "in": "query",
+            "name": "before_seq",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "older than this seq",
+              "title": "Before Seq"
             }
           },
           {
@@ -9989,6 +11230,58 @@
               ],
               "description": "comma-separated types",
               "title": "Types"
+            }
+          },
+          {
+            "description": "comma-separated, any of: needs_you, accepted, rejected, hidden, decided",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "pattern": "^(needs_you|accepted|rejected|hidden|decided)(,(needs_you|accepted|rejected|hidden|decided))*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "comma-separated, any of: needs_you, accepted, rejected, hidden, decided",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "questions nobody answered yet",
+            "in": "query",
+            "name": "unanswered",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "questions nobody answered yet",
+              "title": "Unanswered",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "comma-separated entry ids (at most 100), e.g. link targets",
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2700,
+                  "pattern": "^[0-9A-Za-z]{26}(,[0-9A-Za-z]{26}){0,99}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "comma-separated entry ids (at most 100), e.g. link targets",
+              "title": "Ids"
             }
           },
           {
@@ -11641,6 +12934,28 @@
         ]
       }
     },
+    "/api/tasks/counts": {
+      "get": {
+        "description": "True totals per status, overall and per project, over every task\never (finished ones too; the list above is capped). One query.",
+        "operationId": "task_counts_api_tasks_counts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskCounts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Task Counts",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
     "/api/tasks/{task_id}": {
       "get": {
         "operationId": "get_task_api_tasks__task_id__get",
@@ -11827,6 +13142,68 @@
           }
         },
         "summary": "List Assignments",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/criteria/{n}": {
+      "put": {
+        "description": "Check (or uncheck) acceptance criterion ``n`` as the owner. 409 with\ncode ``criteria_changed`` when its text no longer hashes to ``text_sha``.",
+        "operationId": "check_criterion_api_tasks__task_id__criteria__n__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "n",
+            "required": true,
+            "schema": {
+              "title": "N",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CriterionCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Criterion",
         "tags": [
           "tasks"
         ]

@@ -10,6 +10,9 @@ Never a real Phoenix in CI. It reproduces what the client relies on:
 * ``GET /v1/projects/{name}/spans`` -> ``{data, next_cursor}`` with ``limit``,
   an opaque ``cursor`` (here: an offset; ``bad`` is refused with 422 like a
   cursor the server never issued) and ``span_id``; an unknown project is 404;
+  ``span_kind`` (repeatable: any of them), ``start_time`` (inclusive) and
+  ``end_time`` (exclusive) filter as Phoenix's API description says; the
+  ``attribute`` filter is ignored;
 * a key is checked as a Bearer token when the fake is given one (401 if not).
 
 Reach it through ``fake.transport()``. Every request is kept in ``requests``;
@@ -18,6 +21,7 @@ Reach it through ``fake.transport()``. Every request is kept in ``requests``;
 
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 import httpx2
@@ -43,10 +47,13 @@ def llm_span(
     status_code: str = "UNSET",
     finish_reason: str | None = "stop",
     start_time: str | None = None,
+    duration_ms: int = 250,
+    caller: str | None = None,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """A LiteLLM chat span, numbered so ids and times are predictable: the
-    higher ``n``, the newer. Generic data only."""
+    higher ``n``, the newer. ``caller`` is the OpenAI ``user`` field of the
+    request, exported under both names LiteLLM uses. Generic data only."""
     attributes: dict[str, Any] = {
         "gen_ai.operation.name": "chat",
         "gen_ai.request.model": "orchestrator",
@@ -60,6 +67,8 @@ def llm_span(
     if finish_reason is not None:
         attributes["llm.finish_reason"] = finish_reason
         attributes["gen_ai.response.finish_reasons"] = [finish_reason]
+    if caller is not None:
+        attributes |= {"user.id": caller, "llm.user": caller}
     if content:
         attributes |= {
             "llm.input_messages.0.message.role": "user",
@@ -68,17 +77,50 @@ def llm_span(
             "llm.output_messages.0.message.content": f"secret answer {n}",
         }
     attributes |= extra or {}
-    second = f"{n % 60:02d}"
+    start = start_time or f"2026-01-01T10:00:{n % 60:02d}.500000+00:00"
+    end = datetime.fromisoformat(start) + timedelta(milliseconds=duration_ms)
     return {
         "id": f"U3Bhbjo{n}",
         "name": "chat orchestrator",
         "context": {"trace_id": trace_id(n), "span_id": span_id(n)},
         "span_kind": "LLM",
-        "start_time": start_time or f"2026-01-01T10:00:{second}.500000+00:00",
-        "end_time": f"2026-01-01T10:00:{second}.750000+00:00",
+        "start_time": start,
+        "end_time": end.isoformat(),
         "status_code": status_code,
         "attributes": attributes,
     }
+
+
+def embedding_span(
+    n: int,
+    *,
+    status_code: str = "UNSET",
+    start_time: str | None = None,
+    duration_ms: int = 250,
+    caller: str | None = None,
+) -> dict[str, Any]:
+    """A LiteLLM ``/v1/embeddings`` span: kind EMBEDDING, no finish reason,
+    no output tokens. Generic data only."""
+    span = llm_span(
+        n,
+        content=False,
+        status_code=status_code,
+        finish_reason=None,
+        start_time=start_time,
+        duration_ms=duration_ms,
+    )
+    attributes = span["attributes"]
+    del attributes["gen_ai.usage.output_tokens"]
+    attributes |= {
+        "gen_ai.operation.name": "embeddings",
+        "gen_ai.request.model": "embed-small",
+        "gen_ai.usage.input_tokens": 12,
+        "gen_ai.usage.total_tokens": 12,
+        "litellm.request.route": "/v1/embeddings",
+    }
+    if caller is not None:
+        attributes |= {"user.id": caller, "llm.user": caller}
+    return span | {"name": "embeddings embed-small", "span_kind": "EMBEDDING"}
 
 
 @dataclass
@@ -163,10 +205,29 @@ class FakePhoenix:
         cursor = query.get("cursor")
         if cursor == "bad":
             return httpx2.Response(422, text="Invalid cursor")
+        matching = [span for span in self.spans if _matches(span, query)]
         start = int(cursor) if cursor else 0
         limit = int(query.get("limit", "100"))
-        page = self.spans[start : start + limit]
-        more = start + limit < len(self.spans)
+        page = matching[start : start + limit]
+        more = start + limit < len(matching)
         return httpx2.Response(
             200, json={"data": page, "next_cursor": str(start + limit) if more else None}
         )
+
+
+def _matches(span: Any, query: httpx2.QueryParams) -> bool:
+    """Whether a span passes the ``span_kind`` / ``start_time`` / ``end_time``
+    filters of the query (a filter that is not given passes everything)."""
+    if not isinstance(span, dict):
+        return True
+    kinds = query.get_list("span_kind")
+    if kinds and span.get("span_kind") not in kinds:
+        return False
+    try:
+        at = datetime.fromisoformat(span["start_time"])
+    except (KeyError, TypeError, ValueError):
+        return True  # unreadable: the client must cope with it
+    after, before = query.get("start_time"), query.get("end_time")
+    if after is not None and at < datetime.fromisoformat(after):
+        return False
+    return before is None or at < datetime.fromisoformat(before)

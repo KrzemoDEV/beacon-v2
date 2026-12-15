@@ -11,7 +11,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ai Status */
+        /**
+         * Ai Status
+         * @description ``fresh=true`` asks the endpoint again instead of taking the cached
+         *     answer (the panel's "Check again"), unless the last check is under 2 s old.
+         */
         get: operations["ai_status_api_ai_status_get"];
         put?: never;
         post?: never;
@@ -34,6 +38,26 @@ export interface paths {
          *     for the next (older) page; ids only grow, so pages never overlap.
          */
         get: operations["list_audit_api_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/audit/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Audit
+         * @description How many rows the filters match, and the counts behind each tab and chip.
+         */
+        get: operations["count_audit_api_audit_counts_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -446,7 +470,8 @@ export interface paths {
         };
         /**
          * Review Queue
-         * @description Pending proposals across every project, oldest first.
+         * @description Pending proposals across every project but the archived ones, oldest
+         *     first.
          */
         get: operations["review_queue_api_ledger_review_get"];
         put?: never;
@@ -524,8 +549,33 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Llm Status */
+        /**
+         * Llm Status
+         * @description ``fresh=true`` asks the server again instead of taking the cached
+         *     answer (the panel's "Retry"), unless the last check is under 2 s old.
+         */
         get: operations["llm_status_api_llm_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llm/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Llm Summary
+         * @description Totals over the calls of the last hour, day or week: counts by status,
+         *     errors by model, tokens and durations. Numbers only, no prompt text.
+         */
+        get: operations["llm_summary_api_llm_summary_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -881,6 +931,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{slug}/ledger/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ledger Counts
+         * @description Type × status counts over the whole ledger, for the panel's tabs. Each
+         *     equals the length of the list `?types=<type>&status=<bucket>` returns.
+         *     Panel only: they count private and hidden entries.
+         */
+        get: operations["ledger_counts_api_projects__slug__ledger_counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{slug}/ledger/current": {
         parameters: {
             query?: never;
@@ -922,6 +994,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{slug}/ledger/digest/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Digest Preview
+         * @description The agents' digest in its sections, with what was left out (panel only).
+         */
+        get: operations["digest_preview_api_projects__slug__ledger_digest_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{slug}/ledger/entries": {
         parameters: {
             query?: never;
@@ -931,8 +1023,9 @@ export interface paths {
         };
         /**
          * Tail
-         * @description Entries after `after_seq` (both the permanent log and live status
-         *     entries), filtered by type, machine and session.
+         * @description Entries between `after_seq` and `before_seq` (both the permanent log
+         *     and live status entries), filtered by type, status bucket, id, machine
+         *     and session. `status=hidden` is for the panel user only (403).
          */
         get: operations["tail_api_projects__slug__ledger_entries_get"];
         put?: never;
@@ -1373,6 +1466,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Task Counts
+         * @description True totals per status, overall and per project, over every task
+         *     ever (finished ones too; the list above is capped). One query.
+         */
+        get: operations["task_counts_api_tasks_counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/{task_id}": {
         parameters: {
             query?: never;
@@ -1421,6 +1535,27 @@ export interface paths {
          */
         get: operations["list_assignments_api_tasks__task_id__assignments_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/criteria/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Check Criterion
+         * @description Check (or uncheck) acceptance criterion ``n`` as the owner. 409 with
+         *     code ``criteria_changed`` when its text no longer hashes to ``text_sha``.
+         */
+        put: operations["check_criterion_api_tasks__task_id__criteria__n__put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1682,6 +1817,8 @@ export interface components {
             number: number;
             /** Path */
             path: string;
+            /** Supersedes Kb Ref */
+            supersedes_kb_ref: string | null;
             /** Template Path */
             template_path: string | null;
         };
@@ -1800,6 +1937,8 @@ export interface components {
         };
         /** AiStatus */
         AiStatus: {
+            /** Checked At */
+            checked_at?: string | null;
             /** Configured */
             configured: boolean;
             /** Default Model */
@@ -1822,6 +1961,8 @@ export interface components {
         };
         /** AppendOut */
         AppendOut: {
+            /** Answered By Seqs */
+            answered_by_seqs: number[];
             /** Answers */
             answers: string | null;
             /** Body */
@@ -1832,6 +1973,8 @@ export interface components {
             confidence: string | null;
             /** Covers Until Seq */
             covers_until_seq: number | null;
+            /** Decided By Seq */
+            decided_by_seq: number | null;
             /** Derived From */
             derived_from: string[];
             /** Duplicate */
@@ -1850,6 +1993,8 @@ export interface components {
             refs: string[];
             /** Retracted */
             retracted: boolean;
+            /** Retracted By Seq */
+            retracted_by_seq: number | null;
             /** Seq */
             seq: number;
             /** Source */
@@ -1910,6 +2055,24 @@ export interface components {
             session_id: string;
             /** Task Id */
             task_id: string;
+        };
+        /**
+         * AuditCounts
+         * @description Facet counts: each set is counted under the *other* filter only, so
+         *     the panel's outcome tabs show what picking a tab would give under the
+         *     chosen actors, and the reverse. Every stored word is a key (0 if none).
+         */
+        AuditCounts: {
+            /** By Actor Kind */
+            by_actor_kind: {
+                [key: string]: number;
+            };
+            /** By Outcome */
+            by_outcome: {
+                [key: string]: number;
+            };
+            /** Total */
+            total: number;
         };
         /** AuditRow */
         AuditRow: {
@@ -2095,6 +2258,8 @@ export interface components {
         };
         /** ConversationDetail */
         ConversationDetail: {
+            /** Answering */
+            answering: boolean;
             /** Archived At */
             archived_at: string | null;
             /** Conversation Id */
@@ -2108,6 +2273,8 @@ export interface components {
             messages: components["schemas"]["MessageOut"][];
             /** Model */
             model: string | null;
+            /** Pending Proposals */
+            pending_proposals: number;
             /** Proposals */
             proposals: components["schemas"]["ProposalOut"][];
             /** Title */
@@ -2138,6 +2305,8 @@ export interface components {
             created_at: string;
             /** Model */
             model: string | null;
+            /** Pending Proposals */
+            pending_proposals: number;
             /** Title */
             title: string;
             /**
@@ -2145,6 +2314,26 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** CriterionCheck */
+        CriterionCheck: {
+            /** Checked */
+            checked: boolean;
+            /** Text Sha */
+            text_sha: string;
+        };
+        /** CriterionOut */
+        CriterionOut: {
+            /** N */
+            n: number;
+            /** Owner Checked At */
+            owner_checked_at: string | null;
+            /** Session Checked At */
+            session_checked_at: string | null;
+            /** Text */
+            text: string;
+            /** Text Sha */
+            text_sha: string;
         };
         /** CurrentOut */
         CurrentOut: {
@@ -2171,6 +2360,32 @@ export interface components {
              * @enum {string}
              */
             kind: "data";
+        };
+        /** DigestPreviewOut */
+        DigestPreviewOut: {
+            /** As Of Seq */
+            as_of_seq: number;
+            /** Budget */
+            budget: number;
+            /** Chars */
+            chars: number;
+            /** Omitted */
+            omitted: number;
+            /** Private Withheld */
+            private_withheld: number;
+            /** Sections */
+            sections: components["schemas"]["DigestSectionOut"][];
+            /** Shown */
+            shown: number;
+            /** Text */
+            text: string;
+        };
+        /** DigestSectionOut */
+        DigestSectionOut: {
+            /** Lines */
+            lines: string[];
+            /** Title */
+            title: string;
         };
         /** DraftEdit */
         DraftEdit: {
@@ -2271,6 +2486,8 @@ export interface components {
         };
         /** EntryOut */
         EntryOut: {
+            /** Answered By Seqs */
+            answered_by_seqs: number[];
             /** Answers */
             answers: string | null;
             /** Body */
@@ -2281,6 +2498,8 @@ export interface components {
             confidence: string | null;
             /** Covers Until Seq */
             covers_until_seq: number | null;
+            /** Decided By Seq */
+            decided_by_seq: number | null;
             /** Derived From */
             derived_from: string[];
             /** Expires At */
@@ -2297,6 +2516,8 @@ export interface components {
             refs: string[];
             /** Retracted */
             retracted: boolean;
+            /** Retracted By Seq */
+            retracted_by_seq: number | null;
             /** Seq */
             seq: number;
             /** Source */
@@ -2570,8 +2791,12 @@ export interface components {
         KbWriteOut: {
             /** Conflict At */
             conflict_at: string | null;
+            /** Conflict Reason */
+            conflict_reason: ("edited" | "deleted") | null;
             /** Day */
             day: string | null;
+            /** Edited At */
+            edited_at: string | null;
             /** Id */
             id: number;
             /** Kind */
@@ -2580,8 +2805,12 @@ export interface components {
             last_error: string | null;
             /** Path */
             path: string;
+            /** Private Left Out */
+            private_left_out: number;
             /** State */
             state: string;
+            /** State Changed At */
+            state_changed_at: string | null;
             /** Withheld Count */
             withheld_count: number;
             /** Written At */
@@ -2607,6 +2836,17 @@ export interface components {
             pages: components["schemas"]["SharedPageOut"][];
             /** Shared Total */
             shared_total: number;
+        };
+        /** LedgerCountsOut */
+        LedgerCountsOut: {
+            /** By Type */
+            by_type: {
+                [key: string]: components["schemas"]["TypeCountsOut"];
+            };
+            /** Last Recorded At */
+            last_recorded_at: string | null;
+            /** Total */
+            total: number;
         };
         /** LedgerHealth */
         LedgerHealth: {
@@ -2663,6 +2903,17 @@ export interface components {
             /** Url */
             url: string | null;
         };
+        /** LlmCallCounts */
+        LlmCallCounts: {
+            /** Error */
+            error: number;
+            /** Ok */
+            ok: number;
+            /** Total */
+            total: number;
+            /** Unknown */
+            unknown: number;
+        };
         /** LlmCallDetail */
         LlmCallDetail: {
             /** Caller */
@@ -2713,6 +2964,22 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** LlmDurations */
+        LlmDurations: {
+            /** By Model */
+            by_model: components["schemas"]["LlmModelDuration"][];
+            /** P50 Ms */
+            p50_ms: number | null;
+            /** P95 Ms */
+            p95_ms: number | null;
+        };
+        /** LlmLargestCall */
+        LlmLargestCall: {
+            /** Span Id */
+            span_id: string;
+            /** Total Tokens */
+            total_tokens: number;
+        };
         /** LlmMessage */
         LlmMessage: {
             /** Role */
@@ -2722,10 +2989,32 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** LlmModelDuration */
+        LlmModelDuration: {
+            /** Calls */
+            calls: number;
+            /** Model */
+            model: string | null;
+            /** P50 Ms */
+            p50_ms: number | null;
+            /** P95 Ms */
+            p95_ms: number | null;
+        };
+        /** LlmModelErrors */
+        LlmModelErrors: {
+            /** Calls */
+            calls: number;
+            /** Errors */
+            errors: number;
+            /** Model */
+            model: string | null;
+        };
         /** LlmStatus */
         LlmStatus: {
             /** Browse Url */
             browse_url: string | null;
+            /** Checked At */
+            checked_at: string | null;
             /** Configured */
             configured: boolean;
             /** Detail */
@@ -2734,6 +3023,43 @@ export interface components {
             project: string | null;
             /** Reachable */
             reachable: boolean | null;
+        };
+        /** LlmSummary */
+        LlmSummary: {
+            calls: components["schemas"]["LlmCallCounts"];
+            /** Complete */
+            complete: boolean;
+            /**
+             * Computed At
+             * Format: date-time
+             */
+            computed_at: string;
+            duration: components["schemas"]["LlmDurations"];
+            /** Errors By Model */
+            errors_by_model: components["schemas"]["LlmModelErrors"][];
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            tokens: components["schemas"]["LlmTokens"];
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /** LlmTokens */
+        LlmTokens: {
+            /** Calls Without Counts */
+            calls_without_counts: number;
+            /** Completion */
+            completion: number;
+            largest: components["schemas"]["LlmLargestCall"] | null;
+            /** Prompt */
+            prompt: number;
+            /** Total */
+            total: number;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -2815,6 +3141,8 @@ export interface components {
             chunks: components["schemas"]["ChunkSummary"][];
             /** Next Before */
             next_before: number | null;
+            /** Total */
+            total: number;
         };
         /** MemorySearchIn */
         MemorySearchIn: {
@@ -2852,6 +3180,8 @@ export interface components {
             message_id: string;
             /** Model */
             model: string | null;
+            /** Preview */
+            preview: string | null;
             /** Prompt Tokens */
             prompt_tokens: number | null;
             /** Role */
@@ -2868,6 +3198,8 @@ export interface components {
             }[] | null;
             /** Tool Name */
             tool_name: string | null;
+            /** Tool Ok */
+            tool_ok: boolean | null;
             /** Untrusted */
             untrusted: boolean;
         };
@@ -2967,6 +3299,8 @@ export interface components {
             last_poll_at: string | null;
             /** Owned */
             owned: components["schemas"]["KbWriteOut"][];
+            /** Owned Total */
+            owned_total: number;
             /** Writes Enabled */
             writes_enabled: boolean;
         };
@@ -3012,6 +3346,12 @@ export interface components {
             review_guidelines?: string | null;
             /** Stale After Seconds */
             stale_after_seconds?: number | null;
+        };
+        /** ProjectTaskCounts */
+        ProjectTaskCounts: {
+            by_status: components["schemas"]["StatusCounts"];
+            /** Project Id */
+            project_id: string | null;
         };
         /** ProposalOut */
         ProposalOut: {
@@ -3162,6 +3502,8 @@ export interface components {
         /** ReviewItemOut */
         ReviewItemOut: {
             accepted: components["schemas"]["EntryOut"] | null;
+            /** Kb Ref */
+            kb_ref: string | null;
             /** Project */
             project: string;
             proposal: components["schemas"]["EntryOut"];
@@ -3451,11 +3793,36 @@ export interface components {
             result?: string | null;
             status: components["schemas"]["TaskStatus"];
         };
+        /** StatusCounts */
+        StatusCounts: {
+            /** Assigned */
+            assigned: number;
+            /** Blocked */
+            blocked: number;
+            /** Cancelled */
+            cancelled: number;
+            /** Done */
+            done: number;
+            /** Failed */
+            failed: number;
+            /** In Progress */
+            in_progress: number;
+            /** Queued */
+            queued: number;
+            /** Review */
+            review: number;
+        };
         /** SubmitIn */
         SubmitIn: {
             /** Body */
             body?: string | null;
             event: components["schemas"]["ReviewEvent"];
+        };
+        /** TaskCounts */
+        TaskCounts: {
+            /** By Project */
+            by_project: components["schemas"]["ProjectTaskCounts"][];
+            by_status: components["schemas"]["StatusCounts"];
         };
         /** TaskDetail */
         TaskDetail: {
@@ -3477,6 +3844,12 @@ export interface components {
             created_by_id: string;
             /** Created By Kind */
             created_by_kind: string;
+            /** Criteria */
+            criteria: components["schemas"]["CriterionOut"][];
+            /** Criteria Owner Checked */
+            criteria_owner_checked: number;
+            /** Criteria Total */
+            criteria_total: number;
             /** Depends On */
             depends_on: string | null;
             /** Grants */
@@ -3502,6 +3875,8 @@ export interface components {
             repo: string | null;
             /** Result */
             result: string | null;
+            /** Result Excerpt */
+            result_excerpt: string | null;
             status: components["schemas"]["TaskStatus"];
             /** Task Id */
             task_id: string;
@@ -3604,6 +3979,10 @@ export interface components {
             created_by_id: string;
             /** Created By Kind */
             created_by_kind: string;
+            /** Criteria Owner Checked */
+            criteria_owner_checked: number;
+            /** Criteria Total */
+            criteria_total: number;
             /** Depends On */
             depends_on: string | null;
             /** Machine */
@@ -3625,6 +4004,8 @@ export interface components {
             project_id: string | null;
             /** Repo */
             repo: string | null;
+            /** Result Excerpt */
+            result_excerpt: string | null;
             status: components["schemas"]["TaskStatus"];
             /** Task Id */
             task_id: string;
@@ -3669,6 +4050,23 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** TypeCountsOut */
+        TypeCountsOut: {
+            /** Accepted */
+            accepted: number;
+            /** All */
+            all: number;
+            /** Any Status */
+            any_status: number;
+            /** Decided */
+            decided: number;
+            /** Hidden */
+            hidden: number;
+            /** Needs You */
+            needs_you: number;
+            /** Rejected */
+            rejected: number;
+        };
         /** UnassignedRepo */
         UnassignedRepo: {
             /** Event Count */
@@ -3712,7 +4110,9 @@ export type $defs = Record<string, never>;
 export interface operations {
     ai_status_api_ai_status_get: {
         parameters: {
-            query?: never;
+            query?: {
+                fresh?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3728,11 +4128,22 @@ export interface operations {
                     "application/json": components["schemas"]["AiStatus"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     list_audit_api_audit_get: {
         parameters: {
             query?: {
+                outcome?: ("ok" | "denied" | "error" | "refused")[] | null;
+                actor_kind?: ("human" | "machine" | "session" | "orchestrator" | "policy" | "agent_conn" | "system")[] | null;
                 before_id?: number | null;
                 limit?: number;
             };
@@ -3749,6 +4160,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    count_audit_api_audit_counts_get: {
+        parameters: {
+            query?: {
+                outcome?: ("ok" | "denied" | "error" | "refused")[] | null;
+                actor_kind?: ("human" | "machine" | "session" | "orchestrator" | "policy" | "agent_conn" | "system")[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditCounts"];
                 };
             };
             /** @description Validation Error */
@@ -4688,7 +5131,9 @@ export interface operations {
     };
     llm_status_api_llm_status_get: {
         parameters: {
-            query?: never;
+            query?: {
+                fresh?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4702,6 +5147,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LlmStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    llm_summary_api_llm_summary_get: {
+        parameters: {
+            query?: {
+                window?: "1h" | "24h" | "7d";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -5371,6 +5856,37 @@ export interface operations {
             };
         };
     };
+    ledger_counts_api_projects__slug__ledger_counts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerCountsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     current_api_projects__slug__ledger_current_get: {
         parameters: {
             query?: {
@@ -5447,13 +5963,55 @@ export interface operations {
             };
         };
     };
+    digest_preview_api_projects__slug__ledger_digest_preview_get: {
+        parameters: {
+            query?: {
+                /** @description characters */
+                budget_chars?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DigestPreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     tail_api_projects__slug__ledger_entries_get: {
         parameters: {
             query?: {
                 after_seq?: number;
+                /** @description older than this seq */
+                before_seq?: number | null;
                 limit?: number;
                 /** @description comma-separated types */
                 types?: string | null;
+                /** @description comma-separated, any of: needs_you, accepted, rejected, hidden, decided */
+                status?: string | null;
+                /** @description questions nobody answered yet */
+                unanswered?: boolean;
+                /** @description comma-separated entry ids (at most 100), e.g. link targets */
+                ids?: string | null;
                 machine_id?: string | null;
                 /** @description filter by session */
                 session?: string | null;
@@ -6327,6 +6885,26 @@ export interface operations {
             };
         };
     };
+    task_counts_api_tasks_counts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskCounts"];
+                };
+            };
+        };
+    };
     get_task_api_tasks__task_id__get: {
         parameters: {
             query?: never;
@@ -6446,6 +7024,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssignmentOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_criterion_api_tasks__task_id__criteria__n__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CriterionCheck"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDetail"];
                 };
             };
             /** @description Validation Error */

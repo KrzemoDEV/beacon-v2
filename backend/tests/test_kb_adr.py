@@ -2,6 +2,7 @@
 
 import hashlib
 from datetime import UTC, date, datetime
+from typing import Any
 
 import httpx2
 import pytest
@@ -14,7 +15,7 @@ from beacon.config import Settings
 from beacon.kb import adr, frontmatter
 from beacon.kb.base import KnowledgeBase, SplitKb
 from beacon.kb.silverbullet import SilverBulletKb
-from beacon.ledger import review
+from beacon.ledger import queries, review
 from beacon.models import AuditEntry, Job, KbAdrRequest, LedgerCurrent, Project
 from tests.board_helpers import run_db
 from tests.fakes.fake_kb import FakeKb
@@ -343,3 +344,117 @@ def test_preview_endpoint(
     assert "# ADR-004: Do it" in body["markdown"]
     assert fake.puts == []
     assert user_client.get("/api/projects/demo/decisions/999/adr-preview").status_code == 404
+
+
+def test_a_new_decision_on_a_subject_names_the_adr_it_supersedes(
+    settings: Settings, fake: FakeKb, demo: str, user_client: TestClient
+) -> None:
+    first_seq = propose_and_accept(settings, demo)
+    [first] = requests(settings)
+    assert first.supersedes_ref is None  # nothing was in force on db/pool
+    done = run(settings, fake.kb(), first.id)
+    assert done is not None and done.kb_ref is not None
+    old = done.kb_ref
+    assert "Supersedes" not in (fake.text(old) or "")
+
+    proposal = add(
+        settings,
+        agent(settings, demo, "s-again"),
+        demo,
+        type="decision",
+        subject="db/pool",
+        summary="Pool size 16",
+    )
+    use_kb(user_client, fake.kb(writable=False))
+
+    def preview(seq: int) -> dict[str, Any]:
+        response = user_client.get(f"/api/projects/demo/decisions/{seq}/adr-preview")
+        assert response.status_code == 200, response.text
+        body: dict[str, Any] = response.json()
+        return body
+
+    shown = preview(proposal.entry.seq)
+    assert shown["supersedes_kb_ref"] == old
+    assert f"Supersedes: [[{old}]]" in shown["markdown"]
+
+    async def accept(db: AsyncSession) -> int:
+        project = await db.get_one(Project, demo)
+        return (await review.accept(db, OWNER, project, proposal.entry.id)).entry.seq
+
+    second_seq = run_db(settings, accept)
+    second = requests(settings)[1]
+    # Captured at acceptance: the job runs after the accepted slot moved on.
+    assert second.supersedes_entry_id == first.entry_id
+    created = run(settings, fake.kb(), second.id)
+    assert created is not None and created.kb_ref is not None
+    assert created.supersedes_ref == old
+    assert f"Supersedes: [[{old}]]" in (fake.text(created.kb_ref) or "")
+    # The old ADR page is never edited.
+    assert "Supersedes" not in (fake.text(old) or "")
+    # Once decided, there is nothing left to preview a replacement for.
+    for seq in (proposal.entry.seq, second_seq, first_seq):
+        assert preview(seq)["supersedes_kb_ref"] is None
+
+
+def _decide(settings: Settings, project_id: str, entry_id: str, *, retract: bool = False) -> int:
+    async def go(db: AsyncSession) -> int:
+        project = await db.get_one(Project, project_id)
+        if retract:
+            return (await review.retract(db, OWNER, project, entry_id, "wrong")).entry.seq
+        return (await review.accept(db, OWNER, project, entry_id)).entry.seq
+
+    return run_db(settings, go)
+
+
+def _propose(settings: Settings, project_id: str, session: str, summary: str) -> queries.Entry:
+    appended = add(
+        settings,
+        agent(settings, project_id, session),
+        project_id,
+        type="decision",
+        subject="db/pool",
+        summary=summary,
+    )
+    return appended.entry
+
+
+def test_a_retracted_decision_is_not_superseded(
+    settings: Settings, fake: FakeKb, demo: str, user_client: TestClient
+) -> None:
+    propose_and_accept(settings, demo)
+    [first] = requests(settings)
+    done = run(settings, fake.kb(), first.id)
+    assert done is not None and done.kb_ref is not None
+    _decide(settings, demo, first.entry_id, retract=True)
+
+    proposal = _propose(settings, demo, "s-later", "Pool size 16")
+    use_kb(user_client, fake.kb(writable=False))
+    url = f"/api/projects/demo/decisions/{proposal.seq}/adr-preview"
+    shown = user_client.get(url).json()
+    assert shown["supersedes_kb_ref"] is None
+
+    _decide(settings, demo, proposal.id)
+    second = requests(settings)[1]
+    assert second.supersedes_entry_id is None
+    created = run(settings, fake.kb(), second.id)
+    assert created is not None and created.kb_ref is not None
+    assert created.supersedes_ref is None
+    assert "Supersedes" not in (fake.text(created.kb_ref) or "")
+
+
+def test_two_acceptances_close_together_name_the_right_page(
+    settings: Settings, fake: FakeKb, demo: str
+) -> None:
+    """The second decision is accepted before the first one's page exists:
+    the page it replaces is looked up when the second page is written."""
+    propose_and_accept(settings, demo)
+    _decide(settings, demo, _propose(settings, demo, "s-quick", "Pool size 16").id)
+    first, second = requests(settings)
+    assert second.supersedes_entry_id == first.entry_id
+
+    done = run(settings, fake.kb(), first.id)
+    assert done is not None and done.kb_ref is not None
+    created = run(settings, fake.kb(), second.id)
+    assert created is not None and created.kb_ref is not None
+    assert created.supersedes_ref == done.kb_ref
+    assert f"Supersedes: [[{done.kb_ref}]]" in (fake.text(created.kb_ref) or "")

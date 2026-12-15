@@ -263,6 +263,25 @@ def test_the_memory_is_paged_by_id(
     assert shown == sorted(shown, reverse=True)
 
 
+def test_the_total_counts_every_chunk_however_it_is_paged(
+    panel: TestClient, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(memory_view, "PAGE_SIZE", 5)
+    first = memory(panel)
+    second = memory(panel, before=first["next_before"])
+    assert first["total"] == second["total"] == 8
+
+
+def test_the_total_follows_the_kind_and_state_filters(panel: TestClient, seed: Seed) -> None:
+    kinds = ["ledger_entry", "kb_page", "transcript_window"]
+    assert memory(panel, kind=kinds)["total"] == 7
+    # Only the transcript chunk has its embedding; the rest wait for the worker.
+    assert memory(panel, kind=kinds, embedded=False)["total"] == 6
+    assert memory(panel, kind=kinds, embedded=True)["total"] == 1
+    assert memory(panel, kind=kinds, embedded=False, skipped=False)["total"] == 2
+    assert memory(panel, kind="chat_summary")["total"] == 0
+
+
 def test_the_memory_can_be_filtered_by_kind(panel: TestClient, seed: Seed) -> None:
     chunks = all_chunks(panel, kind="ledger_entry")
     assert {c["id"] for c in chunks} == {seed.ids[n] for n in seed.ledger_ids}

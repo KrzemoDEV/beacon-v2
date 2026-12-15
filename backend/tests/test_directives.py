@@ -512,3 +512,20 @@ def test_the_delivered_brief_names_the_tasks_branch(on: TestClient) -> None:
     context = context_of(body)
     assert f"`git switch -c beacon/{task_id} origin/main`" in context
     assert f"`{DEFAULT_REMOTE}`" in context
+
+
+@pytest.mark.parametrize("budget", sorted({*BUDGETS.values(), DEFAULT_BUDGET}))
+def test_numbering_the_most_criteria_still_fits_the_budget(budget: int) -> None:
+    # As many criteria as the acceptance limit holds: numbering widens the
+    # box of each from 3 to up to 5 characters, and the framing must still fit.
+    item = "- [ ] x\n"
+    acceptance = (item * (service.MAX_ACCEPTANCE // len(item)))[: service.MAX_ACCEPTANCE]
+    directive = _directive(
+        title="t" * service.MAX_TITLE, brief="x" * service.MAX_BRIEF, acceptance=acceptance
+    )
+
+    rendered = directives.render(directive, budget)
+
+    assert len(rendered) <= budget
+    assert "- [1] x\n" in rendered and "- [250] x" in rendered
+    assert rendered.endswith("carry on with this task.")

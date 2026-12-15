@@ -8,14 +8,14 @@ describes, so the log can never claim a write that did not happen.
 import hashlib
 import json
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import Principal
-from beacon.models import AuditEntry
+from beacon.models import AuditEntry, AuditOutcome
 
-Outcome = Literal["ok", "denied", "error", "refused"]
+Outcome = AuditOutcome
 
 
 def digest(payload: Any) -> str | None:

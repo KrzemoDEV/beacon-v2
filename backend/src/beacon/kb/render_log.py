@@ -6,7 +6,8 @@ link to the panel when ``BEACON_PUBLIC_URL`` is set.
 
 ``status`` entries never go to the KB (they are heartbeats, not knowledge),
 nor do checkpoints and retractions. ``private`` entries are excluded in
-the query (``include_private=False``, as for every agent).
+the query (``include_private=False``, as for every agent); a ``count(*)``
+in the database counts them for the panel (``kb_writes.private_left_out``).
 
 **Days.** A day runs from local midnight to local midnight in the process
 time zone (``TZ``, which compose sets). ``zoneinfo.ZoneInfo`` gives a
@@ -28,7 +29,9 @@ from beacon.kb import panel_url as kb_panel_url
 from beacon.kb import sanitize
 from beacon.kb.render_digest import (
     MAX_PAGE_BYTES,
+    LeftOut,
     Withheld,
+    count_private,
     page_header,
     who_of,
 )
@@ -126,8 +129,8 @@ def render(page: LogPage) -> str:
 
 async def build(
     db: AsyncSession, project: Project, day: date, *, zone: tzinfo, settings: Settings
-) -> tuple[LogPage, int]:
-    """The day's page inputs and how many entries were withheld."""
+) -> tuple[LogPage, LeftOut]:
+    """The day's page inputs and how many entries were left out."""
     start, end = day_bounds(day, zone)
     withheld = Withheld()
     entries = withheld.keep(
@@ -162,4 +165,11 @@ async def build(
         lines=lines,
         panel_url=kb_panel_url(settings),
     )
-    return page, withheld.count
+    # Counted in the database: no private row is read, and MAX_ENTRIES does not cap it.
+    private = await count_private(
+        db,
+        project.project_id,
+        "e.type = ANY(:types) AND e.recorded_at >= :start AND e.recorded_at < :end",
+        {"types": list(LOG_TYPES), "start": start, "end": end},
+    )
+    return page, LeftOut(secrets=withheld.count, private=private)

@@ -34,6 +34,8 @@ REQUEST_TIMEOUT_SECONDS = 900.0
 NOT_CONFIGURED = "the review model is not configured (BEACON_REVIEW_AI_BASE_URL is not set)"
 # What the endpoint reports when the answer stopped at ``max_tokens``.
 FINISHED_AT_TOKEN_LIMIT = "length"
+# The caller name in the OpenAI ``user`` field (see ``ai/client.py``).
+CALLER_REVIEW = "beacon.review"
 
 # Tests point this at the in-process fake server; None means real HTTP.
 transport: httpx2.AsyncBaseTransport | None = None
@@ -108,6 +110,7 @@ class ReviewModelClient:
                 model=model,
                 messages=messages,  # type: ignore[arg-type]  # the SDK wants its own TypedDicts
                 max_tokens=max_tokens,
+                user=CALLER_REVIEW,
             )
         except Exception as exc:
             # The chat client's mapping of SDK and transport errors to one

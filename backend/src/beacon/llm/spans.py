@@ -37,6 +37,26 @@ MAX_FIELD_CHARS: Final = 200
 # Every other reason (stop, tool_calls, end_turn, ...) is a normal end.
 ERROR_FINISH_REASONS: Final = frozenset({"error", "content_filter", "length"})
 
+# The OpenInference span kinds LiteLLM gives a model call: chat and text
+# completions are LLM, ``/v1/embeddings`` is EMBEDDING. The proxy's own
+# spans (the request, guardrails) have other kinds.
+CALL_SPAN_KINDS: Final = ("LLM", "EMBEDDING")
+EMBEDDING_SPAN_KIND: Final = "EMBEDDING"
+
+# Who sent the request, most telling first. Beacon names its own requests
+# ("beacon.chat") in the OpenAI ``user`` field; LiteLLM exports that as
+# ``user.id`` (OpenInference, its Phoenix callback) or ``llm.user`` (its
+# plain OpenTelemetry callback), and its proxy keeps it as the end user in
+# the metadata. A request without one shows the address it came from.
+CALLER_KEYS: Final = (
+    "user.id",
+    "llm.user",
+    "metadata.user_api_key_end_user_id",
+    "metadata.requester_ip_address",
+)
+# Spans are named ``<operation> <model>`` ("chat orchestrator").
+_OPERATION_PREFIXES: Final = ("chat ", "embeddings ", "text_completion ")
+
 _INDEXED_MESSAGE: Final = re.compile(r"llm\.(input|output)_messages\.(\d{1,6})\.message\.(.+)")
 _INDEXED_TOOL_CALL: Final = re.compile(
     r"tool_calls\.(\d{1,6})\.tool_call\.function\.(name|arguments)"
@@ -61,7 +81,8 @@ class Call:
     prompt_tokens: int | None
     completion_tokens: int | None
     total_tokens: int | None
-    # Who sent the request, as the proxy recorded it (an address).
+    # Who sent the request: the name a client gave (Beacon's own requests
+    # say "beacon.chat", "beacon.review", ...), else its address.
     caller: str | None
     route: str | None
     # False when the server recorded no prompt/answer text.
@@ -114,12 +135,12 @@ def parse_call(span: object) -> Call | None:
         duration_ms=_duration_ms(started_at, _when(span.get("end_time"))),
         model=_text(attrs, "gen_ai.request.model", "llm.model_name") or _model_from_name(span),
         upstream_model=_text(attrs, "litellm.provider.model"),
-        status=_status(span.get("status_code"), finish_reason),
+        status=_status(span.get("status_code"), finish_reason, span.get("span_kind")),
         finish_reason=finish_reason,
         prompt_tokens=_count(attrs, "gen_ai.usage.input_tokens", "llm.token_count.prompt"),
         completion_tokens=_count(attrs, "gen_ai.usage.output_tokens", "llm.token_count.completion"),
         total_tokens=_count(attrs, "gen_ai.usage.total_tokens", "llm.token_count.total"),
-        caller=_text(attrs, "metadata.requester_ip_address"),
+        caller=_text(attrs, *CALLER_KEYS),
         route=_text(attrs, "litellm.request.route"),
         content_captured=_has_content(attrs),
     )
@@ -177,10 +198,14 @@ def _count(attrs: dict[str, Any], *keys: str) -> int | None:
 
 
 def _model_from_name(span: dict[str, Any]) -> str | None:
-    """The span is named ``chat <model>``; used when no attribute says."""
+    """The span is named ``chat <model>`` (``embeddings <model>``, ...); used
+    when no attribute says."""
     name = span.get("name")
-    if isinstance(name, str) and name.startswith("chat "):
-        return name[len("chat ") :].strip()[:MAX_FIELD_CHARS] or None
+    if not isinstance(name, str):
+        return None
+    for prefix in _OPERATION_PREFIXES:
+        if name.startswith(prefix):
+            return name[len(prefix) :].strip()[:MAX_FIELD_CHARS] or None
     return None
 
 
@@ -198,13 +223,14 @@ def _finish_reason(attrs: dict[str, Any]) -> str | None:
     return None
 
 
-def _status(status_code: object, finish_reason: str | None) -> CallStatus:
+def _status(status_code: object, finish_reason: str | None, span_kind: object) -> CallStatus:
     code = status_code.upper() if isinstance(status_code, str) else ""
     if code == "ERROR" or finish_reason in ERROR_FINISH_REASONS:
         return "error"
     # LiteLLM leaves the OpenTelemetry status UNSET on success, so a finish
-    # reason is the better sign of a call that went through.
-    if code == "OK" or finish_reason is not None:
+    # reason is the better sign of a call that went through. An embedding
+    # has no finish reason at all: one that did not fail went through.
+    if code == "OK" or finish_reason is not None or span_kind == EMBEDDING_SPAN_KIND:
         return "ok"
     return "unknown"
 

@@ -32,6 +32,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.ledger.filters import UNANSWERED, StatusBucket, any_bucket_sql
+
 ENTRY_COLUMNS = (
     "project_id",
     "seq",
@@ -140,7 +142,7 @@ _FLAGS = """
 """
 
 
-def _entries_sql(where: str, *, ephemeral: bool = True) -> str:
+def entries_sql(where: str, *, ephemeral: bool = True) -> str:
     """Both tables, with flags, filtered by ``where`` (a fixed fragment that
     refers to ``e.`` columns and bind parameters)."""
     permanent = (
@@ -157,13 +159,81 @@ def _entries_sql(where: str, *, ephemeral: bool = True) -> str:
     return f"{permanent} UNION ALL {short_lived}"
 
 
-def _hidden_filter(include_hidden: bool) -> str:
+def hidden_filter(include_hidden: bool) -> str:
     return "TRUE" if include_hidden else "NOT t.retracted AND NOT t.quarantined"
 
 
 async def _fetch(db: AsyncSession, sql: str, params: dict[str, Any]) -> list[Entry]:
     rows = (await db.execute(text(sql), params)).mappings().all()
     return [Entry.from_row(row) for row in rows]
+
+
+@dataclass(frozen=True, slots=True)
+class EntryFilter:
+    """What a list asks for, on top of what the reader may see. Every field
+    narrows the list; the defaults narrow nothing."""
+
+    after_seq: int = 0
+    before_seq: int | None = None
+    types: tuple[str, ...] = ()
+    machine_id: str | None = None
+    session_id: str | None = None
+    # Entry ids (upper case); None: any. An empty tuple matches nothing.
+    ids: tuple[str, ...] | None = None
+    # Entries in any of these status buckets (``filters.py``); empty: any.
+    statuses: tuple[StatusBucket, ...] = ()
+    # Questions nobody answered yet (in a way the reader can see).
+    unanswered: bool = False
+
+
+async def entries(
+    db: AsyncSession,
+    project_id: str,
+    *,
+    now: datetime,
+    filters: EntryFilter,
+    limit: int,
+    include_private: bool,
+    include_hidden: bool,
+    newest_first: bool = False,
+) -> list[Entry]:
+    """The entries ``filters`` picks, oldest first (or the newest ``limit``
+    of them, newest first)."""
+    # ``where`` filters each table's rows, ``outer`` the rows with their flags.
+    where = ["e.seq > :after"]
+    outer = [hidden_filter(include_hidden)]
+    params: dict[str, Any] = {
+        "pid": project_id,
+        "vis": visibilities(include_private=include_private),
+        "now": now,
+        "after": filters.after_seq,
+        "limit": limit,
+    }
+    if filters.before_seq is not None:
+        where.append("e.seq < :before")
+        params["before"] = filters.before_seq
+    if filters.types:
+        where.append("e.type = ANY(:types)")
+        params["types"] = list(filters.types)
+    if filters.machine_id is not None:
+        where.append("e.machine_id = :machine_id")
+        params["machine_id"] = filters.machine_id
+    if filters.session_id is not None:
+        where.append("e.session_id = :session_id")
+        params["session_id"] = filters.session_id
+    if filters.ids is not None:
+        where.append("e.id = ANY(:ids)")
+        params["ids"] = list(filters.ids)
+    if filters.statuses:
+        outer.append(any_bucket_sql(filters.statuses, include_hidden=include_hidden))
+    if filters.unanswered:
+        outer.append(UNANSWERED)
+    order = "DESC" if newest_first else "ASC"
+    sql = (
+        f"SELECT * FROM ({entries_sql(' AND '.join(where))}) t "
+        f"WHERE {' AND '.join(outer)} ORDER BY t.seq {order} LIMIT :limit"
+    )
+    return await _fetch(db, sql, params)
 
 
 async def tail(
@@ -176,35 +246,20 @@ async def tail(
     types: Sequence[str] | None = None,
     include_private: bool,
     include_hidden: bool = False,
-    machine_id: str | None = None,
-    session_id: str | None = None,
     newest_first: bool = False,
 ) -> list[Entry]:
     """Entries after ``after_seq``, oldest first (or the newest ``limit``
     of them, newest first)."""
-    where = ["e.seq > :after"]
-    params: dict[str, Any] = {
-        "pid": project_id,
-        "vis": visibilities(include_private=include_private),
-        "now": now,
-        "after": after_seq,
-        "limit": limit,
-    }
-    if types:
-        where.append("e.type = ANY(:types)")
-        params["types"] = list(types)
-    if machine_id is not None:
-        where.append("e.machine_id = :machine_id")
-        params["machine_id"] = machine_id
-    if session_id is not None:
-        where.append("e.session_id = :session_id")
-        params["session_id"] = session_id
-    order = "DESC" if newest_first else "ASC"
-    sql = (
-        f"SELECT * FROM ({_entries_sql(' AND '.join(where))}) t "
-        f"WHERE {_hidden_filter(include_hidden)} ORDER BY t.seq {order} LIMIT :limit"
+    return await entries(
+        db,
+        project_id,
+        now=now,
+        filters=EntryFilter(after_seq=after_seq, types=tuple(types or ())),
+        limit=limit,
+        include_private=include_private,
+        include_hidden=include_hidden,
+        newest_first=newest_first,
     )
-    return await _fetch(db, sql, params)
 
 
 async def recorded_between(
@@ -221,8 +276,8 @@ async def recorded_between(
     first, without retracted or quarantined ones (the KB's daily log)."""
     where = "e.type = ANY(:types) AND e.recorded_at >= :start AND e.recorded_at < :end"
     sql = (
-        f"SELECT * FROM ({_entries_sql(where, ephemeral=False)}) t "
-        f"WHERE {_hidden_filter(False)} ORDER BY t.seq LIMIT :limit"
+        f"SELECT * FROM ({entries_sql(where, ephemeral=False)}) t "
+        f"WHERE {hidden_filter(False)} ORDER BY t.seq LIMIT :limit"
     )
     params = {
         "pid": project_id,
@@ -259,8 +314,8 @@ async def verdicts(
         "AND e.trust = 'human' AND e.seq <= :upto"
     )
     sql = (
-        f"SELECT * FROM ({_entries_sql(where, ephemeral=False)}) t "
-        f"WHERE {_hidden_filter(include_hidden)} ORDER BY t.seq"
+        f"SELECT * FROM ({entries_sql(where, ephemeral=False)}) t "
+        f"WHERE {hidden_filter(include_hidden)} ORDER BY t.seq"
     )
     params = {
         "pid": project_id,
@@ -286,7 +341,7 @@ async def count_after(
 ) -> int:
     """How many visible entries there are after ``after_seq`` (for the
     digest's "K older entries omitted")."""
-    sql = f"SELECT count(*) FROM ({_entries_sql('e.seq > :after')}) t WHERE {_hidden_filter(False)}"
+    sql = f"SELECT count(*) FROM ({entries_sql('e.seq > :after')}) t WHERE {hidden_filter(False)}"
     params = {
         "pid": project_id,
         "vis": visibilities(include_private=include_private),
@@ -306,8 +361,8 @@ async def get_entry(
     include_hidden: bool = True,
 ) -> Entry | None:
     sql = (
-        f"SELECT * FROM ({_entries_sql('e.id = :id')}) t "
-        f"WHERE {_hidden_filter(include_hidden)} LIMIT 1"
+        f"SELECT * FROM ({entries_sql('e.id = :id')}) t "
+        f"WHERE {hidden_filter(include_hidden)} LIMIT 1"
     )
     entries = await _fetch(
         db,
@@ -327,7 +382,7 @@ async def entries_by_seq(
 ) -> dict[int, Entry]:
     if not seqs:
         return {}
-    sql = f"SELECT * FROM ({_entries_sql('e.seq = ANY(:seqs)', ephemeral=False)}) t"
+    sql = f"SELECT * FROM ({entries_sql('e.seq = ANY(:seqs)', ephemeral=False)}) t"
     entries = await _fetch(
         db,
         sql,
@@ -413,15 +468,9 @@ async def open_questions(
     db: AsyncSession, project_id: str, *, include_private: bool, limit: int = 100
 ) -> list[Entry]:
     """Questions nobody answered (no visible answer refers to them)."""
-    where = (
-        "e.type = 'question' AND NOT EXISTS (SELECT 1 FROM ledger a "
-        "WHERE a.project_id = e.project_id AND a.answers = e.id "
-        "AND a.visibility = ANY(:vis) AND NOT EXISTS (SELECT 1 FROM ledger_retracted r "
-        "WHERE r.project_id = a.project_id AND r.entry_id = a.id))"
-    )
     sql = (
-        f"SELECT * FROM ({_entries_sql(where, ephemeral=False)}) t "
-        f"WHERE {_hidden_filter(False)} ORDER BY t.seq DESC LIMIT :limit"
+        f"SELECT * FROM ({entries_sql("e.type = 'question'", ephemeral=False)}) t "
+        f"WHERE {UNANSWERED} ORDER BY t.seq DESC LIMIT :limit"
     )
     return await _fetch(
         db,
@@ -434,8 +483,8 @@ async def latest_checkpoint(
     db: AsyncSession, project_id: str, *, include_private: bool
 ) -> Entry | None:
     sql = (
-        f"SELECT * FROM ({_entries_sql("e.type = 'checkpoint'", ephemeral=False)}) t "
-        f"WHERE {_hidden_filter(False)} ORDER BY t.seq DESC LIMIT 1"
+        f"SELECT * FROM ({entries_sql("e.type = 'checkpoint'", ephemeral=False)}) t "
+        f"WHERE {hidden_filter(False)} ORDER BY t.seq DESC LIMIT 1"
     )
     entries = await _fetch(
         db, sql, {"pid": project_id, "vis": visibilities(include_private=include_private)}
@@ -459,9 +508,9 @@ async def search(
     unlike ``to_tsquery``.
     """
     sql = (
-        f"SELECT t.* FROM ({_entries_sql('TRUE', ephemeral=False)}) t "
+        f"SELECT t.* FROM ({entries_sql('TRUE', ephemeral=False)}) t "
         "JOIN ledger s ON s.project_id = t.project_id AND s.seq = t.seq "
-        f"WHERE {_hidden_filter(include_hidden)} "
+        f"WHERE {hidden_filter(include_hidden)} "
         "AND s.search @@ websearch_to_tsquery('simple', :q) "
         "ORDER BY ts_rank(s.search, websearch_to_tsquery('simple', :q)) DESC, t.seq DESC "
         "LIMIT :limit"
@@ -495,16 +544,20 @@ class ReviewItem:
     proposal: Entry
     # The decision the proposal would replace, if one is accepted.
     accepted: Entry | None
+    # Where that decision lives in the knowledge base (its ADR page).
+    kb_ref: str | None
 
 
 async def review_queue(db: AsyncSession) -> list[ReviewItem]:
-    """Pending proposals across every project, oldest first."""
+    """Pending proposals across every project, oldest first. An archived
+    project's ledger is read-only, so its proposals wait for nobody."""
     rows = (
         await db.execute(
             text(
                 "SELECT c.project_id, p.slug FROM ledger_current c "
                 "JOIN projects p ON p.project_id = c.project_id "
-                "WHERE c.pending_seq IS NOT NULL GROUP BY c.project_id, p.slug ORDER BY p.slug"
+                "WHERE c.pending_seq IS NOT NULL AND p.archived_at IS NULL "
+                "GROUP BY c.project_id, p.slug ORDER BY p.slug"
             )
         )
     ).all()
@@ -521,6 +574,7 @@ async def review_queue(db: AsyncSession) -> list[ReviewItem]:
                         subject=item.subject,
                         proposal=item.pending,
                         accepted=item.accepted,
+                        kb_ref=item.kb_ref,
                     )
                 )
     items.sort(key=lambda i: i.proposal.recorded_at)

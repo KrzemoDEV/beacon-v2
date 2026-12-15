@@ -28,8 +28,19 @@ log = logging.getLogger(__name__)
 # The advisory-lock namespace for chat turns (the two-key form), so these
 # locks never collide with any other use of advisory locks.
 LOCK_CLASS = 8008
-_TRY_LOCK = text("SELECT pg_try_advisory_lock(:cls, hashtext(:key))")
-_UNLOCK = text("SELECT pg_advisory_unlock(:cls, hashtext(:key))")
+# The second key: the conversation id hashed to an int4. The one formula for
+# taking, releasing and probing the lock, so the three can never disagree.
+LOCK_KEY_SQL = "hashtext(:key)"
+_TRY_LOCK = text(f"SELECT pg_try_advisory_lock(:cls, {LOCK_KEY_SQL})")
+_UNLOCK = text(f"SELECT pg_advisory_unlock(:cls, {LOCK_KEY_SQL})")
+# pg_locks shows a two-key advisory lock as classid = key 1, objid = key 2
+# (the int4 seen as an unsigned oid, hence the cast) and objsubid = 2. Locks
+# are per database, and the test databases share one server.
+_HELD = text(
+    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'"
+    " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    f" AND classid = :cls AND objid = ({LOCK_KEY_SQL})::oid AND objsubid = 2 AND granted)"
+)
 # How long a continuation (after an Approve click) waits for a running turn.
 CONTINUE_WAIT_SECONDS = 120.0
 
@@ -40,6 +51,12 @@ class TurnHandle:
 
     queue: asyncio.Queue[TurnEvent | None] = field(default_factory=asyncio.Queue)
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+async def is_answering(db: AsyncSession, conversation_id: str) -> bool:
+    """True while a turn of this conversation holds its lock, in any process."""
+    held = await db.scalar(_HELD, {"cls": LOCK_CLASS, "key": conversation_id})
+    return bool(held)
 
 
 class ChatRunner:

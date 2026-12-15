@@ -21,11 +21,13 @@ Two failure kinds, as in v1:
   model name the proxy does not know, a malformed answer).
 """
 
+import asyncio
 import logging
 import math
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx2
@@ -43,7 +45,19 @@ log = logging.getLogger(__name__)
 REQUEST_TIMEOUT_SECONDS = 120.0
 STATUS_TIMEOUT_SECONDS = 2.0
 STATUS_CACHE_SECONDS = 15.0
+# A check the panel asks for explicitly (``?fresh=true``) still reuses one
+# younger than this: a button pressed in a loop cannot hammer the proxy.
+FRESH_FLOOR_SECONDS = 2.0
 OFFLINE_STATUSES = frozenset({502, 503, 504})
+
+# Every request names its purpose in the OpenAI ``user`` field, so a traced
+# call says "beacon.chat" instead of the server's address (``llm/spans.py``
+# reads it back). Fixed words, never a person, a secret or session text.
+CALLER_CHAT = "beacon.chat"
+CALLER_ALERT = "beacon.alert"
+CALLER_SUMMARY = "beacon.summary"
+CALLER_SEARCH = "beacon.search"
+CALLER_KB_INDEX = "beacon.kb-index"
 
 # Tests point this at the in-process fake server; None means real HTTP.
 transport: httpx2.AsyncBaseTransport | None = None
@@ -99,6 +113,8 @@ class Reachability:
     reachable: bool
     models: list[str]
     detail: str | None
+    # When the endpoint was asked (the answer may come from the cache).
+    checked_at: datetime
 
 
 class AiClient:
@@ -112,6 +128,8 @@ class AiClient:
         self.settings = settings
         self._client: AsyncOpenAI | None = None
         self._status: tuple[float, Reachability] | None = None
+        # One check at a time: requests that arrive meanwhile take its answer.
+        self._status_lock = asyncio.Lock()
 
     @property
     def configured(self) -> bool:
@@ -144,21 +162,26 @@ class AiClient:
 
     # --- status ---------------------------------------------------------------
 
-    async def reachability(self) -> Reachability:
+    async def reachability(self, *, fresh: bool = False) -> Reachability:
         """Whether the endpoint answers ``GET /models`` within 2 s. Cached
-        15 s, so a panel polling the status does not hammer the proxy."""
-        now = time.monotonic()
-        if self._status is not None and now - self._status[0] < STATUS_CACHE_SECONDS:
-            return self._status[1]
-        try:
-            page = await self.sdk().with_options(timeout=STATUS_TIMEOUT_SECONDS).models.list()
-            result = Reachability(True, [m.id for m in page.data], None)
-        except AiUnavailable:
-            raise
-        except Exception as exc:
-            result = Reachability(False, [], failure(exc).message)
-        self._status = (now, result)
-        return result
+        15 s, so a panel polling the status does not hammer the proxy;
+        ``fresh`` asks again unless the last check is under 2 s old."""
+        max_age = FRESH_FLOOR_SECONDS if fresh else STATUS_CACHE_SECONDS
+        async with self._status_lock:
+            now = time.monotonic()
+            if self._status is not None and now - self._status[0] < max_age:
+                return self._status[1]
+            checked_at = datetime.now(UTC)
+            try:
+                status_sdk = self.sdk().with_options(timeout=STATUS_TIMEOUT_SECONDS)
+                page = await status_sdk.models.list()
+                result = Reachability(True, [m.id for m in page.data], None, checked_at)
+            except AiUnavailable:
+                raise
+            except Exception as exc:
+                result = Reachability(False, [], failure(exc).message, checked_at)
+            self._status = (now, result)
+            return result
 
     # --- chat -------------------------------------------------------------------
 
@@ -188,6 +211,7 @@ class AiClient:
                 # Ask for token counts in the last chunk (the budget is
                 # calibrated from them); servers that ignore it are fine.
                 stream_options={"include_usage": True},
+                user=CALLER_CHAT,
             )
             async with stream:
                 async for chunk in stream:
@@ -204,7 +228,8 @@ class AiClient:
         timeout_seconds: float,
         max_tokens: int = 300,
     ) -> str:
-        """One non-streamed completion constrained to a JSON schema; its text."""
+        """One non-streamed completion constrained to a JSON schema; its text
+        (the alert one-liners)."""
         # The SDK's own per-request timeout, not asyncio's: it closes the
         # HTTP request cleanly.
         sdk = self.sdk().with_options(timeout=timeout_seconds)
@@ -217,6 +242,7 @@ class AiClient:
                     "type": "json_schema",
                     "json_schema": {"name": "answer", "schema": schema, "strict": True},
                 },
+                user=CALLER_ALERT,
             )
         except Exception as exc:
             raise failure(exc) from exc
@@ -233,6 +259,7 @@ class AiClient:
                 model=model,
                 messages=messages,  # type: ignore[arg-type]
                 max_tokens=max_tokens,
+                user=CALLER_SUMMARY,
             )
         except Exception as exc:
             raise failure(exc) from exc
@@ -242,12 +269,15 @@ class AiClient:
 
     # --- embeddings ---------------------------------------------------------------
 
-    async def embed(self, texts: list[str], *, query: bool = False) -> list[list[float]]:
+    async def embed(
+        self, texts: list[str], *, query: bool = False, caller: str = CALLER_SEARCH
+    ) -> list[list[float]]:
         """L2-normalised 1024-d vectors, one per text.
 
         ``query=True`` prepends ``BEACON_AI_EMBED_QUERY_PREFIX``: some
         embedders are trained with an instruction on the query side only, so
-        documents are embedded without it and searches with it.
+        documents are embedded without it and searches with it. The indexer
+        passes ``caller=CALLER_KB_INDEX``.
         """
         model = self.settings.ai_embed_model
         if model is None:
@@ -255,7 +285,7 @@ class AiClient:
         prefix = self.settings.ai_embed_query_prefix if query else ""
         try:
             response = await self.sdk().embeddings.create(
-                model=model, input=[prefix + text for text in texts]
+                model=model, input=[prefix + text for text in texts], user=caller
             )
         except Exception as exc:
             raise failure(exc) from exc

@@ -295,8 +295,9 @@ async def _flag_owned_conflicts(
         current = listed.get(write.path)
         if current == write.recorded_last_modified:
             continue
-        reason = "deleted outside Beacon" if current is None else "edited outside Beacon"
-        await writes.mark_conflict(db, write, reason, now, actor=writes.POLLER)
+        reason: writes.ConflictReason = "deleted" if current is None else "edited"
+        detail = f"{reason} outside Beacon"
+        await writes.mark_conflict(db, write, reason, detail, now, actor=writes.POLLER)
         report.conflicts.append(write.path)
 
 

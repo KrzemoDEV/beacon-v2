@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai import client
-from beacon.ai.client import AiClient, AiFailed, AiUnavailable
+from beacon.ai.client import CALLER_KB_INDEX, AiClient, AiFailed, AiUnavailable
 from beacon.config import Settings, get_settings
 from beacon.models import Embedding
 from beacon.retrieval.enqueue import embed_on
@@ -48,7 +48,7 @@ async def embed_batch(db: AsyncSession, ai: AiClient, settings: Settings) -> int
     ).all()
     if not rows:
         return 0
-    vectors = await ai.embed([row.content for row in rows], query=False)
+    vectors = await ai.embed([row.content for row in rows], query=False, caller=CALLER_KB_INDEX)
     now = datetime.now(UTC)
     for row, vector in zip(rows, vectors, strict=True):
         row.embedding = vector

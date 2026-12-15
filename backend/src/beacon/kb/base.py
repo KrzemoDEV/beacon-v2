@@ -23,7 +23,21 @@ checks that structurally wherever one is expected.
 """
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Protocol
+
+# SilverBullet reports milliseconds, the folder adapter nanoseconds
+# (``st_mtime_ns``). Milliseconds stay below this until the year 5138;
+# nanoseconds passed it on 2 January 1970.
+_NANOSECONDS_FROM = 10**14
+
+
+def modified_at(last_modified: int) -> datetime:
+    """A ``last_modified`` as a time, for showing only (it is never ordered
+    or compared with Beacon's clock)."""
+    if last_modified >= _NANOSECONDS_FROM:
+        return datetime.fromtimestamp(last_modified / 1_000_000_000, UTC)
+    return datetime.fromtimestamp(last_modified / 1000, UTC)
 
 
 # frozen=True: a value object. Nothing downstream can change a listing

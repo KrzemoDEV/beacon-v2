@@ -40,7 +40,7 @@ ALLOWED: dict[Action, frozenset[str]] = {
 }
 
 
-async def _rebaseline(kb: KnowledgeBase, row: KbWrite) -> None:
+async def _rebaseline(kb: KnowledgeBase, row: KbWrite, now: datetime) -> None:
     """The page as it is now becomes what the guard compares against.
     ``content_sha256=None`` makes the next write a real write."""
     try:
@@ -49,7 +49,7 @@ async def _rebaseline(kb: KnowledgeBase, row: KbWrite) -> None:
         raise BadGateway(f"the KB could not be read: {exc}") from None
     row.recorded_last_modified = page.last_modified if page is not None else None
     row.content_sha256 = None
-    row.state = "ok"
+    writes.set_state(row, "ok", now)
     row.conflict_at = None
     row.last_error = None
 
@@ -76,10 +76,10 @@ async def resolve(
 
     outcome = None
     if action == "detach":
-        row.state = "detached"
+        writes.set_state(row, "detached", now)
         row.last_error = None
     else:
-        await _rebaseline(kb, row)
+        await _rebaseline(kb, row, now)
         if action == "overwrite":
             project = await db.get_one(Project, row.project_id)
             if project.kb_path is not None:

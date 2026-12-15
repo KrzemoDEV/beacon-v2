@@ -38,6 +38,7 @@ const billing: ReviewItem = {
   subject: "invoices/rounding",
   proposal,
   accepted: replaced,
+  kb_ref: null,
 };
 const infra: ReviewItem = {
   project: "infra",
@@ -53,6 +54,7 @@ const infra: ReviewItem = {
     provenance: { ...ledgerEntry().provenance, machine: "build-box", agent: "claude-code" },
   }),
   accepted: null,
+  kb_ref: null,
 };
 
 /** The queue on its own, in the router and query cache it needs. */

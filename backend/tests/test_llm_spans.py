@@ -7,7 +7,7 @@ import pytest
 
 from beacon.llm import spans
 from beacon.llm.spans import MAX_MESSAGE_CHARS, CallStatus
-from tests.fakes.fake_phoenix import llm_span, span_id, trace_id
+from tests.fakes.fake_phoenix import embedding_span, llm_span, span_id, trace_id
 
 
 def test_a_span_becomes_a_call() -> None:
@@ -90,6 +90,58 @@ def test_the_model_falls_back_to_the_span_name() -> None:
 
     assert call is not None
     assert call.model == "orchestrator"  # from "chat orchestrator"
+
+
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        pytest.param(
+            {"user.id": "beacon.chat", "llm.user": "x"}, "beacon.chat", id="openinference"
+        ),
+        pytest.param({"llm.user": "beacon.review"}, "beacon.review", id="otel"),
+        pytest.param(
+            {"metadata.user_api_key_end_user_id": "omp@studio"}, "omp@studio", id="end-user"
+        ),
+        pytest.param({"user.id": "  "}, "192.0.2.7", id="blank-name-falls-back"),
+        pytest.param({}, "192.0.2.7", id="no-name-is-the-address"),
+    ],
+)
+def test_the_caller_is_the_name_the_client_gave_else_its_address(
+    names: dict[str, str], expected: str
+) -> None:
+    call = spans.parse_call(llm_span(1, extra=names))
+
+    assert call is not None
+    assert call.caller == expected
+
+
+def test_an_embedding_without_a_finish_reason_is_ok_not_unknown() -> None:
+    call = spans.parse_call(embedding_span(2, caller="beacon.kb-index"))
+
+    assert call is not None
+    assert call.status == "ok"
+    assert call.finish_reason is None
+    assert call.model == "embed-small"
+    assert call.route == "/v1/embeddings"
+    assert call.caller == "beacon.kb-index"
+    assert (call.prompt_tokens, call.completion_tokens, call.total_tokens) == (12, None, 12)
+
+
+def test_a_failed_embedding_is_an_error() -> None:
+    call = spans.parse_call(embedding_span(2, status_code="ERROR"))
+
+    assert call is not None
+    assert call.status == "error"
+
+
+def test_the_embedding_model_falls_back_to_the_span_name() -> None:
+    span = embedding_span(3)
+    del span["attributes"]["gen_ai.request.model"]
+
+    call = spans.parse_call(span)
+
+    assert call is not None
+    assert call.model == "embed-small"  # from "embeddings embed-small"
 
 
 def test_a_span_without_attributes_is_a_bare_call() -> None:

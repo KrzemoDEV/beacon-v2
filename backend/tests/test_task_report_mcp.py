@@ -46,7 +46,7 @@ def _error(result: dict[str, Any]) -> str:
 def test_the_tool_takes_no_task_argument(user_client: TestClient, token: str) -> None:
     tools = {t["name"]: t for t in rpc(user_client, token, "tools/list").json()["result"]["tools"]}
     schema = tools["task_report"]["inputSchema"]
-    assert set(schema["properties"]) == {"outcome", "result", "session_id"}
+    assert set(schema["properties"]) == {"outcome", "result", "criteria_met", "session_id"}
     assert set(schema["required"]) == {"outcome", "result"}
     assert "task_report" in tools and "task_id" not in schema["properties"]
 

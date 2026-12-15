@@ -22,6 +22,7 @@ from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.board import grants, service
 from beacon.board.service import TaskPatch, TaskSpec
 from beacon.clock import utcnow
+from beacon.domain import criteria
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.reviews import PrState
 from beacon.domain.status import effective_stale_after
@@ -31,6 +32,9 @@ from beacon.models import AgentSession, Assignment, Directive, Project, Task, To
 from beacon.retrieval import pack
 
 router = APIRouter(prefix="/tasks", tags=["tasks"], dependencies=[CurrentUser])
+
+# How long `result_excerpt` gets: about two lines of a board card.
+EXCERPT = 200
 
 
 class AssignmentOut(BaseModel):
@@ -78,6 +82,54 @@ class TaskSummary(BaseModel):
     pr_url: str | None
     pr_state: PrState | None
     pr_head_sha: str | None
+    # The start of `result`, on one line (the reason of a blocked task on the
+    # board). Untrusted plain text, like `result`.
+    result_excerpt: str | None
+    # The acceptance criteria (the `- [ ]` items of `acceptance`), and how
+    # many of them the owner checked.
+    criteria_total: int
+    criteria_owner_checked: int
+
+
+class CriterionOut(BaseModel):
+    # 1, 2, 3 ... in the order of the items in `acceptance`.
+    n: int
+    text: str
+    # SHA-256 of `text`, hex: send it back with a check, so a check never
+    # lands on a criterion whose text changed meanwhile.
+    text_sha: str
+    # When the session working on the task said the work meets it (this
+    # attempt only), and when the owner checked it in Review.
+    session_checked_at: datetime | None
+    owner_checked_at: datetime | None
+
+
+class CriterionCheck(BaseModel):
+    checked: bool
+    text_sha: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class StatusCounts(BaseModel):
+    queued: int
+    assigned: int
+    in_progress: int
+    blocked: int
+    review: int
+    done: int
+    failed: int
+    cancelled: int
+
+
+class ProjectTaskCounts(BaseModel):
+    # None: the tasks of no project.
+    project_id: str | None
+    by_status: StatusCounts
+
+
+class TaskCounts(BaseModel):
+    by_status: StatusCounts
+    # Only projects that have tasks, ordered by project_id, None last.
+    by_project: list[ProjectTaskCounts]
 
 
 class GrantOut(BaseModel):
@@ -97,6 +149,7 @@ class TaskDetail(TaskSummary):
     result: str | None
     # The live lease's tool grants that would allow a request right now.
     grants: list[GrantOut]
+    criteria: list[CriterionOut]
 
 
 class GrantRequest(BaseModel):
@@ -175,7 +228,38 @@ async def assignment_outs(
     return out
 
 
-def _summary_fields(task: Task, assignment: AssignmentOut | None) -> dict[str, object]:
+def _criteria(task: Task) -> list[CriterionOut]:
+    """The task's criteria with their ticks (domain/criteria.py)."""
+    found = criteria.parse(task.acceptance)
+    ticks = criteria.by_n(task.acceptance_checks, found)
+    out = []
+    for criterion in found:
+        tick = ticks.get(criterion.n, {})
+        out.append(
+            CriterionOut(
+                n=criterion.n,
+                text=criterion.text,
+                text_sha=criterion.text_sha,
+                session_checked_at=criteria.parse_time(tick.get("session_at")),
+                owner_checked_at=criteria.parse_time(tick.get("owner_at")),
+            )
+        )
+    return out
+
+
+def _excerpt(result: str | None) -> str | None:
+    """The start of ``result`` on one line, at most ``EXCERPT`` characters."""
+    if result is None:
+        return None
+    flat = " ".join(result.split())
+    if len(flat) <= EXCERPT:
+        return flat or None
+    return flat[: EXCERPT - 1].rstrip() + "…"
+
+
+def _summary_fields(
+    task: Task, assignment: AssignmentOut | None, found: list[CriterionOut]
+) -> dict[str, object]:
     return {
         "task_id": task.task_id,
         "title": task.title,
@@ -199,6 +283,9 @@ def _summary_fields(task: Task, assignment: AssignmentOut | None) -> dict[str, o
         "pr_url": task.pr_url,
         "pr_state": task.pr_state,
         "pr_head_sha": task.pr_head_sha,
+        "result_excerpt": _excerpt(task.result),
+        "criteria_total": len(found),
+        "criteria_owner_checked": sum(1 for c in found if c.owner_checked_at is not None),
     }
 
 
@@ -214,12 +301,14 @@ async def task_detail(db: AsyncSession, task_id: str, default_stale_after: timed
     if live is not None:
         [assignment] = await assignment_outs(db, [live], default_stale_after)
         active = [_grant_out(g) for g in await grants.active(db, live.assignment_id)]
+    found = _criteria(task)
     return TaskDetail(
-        **_summary_fields(task, assignment),
+        **_summary_fields(task, assignment, found),
         brief=task.brief,
         acceptance=task.acceptance,
         result=task.result,
         grants=active,
+        criteria=found,
     )
 
 
@@ -251,7 +340,30 @@ async def list_tasks(
     outs = {
         a.task_id: a for a in await assignment_outs(db, list(live.values()), settings.stale_after)
     }
-    return [TaskSummary(**_summary_fields(task, outs.get(task.task_id))) for task in tasks]
+    return [
+        TaskSummary(**_summary_fields(task, outs.get(task.task_id), _criteria(task)))
+        for task in tasks
+    ]
+
+
+@router.get("/counts", response_model=TaskCounts)
+async def task_counts(db: Db) -> TaskCounts:
+    """True totals per status, overall and per project, over every task
+    ever (finished ones too; the list above is capped). One query."""
+    zero = {s.value: 0 for s in TaskStatus}
+    overall = dict(zero)
+    per_project: dict[str | None, dict[str, int]] = {}
+    for project_id, task_status, count in await service.count_tasks(db):
+        overall[task_status.value] += count
+        per_project.setdefault(project_id, dict(zero))[task_status.value] += count
+    # None (no project) sorts last.
+    order = sorted(per_project, key=lambda p: (p is None, p or ""))
+    return TaskCounts(
+        by_status=StatusCounts(**overall),
+        by_project=[
+            ProjectTaskCounts(project_id=p, by_status=StatusCounts(**per_project[p])) for p in order
+        ],
+    )
 
 
 @router.post("", response_model=TaskDetail, status_code=status.HTTP_201_CREATED)
@@ -273,6 +385,22 @@ async def update_task(
     task_id: str, body: TaskPatch, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> TaskDetail:
     await service.update_task(db, actor, task_id, body)
+    await db.commit()
+    return await task_detail(db, task_id, settings.stale_after)
+
+
+@router.put("/{task_id}/criteria/{n}", response_model=TaskDetail)
+async def check_criterion(
+    task_id: str,
+    n: int,
+    body: CriterionCheck,
+    db: Db,
+    settings: SettingsDep,
+    actor: HumanPrincipal,
+) -> TaskDetail:
+    """Check (or uncheck) acceptance criterion ``n`` as the owner. 409 with
+    code ``criteria_changed`` when its text no longer hashes to ``text_sha``."""
+    await service.check_criterion(db, actor, task_id, n, body.checked, body.text_sha)
     await db.commit()
     return await task_detail(db, task_id, settings.stale_after)
 

@@ -99,6 +99,12 @@ Overwrite and Resume re-read the page, so an edit landing between the click and 
 conflict, not a silent overwrite. Every choice is audited as `kb.resolve`. The poller also flags an
 owned page whose listed last-modified changed, before the writer runs into it.
 
+The KB card shows each page's state with its details: why a conflict happened (`conflict_reason`:
+`edited` or `deleted`), when the edit was made as the KB reports it (`edited_at`, known once the
+poller has listed the edited page), when the state last changed (`state_changed_at`: the conflict,
+an error, Detach, Resume) and how many pages Beacon owns in all (`owned_total`; the list shows the
+digest, the newest logs and every page that needs a human).
+
 ### Untrusted text
 
 Agent text is untrusted: an agent may have been prompt-injected by anything it read. In a
@@ -118,7 +124,9 @@ entries never are**: they are excluded in the query itself, so no renderer can f
 them. A private decision gets no ADR page (the preview refuses it with 409).
 Entries that match a secret rule (the ledger's rules plus bearer headers and `token=`
 assignments) are left out one by one and counted; the panel shows "N entries withheld (possible
-secret)".
+secret)". The `private` entries a page leaves out are counted too, exactly, by a `count(*)` in
+the database that reads no private row: the panel shows "N private entries left out"
+(`private_left_out`); the page itself says nothing about them.
 
 ## ADR pages
 
@@ -131,6 +139,14 @@ takes the next. Failures retry with growing delays, then show as `failed` with a
 A page left by a crashed attempt is recognised by its `beacon-entry` marker, so a retry never
 creates a second page. Beacon never edits an ADR page afterwards. The review card's **Preview ADR
 page** shows what accepting would create.
+
+When the accepted decision replaces the one in force on its subject (not a retracted one), the
+request records that entry at acceptance (`supersedes_entry_id`). The job looks up that entry's ADR
+page when it writes the new one, so a page created in the meantime is found, and the new page says
+`Supersedes: [[<old page>]]` under `## Decision` (`supersedes_ref`). The preview of a proposal
+waiting for review shows the same (`supersedes_kb_ref`; none once the proposal is decided). The
+old page stays as it is: marking it superseded is your edit, which the poller then turns into a
+ledger entry.
 
 ## What agents get
 

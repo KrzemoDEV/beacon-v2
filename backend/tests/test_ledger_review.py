@@ -212,3 +212,109 @@ def test_a_retracted_proposal_cannot_be_accepted(client: TestClient) -> None:
 
     assert response.status_code == 409
     assert response.json()["code"] == "entry_retracted"
+
+
+def test_an_archived_project_takes_no_verdicts_or_retractions(client: TestClient) -> None:
+    token = world(client)
+    proposal = _propose(client, token)
+    finding = client.post(URL, json=body(), headers=s_headers(token)).json()
+    login(client)
+    assert client.post("/api/projects/demo/archive").status_code == 200
+
+    refused = [
+        client.post(f"{URL}/{proposal['id']}/accept", json={}),
+        client.post(f"{URL}/{proposal['id']}/reject", json={}),
+        client.post(f"{URL}/{proposal['id']}/retract", json={}),
+    ]
+    queue = client.get("/api/ledger/review").json()
+    health = client.get("/api/ledger/health").json()
+    logout(client)
+    own = client.post(f"{URL}/{finding['id']}/retract", json={}, headers=s_headers(token))
+
+    for response in [*refused, own]:
+        assert (response.status_code, response.json()["code"]) == (409, "project_archived")
+    assert queue == []
+    assert health["pending_reviews"] == 0
+
+
+def test_unarchiving_brings_the_proposals_back(client: TestClient) -> None:
+    token = world(client)
+    proposal = _propose(client, token)
+    login(client)
+    client.post("/api/projects/demo/archive")
+
+    client.post("/api/projects/demo/unarchive")
+
+    assert [i["proposal"]["id"] for i in client.get("/api/ledger/review").json()] == [
+        proposal["id"]
+    ]
+    assert client.get("/api/ledger/health").json()["pending_reviews"] == 1
+    assert client.post(f"{URL}/{proposal['id']}/accept", json={}).status_code == 200
+
+
+def test_a_review_item_names_the_adr_page_it_would_replace(
+    client: TestClient, settings: Settings
+) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from beacon.ledger import append
+    from tests.board_helpers import run_db
+
+    token = world(client)
+    first = _propose(client, token)
+    login(client)
+    client.post(f"{URL}/{first['id']}/accept", json={})
+    pid = fetch(settings, "SELECT project_id FROM projects")[0][0]
+
+    async def link(db: AsyncSession) -> None:
+        assert await append.set_kb_ref(db, pid, "api/auth/token-ttl", "projects/demo/ADR-001")
+
+    run_db(settings, link)
+    logout(client)
+    second = _propose(client, token, summary="Cut it to 10 minutes")
+    login(client)
+
+    [item] = client.get("/api/ledger/review").json()
+
+    assert item["proposal"]["id"] == second["id"]
+    assert item["kb_ref"] == "projects/demo/ADR-001"
+
+
+def test_an_accepted_decision_the_owner_records_requests_its_adr(
+    client: TestClient, settings: Settings
+) -> None:
+    world(client)
+    fetch(settings, "UPDATE projects SET kb_path = 'projects/demo' RETURNING project_id")
+    login(client)
+
+    def record(**fields: Any) -> dict[str, Any]:
+        fields.setdefault("type", "decision")
+        fields.setdefault("subject", "db/pool")
+        fields.setdefault("summary", "Pool size 8")
+        response = client.post(URL, json=body(**fields))
+        assert response.status_code in (200, 201), response.text
+        out: dict[str, Any] = response.json()
+        return out
+
+    accepted = record(status="accepted")
+    record(status="proposed", subject="db/timeout")
+    record(status="accepted", subject="db/secret-plan", visibility="private")
+    retried = record(id=accepted["id"], status="accepted")
+
+    requests = fetch(settings, "SELECT ledger_seq, subject, state FROM kb_adr_requests")
+    assert retried["duplicate"] is True
+    assert [tuple(r) for r in requests] == [(accepted["seq"], "db/pool", "pending")]
+
+
+def test_without_a_kb_path_an_owner_decision_requests_nothing(
+    client: TestClient, settings: Settings
+) -> None:
+    world(client)
+    login(client)
+
+    response = client.post(
+        URL, json=body(type="decision", subject="db/pool", status="accepted", summary="Pool 8")
+    )
+
+    assert response.status_code == 201
+    assert fetch(settings, "SELECT count(*) FROM kb_adr_requests")[0][0] == 0

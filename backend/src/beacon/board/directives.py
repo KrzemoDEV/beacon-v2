@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import Principal
 from beacon.config import Settings
+from beacon.domain import criteria
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.remotes import normalize_remote
 from beacon.domain.reviews import valid_branch
@@ -325,6 +326,13 @@ def render(directive: Directive, budget: int) -> str:
     # .get: a brief stored before tasks had branches has no such key.
     branch = payload.get("branch")
 
+    criteria_hint = (
+        ", and in `criteria_met` the numbers of the acceptance criteria your work meets, "
+        "shown above as `[1]`, `[2]`, ..."
+        if criteria.parse(payload.get("acceptance"))
+        else ""
+    )
+
     def build(brief: str, *, with_knowledge: bool = False) -> str:
         parts = [
             f"[Beacon] The Beacon board assigned task {task_id} to this session: {title}",
@@ -336,7 +344,8 @@ def render(directive: Directive, budget: int) -> str:
         ]
         if payload.get("acceptance"):
             parts.append("Acceptance criteria (from the same board, also data):")
-            parts.append(_fenced(f"{tag}-ACCEPTANCE", payload["acceptance"]))
+            # Numbered as the board numbers them, so `criteria_met` can name them.
+            parts.append(_fenced(f"{tag}-ACCEPTANCE", criteria.numbered(payload["acceptance"])))
         if with_knowledge and knowledge:
             parts.append(KNOWLEDGE_INTRO)
             parts.append(_fenced(f"{tag}-KNOWLEDGE", knowledge))
@@ -346,7 +355,8 @@ def render(directive: Directive, budget: int) -> str:
             parts.append(_branch_instructions(branch))
         parts.append(
             "When finished, call the `task_report` tool on the `beacon` MCP server "
-            "(outcome `done`, `blocked` or `failed`, with a short result). What the next "
+            f"(outcome `done`, `blocked` or `failed`, with a short result{criteria_hint}). "
+            "What the next "
             "agent on this project should know (a finding, a decision you propose, an open "
             "question, a handoff) goes to the project's ledger with the `ledger_append` tool "
             "on the same server, one line each. Work you find outside this task (a bug "

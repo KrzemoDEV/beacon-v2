@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -30,6 +32,7 @@ def test_status_needs_login(client: TestClient) -> None:
 
 
 def test_reachable_lists_models(ai_client_app: TestClient, fake_ai: FakeOpenAI) -> None:
+    before = datetime.now(UTC)
     body = ai_client_app.get("/api/ai/status").json()
     assert body["configured"] is True
     assert body["reachable"] is True
@@ -37,6 +40,7 @@ def test_reachable_lists_models(ai_client_app: TestClient, fake_ai: FakeOpenAI) 
     assert body["fast_model"] == "test-fast"
     assert body["embed_model"] == "test-embed"
     assert body["models"] == ["test-orchestrator", "test-strong"]
+    assert before <= datetime.fromisoformat(body["checked_at"]) <= datetime.now(UTC)
     assert KEY not in str(body)
 
 
@@ -51,10 +55,43 @@ def test_endpoint_down_is_unreachable(ai_settings: Settings, fake_ai: FakeOpenAI
 
 
 def test_status_is_cached(ai_client_app: TestClient, fake_ai: FakeOpenAI) -> None:
-    ai_client_app.get("/api/ai/status")
+    first = ai_client_app.get("/api/ai/status").json()
     fake_ai.down = True
     # Still the cached answer: the panel polls, the proxy is not hammered.
-    assert ai_client_app.get("/api/ai/status").json()["reachable"] is True
+    second = ai_client_app.get("/api/ai/status").json()
+    assert second["reachable"] is True
+    assert second["checked_at"] == first["checked_at"]
+
+
+def test_a_fresh_status_asks_the_endpoint_again(
+    ai_client_app: TestClient, fake_ai: FakeOpenAI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = ai_client_app.get("/api/ai/status").json()
+    fake_ai.down = True
+    # The last check is older than the floor (shortened to "any age").
+    monkeypatch.setattr(ai_client, "FRESH_FLOOR_SECONDS", 0.0)
+
+    second = ai_client_app.get("/api/ai/status", params={"fresh": "true"}).json()
+
+    assert second["reachable"] is False
+    assert datetime.fromisoformat(second["checked_at"]) > datetime.fromisoformat(
+        first["checked_at"]
+    )
+
+
+def test_a_fresh_status_within_two_seconds_of_the_last_check_is_the_cached_one(
+    ai_client_app: TestClient, fake_ai: FakeOpenAI
+) -> None:
+    first = ai_client_app.get("/api/ai/status").json()
+    fake_ai.down = True
+
+    # "Check again" pressed in a loop does not reach the proxy more than every 2 s.
+    for _ in range(3):
+        assert ai_client_app.get("/api/ai/status", params={"fresh": "true"}).json() == first
+
+
+def test_unconfigured_has_no_check_time(user_client: TestClient) -> None:
+    assert user_client.get("/api/ai/status").json()["checked_at"] is None
 
 
 def test_the_key_never_shows(ai_settings: Settings, caplog: pytest.LogCaptureFixture) -> None:
@@ -167,3 +204,58 @@ def test_embed_refuses_a_wrong_dimension(ai_settings: Settings, fake_ai: FakeOpe
 
     with pytest.raises(ai_client.AiFailed, match="768 dimensions"):
         asyncio.run(go())
+
+
+# --- every request names its caller ----------------------------------------------
+
+
+def _chat_calls() -> list[tuple[str, Callable[[ai_client.AiClient], Awaitable[Any]]]]:
+    messages = [{"role": "user", "content": "hi"}]
+
+    async def stream(client: ai_client.AiClient) -> Any:
+        return [c async for c in client.stream_chat(model="test-orchestrator", messages=messages)]
+
+    async def alert(client: ai_client.AiClient) -> Any:
+        return await client.complete_json(
+            model="test-fast", messages=messages, schema={"type": "object"}, timeout_seconds=5
+        )
+
+    async def summary(client: ai_client.AiClient) -> Any:
+        return await client.complete_text(model="test-fast", messages=messages)
+
+    return [("beacon.chat", stream), ("beacon.alert", alert), ("beacon.summary", summary)]
+
+
+@pytest.mark.parametrize(("caller", "call"), _chat_calls(), ids=["chat", "alert", "summary"])
+def test_each_chat_request_names_its_caller_in_the_user_field(
+    ai_settings: Settings,
+    fake_ai: FakeOpenAI,
+    caller: str,
+    call: Callable[[ai_client.AiClient], Awaitable[Any]],
+) -> None:
+    fake_ai.script.append(Reply(text="ok", content="{}"))
+    client = ai_client.AiClient(ai_settings)
+
+    async def go() -> None:
+        try:
+            await call(client)
+        finally:
+            await client.close()
+
+    asyncio.run(go())
+
+    assert [r["user"] for r in fake_ai.chat_requests] == [caller]
+
+
+def test_a_search_embedding_names_its_caller(ai_settings: Settings, fake_ai: FakeOpenAI) -> None:
+    client = ai_client.AiClient(ai_settings)
+
+    async def go() -> None:
+        try:
+            await client.embed(["q"], query=True)
+        finally:
+            await client.close()
+
+    asyncio.run(go())
+
+    assert [r["user"] for r in fake_ai.embed_requests] == ["beacon.search"]

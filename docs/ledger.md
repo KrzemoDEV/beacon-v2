@@ -74,7 +74,9 @@ formatting, and partition names are derived from integers and dates only.
   have been reported by the calling machine.
 - The **panel** (the owner) appends to any project.
 - A **machine** without a session cannot append.
-- Archived projects refuse appends (409).
+- Archived projects refuse appends, and accept, reject and retract too (409, code
+  `project_archived`): their ledger is read-only. Their proposals leave the review queue and the
+  pending-review badge until the project is unarchived.
 - `BEACON_LEDGER_APPEND_PER_MIN` (30) appends per minute per session; beyond that, 429.
 
 ## Untrusted text
@@ -131,6 +133,10 @@ Rendering is a pure function of a frozen input (golden-file tested), so the same
 renders the same digest. Reading a digest may advance the reader's cursor (`session:<id>`, or
 `participant:<machine>/<tool>` across sessions), which is what "new since you last looked" means.
 
+The panel's Digest tab reads `GET /api/projects/{slug}/ledger/digest/preview?budget_chars=` (panel
+only): the same text an agent without a cursor gets, split into its sections line for line, with
+how many entries were shown and left out and how many private entries every digest withholds.
+
 Delivery:
 
 - **Claude Code and omp** get it in the `SessionStart` hook answer when the server sets
@@ -168,9 +174,12 @@ A local or API model that cannot run commands is wrapped by a script. The contra
 
 ## Review and the worker
 
-The panel's review queue lists proposed decisions and conventions. **Accept** and **reject** are
-human-only and append a copy with the new status; the projection follows. **Retract** is open to a
-human for any entry, and to a session for its own entries except decisions (Q4's default).
+The panel's review queue lists proposed decisions and conventions, except in archived projects,
+with the KB page (`kb_ref`) of the decision a proposal would replace. **Accept** and **reject** are
+human-only and append a copy with the new status; the projection follows. A decision or convention
+the owner records in the panel as `accepted` counts as accepted at once and, in a project with a
+KB path, gets its ADR page like one accepted from the queue (never a private one). **Retract** is
+open to a human for any entry, and to a session for its own entries except decisions (Q4's default).
 
 The `ledger.checkpoint` job (hourly) writes a `checkpoint` entry for a project when
 `BEACON_LEDGER_CHECKPOINT_EVERY` (200) entries have arrived since the last one, or a day has passed
@@ -182,3 +191,24 @@ docker compose exec worker beacon-worker run-once ledger.partitions --now 2026-1
 
 Changes are announced on the panel's event stream as kind `ledger` with ids only
 (`{project_id, seq, event}`); the panel refetches what it shows.
+
+## Filters, counts and links
+
+The entry list (`GET /api/projects/{slug}/ledger/entries`) pages either way (`after_seq`,
+`before_seq`, `order`), fetches up to 100 entries by id (`ids=`), lists questions nobody answered
+(`unanswered=true`) and filters by status bucket (`status=`, comma-separated):
+
+| Bucket | Entries |
+|---|---|
+| `hidden` | retracted, or from a quarantined source; wins over every other bucket |
+| `needs_you` | the proposal waiting in its subject's pending slot (the review queue's) |
+| `accepted`, `rejected` | decisions and conventions with that status |
+| `decided` | proposals a human already accepted or rejected |
+
+Only the panel may ask for `hidden` (a session gets 403). `GET /api/projects/{slug}/ledger/counts`
+(panel only) counts every type × bucket over the whole ledger from the same SQL, so each count
+equals the list it labels; `any_status` is everything but the decided proposals.
+
+Every entry the API returns carries its reverse links: `retracted_by_seq`, `answered_by_seqs` and
+`decided_by_seq`. They are computed under the reader's own visibility, so a session never learns
+from a link that a private or hidden entry exists.

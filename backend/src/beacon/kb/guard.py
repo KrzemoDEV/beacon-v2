@@ -81,6 +81,7 @@ async def write_owned_page(
     now: datetime,
     day: date | None = None,
     withheld: int = 0,
+    private_left_out: int = 0,
 ) -> GuardResult:
     """Write ``text`` to the Beacon-owned page ``path`` if, and only if,
     nobody else changed it since Beacon's last write. The caller commits,
@@ -93,11 +94,19 @@ async def write_owned_page(
         return GuardResult("skipped", row.state, row)
     if row is None:
         row = KbWrite(
-            path=path, project_id=project_id, kind=kind, day=day, state="ok", withheld_count=0
+            path=path,
+            project_id=project_id,
+            kind=kind,
+            day=day,
+            state="ok",
+            state_changed_at=now,
+            withheld_count=0,
+            private_left_out=0,
         )
         db.add(row)
         await db.flush()
     row.withheld_count = withheld
+    row.private_left_out = private_left_out
 
     rule = secret_scan.scan([text])
     if rule is not None:
@@ -124,27 +133,31 @@ async def write_owned_page(
             await _record_written(db, row, page.last_modified, sha256(page.text.encode()), now)
         if page is None:
             if row.recorded_last_modified is not None:
-                return await _conflict(db, row, "deleted outside Beacon", now)
+                return await _conflict(db, row, "deleted", "deleted outside Beacon", now)
             await _write_ahead(db, row, digest)
             stamp = await kb.create(path, text)
             outcome: Outcome = "created"
         else:
             if row.recorded_last_modified is None:
-                return await _conflict(db, row, "a page Beacon did not write is in the way", now)
+                return await _conflict(
+                    db, row, "edited", "a page Beacon did not write is in the way", now
+                )
             if page.last_modified != row.recorded_last_modified:
-                return await _conflict(db, row, "edited outside Beacon", now)
+                return await _conflict(db, row, "edited", "edited outside Beacon", now)
             if row.content_sha256 == digest:
                 # Nothing is pending: the page is exactly Beacon's last write.
-                row.state, row.last_error, row.attempt_sha256 = "ok", None, None
+                writes.set_state(row, "ok", now)
+                row.last_error, row.attempt_sha256 = None, None
                 return GuardResult("unchanged", None, row)
             await _write_ahead(db, row, digest)
             stamp = await kb.replace(path, text, row.recorded_last_modified)
             outcome = "replaced"
     except KbConflict as exc:
-        return await _conflict(db, row, str(exc), now)
+        # Someone wrote in the same instant (the read-back differed).
+        return await _conflict(db, row, "edited", str(exc), now)
     except KbError as exc:
         # The KB is down or answered oddly: try again next cycle.
-        row.state = "error"
+        writes.set_state(row, "error", now)
         row.last_error = str(exc)[:500]
         audit.record(
             db,
@@ -199,7 +212,7 @@ async def _record_written(
     row.recorded_last_modified = stamp
     row.content_sha256 = digest
     row.written_at = now
-    row.state = "ok"
+    writes.set_state(row, "ok", now)
     row.last_error = None
     row.conflict_at = None
     row.attempt_sha256 = None
@@ -207,7 +220,9 @@ async def _record_written(
     await events.announce(db, events.WRITTEN, project_id=row.project_id, path=row.path)
 
 
-async def _conflict(db: AsyncSession, row: KbWrite, reason: str, now: datetime) -> GuardResult:
-    await writes.mark_conflict(db, row, reason, now)
+async def _conflict(
+    db: AsyncSession, row: KbWrite, reason: writes.ConflictReason, detail: str, now: datetime
+) -> GuardResult:
+    await writes.mark_conflict(db, row, reason, detail, now)
     row.attempt_sha256 = None  # the page is a human's now, not a pending write of ours
-    return GuardResult("conflict", reason, row)
+    return GuardResult("conflict", detail, row)

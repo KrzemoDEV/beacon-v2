@@ -23,6 +23,16 @@ alerts, summaries), `backend/src/beacon/retrieval/` (chunking, embedding backlog
 There is **no fallback between models**: a model that is down shows "orchestrator offline" in the
 chat (`max_retries=0`, so a retry cannot hide it), and Beacon never quietly asks another model.
 
+`GET /api/ai/status` asks the endpoint (`GET /models`, 2 s timeout) at most every 15 s and says
+when in `checked_at`; `?fresh=true` (the panel's "Check again") asks again unless the last check
+is under 2 s old.
+
+Every request names its purpose in the OpenAI `user` field: `beacon.chat` (the chat),
+`beacon.alert` (alert one-liners), `beacon.summary` (chat summaries), `beacon.kb-index` (embedding
+the backlog), `beacon.search` (embedding a search query) and, on the review model's endpoint,
+`beacon.review`. They are fixed words, never a person or session text; the LLM calls tab shows them
+as the caller (see [`observability.md`](observability.md)).
+
 **Never point Beacon at an "abliterated" (refusal-removed) model.** The chat reads text that coding
 agents and repositories produced; a model trained to refuse nothing is the easiest one to steer with
 it.
@@ -86,7 +96,12 @@ orchestrator, then `approved` / `rejected` / `executed` / `failed` by the human 
 Postgres advisory lock; a second request gets 409). At most 8 model rounds and 3 proposals per turn.
 After 3 s without a first token the panel shows "loading model…"; after 120 s the model is offline.
 Every message is stored as it is written; an answer cut short (closed tab, restart) is kept as
-`interrupted`.
+`interrupted`. A tool message keeps the one-line `preview` its `tool_result` event sent and
+`tool_ok`, so a reloaded conversation shows the same summary.
+
+`GET /api/chat/conversations/{id}` says `answering: true` while a turn holds that lock, in any
+tab or process (also the follow-up turn after an Approve click). Every conversation carries
+`pending_proposals`: its proposals still `pending` and not yet past `expires_at`.
 
 History is trimmed to the model's context (`BEACON_AI_CONTEXT_TOKENS`, estimated at 3 characters per
 token and calibrated from the endpoint's reported usage). When older messages no longer fit, or a
@@ -123,7 +138,8 @@ the item (`?tab=knowledge&browse=pages&item=…`), so a link opens the same one;
   time (`before=` pages by id), each with its source (session, task, ledger entry or KB page).
   Filters, combined with AND: `kind=` (repeatable, up to five), `skipped=true|false` (only the
   chunks search skips, or only those it finds), `embedded=true|false` and `since=` (an ISO 8601
-  time with its zone; chunks whose source is at least that recent). A chunk that
+  time with its zone; chunks whose source is at least that recent). Each page carries `total`, the
+  number of chunks the filters match on all pages. A chunk that
   `search_history` would skip says why: its ledger entry was retracted, its session or machine is
   quarantined, it is `private`, or its KB page is no longer shared.
   The view, the `skipped` filter and count, and the search build those conditions from the same

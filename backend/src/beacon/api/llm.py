@@ -1,6 +1,7 @@
 """GET /api/llm/*: the LLM calls a Phoenix server has traced (read only).
 
 ``/llm/status`` answers 200 even when the link is off, like ``/ai/status``.
+``/llm/summary`` totals the calls of a window (counts, tokens, durations).
 The list carries metadata only; the prompt and answer text is served by the
 detail of one call, clipped. All of that text is untrusted data: a model or a
 user wrote it, and the panel must show it as text, never as markup. Every text
@@ -21,6 +22,7 @@ from beacon.errors import BadGateway, Conflict, NotFound, Unprocessable
 from beacon.llm.masking import mask_calls, mask_detail
 from beacon.llm.phoenix import InvalidCursor, PhoenixClient, PhoenixError
 from beacon.llm.spans import SPAN_ID_PATTERN, CallStatus
+from beacon.llm.summary import SummaryWindow
 
 router = APIRouter(prefix="/llm", tags=["llm"], dependencies=[CurrentUser])
 
@@ -38,6 +40,9 @@ class LlmStatus(BaseModel):
     project: str | None
     # Where a human opens Phoenix; None when BEACON_PHOENIX_BROWSE_URL is unset.
     browse_url: str | None
+    # When the server was last asked (the answer is cached for 15 s); None
+    # when not configured.
+    checked_at: datetime | None
 
 
 class LlmCall(BaseModel):
@@ -56,7 +61,9 @@ class LlmCall(BaseModel):
     prompt_tokens: int | None
     completion_tokens: int | None
     total_tokens: int | None
-    # The requester as the proxy recorded it (an address).
+    # Who sent it: the name the client gave in the OpenAI ``user`` field
+    # (Beacon's own requests say "beacon.chat", "beacon.review", ...), else
+    # the address the proxy recorded.
     caller: str | None
     route: str | None
     # False when the server recorded no prompt/answer text.
@@ -86,6 +93,69 @@ class LlmCallPage(BaseModel):
     next_cursor: str | None
 
 
+# The summary's parts (see ``beacon.llm.summary``); read from its dataclasses.
+class _FromAttributes(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LlmCallCounts(_FromAttributes):
+    total: int
+    ok: int
+    error: int
+    unknown: int
+
+
+class LlmModelErrors(_FromAttributes):
+    model: str | None
+    errors: int
+    # All calls of that model in the window.
+    calls: int
+
+
+class LlmLargestCall(_FromAttributes):
+    span_id: str
+    total_tokens: int
+
+
+class LlmTokens(_FromAttributes):
+    prompt: int
+    completion: int
+    total: int
+    # Calls that recorded no token count (not part of the sums).
+    calls_without_counts: int
+    largest: LlmLargestCall | None
+
+
+class LlmModelDuration(_FromAttributes):
+    model: str | None
+    calls: int
+    # Nearest-rank percentiles; None when no call of the model has a duration.
+    p50_ms: int | None
+    p95_ms: int | None
+
+
+class LlmDurations(_FromAttributes):
+    p50_ms: int | None
+    p95_ms: int | None
+    # Most calls first.
+    by_model: list[LlmModelDuration]
+
+
+class LlmSummary(_FromAttributes):
+    since: datetime
+    until: datetime
+    # When the calls were read (the summary is reused for about a minute).
+    computed_at: datetime
+    # False when only the newest calls were read (more than 5,000 in the
+    # window, or the server was slow): the numbers cover those.
+    complete: bool
+    calls: LlmCallCounts
+    # Only models with at least one failed call, most errors first.
+    errors_by_model: list[LlmModelErrors]
+    tokens: LlmTokens
+    duration: LlmDurations
+
+
 def get_phoenix(request: Request) -> PhoenixClient:
     phoenix: PhoenixClient = request.app.state.phoenix
     return phoenix
@@ -99,20 +169,40 @@ def _configured(request: Request) -> PhoenixClient:
 
 
 @router.get("/status", response_model=LlmStatus)
-async def llm_status(request: Request) -> LlmStatus:
+async def llm_status(request: Request, fresh: bool = False) -> LlmStatus:
+    """``fresh=true`` asks the server again instead of taking the cached
+    answer (the panel's "Retry"), unless the last check is under 2 s old."""
     phoenix = get_phoenix(request)
     if not phoenix.configured:
         return LlmStatus(
-            configured=False, reachable=None, detail=None, project=None, browse_url=None
+            configured=False,
+            reachable=None,
+            detail=None,
+            project=None,
+            browse_url=None,
+            checked_at=None,
         )
-    reach = await phoenix.reachability()
+    reach = await phoenix.reachability(fresh=fresh)
     return LlmStatus(
         configured=True,
         reachable=reach.reachable,
         detail=reach.detail,
         project=phoenix.settings.phoenix_project,
         browse_url=phoenix.settings.phoenix_browse_url,
+        checked_at=reach.checked_at,
     )
+
+
+@router.get("/summary", response_model=LlmSummary)
+async def llm_summary(request: Request, window: SummaryWindow = "24h") -> LlmSummary:
+    """Totals over the calls of the last hour, day or week: counts by status,
+    errors by model, tokens and durations. Numbers only, no prompt text."""
+    phoenix = _configured(request)
+    try:
+        summary = await phoenix.summaries.get(window)
+    except PhoenixError:
+        raise BadGateway(UPSTREAM_FAILED) from None
+    return LlmSummary.model_validate(summary)
 
 
 @router.get("/calls", response_model=LlmCallPage)

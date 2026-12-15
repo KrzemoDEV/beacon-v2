@@ -17,9 +17,14 @@ action is itself an append (the log stays append-only) plus an audit row:
 
 **Acceptance listeners.** Other packages react to an acceptance inside the
 same transaction (the KB link queues the ADR page): ``@on_accepted`` registers
-``async def listener(db, project, accepted_entry)``. A listener that raises
-rolls the acceptance back, so listeners only record work for later; they
-never call the network.
+``async def listener(db, project, accepted_entry)``. They run for an accept
+from the review queue and for a decision the panel user records as
+``accepted`` themselves (``record_entry``). A listener that raises rolls the
+acceptance back, so listeners only record work for later; they never call
+the network.
+
+An archived project's ledger is read-only: accept, reject and retract are
+refused there like an append (409 ``project_archived``).
 
 ``LedgerAction`` is an ``enum.StrEnum``: each member *is* a ``str`` (so it
 can be passed wherever the audit log expects one, and compares equal to
@@ -37,10 +42,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon import audit, secret_scan
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
+from beacon.config import Settings
 from beacon.errors import Conflict, Forbidden, Invalid, NotFound, Unprocessable
 from beacon.ledger import append, events, queries
 from beacon.ledger.append import Appended
-from beacon.ledger.schema import DECIDABLE, MAX_SUMMARY
+from beacon.ledger.schema import DECIDABLE, MAX_SUMMARY, EntryIn
 from beacon.models import LedgerQuarantine, Project
 
 MAX_REASON = 500
@@ -54,6 +60,35 @@ def on_accepted(listener: AcceptListener) -> AcceptListener:
     panel user accepts a decision or convention."""
     _accept_listeners.append(listener)
     return listener
+
+
+async def _accepted(db: AsyncSession, project: Project, accepted: queries.Entry) -> None:
+    for listener in _accept_listeners:
+        await listener(db, project, accepted)
+
+
+async def record_entry(
+    db: AsyncSession,
+    principal: Principal,
+    project: Project,
+    entry: EntryIn,
+    *,
+    settings: Settings,
+) -> Appended:
+    """Append a client's entry (``append.append_entry``). The panel user's own
+    decision or convention recorded as ``accepted`` is an acceptance too, so
+    the listeners run for it (it gets its ADR page like one accepted from
+    the queue). An agent's never is: it is stored as a proposal."""
+    result = await append.append_entry(db, principal, project, entry, settings=settings)
+    stored = result.entry
+    if (
+        not result.duplicate
+        and stored.trust == "human"
+        and stored.type in DECIDABLE
+        and stored.status == "accepted"
+    ):
+        await _accepted(db, project, stored)
+    return result
 
 
 class LedgerAction(StrEnum):
@@ -98,6 +133,7 @@ async def _decide(
     action: LedgerAction,
 ) -> Appended:
     _require_human(actor)
+    append.check_writable(project)
     # The counter lock first, then everything the decision depends on is read:
     # a state read before the lock can be stale by the time it is granted (a
     # retraction that was holding it, say). It also makes "look for an existing
@@ -144,8 +180,7 @@ async def _decide(
         payload={"proposal": proposal.id, "entry": result.entry.id, "reason": _one_line(reason)},
     )
     if status == "accepted":
-        for listener in _accept_listeners:
-            await listener(db, project, result.entry)
+        await _accepted(db, project, result.entry)
     return result
 
 
@@ -169,6 +204,7 @@ async def retract(
     db: AsyncSession, actor: Principal, project: Project, entry_id: str, reason: str | None = None
 ) -> Appended:
     append.check_scope(actor, project)
+    append.check_writable(project)
     target = await _entry(db, project, entry_id)
     if actor.kind != "human":
         if target.session_id is None or target.session_id != actor.session_id:

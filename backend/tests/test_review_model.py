@@ -885,3 +885,12 @@ def test_the_api_key_is_sent_to_the_review_endpoint_only(monkeypatch: pytest.Mon
 
     assert [str(r.url) for r in seen] == ["http://review.test/v1/chat/completions"]
     assert seen[0].headers["authorization"] == "Bearer review-key"
+
+
+def test_a_review_request_names_its_caller(fake: FakeOpenAI, review_settings: Settings) -> None:
+    fake.script.append(answer())
+
+    run_unit(review_settings)
+
+    # The traced call reads "beacon.review" instead of the server's address.
+    assert [r["user"] for r in fake.chat_requests] == ["beacon.review"]

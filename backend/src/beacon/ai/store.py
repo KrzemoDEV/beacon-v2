@@ -5,7 +5,7 @@ services elsewhere (the loop commits after each message, so a crash loses
 at most the message being written).
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any
 
 from sqlalchemy import func, select
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.clock import utcnow
 from beacon.config import Settings
+from beacon.domain.actions import ProposalStatus
 from beacon.errors import NotFound
 from beacon.ids import new_id
 from beacon.models import ChatMessage, Conversation, Proposal
@@ -105,6 +106,25 @@ async def proposals(db: AsyncSession, conversation_id: str) -> Sequence[Proposal
         .order_by(Proposal.created_at)
     )
     return rows.all()
+
+
+async def pending_counts(db: AsyncSession, conversation_ids: Collection[str]) -> dict[str, int]:
+    """How many proposals of each conversation still wait for a click, in
+    one grouped query. A pending one past ``expires_at`` no longer counts:
+    it stays ``pending`` until the expiry job runs, but nobody can approve
+    it any more. Conversations with none are left out of the dict."""
+    if not conversation_ids:
+        return {}
+    rows = await db.execute(
+        select(Proposal.conversation_id, func.count())
+        .where(
+            Proposal.conversation_id.in_(conversation_ids),
+            Proposal.status == ProposalStatus.PENDING.value,
+            Proposal.expires_at > utcnow(),
+        )
+        .group_by(Proposal.conversation_id)
+    )
+    return {conversation_id: count for conversation_id, count in rows}
 
 
 async def announce(db: AsyncSession, conversation_id: str, message_id: str | None = None) -> None:

@@ -33,6 +33,7 @@ from beacon.auth.principals import SYSTEM, Principal
 from beacon.board import branches, directives, grants, messages
 from beacon.clock import utcnow
 from beacon.config import Settings
+from beacon.domain import criteria
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.remotes import MAX_LENGTH as MAX_REMOTE
 from beacon.domain.status import SessionStatus, is_stale
@@ -370,6 +371,7 @@ async def _insert_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Ta
         priority=spec.priority,
         depends_on=spec.depends_on,
         acceptance=spec.acceptance,
+        acceptance_checks=[],
         attempts=0,
         max_attempts=spec.max_attempts,
         permitted_tools=tools,
@@ -451,6 +453,12 @@ async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: T
     if not changes:
         return task  # an empty or no-op PATCH changes nothing and audits nothing
 
+    if "acceptance" in changes:
+        # Ticks follow their criterion's text: a criterion whose text
+        # changed loses its ticks, the others keep theirs.
+        task.acceptance_checks = criteria.carry_over(
+            task.acceptance_checks, criteria.parse(changes["acceptance"])
+        )
     for name, value in changes.items():
         setattr(task, name, value)
     task.updated_at = utcnow()
@@ -611,6 +619,11 @@ async def _assign(
         raise Conflict("the task or the session was assigned at the same moment") from None
 
     await db.refresh(task)
+    if task.acceptance_checks:
+        # A new attempt starts with the session's ticks cleared: they spoke
+        # for the work of an earlier attempt. The owner's checks stay.
+        task.acceptance_checks = criteria.clear_session_ticks(task.acceptance_checks)
+        await db.flush()
     if claimed_by_session and directive is not None:
         await _deliver_now(db, task, assignment, directive, now)
     audit.record(
@@ -870,6 +883,7 @@ async def report_result(
     result: str,
     *,
     settings: Settings,
+    criteria_met: list[int] | None = None,
 ) -> Task:
     """A worker session reports on the task it holds (MCP ``task_report``).
 
@@ -877,6 +891,12 @@ async def report_result(
     and nothing else, so it can enumerate nothing. A session that lost its
     lease (released, swept) holds nothing and is refused. ``result`` is
     truncated, not refused: losing a long report would be worse.
+
+    ``criteria_met`` (the numbers ``n`` of the acceptance criteria the work
+    meets) replaces the session's ticks of this task; None leaves them as
+    they are. It writes the session's column only, never the owner's. A
+    number the task has no criterion for refuses the whole report, so the
+    session can correct it and report again.
     """
     if session.kind != "session" or session.session_id is None:
         raise Forbidden("only a session can report on its task")
@@ -907,6 +927,8 @@ async def report_result(
     if session.machine_name is not None and lease.machine != session.machine_name:
         raise Forbidden("the lease belongs to another machine")
 
+    if criteria_met is not None:
+        await _tick_for_session(db, task, lease, set(criteria_met))
     previous = task.status
     await _move(db, session, task, target, result, tell_session=False, settings=settings)
     if outcome == "done" and task.work_branch is not None and settings.github_enabled:
@@ -919,7 +941,115 @@ async def report_result(
         session,
         "task.report",
         target=task.task_id,
-        payload={"from": previous.value, "outcome": outcome, "result": result},
+        payload={
+            "from": previous.value,
+            "outcome": outcome,
+            "result": result,
+            "criteria_met": criteria_met,
+        },
+    )
+    await announce(db, task)
+    return task
+
+
+async def _tick_for_session(db: AsyncSession, task: Task, lease: Assignment, met: set[int]) -> None:
+    """Set the session's ticks of ``task`` to exactly ``met``.
+
+    The session's numbers are those of the brief it was given: the
+    acceptance text stored in this attempt's delivered ``assign_task``
+    directive (a hook or ``task_claim`` delivered it; directives are never
+    deleted). The owner may have edited ``acceptance`` since, so each number
+    is mapped to today's criteria by its text (``criteria.match``): an item
+    inserted above it cannot make the session tick a criterion it never saw.
+
+    Raises:
+        Invalid: a number names no criterion of the brief, a named
+            criterion's text changed or is gone since the brief, or no brief
+            was delivered (then there is nothing the numbers refer to).
+    """
+    current = criteria.parse(task.acceptance)
+    current_met: set[int] = set()
+    if met:
+        payload = await db.scalar(
+            select(Directive.payload).where(
+                Directive.assignment_id == lease.assignment_id,
+                Directive.kind == DirectiveKind.ASSIGN_TASK,
+                Directive.delivered_at.is_not(None),
+            )
+        )
+        if payload is None:
+            raise Invalid(
+                "Beacon delivered no brief for this attempt, so there are no numbered "
+                "criteria to tick; report without criteria_met"
+            )
+        briefed = criteria.parse(payload.get("acceptance"))
+        unknown = sorted(met - {c.n for c in briefed})
+        if unknown:
+            raise Invalid(
+                f"no acceptance criterion {_numbers(unknown)}: your brief has {len(briefed)}, "
+                "numbered [1], [2], ... in its acceptance criteria"
+            )
+        pairs = criteria.match([(c.n, c.text_sha) for c in briefed], current)
+        changed = sorted(n for n in met if n - 1 not in pairs)
+        if changed:
+            raise Invalid(
+                f"acceptance criterion {_numbers(changed)} was edited or removed on the board "
+                "after you were briefed; report again without it"
+            )
+        current_met = {pairs[n - 1].n for n in met}
+    now = utcnow()
+    checks = task.acceptance_checks
+    for criterion in current:
+        at = now if criterion.n in current_met else None
+        checks = criteria.set_tick(checks, criterion, "session", at, lease.session_id)
+    task.acceptance_checks = checks
+
+
+def _numbers(ns: list[int]) -> str:
+    return ", ".join(map(str, ns))
+
+
+async def check_criterion(
+    db: AsyncSession, actor: Principal, task_id: str, n: int, checked: bool, text_sha: str
+) -> Task:
+    """The owner checks (or unchecks) acceptance criterion ``n`` of a task.
+
+    Human only: the owner's column says a person looked at the work.
+    ``text_sha`` is the hash of the criterion's text as the panel showed it;
+    if the text changed since (an edit renumbered or reworded the criteria),
+    the check would land on a criterion the owner never read, so it is
+    refused. Idempotent: checking a checked criterion keeps its first time.
+
+    Raises:
+        Forbidden: the actor is not a human.
+        NotFound: no such task, or no criterion ``n``.
+        Conflict (``criteria_changed``): ``text_sha`` no longer matches.
+    """
+    if actor.kind != "human":
+        raise Forbidden("only a human can check an acceptance criterion")
+    task = await lock_task(db, task_id)
+    found = criteria.parse(task.acceptance)
+    if not 1 <= n <= len(found):
+        raise NotFound(f"task {task_id!r} has no acceptance criterion {n}")
+    criterion = found[n - 1]
+    if criterion.text_sha != text_sha:
+        raise Conflict(
+            "the criterion's text changed since you read it; reload the task",
+            code="criteria_changed",
+        )
+    before = task.acceptance_checks
+    after = criteria.set_tick(before, criterion, "owner", utcnow() if checked else None)
+    if after == before:
+        return task  # already in that state: nothing to write or audit
+    task.acceptance_checks = after
+    task.updated_at = utcnow()
+    await db.flush()
+    audit.record(
+        db,
+        actor,
+        "task.criteria_check",
+        target=task_id,
+        payload={"n": n, "checked": checked, "text": criterion.text},
     )
     await announce(db, task)
     return task
@@ -974,6 +1104,17 @@ async def list_tasks(
         select(Assignment).where(Assignment.task_id.in_(ids), Assignment.released_at.is_(None))
     )
     return tasks, {a.task_id: a for a in live}
+
+
+async def count_tasks(db: AsyncSession) -> list[tuple[str | None, TaskStatus, int]]:
+    """How many tasks there are, per project and status, all time: one
+    grouped query, ``(project_id, status, count)`` rows (project None: tasks
+    of no project). Unlike ``list_tasks`` nothing is capped, so finished
+    work is counted in full."""
+    rows = await db.execute(
+        select(Task.project_id, Task.status, func.count()).group_by(Task.project_id, Task.status)
+    )
+    return [(project_id, status, count) for project_id, status, count in rows]
 
 
 async def deliver_next_directive(

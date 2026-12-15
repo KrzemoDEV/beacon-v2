@@ -308,3 +308,27 @@ def test_route_refuses_bad_input(ai_client_app: TestClient) -> None:
     assert post(ai_client_app, "nope").status_code == 404
     ai_client_app.delete(f"/api/chat/conversations/{cid}")
     assert post(ai_client_app, cid).status_code == 409
+
+
+def test_a_reload_shows_the_tool_lines_the_stream_sent(
+    ai_client_app: TestClient, ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    add_session(ai_settings, "s1")
+    cid = ai_client_app.post("/api/chat/conversations", json={}).json()["conversation_id"]
+    fake_ai.script.extend(
+        [
+            Reply(tool_calls=[ToolCall("list_sessions", {}), ToolCall("no_such_tool", {})]),
+            Reply(text="Done."),
+        ]
+    )
+    frames = sse(post(ai_client_app, cid).text)
+    streamed = [(d["preview"], d["ok"]) for e, d in frames if e == "tool_result"]
+    assert [ok for _, ok in streamed] == [True, False]
+    assert streamed[1][0].startswith("there is no tool 'no_such_tool'")
+
+    detail = ai_client_app.get(f"/api/chat/conversations/{cid}").json()
+    tools = [m for m in detail["messages"] if m["role"] == "tool"]
+    assert [(m["preview"], m["tool_ok"]) for m in tools] == streamed
+    # Other roles carry neither.
+    others = [m for m in detail["messages"] if m["role"] != "tool"]
+    assert {(m["preview"], m["tool_ok"]) for m in others} == {(None, None)}

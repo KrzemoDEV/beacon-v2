@@ -38,11 +38,11 @@ def mask_call(call: Call) -> Call:
     """``call`` with its text fields (a few hundred characters at most) masked."""
     return replace(
         call,
-        model=_field(call.model),
-        upstream_model=_field(call.upstream_model),
-        finish_reason=_field(call.finish_reason),
-        caller=_field(call.caller),
-        route=_field(call.route),
+        model=mask_field(call.model),
+        upstream_model=mask_field(call.upstream_model),
+        finish_reason=mask_field(call.finish_reason),
+        caller=mask_field(call.caller),
+        route=mask_field(call.route),
     )
 
 
@@ -54,7 +54,8 @@ def mask_detail(detail: CallDetail) -> CallDetail:
     return CallDetail(mask_call(detail.call), _mask_side(detail.input), _mask_side(detail.output))
 
 
-def _field(value: str | None) -> str | None:
+def mask_field(value: str | None) -> str | None:
+    """A short field (a model name, a caller) with its secrets replaced."""
     return None if value is None else redact_text(_field_source(value), MAX_FIELD_CHARS)
 
 

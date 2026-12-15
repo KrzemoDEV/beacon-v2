@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
-from beacon.kb import guard, paths, render_digest, render_log
+from beacon.kb import guard, paths, render_digest, render_log, writes
 from beacon.kb.base import KnowledgeBase
 from beacon.models import KbWrite, Project
 
@@ -38,7 +38,7 @@ async def write_digest(
     db: AsyncSession, kb: KnowledgeBase, project: Project, *, now: datetime, settings: Settings
 ) -> PageWrite:
     assert project.kb_path is not None
-    page, withheld = await render_digest.build(db, project, now=now, settings=settings)
+    page, left_out = await render_digest.build(db, project, now=now, settings=settings)
     path = paths.owned_page(project.kb_path, "digest")
     result = await guard.write_owned_page(
         db,
@@ -48,7 +48,8 @@ async def write_digest(
         kind="digest",
         text=render_digest.render(page),
         now=now,
-        withheld=withheld,
+        withheld=left_out.secrets,
+        private_left_out=left_out.private,
     )
     return PageWrite(path, result)
 
@@ -75,7 +76,7 @@ async def write_log(
     row = await db.scalar(select(KbWrite).where(KbWrite.path == path))
     if row is not None and row.state in guard.HANDS_OFF:
         return None
-    page, withheld = await render_log.build(db, project, day, zone=zone, settings=settings)
+    page, left_out = await render_log.build(db, project, day, zone=zone, settings=settings)
     if not page.lines and row is None:
         return None  # no entries that day: no page
     result = await guard.write_owned_page(
@@ -87,10 +88,11 @@ async def write_log(
         text=render_log.render(page),
         now=now,
         day=day,
-        withheld=withheld,
+        withheld=left_out.secrets,
+        private_left_out=left_out.private,
     )
     if day < today and result.outcome in WRITTEN and result.write is not None:
-        result.write.state = "frozen"
+        writes.set_state(result.write, "frozen", now)
     return PageWrite(path, result)
 
 

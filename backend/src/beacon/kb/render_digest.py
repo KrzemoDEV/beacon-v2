@@ -12,15 +12,19 @@ sessions. Like the ledger digest, two halves:
   an agent reads them (``include_private=False``), so ``private`` entries
   are never loaded, and retracted or quarantined ones are left out like for
   any agent. Each entry is secret-scanned on its own; a hit leaves it out
-  and is counted.
+  and is counted. ``private`` entries the page would otherwise list are
+  counted too, by a ``count(*)`` in the database that reads no private
+  row and ignores the read caps (the panel shows "N private entries left
+  out"; the page itself never says).
 
 Every agent string goes through ``sanitize.inline``.
 """
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import secret_scan
@@ -190,6 +194,45 @@ class Withheld:
         return kept
 
 
+@dataclass(frozen=True)
+class LeftOut:
+    """How many entries a page's render left out, as counts only."""
+
+    # Entries that looked like secrets (``kb_writes.withheld_count``).
+    secrets: int
+    # ``private`` entries (``kb_writes.private_left_out``).
+    private: int
+
+
+async def count_private(
+    db: AsyncSession, project_id: str, where: str, params: dict[str, Any] | None = None
+) -> int:
+    """How many ``private`` permanent entries match ``where`` (a fixed SQL
+    fragment over ``e.``), leaving out retracted and quarantined ones as
+    every read does. ``count(*)`` in the database: no private row, nor its
+    text, ever reaches Python, and no read cap applies."""
+    sql = (
+        f"SELECT count(*) FROM ({queries.entries_sql(where, ephemeral=False)}) t "
+        f"WHERE {queries.hidden_filter(False)}"
+    )
+    found = await db.scalar(text(sql), {**(params or {}), "pid": project_id, "vis": ["private"]})
+    return int(found or 0)
+
+
+# What each digest section lists, as conditions on one entry ``e``: the
+# accepted decision or pending proposal of a subject, an open question (an
+# answer of any visibility answers it, as the panel sees it), a recent finding.
+_DIGEST_SECTIONS = (
+    "(e.seq IN (SELECT c.accepted_seq FROM ledger_current c WHERE c.project_id = :pid)"
+    " OR e.seq IN (SELECT c.pending_seq FROM ledger_current c WHERE c.project_id = :pid)"
+    " OR (e.type = 'question' AND NOT EXISTS (SELECT 1 FROM ledger a"
+    " WHERE a.project_id = e.project_id AND a.answers = e.id"
+    " AND NOT EXISTS (SELECT 1 FROM ledger_retracted r"
+    " WHERE r.project_id = a.project_id AND r.entry_id = a.id)))"
+    " OR (e.type = 'finding' AND e.recorded_at >= :since))"
+)
+
+
 def as_line(entry: Entry) -> Line:
     return Line(
         seq=entry.seq,
@@ -203,8 +246,8 @@ def as_line(entry: Entry) -> Line:
 
 async def build(
     db: AsyncSession, project: Project, *, now: datetime, settings: Settings
-) -> tuple[DigestPage, int]:
-    """The page's inputs and how many entries were withheld."""
+) -> tuple[DigestPage, LeftOut]:
+    """The page's inputs and how many entries were left out."""
     pid = project.project_id
     withheld = Withheld()
     adr_rows = await db.scalars(
@@ -237,20 +280,7 @@ async def build(
         if item.pending is not None
     ]
     questions = await queries.open_questions(db, pid, include_private=False)
-    since = now - timedelta(days=FINDINGS_DAYS)
-    findings = [
-        e
-        for e in await queries.tail(
-            db,
-            pid,
-            now=now,
-            types=["finding"],
-            limit=FINDINGS_LOAD,
-            include_private=False,
-            newest_first=True,
-        )
-        if e.recorded_at >= since
-    ]
+    findings = await _recent_findings(db, pid, now)
     # Live by the board's rule: the project's own threshold, else the default.
     stale_after = effective_stale_after(project.stale_after_seconds, settings.stale_after)
     active = await db.scalars(
@@ -279,7 +309,27 @@ async def build(
         ),
         panel_url=kb_panel_url(settings),
     )
-    return page, withheld.count
+    since = now - timedelta(days=FINDINGS_DAYS)
+    private = await count_private(db, pid, _DIGEST_SECTIONS, {"since": since})
+    left_out = LeftOut(secrets=withheld.count, private=private)
+    return page, left_out
+
+
+async def _recent_findings(db: AsyncSession, pid: str, now: datetime) -> list[Entry]:
+    since = now - timedelta(days=FINDINGS_DAYS)
+    return [
+        e
+        for e in await queries.tail(
+            db,
+            pid,
+            now=now,
+            types=["finding"],
+            limit=FINDINGS_LOAD,
+            include_private=False,
+            newest_first=True,
+        )
+        if e.recorded_at >= since
+    ]
 
 
 def _subject(entry: Entry) -> str:

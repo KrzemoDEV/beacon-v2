@@ -114,6 +114,16 @@ def check_scope(principal: Principal, project: Project) -> None:
         raise Forbidden("a session can use only its own project's ledger")
 
 
+def check_writable(project: Project) -> None:
+    """An archived project's ledger is read-only: no appends, and no
+    verdicts or retractions either (they are appends too)."""
+    if project.archived_at is not None:
+        raise Conflict(
+            f"project {project.slug!r} is archived; its ledger is read-only",
+            code="project_archived",
+        )
+
+
 async def append_entry(
     db: AsyncSession,
     principal: Principal,
@@ -125,11 +135,7 @@ async def append_entry(
 ) -> Appended:
     """Append a client's entry (an agent session or the panel user)."""
     check_scope(principal, project)
-    if project.archived_at is not None:
-        raise Conflict(
-            f"project {project.slug!r} is archived; its ledger is read-only",
-            code="project_archived",
-        )
+    check_writable(project)
     # Before any lock or write: a refused secret consumes no seq and leaves
     # no trace (the value is not even logged).
     rule = secret_scan.scan(entry_texts(entry), secret_scan.ENTRY_RULES)

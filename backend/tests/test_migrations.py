@@ -869,3 +869,124 @@ def test_sessions_of_no_project_are_purged_and_their_repos_remembered(settings: 
         ]
     finally:
         run_migrations(settings.database_url, "head")
+
+
+# --- 0032: the summary line of a stored tool message ----------------------------
+
+
+def test_downgrading_past_tool_previews_keeps_the_messages(settings: Settings) -> None:
+    execute(
+        settings,
+        "INSERT INTO conversations (conversation_id, title, created_at, updated_at) "
+        "VALUES ('c-preview', 't', now(), now())",
+    )
+    execute(
+        settings,
+        "INSERT INTO messages (message_id, conversation_id, seq, role, content, tool_call_id, "
+        "tool_name, preview, tool_ok, created_at) VALUES ('m-tool', 'c-preview', 1, 'tool', "
+        "'{}', 'call-1', 'list_sessions', '4 sessions, 2 alerting', true, now())",
+    )
+    try:
+        run_migrations(settings.database_url, "0031", downgrade=True)
+        columns = fetch(
+            settings,
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'messages' AND column_name IN ('preview', 'tool_ok')",
+        )
+        assert columns == []
+        assert [r.message_id for r in fetch(settings, "SELECT message_id FROM messages")] == [
+            "m-tool"
+        ]
+    finally:
+        run_migrations(settings.database_url, "head")
+    # Back at head the message is there; its summary was not kept.
+    rows = fetch(settings, "SELECT preview, tool_ok FROM messages WHERE message_id = 'm-tool'")
+    assert [(r.preview, r.tool_ok) for r in rows] == [(None, None)]
+
+
+def test_kb_writes_in_conflict_get_their_reason_and_state_time(settings: Settings) -> None:
+    """0031: a stored conflict keeps its cause (read from the old error text)
+    and its time; the downgrade drops the new columns again."""
+    run_migrations(settings.database_url, "0030", downgrade=True)
+    try:
+        at = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        execute(
+            settings,
+            "INSERT INTO projects (project_id, slug, name, created_at) "
+            "VALUES ('p1', 'demo', 'Demo', now())",
+        )
+        for path, state, conflict_at, error in [
+            ("a", "conflict", at, "deleted outside Beacon"),
+            ("b", "conflict", at, "edited outside Beacon"),
+            ("c", "ok", None, None),
+        ]:
+            execute(
+                settings,
+                "INSERT INTO kb_writes (path, project_id, kind, state, conflict_at, last_error) "
+                "VALUES (:path, 'p1', 'digest', :state, :conflict_at, :error)",
+                path=path,
+                state=state,
+                conflict_at=conflict_at,
+                error=error,
+            )
+
+        run_migrations(settings.database_url, "head")
+        rows = fetch(
+            settings,
+            "SELECT path, conflict_reason, state_changed_at, private_left_out "
+            "FROM kb_writes ORDER BY path",
+        )
+        assert [tuple(r) for r in rows] == [
+            ("a", "deleted", at, 0),
+            ("b", "edited", at, 0),
+            ("c", None, None, 0),
+        ]
+        assert (
+            fetch(settings, "SELECT supersedes_entry_id, supersedes_ref FROM kb_adr_requests") == []
+        )
+
+        run_migrations(settings.database_url, "0030", downgrade=True)
+        columns = fetch(
+            settings,
+            "SELECT column_name FROM information_schema.columns WHERE column_name IN "
+            "('conflict_reason', 'state_changed_at', 'private_left_out', 'supersedes_entry_id', "
+            "'supersedes_ref')",
+        )
+        assert columns == []
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+def test_tasks_from_before_the_criteria_column_start_with_no_ticks(settings: Settings) -> None:
+    """0029 adds ``tasks.acceptance_checks``: an old task gets ``[]``, and the
+    downgrade drops the column with its ticks."""
+    run_migrations(settings.database_url, "0028", downgrade=True)
+    try:
+        execute(
+            settings,
+            "INSERT INTO tasks (task_id, title, brief, status, acceptance, created_at, "
+            "updated_at, created_by_kind, created_by_id) VALUES ('t1', 't', 'b', 'review', "
+            "'- [ ] tests pass', now(), now(), 'human', 'owner')",
+        )
+
+        run_migrations(settings.database_url, "0029")
+        assert [
+            r.acceptance_checks for r in fetch(settings, "SELECT acceptance_checks FROM tasks")
+        ] == [[]]
+        execute(
+            settings,
+            "UPDATE tasks SET acceptance_checks = "
+            '\'[{"n": 1, "text_sha": "x", "session_at": null, "session_id": null, '
+            '"owner_at": "2026-12-15T09:00:00+00:00"}]\'::jsonb',
+        )
+
+        run_migrations(settings.database_url, "0028", downgrade=True)
+        columns = fetch(
+            settings,
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'tasks' AND column_name = 'acceptance_checks'",
+        )
+        assert columns == []
+        assert [r.task_id for r in fetch(settings, "SELECT task_id FROM tasks")] == ["t1"]
+    finally:
+        run_migrations(settings.database_url, "head")

@@ -20,7 +20,8 @@ mattered:
   of that machine's own sessions), derived by the server, never claimed. It
   has **no task argument**: it acts on the caller's own live lease and nothing
   else. A session that lost its lease (released, swept) holds nothing and is
-  refused;
+  refused. Its ``criteria_met`` ticks the session's column of that task's
+  acceptance criteria only, never the owner's;
 * ``task_create`` lets a session file work it found outside its own task.
   It says only what the task is (title, brief, acceptance); the task lands
   queued in the session's project, pinned to no machine, so no session can
@@ -47,6 +48,8 @@ from beacon.retrieval import pack
 MAX_LISTED = 50
 # The most a claim hands back: what a hook may inject at most (hookout.compose).
 CLAIM_BUDGET = 10_000
+# More numbers than 2,000 characters of acceptance can hold criteria for.
+MAX_CRITERIA = 300
 
 
 def board_is_on(settings: Settings) -> bool:
@@ -176,12 +179,30 @@ async def task_report(
             )
         ),
     ],
+    criteria_met: Annotated[
+        list[Annotated[int, Field(ge=1)]] | None,
+        Field(
+            max_length=MAX_CRITERIA,
+            description=(
+                "The numbers of the acceptance criteria your work meets, as your brief "
+                "shows them (`[1]`, `[2]`, ...). Replaces what you reported before; leave "
+                "it out to keep that. A number your brief has no criterion for, or one "
+                "edited on the board since, refuses the report."
+            ),
+        ),
+    ] = None,
 ) -> TaskReport:
     """Report on the Beacon task this session was assigned: done, blocked or
-    failed, with a short result. It acts only on this session's own task."""
+    failed, with a short result, and which acceptance criteria the work
+    meets. It acts only on this session's own task."""
     try:
         task = await service.report_result(
-            call.db, call.principal, outcome, result, settings=call.settings
+            call.db,
+            call.principal,
+            outcome,
+            result,
+            settings=call.settings,
+            criteria_met=criteria_met,
         )
     except DomainError as exc:
         # ToolRefused: the client gets the message as a tool error, and the
