@@ -1,4 +1,4 @@
-import { CopyButton } from "../CopyButton";
+import { CopyButton } from "./CopyButton";
 
 /** C0 and C1 controls, DEL and the Unicode line separators: what a terminal acts on, or a line break that a table cell shows as a space. */
 function isControl(code: number): boolean {

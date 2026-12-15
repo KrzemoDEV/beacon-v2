@@ -13,7 +13,7 @@ import { LedgerTypeTag } from "./LedgerTypeTag";
 import { entryState, statusWord, writer } from "./ledgerView";
 import { refusalText } from "./refusal";
 import { useRefreshProjectLedger } from "./refresh";
-import { useKeepFocusWhenRemoved } from "./useKeepFocus";
+import { useKeepFocusWhenRemoved } from "../useKeepFocus";
 
 /** A session's short name for the provenance line: handoffs and status entries belong to one. */
 function sessionTag(entry: LedgerEntry): string | null {

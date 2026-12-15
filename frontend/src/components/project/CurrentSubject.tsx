@@ -8,7 +8,7 @@ import { Button, Tag } from "../ui";
 import { writer } from "./ledgerView";
 import { refusalText } from "./refusal";
 import { useRefreshProjectLedger } from "./refresh";
-import { useKeepFocusWhenRemoved } from "./useKeepFocus";
+import { useKeepFocusWhenRemoved } from "../useKeepFocus";
 
 /** "decision · accepted by you · 30 d ago · from #103": what an entry in force says about itself. */
 function InForceMeta({ entry, origin }: { entry: LedgerEntry; origin: LedgerEntry | undefined }) {

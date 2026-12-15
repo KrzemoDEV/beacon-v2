@@ -4,7 +4,7 @@ import { repoName } from "../../projects";
 import { useUnassignedRepos } from "../../queries";
 import { ago } from "../../sessions";
 import { useIsMobile } from "../../useIsMobile";
-import { readable } from "../sessions/SafeCopy";
+import { readable } from "../SafeCopy";
 import { Card, IconChip, SectionHeader, Skeleton } from "../ui";
 import { PageError } from "../shell/PageError";
 import { AddToProject } from "./AddToProject";

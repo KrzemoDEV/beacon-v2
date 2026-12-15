@@ -1,10 +1,10 @@
 import { useLayoutEffect, type RefObject } from "react";
 
 /**
- * A button that does its work and goes away with it (Accept on a proposal, Remove on a repository)
- * would drop the focus to the top of the page. When it is taken out while it has the focus, the
- * focus moves to the nearest place that is still there: the card or section it was in
- * (`data-focus-home`), or the page's main area.
+ * A button that does its work and goes away with it (Accept on a proposal, Ack on an alert, Assign on
+ * a task, Remove on a repository) would drop the focus to the top of the page. When it is taken out
+ * while it has the focus, the focus moves to the nearest place that is still there: the card, row or
+ * section it was in (`data-focus-home`), or the page's main area.
  */
 export function useKeepFocusWhenRemoved(button: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {

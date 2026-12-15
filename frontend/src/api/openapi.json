@@ -3236,7 +3236,6 @@
           "git_head": {
             "anyOf": [
               {
-                "maxLength": 40,
                 "type": "string"
               },
               {

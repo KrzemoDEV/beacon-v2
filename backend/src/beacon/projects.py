@@ -22,13 +22,15 @@ back.
 
 import re
 import secrets
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import and_, case, func, select, update
+from sqlalchemy import and_, case, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
@@ -116,6 +118,41 @@ def _check_kb_path(kb_path: str | None) -> None:
         raise Invalid(f"kb_path {kb_path!r} is not a relative page path")
 
 
+def _violated(err: IntegrityError) -> str | None:
+    """The name of the constraint a refused write broke. SQLAlchemy wraps
+    the driver's error (``orig``), which chains asyncpg's own (``__cause__``);
+    that one names the constraint."""
+    driver_error = err.orig.__cause__ if err.orig is not None else None
+    return getattr(driver_error, "constraint_name", None)
+
+
+@asynccontextmanager
+async def _kb_path_write(db: AsyncSession, kb_path: str | None) -> AsyncIterator[None]:
+    """Make the project change done in the ``async with`` block and write it
+    now, refusing a KB path that another project took since the route
+    checked it.
+
+    The check is not enough on its own: two requests can both pass it before
+    either writes, and then the unique index refuses the second. The change
+    goes into a savepoint (``begin_nested``), which rolls back only this
+    write, so the session stays usable and the refusal is the one the check
+    gives. The change must be made inside the block: opening the savepoint
+    flushes what is pending, outside its protection. Any other integrity
+    error is a bug and stays a 500.
+    """
+    try:
+        async with db.begin_nested():
+            yield
+            await db.flush()
+    except IntegrityError as err:
+        if _violated(err) != "projects_kb_path_uq":
+            raise
+        raise Unprocessable(
+            f"{kb_path!r} overlaps the KB path of another project; "
+            "project spaces must not contain each other"
+        ) from None
+
+
 async def get_by_slug(db: AsyncSession, slug: str) -> Project:
     project = await db.scalar(select(Project).where(Project.slug == slug))
     if project is None:
@@ -129,6 +166,13 @@ async def create_project(
     if not SLUG.match(slug):
         raise Invalid("slug must be lowercase letters, digits and '-', at most 63 characters")
     _check_kb_path(kb_path)
+    # One create at a time, until commit. Without it, two creates of one slug
+    # could both pass the check below, and any two creates deadlock: the
+    # "created" listener adds ledger partitions, whose DDL waits for every
+    # other open INSERT into projects to finish.
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext('beacon.projects'), hashtext('create'))")
+    )
     if await db.scalar(select(Project.project_id).where(Project.slug == slug)) is not None:
         raise Conflict(f"project {slug!r} already exists")
 
@@ -139,10 +183,10 @@ async def create_project(
         kb_path=kb_path,
         created_at=utcnow(),
     )
-    db.add(project)
-    # flush: send the INSERT now (still uncommitted), so listeners that
-    # reference the new row with a foreign key can see it.
-    await db.flush()
+    # Written now (still uncommitted), so listeners that reference the new
+    # row with a foreign key can see it.
+    async with _kb_path_write(db, kb_path):
+        db.add(project)
     audit.record(
         db,
         actor,
@@ -172,7 +216,9 @@ async def update_project(
         project.kb_path = changes["kb_path"] = None
     elif kb_path is not None and kb_path != project.kb_path:
         _check_kb_path(kb_path)
-        project.kb_path = changes["kb_path"] = kb_path
+        # Written now, not at commit: a KB path taken meanwhile is a refusal.
+        async with _kb_path_write(db, kb_path):
+            project.kb_path = changes["kb_path"] = kb_path
     if changes:
         audit.record(
             db,
@@ -335,11 +381,29 @@ async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: st
         raise Conflict(f"{remote} already belongs to another project", code="repo_taken")
 
     if owner is None:
-        db.add(
-            ProjectRepo(
-                remote_url_normalized=remote, project_id=project.project_id, added_at=utcnow()
+        try:
+            # A savepoint, as in _flush_project: another request may have
+            # mapped the repo since the check above (primary key).
+            async with db.begin_nested():
+                db.add(
+                    ProjectRepo(
+                        remote_url_normalized=remote,
+                        project_id=project.project_id,
+                        added_at=utcnow(),
+                    )
+                )
+                await db.flush()
+        except IntegrityError as err:
+            if _violated(err) != "pk_project_repos":
+                raise
+            # The other request committed, so this read sees its owner.
+            owner = await db.scalar(
+                select(ProjectRepo.project_id).where(ProjectRepo.remote_url_normalized == remote)
             )
-        )
+            if owner != project.project_id:
+                raise Conflict(
+                    f"{remote} already belongs to another project", code="repo_taken"
+                ) from None
     # Backfill: sessions already seen from this repo join the project now.
     # It also runs when the repo was already mapped (idempotent re-add), so
     # a session that ingest left unassigned in a race is repaired. Only

@@ -8,7 +8,7 @@ import {
   sourceLink,
   splitChunk,
 } from "../../../components/knowledge/memory";
-import { SafeCopyButton } from "../../../components/sessions/SafeCopy";
+import { SafeCopyButton } from "../../../components/SafeCopy";
 import { PageError } from "../../../components/shell";
 import { Button, EmptyState, FactList, FactStack, LinkButton, Skeleton, Tag } from "../../../components/ui";
 import { useMemoryChunk } from "../../../kb";

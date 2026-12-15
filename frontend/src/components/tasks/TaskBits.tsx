@@ -1,4 +1,3 @@
-import { useLayoutEffect, type RefObject } from "react";
 import { Link } from "react-router";
 import type { Assignment, SessionSummary, TaskStatus, TaskSummary } from "../../api/client";
 import { HELD, complexityTone, countdown, leaseFraction, priorityLevel, shortId, statusLabel, taskRef } from "../../tasks";
@@ -179,31 +178,4 @@ export function LeaseBar({
       </div>
     </div>
   );
-}
-
-/**
- * A button that leaves the page with the thing it acts on (Assign: the card moves to Active) would
- * drop the focus to the top of the page. When it goes while it has the focus, move it to the nearest
- * place that is still there (`data-focus-home`: the card, the lane), or the page's main area.
- */
-export function useKeepFocusWhenRemoved(element: RefObject<HTMLElement | null>) {
-  useLayoutEffect(() => {
-    const node = element.current;
-    return () => {
-      // Still in the page here: the cleanup runs as the node is being taken out.
-      if (!node || document.activeElement !== node) return;
-      const homes: HTMLElement[] = [];
-      for (
-        let home = node.closest<HTMLElement>("[data-focus-home]");
-        home;
-        home = home.parentElement?.closest<HTMLElement>("[data-focus-home]") ?? null
-      ) {
-        homes.push(home);
-      }
-      queueMicrotask(() => {
-        const target = homes.find((home) => home.isConnected) ?? document.querySelector<HTMLElement>("main");
-        target?.focus();
-      });
-    };
-  }, [element]);
 }

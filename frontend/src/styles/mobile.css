@@ -1,29 +1,23 @@
 /*
  * The phone layout (window up to 860px wide; useIsMobile.ts uses the same
  * number). The shell's own phone rules (top bar, bottom bar, More sheet) are in
- * shell.css; the rules below make controls big enough for a thumb and turn wide
- * tables into stacked cards.
+ * shell.css; the rules below make controls big enough for a thumb.
  */
 
 /* --- Controls a thumb can hit --------------------------------------------------------- */
 @media (max-width: 860px) {
   /* The `ui-` controls size themselves (a `size` prop), so they are left out. */
   :where(
-      button:not(.btn-link, .ui-button, .ui-tab, .ui-chip, .ui-switch),
+      button:not(.ui-button, .ui-tab, .ui-chip, .ui-switch),
       select,
       input:not([type="checkbox"], [type="radio"]),
       textarea
-    ),
-  .btn {
+    ) {
     min-height: 2.75rem;
   }
   /* Under 16px iOS Safari zooms the page in when a field gets focus. */
   :where(input, select, textarea) {
     font-size: 1rem;
-  }
-  .btn-sm {
-    min-height: 2.5rem;
-    padding-inline: 0.9rem;
   }
 }
 
@@ -31,103 +25,6 @@
 .shell-mobile .content {
   min-width: 0;
   overflow-x: clip;
-}
-
-/* --- Tables as stacked cards ---------------------------------------------------------- */
-/* A table with class `stack` becomes one card per row. Its header row is hidden, so a
-   cell that is not the title says what it is with data-label. Cell classes:
-     head    the card's title, first whatever its place in the row
-     corner  a short status, at the card's top right (a pill)
-     inline  small and muted, sharing a line with the other inline cells
-     full    the whole width, label (if any) above: forms, buttons and long text
-     minor   not shown on a phone (detail that is of no use there)
-   A cell with none of these is a "LABEL ...... value" line. */
-@media (max-width: 860px) {
-  table.stack,
-  table.stack tbody,
-  table.stack tr,
-  table.stack td {
-    display: block;
-  }
-  table.stack thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-  }
-  table.stack tr {
-    position: relative;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.3rem 0.9rem;
-    padding: 0.85rem 1rem;
-    border-bottom: 1px solid var(--color-line);
-  }
-  table.stack tr:last-child {
-    border-bottom: 0;
-  }
-  /* Beats the desktop table's padding on the first and last cell. */
-  table.stack td,
-  .page .card table.stack :is(th, td):is(:first-child, :last-child) {
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    text-align: left;
-    overflow-wrap: anywhere;
-  }
-  table.stack td {
-    box-sizing: border-box;
-    max-width: 100%;
-    display: flex;
-    flex: 1 0 100%;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-  }
-  table.stack td[data-label]::before {
-    content: attr(data-label);
-    flex: none;
-    font-size: 0.75rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--color-ink-muted);
-  }
-  table.stack td.head {
-    order: -1;
-    display: block;
-    font-size: 1.0625rem;
-    font-weight: 650;
-  }
-  table.stack tr:has(> td.corner) > td.head {
-    padding-right: 6.5rem;
-  }
-  table.stack td.corner {
-    position: absolute;
-    top: 0.85rem;
-    right: 1rem;
-    display: block;
-    flex: none;
-  }
-  table.stack td.inline {
-    flex: 0 1 auto;
-    justify-content: flex-start;
-    gap: 0.35rem;
-    font-size: 0.875rem;
-    color: var(--color-ink-muted);
-  }
-  table.stack td.full {
-    display: block;
-  }
-  table.stack td.full[data-label]::before {
-    display: block;
-    margin-bottom: 0.2rem;
-  }
-  table.stack td.minor {
-    display: none;
-  }
 }
 
 /* No double-tap zoom on controls, and no 300 ms wait for a tap on older browsers. */

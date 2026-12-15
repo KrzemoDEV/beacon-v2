@@ -1,5 +1,5 @@
 import { CopyButton } from "../CopyButton";
-import { hasControlChars } from "../sessions/SafeCopy";
+import { hasControlChars } from "../SafeCopy";
 
 /**
  * A Copy button for a text block that came from agents or the KB (the digest, a built prompt).

@@ -24,7 +24,8 @@ import {
 } from "../ui";
 import { judgePath } from "./TaskCard";
 import { HistoryIcon, PullRequestIcon } from "./icons";
-import { LeaseBar, useKeepFocusWhenRemoved } from "./TaskBits";
+import { LeaseBar } from "./TaskBits";
+import { useKeepFocusWhenRemoved } from "../useKeepFocus";
 import { TaskSection } from "./TaskSection";
 
 /**

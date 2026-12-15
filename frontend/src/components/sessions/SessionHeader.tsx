@@ -2,7 +2,7 @@ import type { SessionDetail } from "../../api/client";
 import { ago } from "../../sessions";
 import { ClockIcon, TerminalIcon } from "../icons";
 import { DetailHeader, MetaItem, StatusPill } from "../ui";
-import { SafeCopyButton, readable } from "./SafeCopy";
+import { SafeCopyButton, readable } from "../SafeCopy";
 import { BranchIcon, HashIcon, PlayIcon } from "./icons";
 import { AckButton, QuarantinedTag, SessionMenu, whereLabel } from "./SessionBits";
 

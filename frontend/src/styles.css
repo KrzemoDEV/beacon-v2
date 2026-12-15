@@ -7,36 +7,21 @@
  *
  * Shared vocabulary
  *
- *   Buttons     A bare <button> is the outlined button. Add one of:
- *               .btn          the same look on a link (<a className="btn">)
- *               .btn-primary  yellow, the page's main action (New task, Accept, Approve)
- *               .btn-outline  explicit outlined button (the default look)
- *               .btn-ghost    no border, muted text (Log out, Quarantine)
- *               .btn-danger   no border, red text (Reject)
- *               .btn-link     looks like a link (Review, Show 9 older)
- *               .btn-sm       smaller padding, for buttons inside rows (Ack)
- *               Icons go inside, first: <button><CheckIcon />Accept</button>.
+ *   Buttons     A bare <button> is the outlined button; the ui-Button primitive has its own
+ *               variants. Icons go inside, first: <button><CheckIcon />Accept</button>.
  *   Cards       .card          a surface with a border; children stack with a gap
- *               .card-header   full-width raised strip at the top (title, kicker, count)
- *               .card-footer   full-width strip at the bottom (the actions)
- *               .card-title    the card's title text; .card-meta  muted line under it
  *               .panel         older name for a plain bordered surface (forms, dialogs)
- *   Chips       .chip          square-ish label: .chip-project (folder + name), .chip-stale
  *   Text        .kicker        small uppercase label (NOTICE, FINISHED, LEASE, column heads)
  *               .meta / .hint  muted secondary text; .mono  monospace
- *               .link-accent   yellow link (a task title linked from a card)
  *   Shell       the sidebar, page header, phone bars and gate screens are in styles/shell.css
- *   Forms       input, select, textarea are styled bare; .row-form  a row of labelled
- *               fields
+ *   Forms       input, select, textarea are styled bare
  *   Tables      a bare <table> inside .table-wrap; th is a kicker-style header row
  *   Markdown    .md (formatted untrusted text), .prose-clamped (cut a long one),
  *               .raw-text (the "Show raw text" disclosure), .md-text (a whole one on a page)
  *   States      .empty  the "nothing here yet, do this" sentence; [role="alert"]  red;
  *               .banner  a bordered alert box
- *   Layout      .bar (a row: title, .spacer, actions), .actions (a row of buttons),
+ *   Layout      .bar (a row: title, actions), .actions (a row of buttons),
  *               .facts (a dt/dd grid)
- *   Page head   .tiles  a <dl> of fact tiles, each <div> coloured by its own --tone
- *               (decoration: every tile names itself in words)
  *   Copy        .copy  CopyButton: the button, its "Copied" note, the fallback;
  *               .id-line  IdLine: label, the ID (.copy-value, selects whole), the button
  *   A11y        :focus-visible draws the yellow focus ring; .visually-hidden  text for
@@ -177,9 +162,6 @@
   a:hover {
     text-decoration-color: currentColor;
   }
-  .link-accent {
-    color: var(--color-accent);
-  }
   code {
     font-family: var(--font-mono);
     font-size: 0.9em;
@@ -208,27 +190,10 @@
     vertical-align: -0.125em;
   }
 
-  /* A thin progress bar (machines reporting). */
-  .meter {
-    display: block;
-    flex-basis: 100%;
-    height: 3px;
-    margin: 0.35rem 0 0.25rem;
-    border-radius: 2px;
-    background: var(--color-line);
-    overflow: hidden;
-  }
-  .meter > span {
-    display: block;
-    height: 100%;
-    background: var(--color-ink-faint);
-  }
-
   /* --- Buttons ------------------------------------------------------------- */
   /* Bare element rules are wrapped in :where() so they have no specificity: a `ui-` primitive
      (styles/ui.css) is never restyled by them. legacyRules.test.ts keeps it so. */
-  :where(button),
-  .btn {
+  :where(button) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -244,56 +209,13 @@
     text-decoration: none;
     cursor: pointer;
   }
-  :where(button):hover,
-  .btn:hover {
+  :where(button):hover {
     background: var(--color-raised);
   }
   :where(button):disabled {
     opacity: 0.5;
     cursor: not-allowed;
   }
-  .btn-outline {
-    background: transparent;
-    border-color: var(--color-control);
-  }
-  .btn-primary {
-    color: var(--color-accent-ink);
-    background: var(--color-accent);
-    border-color: var(--color-accent);
-  }
-  .btn-primary:hover {
-    background: color-mix(in srgb, var(--color-accent) 85%, white);
-  }
-  .btn-ghost {
-    color: var(--color-ink-muted);
-    border-color: transparent;
-  }
-  .btn-ghost:hover {
-    color: var(--color-ink);
-    background: transparent;
-  }
-  .btn-danger {
-    color: var(--color-error);
-    border-color: transparent;
-  }
-  .btn-danger:hover {
-    background: color-mix(in srgb, var(--color-error) 12%, transparent);
-  }
-  .btn-link {
-    padding: 0;
-    border: 0;
-    color: var(--color-accent);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-  .btn-link:hover {
-    background: transparent;
-  }
-  .btn-sm {
-    padding: 0.25rem 0.6rem;
-    font-size: 0.8125rem;
-  }
-
   /* --- Cards and panels ---------------------------------------------------- */
   .card {
     --card-pad: 1rem;
@@ -307,81 +229,12 @@
   .card button {
     justify-self: start;
   }
-  /* Header and footer bleed to the card's edges, over its padding. */
-  .card-header,
-  .card-footer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    margin-inline: calc(-1 * var(--card-pad));
-    padding: 0.7rem var(--card-pad);
-  }
-  .card-header {
-    margin-top: calc(-1 * var(--card-pad));
-    background: var(--color-raised);
-    border-bottom: 1px solid var(--color-line);
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  }
-  .card-footer {
-    margin-bottom: calc(-1 * var(--card-pad));
-    border-top: 1px solid var(--color-line);
-  }
-  .card-title {
-    font-size: 1rem;
-    font-weight: 650;
-  }
-  .card-title a {
-    color: inherit;
-    text-decoration: none;
-  }
-  .card-title a:hover {
-    text-decoration: underline;
-  }
-  .card-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    align-items: center;
-    font-size: 0.8125rem;
-    color: var(--color-ink-muted);
-  }
   .panel {
     margin-top: 1rem;
     padding: 0.85rem 1rem;
     background: var(--color-surface);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-lg);
-  }
-
-  /* --- Chips (square-ish labels) -------------------------------------------- */
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.1rem 0.45rem;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    color: var(--color-ink);
-    background: var(--color-raised);
-    border: 1px solid var(--color-line);
-    border-radius: var(--radius-md);
-    text-decoration: none;
-  }
-  /* A chip that is a link is a control: its edge gets the control border, and the
-     hover brightens it. */
-  a.chip {
-    border-color: var(--color-control);
-  }
-  a.chip:hover {
-    border-color: var(--color-ink-muted);
-  }
-  .chip-project .icon {
-    color: var(--color-ink-muted);
-  }
-  .chip-stale {
-    color: var(--color-ink-muted);
-    background: transparent;
   }
 
   /* --- Text ------------------------------------------------------------------ */
@@ -476,9 +329,6 @@
     gap: 0.5rem;
     max-width: 48rem;
   }
-  .step-more {
-    justify-self: start;
-  }
   .raw-text summary {
     width: fit-content;
     color: var(--color-ink-muted);
@@ -561,23 +411,6 @@
     font-size: 0.8125rem;
     color: var(--color-ink-muted);
   }
-  .row-form {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: center;
-  }
-  .row-form label {
-    display: grid;
-    gap: 0.15rem;
-    font-size: 0.8125rem;
-    color: var(--color-ink-muted);
-  }
-  .field-note {
-    flex-basis: 100%;
-    margin: 0;
-  }
-
   /* --- Tables --------------------------------------------------------------- */
   .table-wrap {
     overflow-x: auto;
@@ -628,9 +461,6 @@
   section .bar {
     margin-top: 1.25rem;
   }
-  .spacer {
-    flex: 1;
-  }
   .actions {
     display: flex;
     flex-wrap: wrap;
@@ -649,38 +479,6 @@
   .facts dd {
     margin: 0;
   }
-  .tiles {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
-    gap: 0.75rem;
-    margin: 0;
-  }
-  .tiles > div {
-    --tone: var(--color-ink-muted);
-    min-width: 0;
-    padding: 0.6rem 0.8rem;
-    background: color-mix(in srgb, var(--tone) 9%, var(--color-raised));
-    border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--color-line));
-    border-left: 3px solid var(--tone);
-    border-radius: var(--radius-md);
-  }
-  .tiles dt {
-    font-size: 0.6875rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--tone);
-  }
-  .tiles dd {
-    margin: 0.2rem 0 0;
-    font-size: 1.0625rem;
-    font-weight: 650;
-    overflow-wrap: anywhere;
-  }
-  .tiles .meter > span {
-    background: var(--tone);
-  }
-
   /* --- Copy (components/CopyButton.tsx) ----------------------------------------- */
   .copy {
     /* The button's .visually-hidden name is absolutely positioned: without a

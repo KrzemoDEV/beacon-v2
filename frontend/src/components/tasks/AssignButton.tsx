@@ -3,7 +3,7 @@ import type { TaskSummary } from "../../api/client";
 import { AssignDialog } from "../AssignDialog";
 import { PlayIcon } from "../sessions/icons";
 import { Button, type ButtonVariant } from "../ui";
-import { useKeepFocusWhenRemoved } from "./TaskBits";
+import { useKeepFocusWhenRemoved } from "../useKeepFocus";
 
 /**
  * "Assign": the button and its dialog. A queued task leaves the state this button belongs to the

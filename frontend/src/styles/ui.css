@@ -3,7 +3,7 @@
  *
  * Conventions (also in components/ui/README.md):
  *   - every class starts with `ui-`, so a primitive never collides with the older
- *     shared vocabulary of styles.css (.btn, .pill, .card, ...);
+ *     shared vocabulary of styles.css (.card, .panel, .kicker, ...);
  *   - a variant is a `data-*` attribute on the root (data-variant, data-size,
  *     data-tone), set by the component from its props;
  *   - colour comes from the canonical tokens only; a tinted background is derived

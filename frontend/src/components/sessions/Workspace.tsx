@@ -5,7 +5,7 @@ import { FolderIcon } from "../icons";
 import { FactList, FactRow, SectionHeader } from "../ui";
 import { SessionSection } from "./SessionSection";
 import { Fragment } from "react";
-import { SafeCopyButton, hasControlChars, readable } from "./SafeCopy";
+import { SafeCopyButton, hasControlChars, readable } from "../SafeCopy";
 
 /** A commit is shown by its first characters, as git does; the copy takes it whole. */
 const SHORT_SHA = 10;

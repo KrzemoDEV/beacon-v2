@@ -1,12 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { SessionSummary, TaskSummary } from "../../api/client";
 import { liveQuarantine, useQuarantines } from "../../ledger";
 import { useAckSession } from "../../sessionQueries";
 import { shortId } from "../../tasks";
 import { BoardIcon, CheckIcon, CopyIcon, ShieldIcon } from "../icons";
-import { hasControlChars, readable } from "./SafeCopy";
+import { hasControlChars, readable } from "../SafeCopy";
 import { QuarantineMenuItem } from "../QuarantineMenuItem";
+import { useKeepFocusWhenRemoved } from "../useKeepFocus";
 import { Button, Menu, Tag, type ButtonSize, type ButtonVariant } from "../ui";
 
 /** The page of one session (a row of the monitor opens it). */
@@ -33,29 +34,6 @@ export function TaskChip({ task }: { task: Pick<TaskSummary, "task_id" | "title"
       <span className="sess-task-chip-title">{task.title}</span>
     </Link>
   );
-}
-
-/**
- * An Ack button leaves the page with the alert it answers (the card, the callout). When it goes
- * while it has the focus, the focus would fall to the page's top: move it to the nearest place that
- * is still there, the card, row or page it was in (`data-focus-home`), or the page's main area.
- */
-function useKeepFocusWhenRemoved(button: RefObject<HTMLButtonElement | null>) {
-  useLayoutEffect(() => {
-    const node = button.current;
-    return () => {
-      // Still in the page here: the cleanup runs as the button is being taken out.
-      if (!node || document.activeElement !== node) return;
-      const homes: HTMLElement[] = [];
-      for (let home = node.closest<HTMLElement>("[data-focus-home]"); home; home = home.parentElement?.closest<HTMLElement>("[data-focus-home]") ?? null) {
-        homes.push(home);
-      }
-      queueMicrotask(() => {
-        const target = homes.find((home) => home.isConnected) ?? document.querySelector<HTMLElement>("main");
-        target?.focus();
-      });
-    };
-  }, [button]);
 }
 
 /**

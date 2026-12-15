@@ -171,17 +171,6 @@ export function DatabaseIcon(props: IconProps) {
   );
 }
 
-/** Worker: a server rack. */
-export function ServerIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <rect x="3" y="4" width="18" height="7" rx="1.5" />
-      <rect x="3" y="13" width="18" height="7" rx="1.5" />
-      <path d="M7 7.5h.01M7 16.5h.01" />
-    </Svg>
-  );
-}
-
 /** AI endpoint and the orchestrator: a sparkle. */
 export function SparkleIcon(props: IconProps) {
   return (
@@ -231,24 +220,6 @@ export function PauseIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="M9 6v12M15 6v12" />
-    </Svg>
-  );
-}
-
-/** A filled dot: "working", "live". */
-export function DotIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <circle cx="12" cy="12" r="4" fill="currentColor" stroke="none" />
-    </Svg>
-  );
-}
-
-/** A hollow ring: "idle". */
-export function RingIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <circle cx="12" cy="12" r="5" />
     </Svg>
   );
 }
@@ -313,14 +284,6 @@ export function WrenchIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="M14.5 6.5a4 4 0 0 0 5 5L13 18a2.1 2.1 0 0 1-3-3l6.5-6.5a4 4 0 0 0-2-2z" />
-    </Svg>
-  );
-}
-
-export function ArrowRightIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M5 12h14M13 6l6 6-6 6" />
     </Svg>
   );
 }

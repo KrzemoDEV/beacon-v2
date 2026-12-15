@@ -78,7 +78,7 @@ test("every legacy rule on a bare control element is inside :where(), so it has 
 test("the guard itself recognises a bare control rule and lets :where() and class rules through", () => {
   expect(isBareControlRule("button:hover")).toBe(true);
   expect(isBareControlRule("input:not([type='checkbox'])")).toBe(true);
-  expect(isBareControlRule("button:not(.btn-link)")).toBe(true);
+  expect(isBareControlRule("button:not(.x)")).toBe(true);
   expect(isBareControlRule(":where(button):hover")).toBe(false);
   expect(isBareControlRule(":where(input:not(.x), select)")).toBe(false);
   expect(isBareControlRule(".card button")).toBe(false);
@@ -87,7 +87,7 @@ test("the guard itself recognises a bare control rule and lets :where() and clas
 
 test("the phone's minimum height leaves the ui- controls to their own size", () => {
   const rule = selectors(SHEETS["./styles/mobile.css"]).find(
-    (selector) => selector.includes("button:not(") && selector.includes(".btn-link"),
+    (selector) => selector.includes("button:not(") && selector.includes(".ui-button"),
   );
   expect(rule).toBeDefined();
   for (const control of [".ui-button", ".ui-tab", ".ui-chip", ".ui-switch"]) expect(rule).toContain(control);

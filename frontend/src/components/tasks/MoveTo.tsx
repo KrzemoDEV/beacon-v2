@@ -5,7 +5,7 @@ import { MOVES, taskRef, useRefreshTasks } from "../../tasks";
 import { useIsMobile } from "../../useIsMobile";
 import { CheckIcon, ChevronDownIcon } from "../icons";
 import { Button, ChoiceGroup, ChoiceRow, ResponsiveOverlay, TextArea, taskTone } from "../ui";
-import { useKeepFocusWhenRemoved } from "./TaskBits";
+import { useKeepFocusWhenRemoved } from "../useKeepFocus";
 
 /** Where a task can be moved by hand, in the order the sheet lists them (assigning has its own dialog). */
 const ORDER: TaskStatus[] = ["in_progress", "blocked", "review", "done", "queued", "failed", "cancelled"];

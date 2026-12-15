@@ -2,7 +2,7 @@ import type { Ref } from "react";
 import type { ProjectKb } from "../../api/kb";
 import { ago } from "../../sessions";
 import { useIsMobile } from "../../useIsMobile";
-import { SafeCopyButton } from "../sessions/SafeCopy";
+import { SafeCopyButton } from "../SafeCopy";
 import { BookIcon, ExternalIcon } from "../settings/icons";
 import { FactList, FactStack, LinkButton } from "../ui";
 import { Section } from "./Section";
