@@ -21,7 +21,7 @@ A spec is one row per generation in `task_specs`.
   generation from the task's title, brief and acceptance criteria. When it is done it becomes the
   task's **current** spec; the earlier generations stay as history. A failed generation leaves the
   current spec as it was.
-- **A draft.** The New task dialog generates before the task exists: `POST /api/task-specs`
+- **A draft.** The New task window generates before the task exists: `POST /api/task-specs`
   `{project_id, title, brief, acceptance?, model}`. Creating the task with `spec_id` attaches the
   draft as the task's current spec. Only a draft that is done, generated for the same project, by
   the same principal, and less than 7 days old can be attached; anything else refuses the whole

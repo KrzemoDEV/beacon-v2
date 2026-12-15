@@ -223,8 +223,7 @@ project as a whole (described in [`docs/ai.md`](ai.md#seeing-the-memory-of-a-pro
 pages** in its explorer lists the shared pages by folder, each with its size, how many of its chunks
 are embedded yet, and when its text last changed; picking a page shows the kept text and the chunks
 cut from it (`GET /api/projects/{slug}/knowledge`, `…/knowledge/page?path=`; panel login only, and a
-page that is not shared, or belongs to another project, answers 404). **Prompt preview**, beside the
-counts, opens a side panel that takes a title and a
+page that is not shared, or belongs to another project, answers 404). **Prompt preview**, in the explorer's header, opens a full-screen window that takes a title and a
 brief and shows the passages Beacon would find and the prompt a session would receive for such a
 task: the same pack and the same rendering an assignment uses, cut to omp's budget (`POST
 /api/projects/{slug}/knowledge/preview`). With a `task_id` of the project it also shows that task's

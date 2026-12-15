@@ -9,6 +9,7 @@ both inside their transactions until both have checked.
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx2
@@ -76,28 +77,31 @@ async def create(client: httpx2.AsyncClient, slug: str, **extra: Any) -> httpx2.
     return await client.post("/api/projects", json={"slug": slug, "name": slug.title(), **extra})
 
 
-def enter_create_together(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make two project creates enter the service at the same moment, each
-    inside its own open transaction (the route has already checked the KB
-    path by then). Later creates are not held."""
-    real_create = projects.create_project
+def enter_together(monkeypatch: pytest.MonkeyPatch, *services: str) -> None:
+    """Make the first two calls of the named ``projects`` service functions
+    enter at the same moment, each inside its own open transaction (the
+    route has already checked the KB path by then). Later calls are not held."""
     barrier = asyncio.Barrier(2)
     entered: list[None] = []
 
-    async def create_project(*args: Any, **kwargs: Any) -> Project:
-        if len(entered) < 2:
-            entered.append(None)
-            async with asyncio.timeout(10):
-                await barrier.wait()
-        return await real_create(*args, **kwargs)
+    def held(real: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+        async def service(*args: Any, **kwargs: Any) -> Any:
+            if len(entered) < 2:
+                entered.append(None)
+                async with asyncio.timeout(10):
+                    await barrier.wait()
+            return await real(*args, **kwargs)
 
-    monkeypatch.setattr(projects, "create_project", create_project)
+        return service
+
+    for name in services:
+        monkeypatch.setattr(projects, name, held(getattr(projects, name)))
 
 
 def test_two_creates_of_one_slug_end_in_one_project_and_a_clean_409(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    enter_create_together(monkeypatch)
+    enter_together(monkeypatch, "create_project")
 
     async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
         responses = await asyncio.gather(create(client, "demo"), create(client, "demo"))
@@ -122,7 +126,7 @@ def test_two_creates_of_different_projects_at_once_both_succeed(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each create adds ledger partitions, DDL that locks the projects table."""
-    enter_create_together(monkeypatch)
+    enter_together(monkeypatch, "create_project")
 
     async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
         responses = await asyncio.gather(create(client, "a"), create(client, "b"))
@@ -135,10 +139,52 @@ def test_two_creates_of_different_projects_at_once_both_succeed(
     run(settings, scenario)
 
 
+async def delete(client: httpx2.AsyncClient, slug: str) -> httpx2.Response:
+    return await client.delete(f"/api/projects/{slug}", params={"confirm": slug})
+
+
+def test_a_create_and_a_delete_at_once_both_succeed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both run ledger partition DDL that locks the projects table."""
+
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        assert (await create(client, "old")).status_code == 201
+        enter_together(monkeypatch, "create_project", "delete_project")
+
+        created, deleted = await asyncio.gather(create(client, "new"), delete(client, "old"))
+
+        assert (created.status_code, deleted.status_code) == (201, 204)
+        async with app.state.session_factory() as db:
+            slugs = list(await db.scalars(select(Project.slug)))
+        assert slugs == ["new"]
+
+    run(settings, scenario)
+
+
+def test_two_deletes_of_one_project_at_once_delete_it_once(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        project_id = (await create(client, "old")).json()["project_id"]
+        enter_together(monkeypatch, "delete_project")
+
+        responses = await asyncio.gather(delete(client, "old"), delete(client, "old"))
+
+        # The second finds the project gone, as it would one moment later.
+        assert sorted(r.status_code for r in responses) == [204, 404]
+        assert (await delete(client, "old")).status_code == 404
+        async with app.state.session_factory() as db:
+            assert list(await db.scalars(select(Project.slug))) == []
+        assert await audit_targets(app, "project.delete") == [project_id]
+
+    run(settings, scenario)
+
+
 def test_two_creates_with_one_kb_path_link_it_once(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    enter_create_together(monkeypatch)
+    enter_together(monkeypatch, "create_project")
 
     async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
         app.state.kb = seeded_kb().kb(writable=False)

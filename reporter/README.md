@@ -254,6 +254,14 @@ repository that no project owns (or from a directory without a remote) are answe
 any other, so the hook never fails, but they are not stored; add the repository to a project in the
 panel and the session appears with its next event.
 
+**What Beacon accepts in an event.** The identifiers an event carries (`event_id`, `machine`,
+`tool`, `session_id`) must be one plain line: a control character in one, or whitespace around it,
+makes Beacon refuse the event with 422. A field Beacon matches on (the hook name, the tool name of a
+permission request, the working directory, the git remote) that is not one plain line is treated as
+not sent, and a field that is only shown has runs of control characters replaced by a space.
+`git_head` is stored only when it is 7 to 40 hex digits, otherwise as unknown; the event is still
+accepted. This only matters for a hand-written client; the reporter sends what `git` and the hook give it.
+
 ## Answers from Beacon
 
 The reporter tells Beacon what this machine will act on in the `X-Beacon-Hook-Output` header

@@ -12,7 +12,7 @@ redraw them. Import from the folder: `import { Button, StatusPill } from "../com
 - **Styles live in `src/styles/ui.css`**, one commented section per primitive, imported into the
   `shared` layer by `styles.css`. A component does not import CSS itself.
   - Every class starts with `ui-`, so a primitive never collides with the older vocabulary of
-    `styles.css` (`.card`, `.panel`, `.kicker`) that the views still use.
+    `styles.css` (`.kicker`, `.meta`, `.mono`) that the views still use.
   - A variant is a `data-*` attribute on the root, set from the props (`data-variant`,
     `data-size`, `data-tone`, `data-fill`), not a modifier class.
   - A component that takes a hue has class `ui-hue` and `data-tone`; one block at the top of

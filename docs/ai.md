@@ -129,8 +129,8 @@ says so.
 ### Seeing the memory of a project
 
 The project's **Knowledge** tab shows what Beacon keeps for the project (panel login only; another
-project's chunk answers 404): count tiles on top, then an explorer with the filters on the left, the
-list in the middle and the picked chunk or page in full on the right. The URL names the list and
+project's chunk answers 404): count tiles on top, then an explorer with a search box, filter chips and the
+list on the left and the picked chunk or page in full beside it (a full page on a phone). The URL names the list and
 the item (`?tab=knowledge&browse=pages&item=…`), so a link opens the same one; ↑/↓ walk the list.
 
 * **What Beacon keeps** (`GET /api/projects/{slug}/knowledge/inventory`): sessions and their last

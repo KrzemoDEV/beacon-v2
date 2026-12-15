@@ -44,8 +44,13 @@ export function ConversationPane({ id }: { id: string | undefined }) {
   // way to do it without an effect. The first message's own move to its new id is harmless: the
   // box was emptied when it was sent.)
   const [seenId, setSeenId] = useState(id);
+  // The log is a new one for each conversation (its "show earlier" state starts over), but not at
+  // the first message's move from "new" to its own id: that would remount the log in the middle of
+  // the answer streaming into it.
+  const [logKey, setLogKey] = useState(id ?? "new");
   if (seenId !== id) {
     setSeenId(id);
+    if (seenId !== undefined) setLogKey(id ?? "new");
     setDraft("");
     setStartModel(null);
   }
@@ -148,7 +153,7 @@ export function ConversationPane({ id }: { id: string | undefined }) {
         {empty && <EmptyChat onPick={suggest} />}
         {!loading && !(query.error && !conversation) && !empty && (
           <ChatLog
-            key={id ?? "new"}
+            key={logKey}
             messages={shown}
             proposals={proposals}
             live={turn.live}

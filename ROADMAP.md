@@ -51,10 +51,10 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 | **Agent ledger** | A per-project, append-only record of what agents found and decided, for agents of any vendor: REST, `beacon-log` CLI and MCP tools, budgeted digests at session start, human review of proposals ([`docs/ledger.md`](docs/ledger.md)) | ✅ Merged | #14 |
 | **KB link** | Connect a project to a knowledge base: read its ADRs and canonical pages, write a digest and daily logs, create an ADR page for an accepted decision ([`docs/kb.md`](docs/kb.md)) | ✅ Merged | #15 |
 | **AI chat, actions and retrieval** | Chat with streaming answers; the AI reads sessions, transcripts and tasks through typed tools; proposals with per-action policy (`auto` / `confirm` / `deny`) and confirmation cards; embeddings of history in pgvector ([`docs/ai.md`](docs/ai.md)) | ✅ Merged | #16 |
-| **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions, from the operator's command or the chat's approved actions ([`docs/agent.md`](docs/agent.md)) | ✅ Merged, off by default; 🔜 no panel control or installer yet | #17 |
+| **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions, from the operator's command or the chat's approved actions ([`docs/agent.md`](docs/agent.md)) | ✅ Merged, off by default; the per-machine switch is on the machine's card in the panel; 🔜 no action list or installer yet | #17 |
 | **Notifications and adapters** | Web Push, Telegram, webhook; adapters for further agent CLIs (omp is done, see below) | 📋 Planned | |
 | **Deployment** | Packaging, upgrade path and operator documentation for the release | 📋 Planned (some groundwork merged: worker service, health, smoke test, published image) | #5, #8, #48 |
-| **Panel redesign** | A dark panel: shell with system status, summary tiles, Needs you list, session detail page, Tasks lanes with leases, restyled Chat and Review, and the same look on every other page | ✅ Merged | |
+| **Panel redesign** | The "dark signal" panel on every page, on a phone too: Sessions with summary tiles and a Needs you list, session detail, Tasks with leases and a full-screen New task editor, Code review, Chat, Review queue, Projects with seven tabs, Machines with the agent switch, Audit with LLM calls, Settings (Integrations, Actions) | ✅ Merged | `364c764`, `d72dca5` |
 | **LLM traces** | Phoenix as an optional compose profile, a script for its API keys, and a read-only Audit → LLM calls tab over the calls the model proxy traced ([`docs/observability.md`](docs/observability.md)) | ✅ Merged | |
 | **omp sessions** | omp (oh-my-pi) sessions report through an extension that runs the same reporter ([`docs/omp.md`](docs/omp.md)) | ✅ Merged, opt-in | #41 |
 | **Replies to a session** | Answer a session from its page or from the task that holds it; an idle omp or Claude Code session is woken so the reply arrives within seconds ([`docs/board.md`](docs/board.md#replying-to-a-session)) | ✅ Merged, opt-in | #43, #45, #46 |
@@ -178,11 +178,10 @@ These are the gaps between what exists on `main` and what the panel can do with 
 
 | Gap | Today | To do |
 |---|---|---|
-| **Panel control for the agent** | A machine's agent switch is an API call (`PATCH /api/machines/{id}/agent`); actions are sent with `beacon-agent-dispatch` in the container. | A switch and an action list in the Machines page. |
+| **Action list for the agent** | The per-machine agent switch is on the machine's card (`PATCH /api/machines/{id}/agent`); actions come from the chat's approved actions or `beacon-agent-dispatch` in the container. | An action list in the Machines page. |
 | **Agent installer** | The agent is installed and run as a service by hand ([`agent/README.md`](agent/README.md)). | An installer and service files. |
 | **Agent credential** | The agent logs in with the reporter's machine token. | A credential of its own. |
 | **Agent housekeeping** | `agent_actions` rows are kept forever. | A retention job. |
-| **Stale threshold in the panel** | A project's threshold is set through the API only. | An input in the project's settings. |
 
 The known limits of the machine agent are listed in [`docs/agent.md`](docs/agent.md#known-limits).
 

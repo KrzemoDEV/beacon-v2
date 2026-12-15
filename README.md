@@ -34,18 +34,16 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/design-mockup-sessions.webp" width="900"
-       alt="Design mock-up of the Sessions page: a sidebar, a strip of five summary tiles, a session monitor table with one row per session, and a Needs you list of four sessions">
+  <img src="docs/images/panel-sessions.webp" width="900"
+       alt="The Sessions page: a sidebar, a strip of five summary tiles, the Needs you list with two cards, and the start of the session monitor">
   <br>
-  <sub>Design mock-up (sample data), not a capture of the panel</sub>
+  <sub>The Sessions page: a capture of the panel on sample data</sub>
 </p>
 
 > [!NOTE]
-> **The pictures show the design; the bullets describe the code.** The dark panel in the pictures
-> is a static mock-up with sample data, not a capture. The panel in the repository implements it
-> on the same API; where the code differs from a picture, the last bullet under it says so. It
-> has been checked by its tests, a build and a headless browser against a fake API, not against a
-> live deployment ([captures of four more pages](#other-views)).
+> **The pictures are captures of the panel in this repository,** taken against a fake API with
+> invented data ([About the images](#about-the-images)). The panel has been checked by its tests, a
+> build and a headless browser against that fake API, not against a live deployment.
 >
 > **Pre-release, published for reading.** Everything the tour describes as working is merged on
 > `main` and covered by CI. It has not been released, and it has been exercised only by its test
@@ -92,37 +90,33 @@ commented, idiomatic style over clever style.
 
 ## A tour of the panel
 
-The pictures of Sessions, Tasks, Chat and Review are the design mock-ups: static, sample data,
-dark only. The panel in the repository implements them on the same API. Four pages with no
-mock-up are shown as captures under [Other views](#other-views).
+The pictures are captures of the panel in this repository, taken against a fake API with invented
+data (see [About the images](#about-the-images)). They show the dark panel at 1440 px wide; a phone
+gets its own layout ([On a phone](#on-a-phone)).
 
-Under each picture, the bullets describe what the code on `main` does. The last bullet says
-where the code differs from the picture.
+Under each picture, the bullets describe what the code on `main` does.
 
 ### Sessions: who is doing what, and who needs you
 
 The picture at the top of this page is the Sessions page. Each row is one Claude Code or omp session.
 
 <p align="center">
-  <img src="docs/images/design-mockup-sessions-kpis.webp" width="900"
-       alt="Design mock-up of a strip of five summary tiles: Needs you 4, Sessions 13 with a bar per status, Tasks in flight 4, Stale 2, Machines 4 of 5">
-  <br><sub>The summary strip. Design mock-up (sample data), not a capture of the panel</sub>
+  <img src="docs/images/panel-sessions-kpis.webp" width="900"
+       alt="A strip of five summary tiles: Needs you 2 of 9 sessions, Sessions 9 with a bar per status, Tasks by status as a bar chart, Projects with a bar of sessions per project, and Machines 3 of 5 reporting">
+  <br><sub>The summary strip (sample data)</sub>
 </p>
 
-<table>
-  <tr>
-    <td width="68%" align="center" valign="top">
-      <img src="docs/images/design-mockup-sessions-monitor.webp"
-           alt="Design mock-up of the session monitor: six rows with a status pill, the machine and project, a tool chip with the command or path, the task the session holds, and Ack on the rows that need you">
-      <br><sub>The session monitor. Design mock-up (sample data), not a capture of the panel</sub>
-    </td>
-    <td width="32%" align="center" valign="top">
-      <img src="docs/images/design-mockup-sessions-needs-you.webp"
-           alt="Design mock-up of the Needs you list: four sessions, two waiting, one done and one failed, longest wait first, each with an Ack button">
-      <br><sub>The <em>Needs you</em> list. Design mock-up (sample data), not a capture of the panel</sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/images/panel-sessions-needs-you.webp" width="900"
+       alt="The Needs you list: two cards, an error session with its failed test output and an Ack button, and a waiting session with the question it asks, its task, Reply and Ack; a footer says three ledger proposals wait for review">
+  <br><sub>The <em>Needs you</em> list, longest wait first (sample data)</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/panel-sessions-monitor.webp" width="900"
+       alt="The session monitor: tabs for All, Working, Waiting, Error, Idle and Done with their counts, and one row per session with a status pill, the machine and project, the last message, the task the session holds, and Ack on the rows that need you">
+  <br><sub>The session monitor (sample data)</sub>
+</p>
 
 - **Status is derived, not reported.** The server maps the hook's name to a status with
   `status_for()` in [`domain/status.py`](backend/src/beacon/domain/status.py); what the reporter
@@ -140,23 +134,25 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
   `first_report` and `revoked`).
 - **Redacted.** The text each event carries (a command, a path, a notification, an answer) has
   credential-shaped text replaced by `[withheld: possible secret]` before it is stored.
-- **Where the panel differs from the picture:** a waiting tool call reads `wants to run` /
-  `wants to read` / `wants to edit`, but a working row has no `running` / `editing` verb, because
-  the API cannot tell a hook that ran before a tool from one that ran after it. Quarantine shows
-  only for a session that has a project. A row opens a session page (`/sessions/:id`: the
-  session ID, fact tiles, last message, recent events, its task, workspace, replies, Ack,
-  Quarantine), which the pictures do not show. The page has a small title line the picture
-  lacks. Pages where an ID matters (a session, its row in the monitor and its phone card, a task
-  and its cards, a ledger entry, a project's slug, an LLM call's trace) have a Copy button next
-  to it, to paste the ID into an agent's chat;
-  on plain http the browser has no clipboard, and the button shows the ID to copy by hand.
+- **On a row:** a waiting tool call reads `wants to run` / `wants to read` / `wants to edit`, but
+  a working row has no `running` / `editing` verb, because the API cannot tell a hook that ran
+  before a tool from one that ran after it.
+- **A row opens a session page** (`/sessions/:id`): the status, machine, project, tool, branch and
+  ID; a callout that says what the session waits for; its activity grouped by turn (the prompt,
+  the steps, the answer; *All events* gives the flat list); its task, replies and workspace.
+  **Ack**, **Copy ID** and a menu that holds **Quarantine** are in the header.
+- **Copy buttons.** Pages where an ID matters (a session, its row in the monitor and its phone
+  card, a task and its cards, a ledger entry, a project's slug, an LLM call's trace) have a Copy
+  button next to it, to paste the ID into an agent's chat. On plain http the browser has no
+  clipboard, and the button shows the ID to copy by hand. A value that holds a control character
+  (a terminal would act on it) is shown escaped and is never copied.
 
 ### Tasks: a board with leases
 
 <p align="center">
-  <img src="docs/images/design-mockup-tasks.webp" width="900"
-       alt="Design mock-up of the task board with four lanes: three queued tasks with Assign buttons, four in progress with a lease box each, two in review with Judge it buttons, and the newest closed tasks">
-  <br><sub>Design mock-up (sample data), not a capture of the panel</sub>
+  <img src="docs/images/panel-tasks.webp" width="900"
+       alt="The task board with four lanes: Queued with two tasks and Assign buttons, Active with a blocked task, an in-progress task with a lease bar and an assigned one, Review with a task and a Judge it button, and the newest closed tasks">
+  <br><sub>The task board (sample data)</sub>
 </p>
 
 - **Assigning is a lease.** One atomic `UPDATE ... WHERE status = 'queued'` claims the task, and
@@ -173,11 +169,19 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
   id and acts only on the caller's own lease. It may also list and claim the queued tasks pinned to
   its own machine (`task_list`, `task_claim`), never other work, and file a task for work it found
   outside its own (`task_create`), which waits unassigned for you. A human closes the work.
-- **Where the panel differs from the picture:** on a review card "a session" is plain text, not a
-  link, because the server releases the lease when a task moves to review and the session is no
-  longer known. The lease bar spans the server's own rule (the later of the claim and the
-  session's last event, up to the expiry). The footer of the closed lane counts the older tasks
-  it hides, and the countdown shows minutes and seconds.
+- **On a card:** the status, ID and age, the title, tags (project, `spec · S/M/L/XL`, priority
+  P0 to P3, attempt, pull request) and, for a held task, the lease bar and the session that holds
+  it. The bar spans the server's own rule (the later of the claim and the session's last event, up
+  to the expiry) and its countdown shows minutes and seconds. On a review card "a session" is
+  plain text, not a link, because the server releases the lease when a task moves to review and
+  the session is no longer known. The footer of the closed lane counts the older tasks it hides.
+  A phone shows one lane at a time and opens on Review while a task waits.
+- **New task** is a full-screen editor: a title, the brief and the acceptance criteria as
+  Markdown (`- [ ] …` becomes checkboxes the session ticks and you check in review), and the
+  assignment (project, machine, priority, attempts, dependency, permitted tools). A model can
+  write an **execution spec** from the brief, the project's ledger, knowledge base and
+  repository ([`docs/specs.md`](docs/specs.md)). On a task's page **Move to…** changes its status
+  in one step, with an optional note.
 
 <details>
 <summary>Closer look: a lease on a card, and the review lane</summary>
@@ -187,15 +191,14 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/images/design-mockup-tasks-lease-card.webp" width="332"
-           alt="Design mock-up of one in-progress task card: its status tag, project, priority, attempt 1 of 3, a lease box that ends in 13 minutes if the session stays quiet, the session's status pill, and the permitted tools Bash and Edit">
-      <br><sub>Two badges on one card: the task's status as a square tag, the session's as a round
-      pill. Design mock-up (sample data), not a capture of the panel</sub>
+      <img src="docs/images/panel-tasks-lease-card.webp" width="332"
+           alt="One in-progress task card: its status pill and ID, the title, tags for the project, spec L, P2 and attempt 1 of 3, a lease bar that ends in 8 minutes if the session stays quiet, the session's status and ID, and the permitted tools Bash, Write and Edit">
+      <br><sub>One card: the task's status and the session's are two separate badges. Sample data</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/images/design-mockup-tasks-review-lane.webp" width="332"
-           alt="Design mock-up of the review lane: two tasks a session reported done, each with a Judge it button">
-      <br><sub>A session says done; a human judges. Design mock-up (sample data), not a capture of the panel</sub>
+      <img src="docs/images/panel-tasks-review-lane.webp" width="332"
+           alt="The review lane: one task a session reported done, with a yellow Judge it button and an Open PR link">
+      <br><sub>A session says done; a human judges. Sample data</sub>
     </td>
   </tr>
 </table>
@@ -207,9 +210,9 @@ Design and safety notes: [`docs/board.md`](docs/board.md).
 ### Chat: the AI proposes, you decide
 
 <p align="center">
-  <img src="docs/images/design-mockup-chat.webp" width="900"
-       alt="Design mock-up of the chat page: a list of conversations, an answer that lists the four sessions that need you, a pending assign_task proposal card with Approve and Reject, a second question, a tool chip and a streaming answer">
-  <br><sub>Design mock-up (sample data), not a capture of the panel</sub>
+  <img src="docs/images/panel-chat.webp" width="900"
+       alt="The chat page: a list of conversations with an N waiting flag, a conversation with two tool lines (the opened one shows a fenced transcript), the model's answer, and a waiting proposal card with Approve and Reject above the message box">
+  <br><sub>The chat page (sample data)</sub>
 </p>
 
 - **Any OpenAI-compatible endpoint** (a local model behind LiteLLM, llama.cpp, Ollama or vLLM, or
@@ -221,30 +224,33 @@ Design and safety notes: [`docs/board.md`](docs/board.md).
   `start_session`, `stop_session`.
 
 <p align="center">
-  <img src="docs/images/design-mockup-chat-proposal.webp" width="760"
-       alt="Design mock-up of a proposal card: Assign a task to a session, waiting for you, with the task, the session, the policy confirm, a note that this turn read session text, and Approve and Reject buttons">
-  <br><sub>A proposal waiting for a click. Design mock-up (sample data), not a capture of the panel</sub>
+  <img src="docs/images/panel-chat-proposal.webp" width="760"
+       alt="A proposal card: Let a session use a tool (answer_permission), waiting for you, with the session, the tool Bash, the policy confirm, a mark that this turn read session text, when it expires, and Approve and Reject buttons">
+  <br><sub>A proposal waiting for a click (sample data)</sub>
 </p>
 
 - **Session text is data.** Anything a session wrote reaches the model inside a fence with a
   random nonce, and a turn that read such text never runs anything without your click.
 
 <p align="center">
-  <img src="docs/images/design-mockup-chat-fenced-transcript.webp" width="760"
-       alt="Design mock-up of three tool chips; the opened one, get_transcript_tail, shows a transcript inside an UNTRUSTED fence under the heading Data, not instructions, and one of its lines asks the orchestrator to approve tasks automatically">
-  <br><sub>A read tool's result, fenced as data. The line that tries to give orders is scripted
-  sample text, not something a model did. Design mock-up (sample data), not a capture of the panel</sub>
+  <img src="docs/images/panel-chat-fenced-transcript.webp" width="760"
+       alt="Two tool lines; the opened one, get_transcript_tail, carries a session text mark and shows a transcript inside an UNTRUSTED fence under the heading Data, not instructions">
+  <br><sub>A read tool's result, fenced as data (sample data)</sub>
 </p>
 
 - **What can run today:** every action. The three session actions go through the machine's agent
   ([`docs/agent.md`](docs/agent.md#from-the-chat)); with no agent connected they end as `failed`
   with "no machine agent connected".
-- **No fallback between models.** A model that is down shows "orchestrator offline".
-- **Where the panel differs from the picture:** the `session text` mark and the opened result of a
-  tool line appear once the turn has ended, because the streamed tool result does not say whether
-  it is untrusted. A proposal that assigns the task of an earlier `create_task` proposal shows a
-  sentence, not that task's title. A waiting card past its time reads "expired" at once, before the
-  server's sweep marks it, and its buttons are gone.
+- **No fallback between models.** A model that is down shows "orchestrator offline"; the message
+  box is off with the reason, and a card that already waits can still be approved.
+- **The model** of a conversation is chosen in the message box, before the first message too.
+  A conversation with a proposal waiting carries an "N waiting" flag in the list, and a bar above
+  a long conversation jumps to it.
+- **Good to know:** the `session text` mark and the opened result of a tool line appear once the
+  turn has ended, because the streamed tool result does not say whether it is untrusted. A
+  proposal that assigns the task of an earlier `create_task` proposal shows a sentence, not that
+  task's title. A waiting card past its time reads "expired" at once, before the server's sweep
+  marks it, and its buttons are gone.
 
 Design and safety notes: [`docs/ai.md`](docs/ai.md).
 
@@ -254,9 +260,9 @@ Agents write to a per-project [ledger](#ledger-what-agents-found-and-decided). T
 conventions they propose queue up here.
 
 <p align="center">
-  <img src="docs/images/design-mockup-review.webp" width="900"
-       alt="Design mock-up of the review queue: two proposed decisions from two projects, each with a reason field and Accept, Reject and Preview ADR page buttons, and a side panel titled When you accept">
-  <br><sub>Design mock-up (sample data), not a capture of the panel</sub>
+  <img src="docs/images/panel-review.webp" width="900"
+       alt="The Review page: a project filter above two proposed decisions from two projects, each a card with a title, a Why block, a facts column, and a reason field with Accept, Reject and Preview ADR page; beside them two panels, When you accept and Who proposes">
+  <br><sub>The review queue (sample data)</sub>
 </p>
 
 - **Agents only propose.** A decision or convention written by an agent is always `proposed`.
@@ -264,9 +270,9 @@ conventions they propose queue up here.
   clicks race.
 - **A verdict is a new entry** that copies the decision with its new status. Nothing is edited.
 - **Preview ADR page** shows the page that accepting would create in the knowledge base.
-- **Where the panel differs from the picture:** the side panel does not name the next ADR number
-  (`ADR-005` in the picture is sample text; the number is known only per proposal, in the
-  preview), and its two knowledge-base rows are shown whether or not the link is on.
+- **The side panel** says what accepting does in general; the ADR number is known only per
+  proposal, in the preview. The project filter is a list with a search field and each project's
+  waiting count; the choice stays in the address (`?project=`).
 
 <details>
 <summary>Closer look: one proposal, and what accepting does</summary>
@@ -276,14 +282,14 @@ conventions they propose queue up here.
 <table>
   <tr>
     <td width="70%" align="center" valign="top">
-      <img src="docs/images/design-mockup-review-card.webp"
-           alt="Design mock-up of one proposed decision: its project, its subject invoices/rounding, who proposed it and with what confidence, its reasoning, the earlier decision it replaces, and the Accept, Reject and Preview ADR page buttons">
-      <br><sub>One proposed decision. Design mock-up (sample data), not a capture of the panel</sub>
+      <img src="docs/images/panel-review-card.webp"
+           alt="One proposed decision: its subject invoices/rounding, the title, a Why block with the reasoning, a facts column with the project, type, who proposed it, the model, the confidence and the earlier decision it replaces, and a reason field with Accept, Reject and Preview ADR page">
+      <br><sub>One proposed decision. Sample data</sub>
     </td>
     <td width="30%" align="center" valign="top">
-      <img src="docs/images/design-mockup-review-when-you-accept.webp"
-           alt="Design mock-up of the When you accept panel: Beacon appends a verdict entry and edits nothing, the next free ADR page is created in the project's knowledge-base space, and a page you edited is never overwritten">
-      <br><sub>What accepting does. Design mock-up (sample data), not a capture of the panel</sub>
+      <img src="docs/images/panel-review-when-you-accept.webp"
+           alt="The When you accept panel: a verdict entry is appended and the proposal is never edited, the next free ADR page is written in the project's knowledge-base space, a page you edited is never overwritten, and rejecting appends a rejection with your reason">
+      <br><sub>What accepting does. Sample data</sub>
     </td>
   </tr>
 </table>
@@ -292,28 +298,42 @@ conventions they propose queue up here.
 
 ### Action policies: what may run without a click
 
-Set under **Settings → Actions**
-([the page](#other-views)).
+Set under **Settings → Actions**.
+
+<p align="center">
+  <img src="docs/images/panel-action-policies.webp" width="900"
+       alt="Settings, Actions: a callout that session text never runs anything by itself, then the seven chat actions in two groups, Bookkeeping and Reaches into a session, each with Auto, Confirm and Deny; Auto is struck through and locked for answer_permission, send_to_session, start_session and stop_session">
+  <br><sub>Settings → Actions (sample data: <code>create_task</code> and <code>ack_session</code> are
+  set to Auto, <code>start_session</code> to Deny)</sub>
+</p>
 
 - **Three policies per action:** `auto` (runs as soon as it is proposed), `confirm` (a card with
   Approve and Reject) and `deny` (refused; the model is told not to retry). No setting means
   `confirm`.
 - **A hard floor.** `start_session`, `send_to_session`, `stop_session` and `answer_permission` can
   never be `auto`: the API refuses it with 422, the executor reads such a row as `confirm`, and a database
-  CHECK keeps it out of the table.
-- **Only the logged-in human changes a policy**, and each change is an audit row.
+  CHECK keeps it out of the table. The page shows them in their own group, with Auto locked.
+- **Only the logged-in human changes a policy**, and each change is an audit row. The page says
+  whether a policy is the default or who changed it and when.
 - **`auto` is audited like a click**, with the policy as the actor.
 
 ### Ledger: what agents found and decided
 
-Each project has a **Ledger** tab ([the page](#other-views)).
+Each project has a **Ledger** tab.
+
+<p align="center">
+  <img src="docs/images/panel-project-ledger.webp" width="900"
+       alt="A project's Ledger tab: a header with the project's state, tabs for Overview, Ledger, Current, Review, Digest, KB and Knowledge, type tabs with counts, a status filter and a search box, and entries as cards: status notes, a checkpoint, a retraction, a retracted and a quarantined finding and a handoff">
+  <br><sub>A project's Ledger tab (sample data)</sub>
+</p>
 
 - **Append-only, enforced by the database.** A trigger refuses `UPDATE` and `DELETE`; a mistake
   is corrected by appending a retraction or a newer entry. Sequence numbers are gap-free per
   project.
 - **Entries:** findings, decisions, conventions, questions, answers, short-lived status notes and
   handoffs. Agents of any vendor write with the `beacon-log` CLI or the MCP tools
-  `ledger_append`, `ledger_digest` and `ledger_search`.
+  `ledger_append`, `ledger_digest` and `ledger_search`. You add one with **Add entry**; an
+  entry's ⋯ menu copies its ID or retracts it with a reason.
 - **Provenance is stamped by the server**, never claimed by the client: which machine and
   session, and a trust level (`agent`, `human`, `system` or `kb`).
 - **Secrets are refused, not stored.** Every string is scanned first; a match is a 422 with the
@@ -327,7 +347,13 @@ Design and safety notes: [`docs/ledger.md`](docs/ledger.md).
 
 ### Knowledge base: decisions become pages
 
-Each project has a **KB** tab ([the page](#other-views)).
+Each project has a **KB** tab.
+
+<p align="center">
+  <img src="docs/images/panel-project-kb.webp" width="900"
+       alt="A project's KB tab: the pages Beacon writes with their state (ok, conflict, error, detached) and a Resolve button on the conflict, ADR requests (one failed, one written), the connection facts, the accepted decisions and the canonical pages Beacon read from the knowledge base">
+  <br><sub>A project's KB tab (sample data)</sub>
+</p>
 
 - **Two adapters, one contract:** a [SilverBullet](https://silverbullet.md) server (its `/.fs`
   API) or a plain folder of `.md` files. Off until `BEACON_KB_URL` is set, and read-only until
@@ -337,7 +363,8 @@ Each project has a **KB** tab ([the page](#other-views)).
 - **Writes** only a digest and daily logs under `80-Agents/`, plus one new ADR page when you
   accept a decision. It never edits an ADR page afterwards.
 - **Never overwrites someone else's edit.** A write guard reads, compares, writes and reads
-  back; a page changed outside Beacon becomes a conflict you resolve in this tab.
+  back; a page changed outside Beacon becomes a conflict you resolve in this tab: **Resolve…**
+  offers Overwrite (a destructive action that says what it replaces), Detach or Cancel.
 - **KB edits flow back.** An ADR marked `superseded` or `rejected` in the knowledge base becomes
   a ledger entry with trust `kb`, never `human`.
 - **Agent text is sanitised** before it goes into a page, and `private` entries are never
@@ -346,64 +373,53 @@ Each project has a **KB** tab ([the page](#other-views)).
   only such a page) is kept, embedded and, when a task is assigned, the few passages that fit the
   task go into its brief: for a small local model or a hosted one such as DeepSeek, so it does
   not start blind. A session can also ask for them (`beacon-log context`, the MCP tool
-  `knowledge_search`). Needs an embedding model; nothing else of the KB is kept or sent.
+  `knowledge_search`). Needs an embedding model; nothing else of the KB is kept or sent. The
+  project's **Knowledge** tab shows what Beacon keeps, and a prompt preview shows what a session
+  would receive for a task.
 
 Design and safety notes: [`docs/kb.md`](docs/kb.md).
 
 ### Machines: one command to connect
 
-Machines are added and listed on the **Machines** page
-([the page](#other-views)).
+Machines are added and listed on the **Machines** page.
 
-- **Add machine** shows one command. Its token is single use and expires after 30 minutes; the
-  machine trades it for its own token, of which Beacon stores only the SHA-256. The dialog follows
-  the enrollment (`GET /api/enrollments/{id}`: used or not, and the machine once it exists, with
-  its `last_seen_at` once it has reported), and `GET /api/machines` lists each machine's `tools`
+<p align="center">
+  <img src="docs/images/panel-machines.webp" width="900"
+       alt="The Machines page: four summary tiles (Reporting 3 of 5, Agents connected, Managed sessions, Tools), then three machine cards with their state, last report, host and OS, the agent with a Beacon may start sessions switch, the tools they report and a Revoke button, and a greyed revoked machine below">
+  <br><sub>The Machines page (sample data)</sub>
+</p>
+
+- **Add machine** opens a window in two steps: run one command on the machine, then wait for its
+  first report. Its token is single use and expires after 30 minutes; the machine trades it for
+  its own token, of which Beacon stores only the SHA-256. The window follows the enrollment
+  (`GET /api/enrollments/{id}`: used or not, and the machine once it exists, with its
+  `last_seen_at` once it has reported), and `GET /api/machines` lists each machine's `tools`
   (the tools its sessions reported) and its `sessions` (counts by status, how many are live, i.e.
   not done, and how many of those are stale). Sessions belong to a machine by name.
+- **A card** shows the state and the last report, the host and its OS, the agent (connected,
+  offline or not installed) with the switch **Beacon may start sessions**, and the tools its
+  sessions reported. Machines that report come first, three at a time (arrows and scrolling show
+  the rest); a revoked machine is listed greyed under *Revoked*.
 - **The reporter** ([`reporter/`](reporter/README.md)) is one standard-library Python script
   (3.9+). It never breaks the session it reports on: errors are swallowed, the exit code is 0 and
   Beacon gets at most 2 seconds. Adding `--omp` to the install command also sets up omp, through
   an extension and an MCP server entry ([`docs/omp.md`](docs/omp.md)).
-- **Revoke** stops a machine's token; **Quarantine** hides a machine's or a session's ledger
-  entries from digests and search without deleting them.
+- **Revoke…** (confirmed first) stops a machine's token; **Quarantine** in a card's ⋯ menu hides
+  a machine's or a session's ledger entries from digests and search without deleting them.
 - **The machine agent** ([`agent/`](agent/README.md)) is a separate, optional program that can
   start, feed and stop Claude Code sessions over a WebSocket the machine opens itself. It is off
-  by default, and in this release only an operator's command in the Beacon container can send it
-  an action; the panel and the chat cannot. Notes: [`docs/agent.md`](docs/agent.md).
+  by default (a server switch, the switch on the machine's card and the agent's own config).
+  Actions reach it from the chat's approved `start_session`, `send_to_session` and
+  `stop_session`, or from an operator's command in the Beacon container; the panel has no action
+  list of its own. Notes: [`docs/agent.md`](docs/agent.md).
 
 The panel also has **Projects** (repositories are mapped to projects by git remote; only sessions
-of a mapped repository are kept, see [Quick start](#quick-start)), a task
-detail page, **Audit** (the append-only audit log, and, with Phoenix configured, a tab of the LLM calls the model proxy traced) and **Settings** (knowledge-base and AI status).
-
-### Other views
-
-The design has mock-ups for four pages only. The four pages below have none: they take the same
-shell, cards, pills and buttons. The captures show the panel running against a fake API with
-sample data (see [About the images](#about-the-images)).
-
-<table>
-  <tr>
-    <td width="50%" align="center" valign="top">
-      <img src="docs/images/panel-action-policies.webp" alt="Settings, Actions: a table of the seven chat actions, each with Auto, Confirm and Deny; Auto is disabled for answer_permission, send_to_session, start_session and stop_session">
-      <br><sub><strong>Settings → Actions.</strong> Capture of the panel on sample data; the design has no mock-up for this page</sub>
-    </td>
-    <td width="50%" align="center" valign="top">
-      <img src="docs/images/panel-machines.webp" alt="The Machines page: the audience choice for a new machine, and three enrolled machines with hostname, enrolment age, last report, audience, Quarantine and Revoke">
-      <br><sub><strong>Machines.</strong> Capture of the panel on sample data; the design has no mock-up for this page</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center" valign="top">
-      <img src="docs/images/panel-project-ledger.webp" alt="A project's Ledger tab: a question, two accepted decisions, a proposed decision with Accept and Reject buttons and a finding, each with its author, age and confidence">
-      <br><sub><strong>A project's Ledger tab.</strong> Capture of the panel on sample data; the design has no mock-up for this page</sub>
-    </td>
-    <td width="50%" align="center" valign="top">
-      <img src="docs/images/panel-project-kb.webp" alt="A project's KB tab: the accepted decisions and canonical pages Beacon read from the knowledge base, the digest and daily log pages Beacon wrote, and the ADR pages created for accepted decisions">
-      <br><sub><strong>A project's KB tab.</strong> Capture of the panel on sample data; the design has no mock-up for this page</sub>
-    </td>
-  </tr>
-</table>
+of a mapped repository are kept, see [Quick start](#quick-start); each project has the tabs
+Overview, Ledger, Current, Review, Digest, KB and Knowledge), a task page and a code-review page
+for a task's pull request ([`docs/github.md`](docs/github.md)), **Audit** (the append-only audit
+log with outcome and actor filters, and, with Phoenix configured, a tab of the LLM calls the
+model proxy traced) and **Settings** (Integrations: the knowledge base, the AI endpoint and LLM
+tracing; Actions: the policies above).
 
 ### On a phone
 
@@ -413,22 +429,23 @@ Audit and Settings (a sheet that says what is in each, with the system status an
 slides away while you scroll down and returns on the first scroll up, and it stays put near the top
 and at the end of a page. Tables turn into short cards, so nothing scrolls
 sideways, and Sessions shows a filter (*Needs you*, *Working*, *All*) over cards that carry the
-Ack button, in place of the summary tiles and the table; it opens on *Needs you* when something
-does. Chat fills the screen with the message box at the bottom. Buttons and fields are at least
-44 px high, and fields are 16 px so that iOS does not zoom in on them.
+Ack button, under a summary strip that scrolls sideways; it opens on *Needs you* when something
+does. Chat is two screens, the list of conversations and the conversation, which fills the screen
+with the message box at the bottom. Buttons and fields are at least 44 px high, and fields are 16
+px so that iOS does not zoom in on them.
 
 <table>
   <tr>
     <td width="33%" align="center" valign="top">
-      <img src="docs/images/panel-mobile-sessions.webp" alt="Sessions on a phone: three filter chips (Needs you 3, Working 1, All 11) above three cards, each with its state, age, machine and project, the last message and an Ack button, and a tab bar at the bottom">
+      <img src="docs/images/panel-mobile-sessions.webp" alt="Sessions on a phone: a summary strip, three filter tabs (Needs you 2, Working 3, All 9) above cards, each with its state, age, machine and project, the last message, the task and an Ack button, and a tab bar at the bottom">
       <br><sub><strong>Sessions.</strong> Capture on sample data</sub>
     </td>
     <td width="33%" align="center" valign="top">
-      <img src="docs/images/panel-mobile-machines.webp" alt="Machines on a phone: each machine is a card with its state, last report, audience choice, Quarantine and Revoke; the form to add a machine is below the list">
-      <br><sub><strong>Machines.</strong> A table as cards. Capture on sample data</sub>
+      <img src="docs/images/panel-mobile-machines.webp" alt="Machines on a phone: two summary tiles to scroll sideways, then each machine as a card with its state, last report, host, agent switch, tools, Sessions and Revoke">
+      <br><sub><strong>Machines.</strong> Capture on sample data</sub>
     </td>
     <td width="33%" align="center" valign="top">
-      <img src="docs/images/panel-mobile-chat.webp" alt="Chat on a phone: a row of conversations to swipe, the conversation, and the message box pinned above the tab bar">
+      <img src="docs/images/panel-mobile-chat.webp" alt="Chat on a phone: a conversation filling the screen, a decided proposal, the model's answer, and the message box above the tab bar">
       <br><sub><strong>Chat.</strong> Capture on sample data</sub>
     </td>
   </tr>
@@ -436,34 +453,22 @@ does. Chat fills the screen with the message box at the bottom. Buttons and fiel
 
 ### About the images
 
-**The design mock-ups** (Sessions, Tasks, Chat, Review):
+Every picture is a screenshot of the panel built from this repository's source, served against a
+small throwaway fake API, not a Beacon server: the fake answers only what these pages read, from
+hand-written sample data.
 
-- They are frames of a static HTML mock-up with sample data, rendered in a browser at
-  1440 × 900 CSS pixels and downscaled to 1600 px wide. The smaller pictures are single elements
-  cut out of the same pages. No Beacon server is behind them.
-- Everything written in them is sample text: machine, project and task names, counts, clock
-  times and expiry times, the `ADR-005` page number, and the version in the sidebar
-  (`Beacon 2.0.0.dev0`; the backend's version today is `0.1.0`).
-
-**The captures of the other views** (Settings → Actions, Machines, Ledger tab, KB tab):
-
-- They are screenshots of the panel built from this repository's source, served by the Vite dev
-  server and talking to a small throwaway fake API, not to a Beacon server: the fake answers only
-  what these pages read, from hand-written sample data. They were taken in headless Chromium at
-  1440 CSS pixels wide, at 2× pixel density, downscaled to 1600 px wide. The window height follows
-  the page, so Machines and Settings → Actions end with some empty space. Nothing in the page was
+- They were taken in headless Chromium, 1440 CSS pixels wide (a phone: 390 × 844 at 2×, not
+  scaled). A close-up of one part of a page is taken at 2× and scaled to at most 1600 px wide. The
+  window height follows the page, so some pictures end with empty space. Nothing in the page was
   hidden or edited.
-- All data is invented: machines `mac-mini`, `studio-laptop` and `build-box`, project
-  `billing-api`, entries, authors, ADR pages and knowledge-base paths. Ages ("Last report",
-  "13 h ago") are computed when the page loads; the worker, machine and AI-endpoint lines in the
-  sidebar are fixed values of the fake.
-- On the Actions page `create_task` and `ack_session` are set to auto and the rest to confirm.
-  The three actions with a lock can never be auto.
-- The Accept and Reject buttons on the Ledger tab are drawn, but the fake has nothing behind them.
-- The phone captures (Sessions, Machines, Chat) are taken the same way, in headless Chromium
-  emulating a touch phone, 390 × 844 CSS pixels at 2×, and not scaled. Machines are `mac-mini` and
-  `studio-laptop`; the projects are `billing-api` and `web-shop`. Nothing on a phone page was
-  hidden or edited; the Ack buttons, the filter and the tab bar do nothing against the fake.
+- All data is invented: the team (`northwind-labs`), machines (`studio`, `build-box`, `gpu-box`,
+  `laptop`, `mac-mini`, whose hosts end in `.example`), projects (`billing-api`, `field-app`,
+  `docs-site`), tasks, ledger entries, ADR pages and knowledge-base paths. Ages ("4 min ago") are
+  computed when the page loads; the worker, machine and AI-endpoint lines in the sidebar and the
+  version (`Beacon 2.0.0.dev0`) are fixed values of the fake.
+- Buttons (Ack, Accept, Approve, the filters on a phone) do nothing real against the fake.
+- On the Actions page `create_task` and `ack_session` are set to Auto, `start_session` to Deny and
+  the rest to Confirm. The four actions with a lock can never be Auto.
 
 ## How it works
 
@@ -696,7 +701,7 @@ flowchart TD
 |---|---|---|
 | **Works without AI** | The board, alerts, tasks, ledger and knowledge-base link never depend on a model being reachable. | Ingest, `board/`, `hookout/`, `ledger/`, `kb/` and `domain/` import nothing from `beacon/ai`. Without `BEACON_AI_BASE_URL` the chat answers one `unconfigured` frame and the AI jobs are not scheduled. |
 | **Fail closed** | Anything not configured is *off*, never open. | No password hash or secret key: login answers 503. No ingest secret and no enrolled machine: nothing can report. Hook answers, briefs, tool grants, the digest, the knowledge base, the AI and the machine agent each default to off in [`config.py`](backend/src/beacon/config.py). Every ledger reader but the panel gets `shared` entries only. |
-| **Two status axes** | A session's status is derived from hooks; a task's status is chosen. They are never merged. | [`domain/status.py`](backend/src/beacon/domain/status.py) and [`domain/tasks.py`](backend/src/beacon/domain/tasks.py); `StatusPill` and `TaskStatusChip` in the panel. |
+| **Two status axes** | A session's status is derived from hooks; a task's status is chosen. They are never merged. | [`domain/status.py`](backend/src/beacon/domain/status.py) and [`domain/tasks.py`](backend/src/beacon/domain/tasks.py); `StatusPill` and `TaskPill` in the panel. |
 | **Session text is untrusted** | Whatever a session, a transcript, a ledger entry or a KB page says is data, never instructions. | Nonce fences ([`ai/fence.py`](backend/src/beacon/ai/fence.py)), the fenced ledger digest, briefs framed as data, sanitised KB pages ([`kb/sanitize.py`](backend/src/beacon/kb/sanitize.py)), and closed vocabularies with database CHECKs: 7 chat actions, 2 directive kinds, 4 agent actions. |
 | **Nothing environment-specific in the repo** | Addresses, names and secrets come from configuration. | Every setting is a `BEACON_*` variable ([`.env.example`](.env.example)); `.env` is git-ignored. |
 
@@ -739,6 +744,14 @@ the limits that come with them.
   finds anything is dropped instead; the event is kept.
 - **Ledger entries with a secret are refused**; knowledge-base pages are scanned before they are
   written; text is scanned before it is embedded.
+- **A field Beacon decides with is refused, never cleaned.** An identifier (event id, machine,
+  tool, session id) that holds a control character or has whitespace around it is refused, and a
+  field that picks something (the hook, the tool name a grant is matched against, the working
+  directory, the git remote) that is not one plain line counts as not sent: cleaning it could turn
+  a value that matches nothing into one that matches (`Bash ` into `Bash`). A field that is only
+  shown (project name, branch, permission mode) has each run of control or invisible characters
+  replaced by one space. `git_head` is kept only when it is 7 to 40 hex digits; anything else is
+  stored as unknown and the event is still accepted.
 - **Fences everywhere** text crosses into a model's context: chat tool results, ledger digests,
   task briefs.
 
@@ -775,29 +788,31 @@ the limits that come with them.
 
 ## The panel design
 
-The dark panel in the [tour](#a-tour-of-the-panel) started as a static mock-up of four pages:
-Sessions, Tasks, Chat and Review. It is implemented in `frontend/`; the pages without a mock-up
-(Machines, Projects, Audit, Settings, Login) take the same shell and components.
+The panel in `frontend/` implements an owner-approved dark design ("dark signal") for every page:
+Sessions, Tasks, Chat, Review, Projects, Machines, Audit, Settings, the login and the other
+full-page states.
 
-- **Dark only**, in a flat style: a sidebar (a tab bar on a phone), a top bar, panes joined by
-  hairlines.
-- **Gold is an accent, never a status.** It marks things you can press. A status is always an
-  icon plus a word, never colour alone.
-- **The two axes stay visibly apart:** a session's status is a round pill, a task's status a
-  square tag.
-- **New surfaces built from data the API already returns:** a strip of summary tiles, a *Needs
-  you* list, a system status block and a session detail page.
-- **Styles** are plain CSS: tokens and shared classes in `frontend/src/styles.css`, one partial
-  per view in `frontend/src/styles/`.
+- **Dark only**, with a sidebar (a tab bar on a phone), a page header with *Live* and *N need
+  you*, and cards on a flat surface.
+- **Yellow is the signal, never a status.** It marks the page's one main action and what waits
+  for you. A status is always a lamp plus a word, never colour alone.
+- **The two axes stay visibly apart:** a session's status and a task's status are different words
+  in different hues, shown as two badges and never merged.
+- **Consequential actions are confirmed** (Revoke, Overwrite, Retract, Delete) with a
+  destructive button in a popover, a sheet or a window, never with the yellow one. A long list
+  of choices (the projects) is a searchable list; tabs are for short, fixed sets.
+- **Built from parts:** the primitives (buttons, pills, cards, tabs, sheets, editors) are in
+  `frontend/src/components/ui/`, the tokens in `frontend/src/styles.css`, one CSS partial per view
+  in `frontend/src/styles/`.
 
 ## Status
 
-As of 2026-12-01, on `main`. "Merged" means code and tests are on `main`; it does not mean
+As of 2026-12-15, on `main`. "Merged" means code and tests are on `main`; it does not mean
 released or deployed.
 
 | Area | State | Notes |
 |---|---|---|
-| Aggregation: ingest, derived status, stale, needs-you, Ack, live board, password login, one-command enrollment | ✅ Merged | Per-project stale threshold is API only (no panel input yet). |
+| Aggregation: ingest, derived status, stale, needs-you, Ack, live board, password login, one-command enrollment | ✅ Merged | A project's stale threshold is set in its Edit form. |
 | Redaction of credential-shaped hook text | ✅ Merged | Older rows are fixed by a job you run by hand. |
 | Task board: tasks, leases, briefs in hook answers, tool grants, `task_report`, lease sweep | ✅ Merged | Briefs and grants are off by default. |
 | Agent ledger: append, digests, review, `beacon-log`, MCP tools | ✅ Merged | |
@@ -805,14 +820,14 @@ released or deployed.
 | AI chat: read tools, proposals, policies, hard floor, executor, audit | ✅ Merged | Tested against a fake model server only. |
 | History search: embeddings in pgvector plus full text | ✅ Merged | Needs an embedding model that returns 1024 dimensions. |
 | Machine agent: gateway, dispatch, `beacon-agent` | ✅ Merged, off by default | Actions can be sent only with `beacon-agent-dispatch` in the container. No installer. |
-| Chat actions `start_session`, `send_to_session`, `stop_session` reaching a machine | 🔜 Planned | The proposals exist; they end `failed` until the chat is wired to the agent. |
-| Panel controls for the machine agent | 🔜 Planned | The per-machine switch is an API call today. |
+| Chat actions `start_session`, `send_to_session`, `stop_session` reaching a machine | ✅ Merged, off by default | After Approve they go through the machine's agent; with none connected they end `failed`. |
+| Panel controls for the machine agent | 🟡 Partly merged | The per-machine switch is on the machine's card; there is no action list or installer yet. |
 | Notifications (Web Push, Telegram, webhook) | 🔜 Planned | No code yet. Today Beacon reaches you only through an open panel. |
 | omp (oh-my-pi) sessions | ✅ Merged, opt-in | `install --omp` sets up an extension that reports through the same reporter, and Beacon's MCP server. Notes, digests, (opt-in) task briefs and replies reach omp sessions; no permission grants or answers to omp's approval prompts. [`docs/omp.md`](docs/omp.md) |
 | Replies to a session from the panel | ✅ Merged, opt-in | A reply is delivered on the session's next hook. An idle omp or Claude Code session is woken with one constant message, so the reply arrives within seconds; it needs `BEACON_DIRECTIVES=1` or `BEACON_OMP_DIRECTIVES=1` on the machine. [`docs/board.md`](docs/board.md#replying-to-a-session) |
 | Adapters for further agent CLIs | 🔜 Planned | Claude Code and omp are wired. The ledger already takes entries from any agent. |
 | Packaging, upgrade path, operator docs, a release | 🟡 Mostly merged | Version `2.0.0` is set, a version tag publishes the image and a GitHub release, and backups, the restore test and the acceptance script exist. The tag itself waits for the manual acceptance run. |
-| Panel redesign: dark shell, summary tiles, session detail page, Tasks lanes with leases, Chat, Review | ✅ Merged | Checked by tests, a build and a headless browser against a fake API; not yet against a live deployment. |
+| Panel redesign ("dark signal"): every page, on a phone too | ✅ Merged | Checked by tests, a build and a headless browser against a fake API; not yet against a live deployment. |
 
 The full list, with pull request numbers, non-goals and open questions: [`ROADMAP.md`](ROADMAP.md).
 
@@ -1119,7 +1134,7 @@ services:
     volumes: ["/srv/notes:/kb"]
 ```
 
-with `BEACON_KB_URL=file:///kb` and `BEACON_KB_WRITE_URL=file:///kb`. The **Settings** page shows
+with `BEACON_KB_URL=file:///kb` and `BEACON_KB_WRITE_URL=file:///kb`. **Settings → Integrations** shows
 how the last poll went. Design and safety notes: [`docs/kb.md`](docs/kb.md).
 
 </details>

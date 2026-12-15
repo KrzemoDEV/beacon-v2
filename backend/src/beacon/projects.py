@@ -160,19 +160,27 @@ async def get_by_slug(db: AsyncSession, slug: str) -> Project:
     return project
 
 
+async def _lock_create_and_delete(db: AsyncSession) -> None:
+    """One project create or delete at a time, until commit.
+
+    Both run ledger partition DDL in their "created"/"deleted" listeners,
+    and that DDL waits for every other open write to ``projects`` to finish:
+    two of them at once would deadlock. Serialised, each also sees what the
+    one before it committed, so a duplicate slug or an already deleted
+    project gets the same refusal as it would a moment later.
+    """
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext('beacon.projects'), hashtext('lifecycle'))")
+    )
+
+
 async def create_project(
     db: AsyncSession, actor: Principal, *, slug: str, name: str, kb_path: str | None = None
 ) -> Project:
     if not SLUG.match(slug):
         raise Invalid("slug must be lowercase letters, digits and '-', at most 63 characters")
     _check_kb_path(kb_path)
-    # One create at a time, until commit. Without it, two creates of one slug
-    # could both pass the check below, and any two creates deadlock: the
-    # "created" listener adds ledger partitions, whose DDL waits for every
-    # other open INSERT into projects to finish.
-    await db.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext('beacon.projects'), hashtext('create'))")
-    )
+    await _lock_create_and_delete(db)
     if await db.scalar(select(Project.project_id).where(Project.slug == slug)) is not None:
         raise Conflict(f"project {slug!r} already exists")
 
@@ -348,6 +356,7 @@ async def delete_project(db: AsyncSession, actor: Principal, slug: str, *, confi
     also drops whatever other packages keep per project."""
     if confirm != slug:
         raise Invalid("to delete a project, pass its slug again as `confirm`")
+    await _lock_create_and_delete(db)
     project = await get_by_slug(db, slug)
     await _fire("deleted", db, project)
     audit.record(

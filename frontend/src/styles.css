@@ -9,19 +9,14 @@
  *
  *   Buttons     A bare <button> is the outlined button; the ui-Button primitive has its own
  *               variants. Icons go inside, first: <button><CheckIcon />Accept</button>.
- *   Cards       .card          a surface with a border; children stack with a gap
- *               .panel         older name for a plain bordered surface (forms, dialogs)
  *   Text        .kicker        small uppercase label (NOTICE, FINISHED, LEASE, column heads)
- *               .meta / .hint  muted secondary text; .mono  monospace
+ *               .meta  muted secondary text; .mono  monospace
  *   Shell       the sidebar, page header, phone bars and gate screens are in styles/shell.css
  *   Forms       input, select, textarea are styled bare
  *   Tables      a bare <table> inside .table-wrap; th is a kicker-style header row
  *   Markdown    .md (formatted untrusted text), .prose-clamped (cut a long one),
  *               .raw-text (the "Show raw text" disclosure), .md-text (a whole one on a page)
- *   States      .empty  the "nothing here yet, do this" sentence; [role="alert"]  red;
- *               .banner  a bordered alert box
- *   Layout      .bar (a row: title, actions), .actions (a row of buttons),
- *               .facts (a dt/dd grid)
+ *   States      [role="alert"]  red; .banner  a bordered alert box
  *   Copy        .copy  CopyButton: the button, its "Copied" note, the fallback;
  *               .id-line  IdLine: label, the ID (.copy-value, selects whole), the button
  *   A11y        :focus-visible draws the yellow focus ring; .visually-hidden  text for
@@ -29,8 +24,8 @@
  *
  * Primitives (components/ui/: Button, StatusPill, Callout, Card, ...) have their own
  *   `ui-` classes in styles/ui.css, set by the components; see components/ui/README.md.
- *   The vocabulary above is the older one that the views still use, until each view
- *   moves to the primitives.
+ *   The vocabulary above is what is left of the older one; a card, a pill or a button is a
+ *   primitive.
  *
  * Icons are inline SVG components in src/components/icons.tsx (class .icon,
  * sized 1em, currentColor).
@@ -216,27 +211,6 @@
     opacity: 0.5;
     cursor: not-allowed;
   }
-  /* --- Cards and panels ---------------------------------------------------- */
-  .card {
-    --card-pad: 1rem;
-    display: grid;
-    gap: 0.5rem;
-    padding: var(--card-pad);
-    background: var(--color-surface);
-    border: 1px solid var(--color-line);
-    border-radius: var(--radius-lg);
-  }
-  .card button {
-    justify-self: start;
-  }
-  .panel {
-    margin-top: 1rem;
-    padding: 0.85rem 1rem;
-    background: var(--color-surface);
-    border: 1px solid var(--color-line);
-    border-radius: var(--radius-lg);
-  }
-
   /* --- Text ------------------------------------------------------------------ */
   .kicker {
     font-size: 0.6875rem;
@@ -245,20 +219,13 @@
     text-transform: uppercase;
     color: var(--color-ink-muted);
   }
-  .meta,
-  .hint {
+  .meta {
     font-size: 0.8125rem;
     color: var(--color-ink-muted);
   }
   .mono {
     font-family: var(--font-mono);
     font-size: 0.8125rem;
-  }
-  pre.text {
-    margin: 0.5rem 0;
-    font-family: inherit;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 
   /* --- Markdown text ---------------------------------------------------------
@@ -437,10 +404,6 @@
   }
 
   /* --- States --------------------------------------------------------------- */
-  .empty {
-    margin-top: 2rem;
-    color: var(--color-ink-muted);
-  }
   [role="alert"] {
     color: var(--color-error);
   }
@@ -451,34 +414,6 @@
     border-radius: var(--radius-md);
   }
 
-  /* --- Layout helpers -------------------------------------------------------- */
-  .bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem;
-  }
-  section .bar {
-    margin-top: 1.25rem;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: center;
-  }
-  .facts {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 0.25rem 1rem;
-    margin: 0;
-  }
-  .facts dt {
-    color: var(--color-ink-muted);
-  }
-  .facts dd {
-    margin: 0;
-  }
   /* --- Copy (components/CopyButton.tsx) ----------------------------------------- */
   .copy {
     /* The button's .visually-hidden name is absolutely positioned: without a

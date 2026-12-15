@@ -88,10 +88,14 @@ model runs from Beacon's database alone, without a call to GitHub: the panel pol
 is open. A comment is `outdated` there against the head commit the task last saw (a page view or
 the poll stores it).
 
-The page is a workbench made for a wide screen: the changed files on the left (each with how many
-drafts the review model and you have on it), the selected file's diff in the middle with the
-comments under their lines, and on the right, always in reach, the model's latest review and your
-verdict. On a narrower screen the right column drops below the diff.
+The page opens on the model's verdict: a band with its overall verdict (merge, changes or unclear)
+and its numbered findings, each jumping to its comment, with *Run again* beside it. Three tabs
+follow: **Comments** (every draft and submitted comment as a card, by file), **Files changed** (the
+changed files, each with how many drafts the review model and you have on it, and the selected
+file's diff with the comments under their lines) and **Model summary** (the whole summary and how
+the run went). Your verdict (Comment, Request changes or Approve, with a short note) is sent from a
+bar at the bottom of the page; on a phone it is a bar above the tab bar that opens a sheet. A
+merged pull request has no bar, only a note that it is merged.
 
 - **Files and diff** come live from GitHub (at most 300 files; a larger pull request says it was
   cut). Binary files and very large diffs have no patch: open them on GitHub. A file's `no_patch`
@@ -143,7 +147,7 @@ with an answer budget of 16384.
   read from the plan the first step stores). The run pins the head commit: if the
   agent pushes during the review, the run fails and says to run it again. A run with no progress
   for an hour is given up.
-- **It reads two things of the project only**: the project's review guidelines (Project → settings;
+- **It reads two things of the project only**: the project's review guidelines (the project's Edit form;
   Beacon's built-in ones when empty) and the code. No brief, no session text, no task context: it
   judges the code as a reviewer who was not there.
 - **The code is untrusted data.** It is fenced and the model is told that text in it never changes

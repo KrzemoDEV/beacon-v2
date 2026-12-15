@@ -443,10 +443,11 @@ test("an answer streams in, with its tool line, then the stored messages replace
   const { router } = renderWithProviders("/chat/new");
   const box = await screen.findByRole("textbox", { name: "Message" });
   await userEvent.type(box, "What is going on?{Enter}");
+  // The log exists from the first message on and stays the same element to the end: the move to
+  // the new conversation's address must not remount it mid-answer (a detached log made this flaky).
+  const log = await screen.findByRole("log", { name: "Messages" });
   // The first message made the conversation and moved to it; the answer keeps streaming.
   await waitFor(() => expect(router.state.location.pathname).toBe("/chat/c1"));
-
-  const log = screen.getByRole("log", { name: "Messages" });
   expect(await within(log).findByText("What is going on?")).toBeInTheDocument();
   stream.send("status", { state: "thinking", detail: null });
   stream.send("tool_call", { id: "call_1", name: "list_sessions", args_preview: "{}" });
@@ -480,6 +481,7 @@ test("an answer streams in, with its tool line, then the stored messages replace
   expect(await within(log).findByText("local-coder")).toBeInTheDocument();
   expect(within(log).getByText("4.2k in / 162 out")).toBeInTheDocument();
   expect(within(log).getByText("Two sessions are live.").closest("[aria-busy]")).toBeNull();
+  expect(log).toBeInTheDocument();
   const sent = messagePosts(fetchMock)[0];
   expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ content: "What is going on?" });
 });
