@@ -981,6 +981,21 @@
             "title": "Session Id",
             "type": "string"
           },
+          "spec_sent": {
+            "anyOf": [
+              {
+                "enum": [
+                  "whole",
+                  "pointer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Sent"
+          },
           "task_id": {
             "title": "Task Id",
             "type": "string"
@@ -996,7 +1011,8 @@
           "released_at",
           "outcome",
           "lease_expires_at",
-          "brief_pending"
+          "brief_pending",
+          "spec_sent"
         ],
         "title": "AssignmentOut",
         "type": "object"
@@ -5264,6 +5280,19 @@
             "minLength": 1,
             "title": "Brief",
             "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
           },
           "title": {
             "maxLength": 200,

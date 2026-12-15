@@ -227,8 +227,10 @@ page that is not shared, or belongs to another project, answers 404). **Prompt p
 counts, opens a side panel that takes a title and a
 brief and shows the passages Beacon would find and the prompt a session would receive for such a
 task: the same pack and the same rendering an assignment uses, cut to omp's budget (`POST
-/api/projects/{slug}/knowledge/preview`). It stores and assigns nothing, but it does embed the title
-and brief through the embedder, as an assignment does.
+/api/projects/{slug}/knowledge/preview`). With a `task_id` of the project it also shows that task's
+execution spec as the brief would carry it ([`specs.md`](specs.md#delivery-to-the-session)). It
+stores and assigns nothing, but it does embed the title and brief through the embedder, as an
+assignment does.
 
 ## Events and audit
 

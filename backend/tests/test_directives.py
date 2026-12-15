@@ -328,6 +328,8 @@ def test_validate_rebuilds_the_payload() -> None:
         **BRIEF,
         "knowledge": None,
         "branch": None,
+        "spec": None,
+        "spec_sent": None,
     }
     with_knowledge = directives.validate(
         DirectiveKind.ASSIGN_TASK, {**payload, "knowledge": "Tests use pytest."}

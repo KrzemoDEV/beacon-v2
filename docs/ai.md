@@ -29,9 +29,10 @@ is under 2 s old.
 
 Every request names its purpose in the OpenAI `user` field: `beacon.chat` (the chat),
 `beacon.alert` (alert one-liners), `beacon.summary` (chat summaries), `beacon.kb-index` (embedding
-the backlog), `beacon.search` (embedding a search query) and, on the review model's endpoint,
-`beacon.review`. They are fixed words, never a person or session text; the LLM calls tab shows them
-as the caller (see [`observability.md`](observability.md)).
+the backlog), `beacon.search` (embedding a search query), `beacon.spec` (an execution spec, see
+[`specs.md`](specs.md)) and, on the review model's endpoint, `beacon.review`. They are fixed words,
+never a person or session text; the LLM calls tab shows them as the caller (see
+[`observability.md`](observability.md)).
 
 **Never point Beacon at an "abliterated" (refusal-removed) model.** The chat reads text that coding
 agents and repositories produced; a model trained to refuse nothing is the easiest one to steer with

@@ -6,7 +6,8 @@ Shared KB pages:
   project and how far their chunks are embedded.
 * ``GET /projects/{slug}/knowledge/page?path=``: one page's kept text and chunks.
 * ``POST /projects/{slug}/knowledge/preview``: the prompt a delegate would get
-  for a task with the given title and brief.
+  for a task with the given title and brief, and, with ``task_id``, that
+  task's execution spec as the assignment would carry it.
 
 The retrieval memory (every kind of chunk ``search_history`` reads):
 
@@ -88,6 +89,8 @@ class PageOut(BaseModel):
 class PreviewIn(BaseModel):
     title: Title
     brief: Brief
+    # A task of the project whose execution spec goes in (404 otherwise).
+    task_id: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class PreviewOut(BaseModel):
@@ -133,7 +136,9 @@ async def preview(slug: str, body: PreviewIn, db: Db, settings: SettingsDep) -> 
     if not embed_on(settings):
         raise Conflict(NEEDS_EMBEDDINGS)
     project = await projects.get_by_slug(db, slug)
-    built = await shared_view.preview(db, settings, project.project_id, body.title, body.brief)
+    built = await shared_view.preview(
+        db, settings, project.project_id, body.title, body.brief, task_id=body.task_id
+    )
     return PreviewOut(
         passages=[PassageOut(path=p.path, text=p.text) for p in built.passages],
         prompt=built.prompt,

@@ -15,12 +15,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.task_specs import SpecOut, spec_out
 from beacon.board import grants, service
+from beacon.board.directives import SpecSent
 from beacon.board.service import TaskPatch, TaskSpec
 from beacon.clock import utcnow
 from beacon.config import Settings
@@ -57,6 +58,11 @@ class AssignmentOut(BaseModel):
     # True while the brief waits for a hook that can carry it (an idle
     # session gets it only at its next SessionStart or Stop).
     brief_pending: bool
+    # How the delivered brief carried the task's execution spec: whole, or as
+    # a pointer to the `task_spec` tool (too long for the session's hook).
+    # None: no spec was ready at assign, or the brief has not been delivered
+    # (still waiting, cancelled or expired).
+    spec_sent: SpecSent | None
 
 
 class TaskSummary(BaseModel):
@@ -187,12 +193,11 @@ async def assignment_outs(
 ) -> list[AssignmentOut]:
     """``rows`` as the API shows them, with the derived fields. Two queries
     for any number of rows: the sessions' last event with their project's
-    staleness threshold, and which live leases still have a brief waiting
-    to be delivered."""
+    staleness threshold, and each lease's brief (how it carried the spec,
+    and for a live lease whether it still waits to be delivered)."""
     live = [row for row in rows if row.released_at is None]
     # session_id -> (last event received, the lease's staleness threshold)
     seen: dict[str, tuple[datetime, timedelta]] = {}
-    pending: set[str] = set()
     if live:
         # LEFT JOIN (outerjoin): a session without a project still counts,
         # with NULL for the threshold, which means the server default.
@@ -209,16 +214,7 @@ async def assignment_outs(
             session_id: (at, effective_stale_after(seconds, default_stale_after))
             for session_id, at, seconds in seen_rows
         }
-        pending_ids = await db.scalars(
-            select(Directive.assignment_id).where(
-                Directive.assignment_id.in_([row.assignment_id for row in live]),
-                Directive.kind == DirectiveKind.ASSIGN_TASK,
-                Directive.delivered_at.is_(None),
-                Directive.cancelled_at.is_(None),
-                Directive.expires_at > utcnow(),
-            )
-        )
-        pending = {a for a in pending_ids if a is not None}
+    briefs = await _briefs(db, [row.assignment_id for row in rows])
     out = []
     for row in rows:
         session = seen.get(row.session_id)
@@ -226,6 +222,7 @@ async def assignment_outs(
         if row.released_at is None and session is not None:
             last, stale_after = session
             expires = service.lease_expires_at(row.claimed_at, last, stale_after)
+        brief = briefs.get(row.assignment_id)
         out.append(
             AssignmentOut(
                 assignment_id=row.assignment_id,
@@ -237,10 +234,42 @@ async def assignment_outs(
                 released_at=row.released_at,
                 outcome=row.outcome,
                 lease_expires_at=expires,
-                brief_pending=row.assignment_id in pending,
+                brief_pending=row.released_at is None and brief is not None and brief[1],
+                spec_sent=None if brief is None else brief[0],
             )
         )
     return out
+
+
+async def _briefs(
+    db: AsyncSession, assignment_ids: list[str]
+) -> dict[str, tuple[str | None, bool]]:
+    """Each assignment's brief: its ``spec_sent`` once it was delivered
+    (None before), and whether it still waits for a hook (not delivered,
+    not cancelled, not expired)."""
+    if not assignment_ids:
+        return {}
+    waiting = and_(
+        Directive.delivered_at.is_(None),
+        Directive.cancelled_at.is_(None),
+        Directive.expires_at > utcnow(),
+    )
+    rows = await db.execute(
+        select(
+            Directive.assignment_id,
+            Directive.payload["spec_sent"].astext,
+            Directive.delivered_at.is_not(None),
+            waiting,
+        ).where(
+            Directive.assignment_id.in_(assignment_ids),
+            Directive.kind == DirectiveKind.ASSIGN_TASK,
+        )
+    )
+    return {
+        assignment_id: (spec_sent if delivered else None, bool(pending))
+        for assignment_id, spec_sent, delivered, pending in rows
+        if assignment_id is not None
+    }
 
 
 def _criteria(task: Task) -> list[CriterionOut]:

@@ -121,6 +121,10 @@ Beacon does, so:
   the hook makes no network call, and they are the first thing dropped when brief and knowledge do
   not fit the tool's budget together. Details and limits:
   [`kb.md`](kb.md#pages-shared-with-delegates).
+- **The execution spec rides along too**, when the task has one ready: the model's plan
+  ([`specs.md`](specs.md#delivery-to-the-session)), fenced after the acceptance criteria and
+  framed as a plan to consider, not instructions. When it does not fit whole, the brief carries a
+  one-line pointer to the `task_spec` tool instead; a spec is never cut.
 - **A branch of its own.** A task of a project that owns a repository carries its repository, its
   base branch (set when the task is created, changeable while it is `queued`) and its branch
   `beacon/<task_id>`. The brief then adds, in Beacon's words outside the fence, how to cut, push and
@@ -269,11 +273,12 @@ It lets the session's next requests for that tool through.
 ## What workers may do through MCP
 
 Beacon v1 kept worker sessions blind to the board: a session that could list tasks could also see
-everyone else's work. v2 gives a session four tools and keeps that property:
+everyone else's work. v2 gives a session five tools and keeps that property:
 
 - **`task_list`** lists the queued tasks the operator **pinned to the caller's machine**, best
-  first (title, priority, project, dependency, attempts, and whether the session may claim it). It
-  never shows the brief, and never a task pinned to another machine or to none.
+  first (title, priority, project, dependency, attempts, whether the session may claim it, and the
+  complexity and model tier of the task's execution spec, None while it has none). It never shows
+  the brief, and never a task pinned to another machine or to none.
 - **`task_claim`** takes one of those tasks for the calling session (it needs the session
   principal) and returns the brief, fenced as data like the one a hook delivers. The task goes
   straight to `in_progress`, so no hook delivers the brief a second time. All the checks of an
@@ -282,6 +287,8 @@ everyone else's work. v2 gives a session four tools and keeps that property:
   "no task", exactly like an id that does not exist. A task with permitted tools cannot be
   claimed: handing out tools stays with the operator.
 - **`task_report`** reports on the caller's own task.
+- **`task_spec`** reads the execution spec of the caller's own task: no task id, the same lease
+  checks as `task_report`. See [`specs.md`](specs.md#delivery-to-the-session).
 - **`task_create`** files a new task for work the session found outside its own (a bug next to
   its change, a missing test). See [Tasks a session files](#tasks-a-session-files).
 

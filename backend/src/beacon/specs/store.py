@@ -19,7 +19,7 @@ from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.errors import Conflict, NotFound
 from beacon.models import ExecutionSpec, Task
-from beacon.specs.content import OPEN_STATUSES, SpecStatus
+from beacon.specs.content import OPEN_STATUSES, SpecStatus, inputs_sha
 
 # A draft nobody attached is deleted after this long (specs.jobs), and is no
 # longer attachable from then on even if the cleanup has not run yet.
@@ -68,6 +68,48 @@ async def current(db: AsyncSession, task_id: str) -> ExecutionSpec | None:
         .execution_options(populate_existing=True)
     )
     return spec
+
+
+def is_stale(spec: ExecutionSpec, task: Task) -> bool:
+    """True when ``task``'s title, brief or acceptance changed since ``spec``
+    read them: the panel's "stale" mark, and the note a session gets."""
+    return inputs_sha(task.title, task.brief, task.acceptance) != spec.inputs_sha
+
+
+async def deliverable(db: AsyncSession, task_id: str) -> ExecutionSpec | None:
+    """The spec a session taking the task gets (board delivery, MCP
+    ``task_spec``): the current one, done, as the owner last left it. A
+    queued, running or failed generation, or an older one, never is."""
+    spec = await current(db, task_id)
+    return spec if spec is not None and spec.status == SpecStatus.DONE else None
+
+
+@dataclass(frozen=True, slots=True)
+class Rating:
+    """What a session's task list shows of a task's current spec."""
+
+    complexity: str | None
+    model_tier: str | None
+
+
+async def ratings(db: AsyncSession, task_ids: list[str]) -> dict[str, Rating]:
+    """The current spec's complexity and model tier of each task that has
+    one: one query for the whole list."""
+    if not task_ids:
+        return {}
+    rows = await db.execute(
+        select(ExecutionSpec.task_id, ExecutionSpec.complexity, ExecutionSpec.model_tier).where(
+            ExecutionSpec.task_id.in_(task_ids),
+            ExecutionSpec.is_current,
+            ExecutionSpec.status == SpecStatus.DONE,
+        )
+    )
+    # task_id is never NULL here (the IN filter); the check narrows the type.
+    return {
+        task_id: Rating(complexity, tier)
+        for task_id, complexity, tier in rows
+        if task_id is not None
+    }
 
 
 async def open_generation(db: AsyncSession, task_id: str) -> ExecutionSpec | None:

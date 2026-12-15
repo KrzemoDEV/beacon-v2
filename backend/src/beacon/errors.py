@@ -51,6 +51,7 @@ ErrorCode = Literal[
     "spec_edited",  # the current spec holds the owner's edits; replace_edits was not given
     "spec_not_editable",  # the spec is not generated, or not the task's current one
     "spec_not_attachable",  # the draft is not done, expired, of another project or creator
+    "spec_rate_limited",  # the operator asked for more spec generations an hour than allowed
 ]
 
 

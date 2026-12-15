@@ -50,6 +50,8 @@ HTML_HOST = "https://github.com"
 CODELOAD_HOST = "codeload.github.com"
 # The signature GitHub puts in a download URL; the fake download host wants it.
 DOWNLOAD_TOKEN = "signed-download-token"
+# The commit at the tip of a branch the test gave no head of its own.
+DEFAULT_HEAD = "f" * 40
 
 
 def make_key_pair() -> tuple[bytes, bytes]:
@@ -109,6 +111,8 @@ class FakeRepo:
     reviews: list[dict[str, Any]] = field(default_factory=list)
     # commit sha -> the gzip'd tar served for it.
     tarballs: dict[str, bytes] = field(default_factory=dict)
+    # branch -> the commit at its tip; a branch not named here is at DEFAULT_HEAD.
+    heads: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -388,7 +392,10 @@ class FakeGitHub:
         if branch not in repo.branches:
             return JSONResponse({"message": "Not Found"}, status_code=404)
         return JSONResponse(
-            {"ref": f"refs/heads/{branch}", "object": {"sha": "f" * 40, "type": "commit"}}
+            {
+                "ref": f"refs/heads/{branch}",
+                "object": {"sha": repo.heads.get(branch, DEFAULT_HEAD), "type": "commit"},
+            }
         )
 
     async def _tarball(self, request: Request) -> Response:

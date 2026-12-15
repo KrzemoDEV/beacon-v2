@@ -189,6 +189,9 @@ class Settings(BaseSettings):
     # model, standard is ai_model, strong is unset. Each name must be one of
     # ai_models (or the fast model).
     ai_tier_models: str | None = None
+    # Execution spec generations the operator may ask for in an hour (each is
+    # one model call over the project's context); more are refused (429).
+    spec_generate_per_hour: int = Field(default=30, ge=1)
     # Prompt budgets in tokens, per model class (local models differ).
     ai_context_tokens: int = Field(default=32768, ge=2048)
     ai_fast_context_tokens: int = Field(default=16384, ge=2048)

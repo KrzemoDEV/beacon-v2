@@ -2256,6 +2256,8 @@ export interface components {
             released_at: string | null;
             /** Session Id */
             session_id: string;
+            /** Spec Sent */
+            spec_sent: ("whole" | "pointer") | null;
             /** Task Id */
             task_id: string;
         };
@@ -3552,6 +3554,8 @@ export interface components {
         PreviewIn: {
             /** Brief */
             brief: string;
+            /** Task Id */
+            task_id?: string | null;
             /** Title */
             title: string;
         };

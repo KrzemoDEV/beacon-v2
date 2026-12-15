@@ -59,6 +59,13 @@ class Source(BaseModel):
     title: str = Field(max_length=MAX_SOURCE_TITLE_CHARS)
 
 
+class SpecGenerationError(Exception):
+    """A generation that produced no spec. The message becomes the spec's
+    ``error``, shown in the panel: a short sentence of Beacon's own (or the
+    model endpoint's error, as a failed review shows it), never secrets,
+    session text or material the model was given."""
+
+
 class SpecEdit(BaseModel):
     """What the owner may change (``PUT /api/task-specs/{spec_id}``). A PUT:
     every field is replaced."""

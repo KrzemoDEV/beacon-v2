@@ -9,13 +9,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event
 
 from beacon.config import Settings
-from beacon.specs import jobs as spec_jobs
 from tests.board_helpers import add_project, fetch
 from tests.conftest import enroll_machine
 from tests.spec_helpers import (
     CONTENT,
     DRAFT,
-    PLACEHOLDER,
     PROJECT,
     answering,
     audit_actions,
@@ -23,6 +21,7 @@ from tests.spec_helpers import (
     create_task,
     draft,
     edit_body,
+    failing,
     generate,
     logged_in,
     run_job,
@@ -339,8 +338,7 @@ def test_a_failed_regeneration_keeps_the_current_spec(
     panel: TestClient, on: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task_id, first = generated_task(panel, on, monkeypatch)
-    # Back to the generation this package ships: it fails every spec.
-    monkeypatch.setattr(spec_jobs, "generate", PLACEHOLDER)
+    failing(monkeypatch)
     second = generate(panel, task_id)["spec_id"]
 
     run_job(on, second)

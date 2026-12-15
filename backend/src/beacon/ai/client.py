@@ -58,6 +58,7 @@ CALLER_ALERT = "beacon.alert"
 CALLER_SUMMARY = "beacon.summary"
 CALLER_SEARCH = "beacon.search"
 CALLER_KB_INDEX = "beacon.kb-index"
+CALLER_SPEC = "beacon.spec"
 
 # Tests point this at the in-process fake server; None means real HTTP.
 transport: httpx2.AsyncBaseTransport | None = None
@@ -227,9 +228,10 @@ class AiClient:
         schema: dict[str, Any],
         timeout_seconds: float,
         max_tokens: int = 300,
+        caller: str = CALLER_ALERT,
     ) -> str:
         """One non-streamed completion constrained to a JSON schema; its text
-        (the alert one-liners)."""
+        (the alert one-liners; an execution spec with ``caller=CALLER_SPEC``)."""
         # The SDK's own per-request timeout, not asyncio's: it closes the
         # HTTP request cleanly.
         sdk = self.sdk().with_options(timeout=timeout_seconds)
@@ -242,7 +244,7 @@ class AiClient:
                     "type": "json_schema",
                     "json_schema": {"name": "answer", "schema": schema, "strict": True},
                 },
-                user=CALLER_ALERT,
+                user=caller,
             )
         except Exception as exc:
             raise failure(exc) from exc

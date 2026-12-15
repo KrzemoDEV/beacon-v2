@@ -958,7 +958,7 @@ you configure it, and each has its own design and safety notes:
 | AI chat and history search | `BEACON_AI_BASE_URL`, `BEACON_AI_MODEL` | [`docs/ai.md`](docs/ai.md) |
 | Machine agent | `BEACON_AGENT_ENABLED`, plus a switch per machine and the agent's own config | [`docs/agent.md`](docs/agent.md) |
 | Task pull requests and review | `BEACON_GITHUB_ENABLED` with a GitHub App; `BEACON_REVIEW_AI_BASE_URL` for the review model | [`docs/github.md`](docs/github.md) |
-| Task execution specs (storage and routes; the model call itself is not wired yet) | `BEACON_AI_BASE_URL`; `BEACON_AI_TIER_MODELS` for the suggested model per tier | [`docs/specs.md`](docs/specs.md) |
+| Task execution specs (a model's plan per task, from the ledger, the KB and the repository) | `BEACON_AI_BASE_URL`; `BEACON_AI_TIER_MODELS` for the suggested model per tier; `BEACON_GITHUB_ENABLED` for code | [`docs/specs.md`](docs/specs.md) |
 | LLM traces (Audit → LLM calls) | `BEACON_PHOENIX_URL`; Phoenix itself is the compose profile `tracing` | [`docs/observability.md`](docs/observability.md) |
 
 <details>
@@ -1130,6 +1130,7 @@ the chat page says AI is off.
 | `BEACON_AI_MODELS` | unset | More models offered in each conversation's model switch (comma-separated). |
 | `BEACON_AI_FAST_MODEL` | `BEACON_AI_MODEL` | Alert one-liners and summaries of old chat messages. |
 | `BEACON_AI_TIER_MODELS` | fast: the fast model; standard: `BEACON_AI_MODEL`; strong: unset | The model an execution spec suggests per tier, as `fast=…,standard=…,strong=…` (any subset). Each must be an offered model; a bad value stops the server at start. [`docs/specs.md`](docs/specs.md#model-tiers) |
+| `BEACON_SPEC_GENERATE_PER_HOUR` | 30 | Execution spec generations you may ask for in an hour (each is one model call over the project's context); more are refused (429). [`docs/specs.md`](docs/specs.md#editing-and-regenerating) |
 | `BEACON_AI_EMBED_MODEL` | unset (full-text only) | Embeddings for `search_history`. **Must return 1024 dimensions** (below). |
 | `BEACON_AI_EMBED_QUERY_PREFIX` | empty | An instruction some embedders want before search queries (never added to documents). |
 | `BEACON_AI_CONTEXT_TOKENS` | `32768` | The chat model's context; history is trimmed and summarised to fit. |

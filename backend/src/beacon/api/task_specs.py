@@ -20,14 +20,13 @@ from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.board.service import Ident
 from beacon.config import Settings
 from beacon.models import ExecutionSpec, Task
-from beacon.specs import service
+from beacon.specs import service, store
 from beacon.specs.content import (
     DisplayState,
     Source,
     SpecEdit,
     SpecStatus,
     display_state,
-    inputs_sha,
 )
 from beacon.specs.service import DraftRequest
 from beacon.specs.tiers import Complexity, ModelTier, tier_named
@@ -84,9 +83,7 @@ class GenerateRequest(BaseModel):
 
 def spec_out(spec: ExecutionSpec, task: Task | None, settings: Settings) -> SpecOut:
     """``spec`` as the API shows it; ``task`` is its task (None for a draft)."""
-    stale = task is not None and (
-        inputs_sha(task.title, task.brief, task.acceptance) != spec.inputs_sha
-    )
+    stale = task is not None and store.is_stale(spec, task)
     return SpecOut(
         spec_id=spec.spec_id,
         task_id=spec.task_id,

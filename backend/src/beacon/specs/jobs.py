@@ -6,9 +6,11 @@ runs one generation:
 1. **Begin**: the spec, if still ``queued``, becomes ``running`` and that is
    committed at once, so the panel shows it and no transaction stays open
    while the model answers (as in ``reviews.jobs``).
-2. **Generate**: ``generate()`` turns the inputs into a ``SpecContent``, or
-   raises ``SpecGenerationError``. It is the one seam the generation itself
-   plugs into; until then it fails every spec with ``NOT_IMPLEMENTED``.
+2. **Generate**: ``generate()`` gathers the context (``specs.context``),
+   fits it to the model's context, asks the model (``specs.prompts``) and
+   reads its answer into a ``SpecContent``, or raises
+   ``SpecGenerationError``. No transaction is open while GitHub or the
+   model answers.
 3. **Finish**: the content is stored and, for a task's spec, becomes the
    current one; or the spec fails with the error. Only a spec still
    ``running`` is written: one failed as stale or deleted meanwhile stays
@@ -21,44 +23,41 @@ deletes drafts nobody attached within ``store.DRAFT_TTL``.
 """
 
 import logging
-from dataclasses import dataclass
+import time
 from typing import Any, Final
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.ai.client import shared as shared_ai
 from beacon.board.service import Acceptance, Brief, Ident, Title
 from beacon.clock import utcnow
 from beacon.config import Settings, get_settings
+from beacon.github.client import shared as shared_github
 from beacon.ingest.redaction import cut
-from beacon.specs import service
-from beacon.specs.content import MAX_ERROR_CHARS, OPEN_STATUSES, SpecContent, SpecStatus
+from beacon.specs import context, prompts, service
+from beacon.specs.content import (
+    MAX_ERROR_CHARS,
+    OPEN_STATUSES,
+    SpecContent,
+    SpecGenerationError,
+    SpecStatus,
+)
+from beacon.specs.context import SpecInputs
 from beacon.worker.registry import handler, periodic
 
 log = logging.getLogger(__name__)
 
-NOT_IMPLEMENTED: Final = "generation is not implemented yet"
 HOUSEKEEPING_EVERY_SECONDS: Final = 3600
-
-
-class SpecGenerationError(Exception):
-    """A generation that produced no spec. The message becomes the spec's
-    ``error``, shown in the panel: it must not hold secrets or session text."""
-
-
-@dataclass(frozen=True, slots=True)
-class SpecInputs:
-    """What a generation is asked to plan: the text the request named (the
-    task's, or the New task dialog's for a draft) and where it belongs."""
-
-    spec_id: str
-    # None for a draft.
-    task_id: str | None
-    project_id: str | None
-    model: str
-    title: str
-    brief: str
-    acceptance: str | None
+# The model gets what is left of the job's time after the context was read,
+# but never more than this, and never less than MIN_MODEL_SECONDS (then the
+# spec fails rather than ask for an answer that cannot come in time).
+# Not Final: tests lower it.
+MAX_MODEL_SECONDS = 240.0
+MIN_MODEL_SECONDS: Final = 20.0
+# Kept free of the job's time to store the answer.
+FINISH_SECONDS: Final = 15.0
+OUT_OF_TIME: Final = "reading the context left the model no time to answer; generate it again"
 
 
 class _Payload(BaseModel):
@@ -74,12 +73,30 @@ async def generate(
     db: AsyncSession, spec_id: str, *, inputs: SpecInputs, settings: Settings
 ) -> SpecContent:
     """Write the spec ``spec_id`` asks for. No transaction is open when this
-    is called; one opened to read context must end before the model call.
+    is called, and none is while GitHub or the model answers
+    (``context.gather`` ends its reads before each network call).
 
     Raises:
         SpecGenerationError: no spec came of it (the reason is stored).
     """
-    raise SpecGenerationError(NOT_IMPLEMENTED)
+    # time.monotonic(): a clock that never jumps (the wall clock can).
+    deadline = time.monotonic() + service.GENERATE_TIMEOUT_SECONDS - FINISH_SECONDS
+    ai = shared_ai(settings)
+    gathered = await context.gather(db, inputs, settings, ai=ai, github=shared_github(settings))
+    room = prompts.Budget.of(settings, inputs.model)
+    fitted = context.fit(gathered, room.material_chars)
+    left = deadline - time.monotonic()
+    if left < MIN_MODEL_SECONDS:
+        raise SpecGenerationError(OUT_OF_TIME)
+    log.info("spec %s: asking %s with %d sources", spec_id, inputs.model, len(fitted.sources))
+    answer = await prompts.ask(
+        ai,
+        inputs.model,
+        prompts.messages(fitted),
+        timeout_seconds=min(MAX_MODEL_SECONDS, left),
+        max_tokens=room.answer_tokens,
+    )
+    return prompts.parse(answer, fitted.sources)
 
 
 @handler(service.GENERATE_JOB, timeout=service.GENERATE_TIMEOUT_SECONDS)

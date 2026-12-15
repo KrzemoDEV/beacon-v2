@@ -18,7 +18,8 @@ from beacon.config import Settings
 from beacon.errors import Conflict, Forbidden
 from beacon.specs import jobs as spec_jobs
 from beacon.specs import service
-from beacon.specs.content import SpecContent, SpecEdit
+from beacon.specs.content import SpecContent, SpecEdit, SpecGenerationError
+from beacon.specs.context import SpecInputs
 from beacon.specs.service import DraftRequest
 from beacon.worker.registry import handlers
 from tests.board_helpers import fetch, in_db, run_db, session_principal
@@ -72,7 +73,7 @@ def backdate(settings: Settings, spec_id: str, by: timedelta) -> None:
 # --- the job ------------------------------------------------------------------------------
 
 
-def test_the_shipped_generation_fails_the_spec_and_says_why(
+def test_a_generation_by_the_model_is_stored_with_its_times(
     panel: TestClient, on: Settings
 ) -> None:
     task_id = create_task(panel)["task_id"]
@@ -81,19 +82,19 @@ def test_the_shipped_generation_fails_the_spec_and_says_why(
     run_job(on, spec_id)
 
     row = spec_row(on, spec_id)
-    assert (row.status, row.error) == ("failed", "generation is not implemented yet")
+    assert (row.status, row.error, row.complexity, row.is_current) == ("done", None, "M", True)
     assert row.started_at is not None and row.finished_at >= row.started_at
     spec = panel.get(f"/api/tasks/{task_id}").json()["spec"]
-    assert (spec["state"], spec["error"]) == ("failed", spec_jobs.NOT_IMPLEMENTED)
+    assert (spec["state"], spec["model"]) == ("generated", "test-orchestrator")
 
 
 def test_a_generation_reads_the_text_it_was_asked_about(
     panel: TestClient, on: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seen: list[spec_jobs.SpecInputs] = []
+    seen: list[SpecInputs] = []
 
     async def generate_spec(
-        db: AsyncSession, spec_id: str, *, inputs: spec_jobs.SpecInputs, settings: Settings
+        db: AsyncSession, spec_id: str, *, inputs: SpecInputs, settings: Settings
     ) -> SpecContent:
         seen.append(inputs)
         return CONTENT
@@ -123,7 +124,7 @@ def test_an_overlong_error_is_clipped(
     panel: TestClient, on: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def failing(db: AsyncSession, spec_id: str, **_: Any) -> SpecContent:
-        raise spec_jobs.SpecGenerationError("x" * 5000)
+        raise SpecGenerationError("x" * 5000)
 
     monkeypatch.setattr(spec_jobs, "generate", failing)
     spec_id = draft(panel)["spec_id"]
@@ -240,7 +241,7 @@ def test_a_tasks_spec_changes_send_its_task_frame(on: Settings, panel: TestClien
         assert await b.next() == frame
         payload = {"spec_id": spec.spec_id, "title": "t", "brief": "b"}
         await in_db(on, lambda db: handlers[service.GENERATE_JOB](db, payload))
-        # Running, then failed (the shipped generation).
+        # Running, then done (the fake model's plan).
         assert [await b.next(), await b.next()] == [frame, frame]
 
     run(on, scenario)
@@ -256,7 +257,7 @@ def test_a_drafts_changes_send_a_task_spec_frame(on: Settings) -> None:
         await in_db(on, lambda db: handlers[service.GENERATE_JOB](db, payload))
         assert [await b.next(), await b.next()] == [
             {"type": "task_spec", "spec_id": spec.spec_id, "status": "running"},
-            {"type": "task_spec", "spec_id": spec.spec_id, "status": "failed"},
+            {"type": "task_spec", "spec_id": spec.spec_id, "status": "done"},
         ]
 
     run(on, scenario)

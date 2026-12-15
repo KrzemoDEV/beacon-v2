@@ -3,7 +3,8 @@
 Three questions, one per function: which pages are kept and how far their
 chunks are embedded (``shared_pages``), what one page's text and chunks are
 (``page_detail``), and what prompt a delegate would get for a task
-(``preview``). The predicate for "a shared page of this project" is the one
+(``preview``, with the task's execution spec when one is named). The
+predicate for "a shared page of this project" is the one
 search applies (``retrieval/search.py``): a live page with kept text.
 """
 
@@ -14,12 +15,14 @@ from typing import Any
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.board import directives
+from beacon.board import directives, service
 from beacon.config import Settings
 from beacon.domain.directives import DirectiveKind
+from beacon.errors import NotFound
 from beacon.hookout.compose import BUDGETS
-from beacon.models import Directive, Embedding, KbPage
+from beacon.models import Directive, Embedding, KbPage, Task
 from beacon.retrieval import pack
+from beacon.specs import store as specs_store
 
 # The panel lists this many pages; ``shared_total`` says how many there are.
 MAX_PAGES = 500
@@ -147,17 +150,43 @@ async def page_detail(db: AsyncSession, project_id: str, path: str) -> PageDetai
 
 
 async def preview(
-    db: AsyncSession, settings: Settings, project_id: str, title: str, brief: str
+    db: AsyncSession,
+    settings: Settings,
+    project_id: str,
+    title: str,
+    brief: str,
+    *,
+    task_id: str | None = None,
 ) -> Preview:
     """The text a session would receive for a task with this title and brief,
     built by the code that builds the real one: the pack, then the directive's
-    own rendering. Nothing is stored and nothing is sent to a session."""
+    own rendering. With ``task_id``, the task's deliverable execution spec
+    goes in as the assignment would put it (whole, or the pointer when it
+    does not fit the budget). Nothing is stored and nothing is sent to a
+    session.
+
+    Raises:
+        NotFound: ``task_id`` names no task of this project.
+    """
+    task = None
+    if task_id is not None:
+        task = await db.get(Task, task_id)
+        if task is None or task.project_id != project_id:
+            raise NotFound(f"no task {task_id!r} in this project")
     passages = await pack.lookup(db, settings, project_id, pack.task_query(title, brief))
-    payload: dict[str, Any] = directives.validate(
-        DirectiveKind.ASSIGN_TASK,
-        {"task_id": PREVIEW_ID, "title": title, "brief": brief, "knowledge": pack.render(passages)},
-    )
+    knowledge = pack.render(passages)
+    raw: dict[str, Any] = {"knowledge": knowledge}
+    if task is not None:
+        # The task's criteria, branch and spec, as its assignment builds them.
+        spec = await specs_store.deliverable(db, task.task_id)
+        raw = service.brief_payload(task, spec, knowledge=knowledge)
+    raw |= {"task_id": PREVIEW_ID, "title": title, "brief": brief}
+    budget = BUDGETS[PREVIEW_TOOL]
+    # Decided as an assignment decides it, with an id as long as a real one:
+    # the shorter PREVIEW_ID in the fences would leave more room than a
+    # session gets.
+    raw["spec_sent"] = directives.spec_delivery(raw, budget, directives.new_directive_id())
+    payload = directives.validate(DirectiveKind.ASSIGN_TASK, raw)
     # A transient row: never added to a session, so it is never written.
     directive = Directive(directive_id=PREVIEW_ID, kind=DirectiveKind.ASSIGN_TASK, payload=payload)
-    budget = BUDGETS[PREVIEW_TOOL]
     return Preview(passages=passages, prompt=directives.render(directive, budget), budget=budget)

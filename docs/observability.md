@@ -162,10 +162,10 @@ markup.
 
 **The caller** is the name the client gave in the OpenAI `user` field, else the address the proxy
 recorded. Beacon names each of its own requests (`beacon.chat`, `beacon.alert`, `beacon.summary`,
-`beacon.kb-index`, `beacon.search`, `beacon.review`; see [`ai.md`](ai.md)). Beacon reads the name
-from the span attribute `user.id` (LiteLLM's Phoenix callback), `llm.user` (its OpenTelemetry
-callback) or `metadata.user_api_key_end_user_id`, in that order. A name another client sets is its
-own text, shown as text.
+`beacon.kb-index`, `beacon.search`, `beacon.spec`, `beacon.review`; see [`ai.md`](ai.md)). Beacon
+reads the name from the span attribute `user.id` (LiteLLM's Phoenix callback), `llm.user` (its
+OpenTelemetry callback) or `metadata.user_api_key_end_user_id`, in that order. A name another
+client sets is its own text, shown as text.
 
 **The summary** (`GET /api/llm/summary`) totals the calls of the last hour, day or week: calls by status,
 the models with failed calls, tokens (and the largest call) and p50 / p95 durations overall and per

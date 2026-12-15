@@ -286,12 +286,27 @@ def _turn(messages: list[dict[str, Any]]) -> tuple[str, dict[str, str]]:
     return "", {}
 
 
+# What the fake writes when asked for an execution spec.
+SPEC_ANSWER: dict[str, Any] = {
+    "complexity": "M",
+    "complexity_reason": "a few files (the fake model's standard answer)",
+    "approach": ["Read the code the task names", "Make the change", "Add the tests"],
+    "tests": ["the change itself", "what it must not break"],
+    "risks": ["the fake model read nothing"],
+    "open_questions": ["Is a fake model's plan worth following?"],
+}
+
+
 def respond(body: dict[str, Any]) -> Reply:
     """A tiny, deterministic "model" for clicking through the chat by hand."""
     messages = body.get("messages", [])
     if not body.get("stream"):
-        # The summariser and the alert one-liner.
-        if body.get("response_format"):
+        # The summariser, the alert one-liner and an execution spec.
+        response_format = body.get("response_format")
+        if response_format:
+            schema = response_format.get("json_schema", {}).get("schema", {})
+            if "complexity" in schema.get("properties", {}):
+                return Reply(content=json.dumps(SPEC_ANSWER))
             return Reply(content=json.dumps({"verdict": "working", "line": "Working normally."}))
         return Reply(content="Summary of the earlier conversation.")
     last = messages[-1] if messages else {}

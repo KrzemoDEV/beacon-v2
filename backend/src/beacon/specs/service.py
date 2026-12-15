@@ -19,7 +19,7 @@ from datetime import timedelta
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import ColumnElement, delete, func, select, update
+from sqlalchemy import ColumnElement, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
@@ -28,9 +28,9 @@ from beacon.board import service as board
 from beacon.board.service import Acceptance, Brief, Ident, Title
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.errors import Conflict, Forbidden, NotFound, Unprocessable
+from beacon.errors import Conflict, Forbidden, NotFound, TooManyRequests, Unprocessable
 from beacon.ids import new_id
-from beacon.models import ExecutionSpec, Task
+from beacon.models import AuditEntry, ExecutionSpec, Task
 from beacon.realtime.bus import notify
 from beacon.specs import store
 from beacon.specs.content import OPEN_STATUSES, SpecEdit, SpecStatus, inputs_sha
@@ -38,9 +38,11 @@ from beacon.specs.tiers import tier_for
 from beacon.worker.jobs import enqueue
 
 GENERATE_JOB: Final = "task_spec_generate"
-# One model call over the gathered context (the next package); the worker
-# stops an attempt after this long.
+# Gathering the context and one model call; the worker stops an attempt
+# after this long.
 GENERATE_TIMEOUT_SECONDS: Final = 300
+# The audit action of a requested generation; the hourly limit counts them.
+GENERATE_ACTION: Final = "task.spec_generate"
 # A generation without progress for this long was lost by the worker (it
 # died, or the job timed out): the next request or the hourly sweep fails it.
 STALE_AFTER: Final = timedelta(minutes=15)
@@ -50,6 +52,9 @@ GENERATING: Final = "a spec of this task is already being generated"
 EDITED: Final = "you edited the current spec; confirm that the new one replaces your edits"
 NOT_EDITABLE: Final = "only a generated spec that is current (or a draft) can be edited"
 STALE_ERROR: Final = "the generation did not finish; generate the spec again"
+RATE_LIMITED: Final = (
+    "over {} spec generations an hour (BEACON_SPEC_GENERATE_PER_HOUR); wait a while"
+)
 
 
 class DraftRequest(BaseModel):
@@ -80,6 +85,34 @@ def _check_model(settings: Settings, model: str) -> None:
         )
 
 
+async def _check_rate(db: AsyncSession, actor: Principal, settings: Settings) -> None:
+    """Refuse a generation over ``spec_generate_per_hour`` in the last hour.
+
+    Counted from the audit log, which is append-only: deleting a spec does
+    not give a generation back, and a refused request wrote no row.
+    """
+    # One request of this principal at a time from here until its commit
+    # (a transaction-level advisory lock), so concurrent requests cannot all
+    # pass the count below. Taken after any task lock, never before one.
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext('beacon.spec_rate'), hashtext(:who))"),
+        {"who": f"{actor.kind}:{actor.id}"},
+    )
+    requested = await db.scalar(
+        select(func.count())
+        .select_from(AuditEntry)
+        .where(
+            AuditEntry.action == GENERATE_ACTION,
+            AuditEntry.actor_kind == actor.kind,
+            AuditEntry.actor_id == actor.id,
+            AuditEntry.at > utcnow() - timedelta(hours=1),
+        )
+    )
+    limit = settings.spec_generate_per_hour
+    if requested is not None and requested >= limit:
+        raise TooManyRequests(RATE_LIMITED.format(limit), code="spec_rate_limited")
+
+
 # --- requesting a generation --------------------------------------------------------------
 
 
@@ -93,10 +126,12 @@ async def request_draft(
         Conflict: AI is off (``ai_off``), the project is archived.
         Unprocessable: the model is not offered (``unknown_model``).
         NotFound: no such project.
+        TooManyRequests: over the hourly limit (``spec_rate_limited``).
     """
     _check_human(actor)
     _check_model(settings, request.model)
     await board.check_project(db, request.project_id)
+    await _check_rate(db, actor, settings)
     spec = _new_row(
         actor,
         task_id=None,
@@ -110,7 +145,7 @@ async def request_draft(
     audit.record(
         db,
         actor,
-        "task.spec_generate",
+        GENERATE_ACTION,
         target=spec.spec_id,
         payload={"project_id": request.project_id, "model": request.model, "draft": True},
     )
@@ -137,11 +172,13 @@ async def request_generation(
             edits and ``replace_edits`` is false (``spec_edited``).
         Unprocessable: the model is not offered (``unknown_model``).
         NotFound: no such task.
+        TooManyRequests: over the hourly limit (``spec_rate_limited``).
     """
     _check_human(actor)
     _check_model(settings, model)
     # The task's lock makes "is one open? then add one" a single step.
     task = await board.lock_task(db, task_id)
+    await _check_rate(db, actor, settings)
     await fail_stale(db, task_id=task_id)
     if await store.open_generation(db, task_id) is not None:
         raise Conflict(GENERATING, code="spec_generating")
@@ -161,7 +198,7 @@ async def request_generation(
     audit.record(
         db,
         actor,
-        "task.spec_generate",
+        GENERATE_ACTION,
         target=task_id,
         payload={"spec_id": spec.spec_id, "model": model, "replace_edits": replace_edits},
     )

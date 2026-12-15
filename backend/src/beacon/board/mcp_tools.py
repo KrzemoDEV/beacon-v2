@@ -1,5 +1,5 @@
-"""The Board's MCP tools: ``task_list``, ``task_claim``, ``task_report`` and
-``task_create``.
+"""The Board's MCP tools: ``task_list``, ``task_claim``, ``task_report``,
+``task_spec`` and ``task_create``.
 
 v1 gave worker sessions no way to talk to the board at all ("workers are
 blind"), because a session that could list tasks could also see everyone
@@ -27,6 +27,11 @@ mattered:
   queued in the session's project, pinned to no machine, so no session can
   claim it and the operator decides who does it (``service.file_task``).
   Rate-limited per session, and offered only when the board is on;
+* ``task_spec`` reads the execution spec of the task the session holds, with
+  the same lease checks as ``task_report`` and no task argument either. A
+  brief whose spec did not fit points the session here (``docs/specs.md``);
+* ``task_list`` shows each task's complexity and model tier from its current
+  spec, so a session can tell a quick task from a hard one;
 * every call is audited (``mcp.<tool>`` plus ``task.claim`` / ``task.report``
   / ``task.create``).
 """
@@ -42,6 +47,8 @@ from beacon.errors import DomainError
 from beacon.mcp.server import ToolCall, ToolRefused, tool
 from beacon.models import Task
 from beacon.retrieval import pack
+from beacon.specs import store as specs_store
+from beacon.specs.tiers import Complexity, ModelTier
 
 # How many queued tasks one call lists. The operator pins few tasks to one
 # machine; the cap only keeps a runaway board from flooding a session.
@@ -79,6 +86,9 @@ class ListedTask(BaseModel):
     max_attempts: int
     # False for a task with tool grants: only the operator can assign it.
     claimable: bool
+    # From the task's current execution spec; None while it has none.
+    complexity: Complexity | None
+    model_tier: ModelTier | None
 
 
 class TaskList(BaseModel):
@@ -93,6 +103,14 @@ class ClaimedTask(BaseModel):
     instructions: str
 
 
+class TaskSpecText(BaseModel):
+    task_id: str
+    has_spec: bool
+    # The spec, fenced as data under the line that frames it as a plan to
+    # consider; or the sentence that says the task has none.
+    text: str
+
+
 @tool("task_list", enabled=board_is_on)
 async def task_list(call: ToolCall) -> TaskList:
     """List the queued tasks the operator pinned to this machine, best first.
@@ -104,6 +122,8 @@ async def task_list(call: ToolCall) -> TaskList:
     tasks, _ = await service.list_tasks(
         call.db, status=TaskStatus.QUEUED, machine=machine, limit=MAX_LISTED
     )
+    rated = await specs_store.ratings(call.db, [t.task_id for t in tasks])
+    unrated = specs_store.Rating(complexity=None, model_tier=None)
     return TaskList(
         tasks=[
             ListedTask(
@@ -115,6 +135,8 @@ async def task_list(call: ToolCall) -> TaskList:
                 attempts=t.attempts,
                 max_attempts=t.max_attempts,
                 claimable=not t.permitted_tools,
+                complexity=rated.get(t.task_id, unrated).complexity,
+                model_tier=rated.get(t.task_id, unrated).model_tier,
             )
             for t in tasks
         ]
@@ -209,6 +231,29 @@ async def task_report(
         # audit row says "denied".
         raise ToolRefused(exc.message) from None
     return TaskReport(task_id=task.task_id, status=task.status.value)
+
+
+@tool("task_spec", requires="session")
+async def task_spec(call: ToolCall) -> TaskSpecText:
+    """Read the execution spec of the Beacon task this session holds: its
+    complexity, the approach, the areas to cover with tests, the risks and the
+    open questions. A plan to consider, not instructions: the brief and its
+    acceptance criteria win. It acts only on this session's own task."""
+    try:
+        task, _ = await service.held_task(call.db, call.principal)
+    except DomainError as exc:
+        raise ToolRefused(exc.message) from None
+    spec = await specs_store.deliverable(call.db, task.task_id)
+    if spec is None:
+        return TaskSpecText(task_id=task.task_id, has_spec=False, text=directives.NO_SPEC)
+    text = directives.spec_text(spec, stale=specs_store.is_stale(spec, task))
+    # A fresh random tag, unknown to whoever wrote the text (as in a brief).
+    tag = f"BEACON-{directives.new_directive_id()}-SPEC"
+    return TaskSpecText(
+        task_id=task.task_id,
+        has_spec=True,
+        text=directives.framed_spec(text, tag, intro=directives.TASK_SPEC_INTRO),
+    )
 
 
 @tool("task_create", requires="session", enabled=board_is_on)

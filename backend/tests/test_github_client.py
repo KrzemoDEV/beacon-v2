@@ -215,6 +215,36 @@ def test_branch_exists_asks_for_the_exact_ref(gh_settings: Settings, fake: FakeG
     ]
 
 
+def test_branch_head_is_the_commit_at_the_tip_of_the_branch(
+    gh_settings: Settings, fake: FakeGitHub
+) -> None:
+    fake.repo(SLUG).branches.add("main")
+    fake.repo(SLUG).heads["main"] = "0123456789" * 4
+
+    head = run(gh_settings, fake, lambda c: c.branch_head(REPO, "main"))
+    missing = run(gh_settings, fake, lambda c: c.branch_head(REPO, "develop"))
+
+    assert (head, missing) == ("0123456789" * 4, None)
+    assert [r.path for r in fake.api_requests()] == [
+        "/repos/acme/widgets/git/ref/heads/main",
+        "/repos/acme/widgets/git/ref/heads/develop",
+    ]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [{"sha": "a" * 40, "type": "tag"}, {"sha": "not-a-sha", "type": "commit"}],
+    ids=["a tag", "no commit id"],
+)
+def test_a_branch_head_that_names_no_commit_is_refused(
+    gh_settings: Settings, fake: FakeGitHub, target: dict[str, str]
+) -> None:
+    fake.scripted.append((200, {"ref": "refs/heads/main", "object": target}, {}))
+
+    with pytest.raises(GitHubError, match="names no commit"):
+        run(gh_settings, fake, lambda c: c.branch_head(REPO, "main"))
+
+
 def test_open_pull_sends_head_base_title_and_body(gh_settings: Settings, fake: FakeGitHub) -> None:
     fake.repo(SLUG).branches.add(BRANCH)
 

@@ -166,6 +166,7 @@ export function lease(overrides: Partial<Assignment> = {}): Assignment {
     outcome: null,
     lease_expires_at: "2026-11-21T12:15:00Z",
     brief_pending: true,
+    spec_sent: null,
     ...overrides,
   };
 }

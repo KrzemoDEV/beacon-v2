@@ -46,8 +46,17 @@ from beacon.domain.tasks import (
     TaskStatus,
 )
 from beacon.errors import Conflict, Forbidden, Invalid, NotFound, TooManyRequests
+from beacon.hookout.compose import BUDGETS, DEFAULT_BUDGET
 from beacon.ids import new_id
-from beacon.models import AgentSession, Assignment, Directive, Project, Task, ToolGrant
+from beacon.models import (
+    AgentSession,
+    Assignment,
+    Directive,
+    ExecutionSpec,
+    Project,
+    Task,
+    ToolGrant,
+)
 from beacon.realtime.bus import notify
 from beacon.specs import store as specs_store
 from beacon.worker import jobs
@@ -626,7 +635,14 @@ async def _assign(
             db.add(assignment)
             await db.flush()
             directive = await _on_assigned(
-                db, actor, task, assignment, settings=settings, now=now, knowledge=knowledge
+                db,
+                actor,
+                task,
+                assignment,
+                settings=settings,
+                now=now,
+                knowledge=knowledge,
+                budget=BUDGETS.get(session.tool, DEFAULT_BUDGET),
             )
     except IntegrityError:
         raise Conflict("the task or the session was assigned at the same moment") from None
@@ -672,10 +688,16 @@ async def _on_assigned(
     settings: Settings,
     now: datetime,
     knowledge: str | None,
+    budget: int,
 ) -> Directive | None:
     """What else an assignment creates: the brief to deliver (when
     directives are on; it is returned) and the tool grants (when the task has
-    an allowlist)."""
+    an allowlist).
+
+    The brief carries the task's execution spec when it has a deliverable one
+    (``specs_store.deliverable``): whole if it fits the ``budget`` of the
+    session's hooks next to the brief, else as a pointer to ``task_spec``.
+    """
     # A withdrawal still waiting from an earlier attempt of this task on this
     # session would now contradict the new brief.
     await directives.cancel(
@@ -685,24 +707,23 @@ async def _on_assigned(
         session_id=assignment.session_id,
         kinds=[DirectiveKind.WITHDRAW_TASK],
     )
-    branch = branches.of(task)
+    spec = await specs_store.deliverable(db, task.task_id)
+    payload = brief_payload(task, spec, knowledge=knowledge)
+    # The id first: the whole-or-pointer decision measures the brief with the
+    # fence tag it will really carry.
+    directive_id = directives.new_directive_id()
+    payload["spec_sent"] = directives.spec_delivery(payload, budget, directive_id)
     directive = await directives.queue(
         db,
         actor,
         DirectiveKind.ASSIGN_TASK,
-        {
-            "task_id": task.task_id,
-            "title": task.title,
-            "brief": task.brief,
-            "acceptance": task.acceptance,
-            "knowledge": knowledge,
-            "branch": asdict(branch) if branch is not None else None,
-        },
+        payload,
         session_id=assignment.session_id,
         task_id=task.task_id,
         assignment_id=assignment.assignment_id,
         settings=settings,
         now=now,
+        directive_id=directive_id,
     )
     # Grants only when permissions are on: like briefs, nothing is stored
     # while the switch is off, so turning it on never activates old grants.
@@ -720,6 +741,28 @@ async def _on_assigned(
             )
         await db.flush()
     return directive
+
+
+def brief_payload(
+    task: Task, spec: ExecutionSpec | None, *, knowledge: str | None
+) -> dict[str, Any]:
+    """What an assign directive of ``task`` carries, before ``spec_sent`` is
+    decided: also what the panel's prompt preview renders. ``spec`` is the
+    task's deliverable spec (``specs_store.deliverable``), noted as stale
+    when the task changed since it was written."""
+    branch = branches.of(task)
+    spec_text = None
+    if spec is not None:
+        spec_text = directives.spec_text(spec, stale=specs_store.is_stale(spec, task))
+    return {
+        "task_id": task.task_id,
+        "title": task.title,
+        "brief": task.brief,
+        "acceptance": task.acceptance,
+        "knowledge": knowledge,
+        "branch": asdict(branch) if branch is not None else None,
+        "spec": spec_text,
+    }
 
 
 async def end_attempt(
@@ -889,6 +932,44 @@ async def set_task_status(
     return task
 
 
+async def held_task(db: AsyncSession, session: Principal) -> tuple[Task, Assignment]:
+    """The task ``session`` holds and its live lease, the task locked: what a
+    session's own-task tools (``task_report``, ``task_spec``) act on. There
+    is no task id to pass, so a session can reach no other task.
+
+    Raises:
+        Forbidden: not a session, or the lease is another machine's.
+        NotFound: the session holds no task.
+        Conflict: the lease ended between the lookup and the lock.
+    """
+    if session.kind != "session" or session.session_id is None:
+        raise Forbidden("only a session holds a task")
+    held = await db.scalar(
+        select(Assignment.task_id).where(
+            Assignment.session_id == session.session_id, Assignment.released_at.is_(None)
+        )
+    )
+    if held is None:
+        raise NotFound("this session holds no task")
+    task = await lock_task(db, held)
+    # Re-checked under the task's lock: the lease may have been released
+    # between the lookup above and the lock.
+    lease = await db.scalar(
+        select(Assignment)
+        .where(
+            Assignment.task_id == task.task_id,
+            Assignment.session_id == session.session_id,
+            Assignment.released_at.is_(None),
+        )
+        .execution_options(populate_existing=True)
+    )
+    if lease is None or task.status not in HELD_TASK_STATUSES:
+        raise Conflict("this session no longer holds that task")
+    if session.machine_name is not None and lease.machine != session.machine_name:
+        raise Forbidden("the lease belongs to another machine")
+    return task, lease
+
+
 async def report_result(
     db: AsyncSession,
     session: Principal,
@@ -916,29 +997,7 @@ async def report_result(
     target = REPORT_STATUS[outcome]
     result = result[:MAX_RESULT]
 
-    held = await db.scalar(
-        select(Assignment.task_id).where(
-            Assignment.session_id == session.session_id, Assignment.released_at.is_(None)
-        )
-    )
-    if held is None:
-        raise NotFound("this session holds no task")
-    task = await lock_task(db, held)
-    # Re-checked under the task's lock: the lease may have been released
-    # between the lookup above and the lock.
-    lease = await db.scalar(
-        select(Assignment)
-        .where(
-            Assignment.task_id == task.task_id,
-            Assignment.session_id == session.session_id,
-            Assignment.released_at.is_(None),
-        )
-        .execution_options(populate_existing=True)
-    )
-    if lease is None or task.status not in HELD_TASK_STATUSES:
-        raise Conflict("this session no longer holds that task")
-    if session.machine_name is not None and lease.machine != session.machine_name:
-        raise Forbidden("the lease belongs to another machine")
+    task, lease = await held_task(db, session)
 
     if criteria_met is not None:
         await _tick_for_session(db, task, lease, set(criteria_met))

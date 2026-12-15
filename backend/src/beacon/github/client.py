@@ -149,6 +149,16 @@ class _Ref(BaseModel):
     sha: str
 
 
+class _GitObject(BaseModel):
+    sha: str
+    type: str
+
+
+class _HeadRef(BaseModel):
+    ref: str
+    object: _GitObject
+
+
 class _Pull(BaseModel):
     number: int = Field(gt=0)
     html_url: str
@@ -256,16 +266,37 @@ class GitHubClient:
         return self._pull(_parse(_Pull, answer))
 
     async def branch_exists(self, repo: str, branch: str) -> bool:
-        owner, name = repo_slug(repo, self.settings)
-        # git/ref (singular) matches the exact ref; git/refs would match prefixes.
-        path = f"/repos/{owner}/{name}/git/ref/heads/{quote(_branch(branch), safe='/')}"
         try:
-            await self._api("GET", path)
+            await self._api("GET", self._head_path(repo, branch))
         except GitHubError as exc:
             if exc.status == 404:
                 return False
             raise
         return True
+
+    async def branch_head(self, repo: str, branch: str) -> str | None:
+        """The commit at the tip of ``branch`` of ``repo`` (40 lowercase hex
+        characters, what ``tarball`` takes); None when there is no such branch.
+
+        Raises:
+            GitHubError: GitHub refused, or its answer names no commit.
+            GitHubUnavailable: GitHub is off, unreachable or too slow.
+        """
+        try:
+            answer = await self._api("GET", self._head_path(repo, branch))
+        except GitHubError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        head = _parse(_HeadRef, answer).object
+        if head.type != "commit" or _SHA.fullmatch(head.sha) is None:
+            raise GitHubError("GitHub's answer names no commit for that branch")
+        return head.sha
+
+    def _head_path(self, repo: str, branch: str) -> str:
+        owner, name = repo_slug(repo, self.settings)
+        # git/ref (singular) matches the exact ref; git/refs would match prefixes.
+        return f"/repos/{owner}/{name}/git/ref/heads/{quote(_branch(branch), safe='/')}"
 
     async def open_pull(
         self, repo: str, *, head: str, base: str, title: str, body: str

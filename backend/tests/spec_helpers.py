@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.config import Settings
 from beacon.main import create_app
 from beacon.specs import jobs as spec_jobs
-from beacon.specs.content import Source, SpecContent
+from beacon.specs.content import Source, SpecContent, SpecGenerationError
 from beacon.specs.service import GENERATE_JOB
 from beacon.worker.registry import handlers
 from tests.board_helpers import add_project, fetch, run_db
@@ -40,10 +40,6 @@ CONTENT = SpecContent(
     ],
 )
 
-# The generation this package ships (it fails every spec), kept before any
-# test replaces it.
-PLACEHOLDER = spec_jobs.generate
-
 
 def configure(ai_settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Settings:
     """AI on against the fake server, a strong tier, a project; the job
@@ -62,11 +58,20 @@ def logged_in(settings: Settings) -> Iterator[TestClient]:
 
 
 def answering(monkeypatch: pytest.MonkeyPatch, content: SpecContent = CONTENT) -> None:
-    """From now on a generation writes ``content`` (the model is not part
-    of this package)."""
+    """From now on a generation writes ``content`` without the model (the
+    generation itself is tested in test_spec_generation.py)."""
 
     async def generate(db: AsyncSession, spec_id: str, **_: Any) -> SpecContent:
         return content
+
+    monkeypatch.setattr(spec_jobs, "generate", generate)
+
+
+def failing(monkeypatch: pytest.MonkeyPatch, error: str = "the model call failed") -> None:
+    """From now on a generation fails with ``error``."""
+
+    async def generate(db: AsyncSession, spec_id: str, **_: Any) -> SpecContent:
+        raise SpecGenerationError(error)
 
     monkeypatch.setattr(spec_jobs, "generate", generate)
 
