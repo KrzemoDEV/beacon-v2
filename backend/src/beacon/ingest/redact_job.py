@@ -12,7 +12,8 @@ Each job handles one batch of rows in primary-key order and enqueues the next
 batch with a cursor: no transaction holds more than one batch, and a run that
 stops (a failed attempt, a restart) goes on from its last finished batch.
 Sessions (``last_message`` and ``last_turn_message``) come first, then events (``message``, the
-transcript turns and the tmux capture), then the memory chunks that
+transcript turns and the tmux capture; a step ``result`` the scanner finds anything in is set to
+NULL, as the ingest would have dropped it), then the memory chunks that
 ``search_history`` searches (``embeddings.content``, whatever their source:
 transcripts, tasks, ledger entries, chat summaries, KB pages). A chunk whose
 text changes gets the new text's SHA and loses its embedding, which was made
@@ -37,7 +38,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import SYSTEM
-from beacon.ingest.redaction import MESSAGE_LIMIT, redact_capture, redact_text, redact_turns
+from beacon.ingest.redaction import (
+    MESSAGE_LIMIT,
+    redact_capture,
+    redact_text,
+    redact_turns,
+    scrub_result,
+)
 from beacon.models import AgentSession, Embedding, Event
 from beacon.retrieval import chunk
 from beacon.worker import jobs
@@ -177,7 +184,7 @@ async def _redact_session_column(
 async def _redact_events(db: AsyncSession, cursor: Cursor) -> Batch:
     """The event ids scanned and how many rows were rewritten."""
     query = (
-        select(Event.event_id, Event.message, Event.transcript, Event.tmux)
+        select(Event.event_id, Event.message, Event.transcript, Event.tmux, Event.result)
         .order_by(Event.event_id)
         .limit(cursor.batch_size)
     )
@@ -200,6 +207,8 @@ async def _redact_events(db: AsyncSession, cursor: Cursor) -> Batch:
             tmux = redact_capture(row.tmux)
             if tmux != row.tmux:
                 values["tmux"] = tmux
+        if row.result is not None and scrub_result(row.result) is None:
+            values["result"] = None
         if values:
             # Events are never updated by anything else, so no guard is needed.
             await db.execute(update(Event).where(Event.event_id == row.event_id).values(values))

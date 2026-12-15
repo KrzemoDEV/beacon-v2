@@ -26,6 +26,7 @@ function ev(id: string, hook: string, message: string | null, overrides: Partial
     turn_index: null,
     event_at: "2026-11-21T12:00:00Z",
     received_at: "2026-11-21T12:00:00Z",
+    result: null,
     ...overrides,
   };
 }

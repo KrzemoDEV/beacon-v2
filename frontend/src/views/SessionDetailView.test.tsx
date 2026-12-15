@@ -34,6 +34,7 @@ function event(overrides: Partial<SessionEvent> = {}): SessionEvent {
     message: "Bash: uv run pytest",
     turn_index: null,
     status: "working",
+    result: null,
     ...overrides,
   };
 }

@@ -44,6 +44,13 @@ ErrorCode = Literal[
     "proposal_not_pending",  # the proposal was approved, rejected or run already
     # Tasks
     "criteria_changed",  # the acceptance criterion's text changed since the panel read it
+    # Execution specs
+    "ai_off",  # no AI endpoint is set up, so nothing can be generated
+    "unknown_model",  # the model named is not one of the offered models
+    "spec_generating",  # a spec of this task is already being generated
+    "spec_edited",  # the current spec holds the owner's edits; replace_edits was not given
+    "spec_not_editable",  # the spec is not generated, or not the task's current one
+    "spec_not_attachable",  # the draft is not done, expired, of another project or creator
 ]
 
 

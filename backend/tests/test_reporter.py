@@ -867,6 +867,37 @@ def test_stop_reports_stop_hook_active(fake_beacon: http.server.HTTPServer, tmp_
     assert event["stop_hook_active"] is True
 
 
+BASH_RUN = {
+    "session_id": "s",
+    "tool_name": "Bash",
+    "tool_input": {"command": "uv run pytest"},
+    "tool_response": {"stdout": "...\n===== 12 passed in 1.84s =====\n", "stderr": ""},
+}
+
+
+def test_a_step_result_is_sent_only_with_the_switch_on(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    done = _run_hook(fake_beacon, tmp_path, "PostToolUse", BASH_RUN)
+    assert (done.returncode, done.stdout) == (0, "")
+    _, event = fake_beacon.seen[0]  # type: ignore[attr-defined]
+    assert "result" not in event
+    assert "12 passed" not in json.dumps(event)
+
+    _run_hook(fake_beacon, tmp_path, "PostToolUse", BASH_RUN, BEACON_TOOL_RESULTS="1")
+    _, event = fake_beacon.seen[1]  # type: ignore[attr-defined]
+    assert event["result"] == "12 passed in 1.84s"
+
+
+def test_session_start_says_which_os_the_machine_runs(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    _run_hook(fake_beacon, tmp_path, "SessionStart", {"session_id": "s"})
+    _, event = fake_beacon.seen[0]  # type: ignore[attr-defined]
+    assert isinstance(event["os"], str) and event["os"]
+    assert isinstance(event["arch"], str) and event["arch"]
+
+
 def test_mcp_headers_prints_the_token_as_a_header(tmp_path: Path) -> None:
     token = tmp_path / "token"
     token.write_text("bm_secret\n")
@@ -898,6 +929,18 @@ def test_mcp_headers_prints_the_token_as_a_header(tmp_path: Path) -> None:
 def test_it_parses_as_python_3_9() -> None:
     # The reporter runs on whatever python3 a machine has (macOS ships 3.9).
     ast.parse(REPORTER.read_text(), feature_version=(3, 9))
+
+
+def test_it_imports_only_the_standard_library() -> None:
+    # Machines install nothing for the reporter: one file and whatever python3 they have.
+    # beacon_wake.py is shipped next to it and imported only when present.
+    imported: set[str] = set()
+    for node in ast.walk(ast.parse(REPORTER.read_text())):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            imported.add(node.module.split(".")[0])
+    assert imported - sys.stdlib_module_names == {"beacon_wake"}
 
 
 def _closed_port() -> int:

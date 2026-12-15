@@ -59,6 +59,8 @@ from beacon.domain.status import (
     TurnKind,
 )
 from beacon.domain.tasks import AssignmentOutcome, TaskStatus
+from beacon.specs.content import OPEN_STATUSES, SpecStatus
+from beacon.specs.tiers import COMPLEXITIES, MODEL_TIERS
 
 # Stored as short text ("idle", "working", ...) with a CHECK constraint, not
 # as a native Postgres ENUM type: adding a value to a native enum needs
@@ -174,6 +176,10 @@ class Event(Base):
     # is written and read with its event and never queried across rows.
     tmux: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     transcript: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    # One line of what the tool returned (PostToolUse / PostToolUseFailure), from
+    # machines that opted in with BEACON_TOOL_RESULTS=1. Untrusted text, clipped,
+    # and dropped at ingest when the secret scan finds anything in it.
+    result: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (Index("ix_events_session_id_received_at", "session_id", "received_at"),)
 
@@ -194,6 +200,10 @@ class Machine(Base):
     # The machine agent may act on this machine (PLAN-009). Off until a
     # human turns it on in the panel: an enrolled machine only reports.
     agent_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # What the reporter says the machine runs ("macOS 15.1", "arm64"): sent at
+    # enrollment and with each SessionStart, cleaned and length-capped on the way in.
+    os: Mapped[str | None] = mapped_column(Text)
+    arch: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         # One live machine per name; revoked ones keep their name for history.
@@ -1482,4 +1492,92 @@ class ReviewComment(Base):
             f"author_kind IN {_in([a.value for a in CommentAuthor])}", name="author_kind"
         ),
         CheckConstraint(f"state IN {_in([s.value for s in CommentState])}", name="state"),
+    )
+
+
+class ExecutionSpec(Base):
+    """One generation of a task's execution spec (docs/specs.md): a model's
+    plan written before a session takes the task. A task keeps its earlier
+    generations; ``is_current`` marks the one the board shows.
+
+    A row without a task is a draft, generated in the New task dialog before
+    the task exists; creating the task attaches it (or the cleanup job
+    deletes it after a week)."""
+
+    __tablename__ = "task_specs"
+
+    spec_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    task_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("tasks.task_id", ondelete="CASCADE")
+    )
+    project_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("projects.project_id", ondelete="SET NULL")
+    )
+    # A flag rather than tasks.spec_id: a column on tasks pointing back here
+    # would make the two tables reference each other.
+    is_current: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    status: Mapped[str] = mapped_column(Text)
+    # The model that writes (or wrote) it.
+    model: Mapped[str] = mapped_column(Text)
+    # SHA-256 of the title, brief and acceptance the generation read
+    # (specs/content.py inputs_sha): a task edited since has a stale spec.
+    inputs_sha: Mapped[str] = mapped_column(Text)
+    complexity: Mapped[str | None] = mapped_column(Text)
+    complexity_reason: Mapped[str | None] = mapped_column(Text)
+    # Derived from complexity, never chosen: S fast, M standard, L/XL strong.
+    model_tier: Mapped[str | None] = mapped_column(Text)
+    # Lists of strings (capped in specs/content.py). Model output over
+    # agent-written data: the panel shows them as text, never as links.
+    approach: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    tests: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    risks: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    open_questions: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    # [{kind, ref, title}]: what the generation read (specs/content.py Source).
+    sources: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # When it was generated (or failed).
+    finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    created_by_kind: Mapped[str] = mapped_column(Text)
+    created_by_id: Mapped[str] = mapped_column(Text)
+    # The owner's last edit of the content.
+    edited_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    edited_by_id: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        # One current spec per task, and at most one generation of it open:
+        # the database holds the line even if two requests race.
+        Index(
+            "uq_task_specs_current",
+            "task_id",
+            unique=True,
+            postgresql_where=text("is_current"),
+        ),
+        Index(
+            "uq_task_specs_open",
+            "task_id",
+            unique=True,
+            postgresql_where=text(f"task_id IS NOT NULL AND status IN {_in(OPEN_STATUSES)}"),
+        ),
+        # A task's generations, newest last (the detail page, the board's marks).
+        Index("ix_task_specs_task_created", "task_id", "created_at"),
+        # The cleanup job's scan: drafts nobody attached.
+        Index(
+            "ix_task_specs_drafts",
+            "created_at",
+            postgresql_where=text("task_id IS NULL"),
+        ),
+        CheckConstraint(f"status IN {_in([s.value for s in SpecStatus])}", name="status"),
+        CheckConstraint(
+            f"complexity IS NULL OR complexity IN {_in(COMPLEXITIES)}", name="complexity"
+        ),
+        CheckConstraint(
+            f"model_tier IS NULL OR model_tier IN {_in(MODEL_TIERS)}", name="model_tier"
+        ),
+        CheckConstraint(
+            "NOT is_current OR (task_id IS NOT NULL AND status = 'done')",
+            name="current_is_a_done_task_spec",
+        ),
+        CheckConstraint(f"created_by_kind IN {ACTOR_KINDS_SQL}", name="created_by_kind"),
     )

@@ -6,6 +6,7 @@ are redacted by exactly the same rules and limits.
 """
 
 import logging
+import unicodedata
 from collections.abc import Iterator
 from typing import Any
 
@@ -18,6 +19,8 @@ log = logging.getLogger(__name__)
 MESSAGE_LIMIT = 8000
 TURN_LIMIT = 4000
 CAPTURE_LIMIT = 4000
+# The longest stored step result: one line of a tool's output (the reporter sends at most this).
+RESULT_LIMIT = 300
 # What the session list shows of a session's last message; the session page has all of it.
 LIST_MESSAGE_LIMIT = 600
 CUT_MARKER = "…"
@@ -28,6 +31,29 @@ def cut(text: str, limit: int) -> str:
     ``limit`` long and ends in ``…``. The marker is how the panel (and the reporter, which does
     the same on the machine) tells a cut message from a short one without knowing the limit."""
     return text if len(text) <= limit else text[: limit - 1] + CUT_MARKER
+
+
+def one_line(text: str | None, limit: int) -> str | None:
+    """``text`` as one plain line of at most ``limit`` characters, ending in ``…`` if it was
+    cut, or None when nothing visible is left. For short untrusted text a machine sends about
+    itself or its tools (an OS name, a step result).
+
+    Every control, format or other invisible character (the Unicode categories starting with
+    "C": line breaks, escapes, bidi overrides, byte order marks) becomes a space, and runs of
+    whitespace one space. Only the first ``4 * limit`` characters are looked at, so a huge text
+    costs no more than a short one; a text that went on past them is marked as cut as well, so
+    that a secret the cut interrupted is still withheld (``withhold_cut_tail``).
+    """
+    if text is None:
+        return None
+    head = text[: 4 * limit]
+    visible = "".join(" " if unicodedata.category(char).startswith("C") else char for char in head)
+    line = " ".join(visible.split())
+    if not line:
+        return None
+    if len(text) > len(head):
+        return line[: limit - 1] + CUT_MARKER
+    return cut(line, limit)
 
 
 # How much of the end of a cut text is checked for an interrupted secret: the last few
@@ -118,6 +144,17 @@ def redact_text(text: str, limit: int) -> str:
     if marked and clean != secret_scan.WITHHELD:
         clean = withhold_cut_tail(clean) + CUT_MARKER
     return cut(clean, limit)
+
+
+def scrub_result(text: str) -> str | None:
+    """A step result as it came, or None when any part of it looks like a credential or it
+    cannot be scanned. Never raises.
+
+    The same rules and limits as ``redact_text``, but a result is dropped instead of redacted:
+    it is a line picked from whatever a tool printed (a file's contents, say), and a line with
+    one secret the rules know may well hold another they do not. The event is kept either way.
+    """
+    return text if redact_text(text, RESULT_LIMIT) == text else None
 
 
 def scan_cost(text: str) -> int:

@@ -21,7 +21,8 @@ belongs to a project.
 
 Credential-shaped text in the event's message, transcript and tmux capture is
 replaced by the secret scanner's marker before anything is stored or announced
-(see ``_redacted``); the event itself is always kept.
+(see ``_redacted``); a step result in which the scanner finds anything is
+dropped instead. The event itself is always kept.
 """
 
 import json
@@ -45,7 +46,16 @@ from beacon.domain.sessions import announce
 from beacon.domain.status import SessionStatus, status_for, turn_kind_for
 from beacon.hookout.compose import HookContext, compose, parse_capabilities
 from beacon.hookout.render import can_answer, response_body
-from beacon.ingest.redaction import CAPTURE_LIMIT, MESSAGE_LIMIT, TURN_LIMIT, cut, redact_text
+from beacon.ingest.redaction import (
+    CAPTURE_LIMIT,
+    MESSAGE_LIMIT,
+    RESULT_LIMIT,
+    TURN_LIMIT,
+    cut,
+    one_line,
+    redact_text,
+    scrub_result,
+)
 from beacon.models import AgentSession, Event, HookOutput, ProjectRepo
 
 log = logging.getLogger(__name__)
@@ -60,6 +70,11 @@ def _truncate(limit: int) -> AfterValidator:
 
 
 Message = Annotated[str | None, _truncate(MESSAGE_LIMIT)]
+# One plain line (no line breaks, control or bidi characters), cut to RESULT_LIMIT.
+Result = Annotated[str | None, AfterValidator(lambda text: one_line(text, RESULT_LIMIT))]
+# The hooks that carry a step result: what a tool returned. On any other hook a result is
+# dropped (the event is kept), so the field cannot become a second message.
+RESULT_HOOKS = frozenset({"PostToolUse", "PostToolUseFailure"})
 
 
 class TmuxCapture(BaseModel):
@@ -132,6 +147,13 @@ class IngestEvent(BaseModel):
     # already kept the session going. Hook-output contributors use it to
     # avoid loops.
     stop_hook_active: bool = False
+    # One line of what the tool returned, from machines that opted in
+    # (BEACON_TOOL_RESULTS=1). Untrusted: see `_redacted`.
+    result: Result = None
+    # What the machine runs, sent with SessionStart; stored only for an
+    # enrolled machine (see `machines.record_platform`).
+    os: machines.OsText = None
+    arch: machines.ArchText = None
 
 
 class HookAnswer(BaseModel):
@@ -150,12 +172,13 @@ def _answer(body: str | None) -> Response:
 
 def _redacted(event: IngestEvent) -> IngestEvent:
     """``event`` with credential-shaped text in its message, transcript and
-    tmux capture replaced by the scanner's marker.
+    tmux capture replaced by the scanner's marker, and without its result if
+    the scanner finds anything in that or the event is not a tool's outcome.
 
     Every input is bounded (a message of 8000 characters, at most 40 turns
-    of 4000, a capture of 4000) and the scanner is linear, so this costs a
-    bounded amount of work per event. It never raises: a hook event is kept,
-    never refused.
+    of 4000, a capture of 4000, a result of 300) and the scanner is linear,
+    so this costs a bounded amount of work per event. It never raises: a hook
+    event is kept, never refused.
     """
     message = redact_text(event.message, MESSAGE_LIMIT) if event.message is not None else None
     transcript = (
@@ -171,7 +194,14 @@ def _redacted(event: IngestEvent) -> IngestEvent:
         if event.tmux is not None
         else None
     )
-    return event.model_copy(update={"message": message, "transcript": transcript, "tmux": tmux})
+    result = (
+        scrub_result(event.result)
+        if event.result is not None and event.hook_event_name in RESULT_HOOKS
+        else None
+    )
+    return event.model_copy(
+        update={"message": message, "transcript": transcript, "tmux": tmux, "result": result}
+    )
 
 
 @router.post(
@@ -326,7 +356,7 @@ async def ingest_event(
         )
         if owner is not None and owner != event.machine:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "session belongs to another machine")
-        return await _drop_unlinked(db, principal, git_remote, event.cwd, received_at)
+        return await _drop_unlinked(db, principal, git_remote, event, received_at)
     if claimed.project_id is None and git_remote is not None:
         # An existing session that belongs to no project (its repo was removed
         # from the project, or the project deleted) still reports from a repo
@@ -353,6 +383,7 @@ async def ingest_event(
             transcript=[turn.model_dump() for turn in event.transcript]
             if event.transcript
             else None,
+            result=event.result,
         )
         .on_conflict_do_nothing(index_elements=[Event.event_id])
         .returning(Event.event_id)
@@ -376,8 +407,7 @@ async def ingest_event(
                 status.HTTP_409_CONFLICT, "event_id already used by another session"
             )
         return _answer(stored_event.body)
-    if principal.machine_id is not None:
-        await machines.touch(db, principal.machine_id, received_at)
+    await _machine_reported(db, principal, event, received_at)
 
     # 3. The answer for the hook, composed and stored in the event's own
     #    transaction: a contributor's writes (claiming a directive, say)
@@ -397,20 +427,29 @@ async def ingest_event(
     return _answer(body)
 
 
+async def _machine_reported(
+    db: AsyncSession, principal: Principal, event: IngestEvent, received_at: datetime
+) -> None:
+    """An enrolled machine is alive, and runs what ``event`` says, if it says.
+    A machine on the shared secret has no row: nothing to record."""
+    if principal.machine_id is not None:
+        await machines.touch(db, principal.machine_id, received_at)
+        await machines.record_platform(db, principal.machine_id, event.os, event.arch)
+
+
 async def _drop_unlinked(
     db: AsyncSession,
     principal: Principal,
     git_remote: str | None,
-    cwd: str | None,
+    event: IngestEvent,
     received_at: datetime,
 ) -> Response:
     """Answer the first event of a session that belongs to no project: it is
     not stored, but the reporter is told it was (a hook must never fail), the
     machine counts as alive, and the repository is remembered."""
     if git_remote is not None:
-        await projects.record_seen_remote(db, git_remote, cwd=cwd, at=received_at)
-    if principal.machine_id is not None:
-        await machines.touch(db, principal.machine_id, received_at)
+        await projects.record_seen_remote(db, git_remote, cwd=event.cwd, at=received_at)
+    await _machine_reported(db, principal, event, received_at)
     await db.commit()
     return _answer(None)
 

@@ -22,11 +22,14 @@ keeps working alongside this, for machines wired to Beacon v1.
 import hashlib
 import secrets
 from datetime import datetime, timedelta
+from typing import Annotated
 
+from pydantic import AfterValidator
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ids import new_id
+from beacon.ingest.redaction import one_line
 from beacon.models import Enrollment, Machine
 from beacon.realtime.bus import notify
 
@@ -37,6 +40,13 @@ LAST_SEEN_RESOLUTION = timedelta(seconds=60)
 
 ENROLLMENT_PREFIX = "be_"
 MACHINE_PREFIX = "bm_"
+
+# The longest OS ("Ubuntu 24.04") and architecture ("arm64") stored for a machine. Both are
+# shown on the Machines page as one plain line (``one_line``), whatever the machine sent.
+OS_LIMIT = 100
+ARCH_LIMIT = 32
+OsText = Annotated[str | None, AfterValidator(lambda text: one_line(text, OS_LIMIT))]
+ArchText = Annotated[str | None, AfterValidator(lambda text: one_line(text, ARCH_LIMIT))]
 
 
 def new_token(prefix: str) -> str:
@@ -50,7 +60,14 @@ def hash_token(token: str) -> str:
 
 
 async def redeem_enrollment(
-    db: AsyncSession, token: str, name: str, hostname: str | None, now: datetime
+    db: AsyncSession,
+    token: str,
+    name: str,
+    hostname: str | None,
+    now: datetime,
+    *,
+    os_name: str | None,
+    arch: str | None,
 ) -> tuple[Machine, str, list[str]] | None:
     """Use up an enrollment token and create the machine it was for.
 
@@ -92,6 +109,8 @@ async def redeem_enrollment(
         machine_id=new_id(),
         name=name,
         hostname=hostname,
+        os=os_name,
+        arch=arch,
         token_hash=hash_token(token_clear),
         enrolled_at=now,
     )
@@ -145,3 +164,25 @@ async def touch(db: AsyncSession, machine_id: str, now: datetime) -> None:
     # whose previous value is NULL is the first report.
     if updated is not None and updated.previous is None:
         await notify(db, "machine", {"machine_id": machine_id, "change": "first_report"})
+
+
+async def record_platform(
+    db: AsyncSession, machine_id: str, os_name: str | None, arch: str | None
+) -> None:
+    """Store the OS and architecture a machine reported, when they differ from what is stored.
+
+    A value the event did not carry keeps the stored one. The reporter sends both with every
+    SessionStart; while nothing changed the UPDATE matches no row and writes nothing.
+    """
+    values = {column: value for column, value in (("os", os_name), ("arch", arch)) if value}
+    if not values:
+        return
+    await db.execute(
+        update(Machine)
+        .where(
+            Machine.machine_id == machine_id,
+            # IS DISTINCT FROM: unlike `!=`, true when the stored value is NULL.
+            or_(*(getattr(Machine, column).is_distinct_from(v) for column, v in values.items())),
+        )
+        .values(**values)
+    )

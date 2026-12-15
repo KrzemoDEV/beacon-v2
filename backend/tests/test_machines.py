@@ -17,8 +17,8 @@ from beacon.domain.status import SessionStatus
 from beacon.main import create_app
 from beacon.models import AgentSession, Enrollment, Machine
 from beacon.realtime.bus import notify
-from tests.board_helpers import add_project, now, run_db
-from tests.conftest import enroll_machine, live_stream, make_event
+from tests.board_helpers import add_project, fetch, now, run_db
+from tests.conftest import auth_for, enroll_machine, live_stream, make_event
 from tests.test_bus import bench
 
 # Kept as a short local name; the helper lives in conftest for other test files.
@@ -580,3 +580,75 @@ def test_two_first_reports_at_once_announce_one_first_report(settings: Settings)
             assert (await b.next())["type"] == "ping"
 
     asyncio.run(scenario())
+
+
+# --- the OS a machine runs ---------------------------------------------------------------
+
+
+def _enroll_with(client: TestClient, **fields: object) -> str:
+    token = client.post("/api/enrollments").json()["token"]
+    body = {"token": token, "machine": "mac-mini", **fields}
+    response = client.post("/enroll", json=body)
+    assert response.status_code == 200, response.text
+    machine_token: str = response.json()["token"]
+    return machine_token
+
+
+def _platform(client: TestClient) -> tuple[str | None, str | None]:
+    machine = _machine(client)
+    return machine["os"], machine["arch"]
+
+
+def test_a_machine_says_its_os_when_it_enrolls(user_client: TestClient) -> None:
+    _enroll_with(user_client, os="macOS 15.1", arch="arm64")
+
+    assert _platform(user_client) == ("macOS 15.1", "arm64")
+
+
+def test_a_reporter_from_before_the_os_enrolls_without_one(user_client: TestClient) -> None:
+    _enroll(user_client)
+
+    assert _platform(user_client) == (None, None)
+
+
+def test_the_os_is_one_bounded_line(user_client: TestClient) -> None:
+    _enroll_with(
+        user_client,
+        os="Ubuntu\x1b[31m 24.04\n\u202eLTS" + "x" * 5000,
+        arch="\x00\x07 ",
+    )
+
+    os_name, arch = _platform(user_client)
+    # Cut like every other text from a machine: ending in the cut marker.
+    assert os_name == "Ubuntu [31m 24.04 LTS" + "x" * (machines.OS_LIMIT - 22) + "…"
+    assert arch is None
+
+
+def test_a_session_start_brings_the_os_up_to_date(
+    user_client: TestClient, settings: Settings
+) -> None:
+    token = _enroll_with(user_client, os="macOS 15.1", arch="arm64")
+
+    assert _post(user_client, token, hook_event_name="SessionStart", os="macOS 15.2") == 204
+    assert _platform(user_client) == ("macOS 15.2", "arm64")  # an arch not sent is kept
+
+    # The same again writes nothing: the row is untouched (same xmin), so a session start
+    # costs no UPDATE while nothing changed.
+    [before] = fetch(settings, "SELECT xmin::text AS v FROM machines")
+    assert _post(user_client, token, hook_event_name="SessionStart", os="macOS 15.2") == 204
+    [after] = fetch(settings, "SELECT xmin::text AS v FROM machines")
+    assert after.v == before.v
+
+    # Any other event leaves it alone.
+    assert _post(user_client, token, hook_event_name="PreToolUse") == 204
+    assert _platform(user_client) == ("macOS 15.2", "arm64")
+
+
+def test_a_machine_on_the_shared_secret_has_no_row_to_update(
+    user_client: TestClient, settings: Settings
+) -> None:
+    event = make_event(hook_event_name="SessionStart", os="Ubuntu 24.04", arch="x86_64")
+    response = user_client.post("/events", json=event, headers=auth_for(event))
+
+    assert response.status_code == 204
+    assert fetch(settings, "SELECT machine_id FROM machines") == []

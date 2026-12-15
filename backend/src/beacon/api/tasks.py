@@ -19,9 +19,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
+from beacon.api.task_specs import SpecOut, spec_out
 from beacon.board import grants, service
 from beacon.board.service import TaskPatch, TaskSpec
 from beacon.clock import utcnow
+from beacon.config import Settings
 from beacon.domain import criteria
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.reviews import PrState
@@ -30,6 +32,9 @@ from beacon.domain.tasks import TaskStatus
 from beacon.errors import Conflict, NotFound
 from beacon.models import AgentSession, Assignment, Directive, Project, Task, ToolGrant
 from beacon.retrieval import pack
+from beacon.specs import store as specs_store
+from beacon.specs.content import SpecStatus
+from beacon.specs.tiers import Complexity
 
 router = APIRouter(prefix="/tasks", tags=["tasks"], dependencies=[CurrentUser])
 
@@ -89,6 +94,10 @@ class TaskSummary(BaseModel):
     # many of them the owner checked.
     criteria_total: int
     criteria_owner_checked: int
+    # The current execution spec's complexity (None: no spec yet), and the
+    # status of the task's newest spec generation (None: never generated).
+    spec_complexity: Complexity | None
+    spec_status: SpecStatus | None
 
 
 class CriterionOut(BaseModel):
@@ -150,6 +159,12 @@ class TaskDetail(TaskSummary):
     # The live lease's tool grants that would allow a request right now.
     grants: list[GrantOut]
     criteria: list[CriterionOut]
+    # The current execution spec, else the newest generation (while the
+    # first one runs, or after it failed); None: never generated.
+    spec: SpecOut | None
+    # A generation newer than the current spec: a Regenerate queued,
+    # running or failed (the current spec stays until a new one is done).
+    spec_regeneration: SpecOut | None
 
 
 class GrantRequest(BaseModel):
@@ -258,7 +273,10 @@ def _excerpt(result: str | None) -> str | None:
 
 
 def _summary_fields(
-    task: Task, assignment: AssignmentOut | None, found: list[CriterionOut]
+    task: Task,
+    assignment: AssignmentOut | None,
+    found: list[CriterionOut],
+    mark: specs_store.BoardMark | None,
 ) -> dict[str, object]:
     return {
         "task_id": task.task_id,
@@ -286,10 +304,12 @@ def _summary_fields(
         "result_excerpt": _excerpt(task.result),
         "criteria_total": len(found),
         "criteria_owner_checked": sum(1 for c in found if c.owner_checked_at is not None),
+        "spec_complexity": None if mark is None else mark.complexity,
+        "spec_status": None if mark is None else mark.status,
     }
 
 
-async def task_detail(db: AsyncSession, task_id: str, default_stale_after: timedelta) -> TaskDetail:
+async def task_detail(db: AsyncSession, task_id: str, settings: Settings) -> TaskDetail:
     # populate_existing: what the database holds now, not a copy cached
     # earlier in this request.
     task = await db.get(Task, task_id, populate_existing=True)
@@ -299,17 +319,31 @@ async def task_detail(db: AsyncSession, task_id: str, default_stale_after: timed
     assignment = None
     active: list[GrantOut] = []
     if live is not None:
-        [assignment] = await assignment_outs(db, [live], default_stale_after)
+        [assignment] = await assignment_outs(db, [live], settings.stale_after)
         active = [_grant_out(g) for g in await grants.active(db, live.assignment_id)]
     found = _criteria(task)
+    specs = await specs_store.for_task(db, task_id)
     return TaskDetail(
-        **_summary_fields(task, assignment, found),
+        **_summary_fields(task, assignment, found, _mark(specs)),
         brief=task.brief,
         acceptance=task.acceptance,
         result=task.result,
         grants=active,
         criteria=found,
+        spec=None if specs.shown is None else spec_out(specs.shown, task, settings),
+        spec_regeneration=(
+            None if specs.regeneration is None else spec_out(specs.regeneration, task, settings)
+        ),
     )
+
+
+def _mark(specs: specs_store.TaskSpecs) -> specs_store.BoardMark | None:
+    """The board mark of the detail page's specs (as ``board_marks`` gives it)."""
+    if specs.shown is None:
+        return None
+    newest = specs.regeneration or specs.shown
+    complexity = specs.shown.complexity if specs.shown.is_current else None
+    return specs_store.BoardMark(complexity=complexity, status=newest.status)
 
 
 def _grant_out(row: ToolGrant) -> GrantOut:
@@ -332,7 +366,7 @@ async def list_tasks(
     machine: Annotated[str | None, Query(max_length=200)] = None,
     session_id: Annotated[str | None, Query(max_length=200)] = None,
 ) -> list[TaskSummary]:
-    """Priority descending, then oldest first. Four queries in total,
+    """Priority descending, then oldest first. Five queries in total,
     however many tasks there are (never one per task)."""
     tasks, live = await service.list_tasks(
         db, status=status, project_id=project_id, machine=machine, session_id=session_id
@@ -340,8 +374,13 @@ async def list_tasks(
     outs = {
         a.task_id: a for a in await assignment_outs(db, list(live.values()), settings.stale_after)
     }
+    marks = await specs_store.board_marks(db, [task.task_id for task in tasks])
     return [
-        TaskSummary(**_summary_fields(task, outs.get(task.task_id), _criteria(task)))
+        TaskSummary(
+            **_summary_fields(
+                task, outs.get(task.task_id), _criteria(task), marks.get(task.task_id)
+            )
+        )
         for task in tasks
     ]
 
@@ -372,12 +411,12 @@ async def create_task(
 ) -> TaskDetail:
     task = await service.create_task(db, actor, body)
     await db.commit()
-    return await task_detail(db, task.task_id, settings.stale_after)
+    return await task_detail(db, task.task_id, settings)
 
 
 @router.get("/{task_id}", response_model=TaskDetail)
 async def get_task(task_id: str, db: Db, settings: SettingsDep) -> TaskDetail:
-    return await task_detail(db, task_id, settings.stale_after)
+    return await task_detail(db, task_id, settings)
 
 
 @router.patch("/{task_id}", response_model=TaskDetail)
@@ -386,7 +425,7 @@ async def update_task(
 ) -> TaskDetail:
     await service.update_task(db, actor, task_id, body)
     await db.commit()
-    return await task_detail(db, task_id, settings.stale_after)
+    return await task_detail(db, task_id, settings)
 
 
 @router.put("/{task_id}/criteria/{n}", response_model=TaskDetail)
@@ -402,7 +441,7 @@ async def check_criterion(
     code ``criteria_changed`` when its text no longer hashes to ``text_sha``."""
     await service.check_criterion(db, actor, task_id, n, body.checked, body.text_sha)
     await db.commit()
-    return await task_detail(db, task_id, settings.stale_after)
+    return await task_detail(db, task_id, settings)
 
 
 @router.post("/{task_id}/status", response_model=TaskDetail)
@@ -411,7 +450,7 @@ async def set_status(
 ) -> TaskDetail:
     await service.set_task_status(db, actor, task_id, body.status, body.result, settings=settings)
     await db.commit()
-    return await task_detail(db, task_id, settings.stale_after)
+    return await task_detail(db, task_id, settings)
 
 
 @router.post("/{task_id}/assign", response_model=TaskDetail)
@@ -423,7 +462,7 @@ async def assign_task(
         db, actor, task_id, body.session_id, settings=settings, knowledge=knowledge
     )
     await db.commit()
-    return await task_detail(db, task_id, settings.stale_after)
+    return await task_detail(db, task_id, settings)
 
 
 @router.post("/{task_id}/release", response_model=TaskDetail)
@@ -432,7 +471,7 @@ async def release_task(
 ) -> TaskDetail:
     await service.release_task(db, actor, task_id, settings=settings)
     await db.commit()
-    return await task_detail(db, task_id, settings.stale_after)
+    return await task_detail(db, task_id, settings)
 
 
 @router.get("/{task_id}/assignments", response_model=list[AssignmentOut])

@@ -98,6 +98,11 @@ class MachineSummary(BaseModel):
     enrolled_at: datetime
     last_seen_at: datetime | None
     revoked_at: datetime | None
+    # What the reporter says the machine runs ("macOS 15.1", "arm64"); None until a
+    # reporter that sends it enrolls or starts a session. Reported by the machine itself:
+    # plain text, shown as it is.
+    os: str | None
+    arch: str | None
     # The machine agent (PLAN-009): opt-in, presence, what it can do.
     agent: AgentStatus
     # The distinct `tool` values this machine's sessions reported, sorted.
@@ -192,6 +197,8 @@ def _summary(
         enrolled_at=row.enrolled_at,
         last_seen_at=row.last_seen_at,
         revoked_at=row.revoked_at,
+        os=row.os,
+        arch=row.arch,
         agent=AgentStatus.build(row, conn, now, settings.agent_enabled),
         tools=rollup.tools,
         sessions=rollup.sessions,
@@ -305,7 +312,10 @@ class EnrollRequest(BaseModel):
     token: str = Field(max_length=200)
     machine: str = Field(pattern=MACHINE_NAME)
     hostname: str | None = Field(default=None, max_length=255)
-    # v1 reporters also send "tool"; ignored (extra fields are allowed).
+    # Sent by newer reporters. Extra fields are allowed, so an older server ignores these
+    # (as every server ignores the "tool" v1 reporters send). Cleaned and cut, never refused.
+    os: machines.OsText = None
+    arch: machines.ArchText = None
 
 
 class EnrollResponse(BaseModel):
@@ -319,7 +329,13 @@ async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
     """Trade an enrollment token for this machine's own reporter token."""
     try:
         redeemed = await machines.redeem_enrollment(
-            db, body.token, body.machine, body.hostname, utcnow()
+            db,
+            body.token,
+            body.machine,
+            body.hostname,
+            utcnow(),
+            os_name=body.os,
+            arch=body.arch,
         )
         if redeemed is None:
             # One message for unknown, used and expired: telling them apart

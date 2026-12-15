@@ -43,6 +43,7 @@ from beacon.api import (
     session_messages,
     sessions,
     stream,
+    task_specs,
     tasks,
     waiting_replies,
 )
@@ -197,6 +198,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         audit.router,
         projects.router,
         tasks.router,
+        task_specs.router,
         reviews.router,
         ledger.router,
         kb.router,

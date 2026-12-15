@@ -49,6 +49,7 @@ from beacon.errors import Conflict, Forbidden, Invalid, NotFound, TooManyRequest
 from beacon.ids import new_id
 from beacon.models import AgentSession, Assignment, Directive, Project, Task, ToolGrant
 from beacon.realtime.bus import notify
+from beacon.specs import store as specs_store
 from beacon.worker import jobs
 
 MAX_TITLE = 200
@@ -121,6 +122,10 @@ class TaskSpec(BaseModel):
     # (default ``main``). See ``branches.py``.
     repo: Repo | None = None
     base_branch: Branch | None = None
+    # A draft execution spec generated in the New task dialog
+    # (docs/specs.md): done, of the same project and by the same creator.
+    # It becomes the task's current spec.
+    spec_id: Ident | None = None
 
 
 class TaskPatch(BaseModel):
@@ -225,7 +230,13 @@ async def lock_task(db: AsyncSession, task_id: str) -> Task:
     return task
 
 
-async def _check_project(db: AsyncSession, project_id: str | None) -> None:
+async def check_project(db: AsyncSession, project_id: str | None) -> None:
+    """Work may be filed under ``project_id`` (None: no project, always fine).
+
+    Raises:
+        NotFound: no such project.
+        Conflict: the project is archived (``project_archived``).
+    """
     if project_id is None:
         return
     archived = await db.execute(select(Project.archived_at).where(Project.project_id == project_id))
@@ -261,6 +272,8 @@ async def create_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Tas
     _check_actor(actor)
     _check_tools_actor(actor, spec.permitted_tools)
     task = await _insert_task(db, actor, spec)
+    if spec.spec_id is not None:
+        await specs_store.attach_draft(db, actor, task, spec.spec_id)
     audit.record(db, actor, "task.create", target=task.task_id, payload=spec.model_dump())
     await announce(db, task)
     return task
@@ -348,7 +361,7 @@ async def _insert_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Ta
     """Add ``spec`` as a queued task created by ``actor``. The caller has
     already decided that ``actor`` may; this checks what the spec names."""
     tools = grants.normalise_tools(spec.permitted_tools)
-    await _check_project(db, spec.project_id)
+    await check_project(db, spec.project_id)
     if spec.depends_on is not None:
         await _check_dependency(db, None, spec.depends_on)
 
@@ -444,7 +457,7 @@ async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: T
         if name == "permitted_tools":
             value = grants.normalise_tools(value)
         elif name == "project_id":
-            await _check_project(db, value)
+            await check_project(db, value)
         elif name == "depends_on" and value is not None:
             await _check_dependency(db, task_id, value)
         if getattr(task, name) != value:

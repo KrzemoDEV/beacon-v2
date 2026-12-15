@@ -15,6 +15,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from beacon.limits import DEFAULT_MAX_BODY_BYTES
 from beacon.security import origin_of
+from beacon.specs.tiers import MODEL_TIERS, ModelTier, parse_tier_models
 
 
 class Settings(BaseSettings):
@@ -183,6 +184,11 @@ class Settings(BaseSettings):
     # The models offered in the chat's per-conversation switch,
     # comma-separated. Unset: only ai_model.
     ai_models: str | None = None
+    # The model of each tier an execution spec suggests (docs/specs.md):
+    # ``fast=…,standard=…,strong=…``, any subset. Defaults: fast is the fast
+    # model, standard is ai_model, strong is unset. Each name must be one of
+    # ai_models (or the fast model).
+    ai_tier_models: str | None = None
     # Prompt budgets in tokens, per model class (local models differ).
     ai_context_tokens: int = Field(default=32768, ge=2048)
     ai_fast_context_tokens: int = Field(default=16384, ge=2048)
@@ -363,6 +369,21 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def tier_models_are_offered(self) -> Self:
+        """Refused at start: a typo would otherwise suggest a model nobody serves."""
+        if self.ai_tier_models is None or not self.ai_tier_models.strip():
+            return self
+        named = parse_tier_models(self.ai_tier_models)
+        offered = {*self.ai_model_list, *([self.ai_fast] if self.ai_fast else [])}
+        for tier, model in named.items():
+            if model not in offered:
+                raise ValueError(
+                    f"BEACON_AI_TIER_MODELS: {tier}={model} is not one of the offered models "
+                    "(BEACON_AI_MODEL, BEACON_AI_MODELS, BEACON_AI_FAST_MODEL)"
+                )
+        return self
+
+    @model_validator(mode="after")
     def github_needs_its_app(self) -> Self:
         """Refused at start rather than at the first call: an App needs all three."""
         if self.github_enabled and (
@@ -406,6 +427,20 @@ class Settings(BaseSettings):
     @property
     def ai_fast(self) -> str | None:
         return self.ai_fast_model or self.ai_model
+
+    @property
+    def ai_tiers(self) -> dict[ModelTier, str | None]:
+        """The model of each tier; None where no model is named (all None
+        while AI is off)."""
+        if self.ai_model is None:
+            return dict.fromkeys(MODEL_TIERS)
+        tiers: dict[ModelTier, str | None] = {
+            "fast": self.ai_fast,
+            "standard": self.ai_model,
+            "strong": None,
+        }
+        tiers.update(parse_tier_models(self.ai_tier_models or ""))
+        return tiers
 
     @property
     def kb_enabled(self) -> bool:

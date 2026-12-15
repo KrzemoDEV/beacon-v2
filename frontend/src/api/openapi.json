@@ -631,6 +631,9 @@
               }
             ],
             "title": "Reachable"
+          },
+          "tier_models": {
+            "$ref": "#/components/schemas/TierModels"
           }
         },
         "required": [
@@ -2013,8 +2016,69 @@
         "title": "DraftIn",
         "type": "object"
       },
+      "DraftRequest": {
+        "additionalProperties": false,
+        "description": "``POST /api/task-specs``: generate a spec for a task not created yet\n(the New task dialog), from what the dialog holds so far.",
+        "properties": {
+          "acceptance": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptance"
+          },
+          "brief": {
+            "maxLength": 6000,
+            "minLength": 1,
+            "title": "Brief",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "project_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "title",
+          "brief",
+          "model"
+        ],
+        "title": "DraftRequest",
+        "type": "object"
+      },
       "EnrollRequest": {
         "properties": {
+          "arch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arch"
+          },
           "hostname": {
             "anyOf": [
               {
@@ -2031,6 +2095,17 @@
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,99}$",
             "title": "Machine",
             "type": "string"
+          },
+          "os": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Os"
           },
           "token": {
             "maxLength": 200,
@@ -2677,6 +2752,17 @@
             "title": "Received At",
             "type": "string"
           },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
           },
@@ -2697,6 +2783,7 @@
           "hook_event_name",
           "status",
           "message",
+          "result",
           "event_at",
           "received_at",
           "turn_index"
@@ -2808,6 +2895,27 @@
           "uri"
         ],
         "title": "FilePart",
+        "type": "object"
+      },
+      "GenerateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "replace_edits": {
+            "default": false,
+            "title": "Replace Edits",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "GenerateRequest",
         "type": "object"
       },
       "GitOut": {
@@ -3055,6 +3163,17 @@
       "IngestEvent": {
         "description": "The ``POST /events`` body. Unknown fields are ignored (Pydantic's\ndefault), so a newer reporter sending extra fields still works.",
         "properties": {
+          "arch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arch"
+          },
           "cwd": {
             "anyOf": [
               {
@@ -3137,6 +3256,17 @@
             ],
             "title": "Message"
           },
+          "os": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Os"
+          },
           "permission_mode": {
             "anyOf": [
               {
@@ -3160,6 +3290,17 @@
               }
             ],
             "title": "Project"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
           },
           "session_id": {
             "maxLength": 200,
@@ -4459,6 +4600,17 @@
           "agent": {
             "$ref": "#/components/schemas/AgentStatus"
           },
+          "arch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arch"
+          },
           "enrolled_at": {
             "format": "date-time",
             "title": "Enrolled At",
@@ -4495,6 +4647,17 @@
             "title": "Name",
             "type": "string"
           },
+          "os": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Os"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -4525,6 +4688,8 @@
           "enrolled_at",
           "last_seen_at",
           "revoked_at",
+          "os",
+          "arch",
           "agent",
           "tools",
           "sessions"
@@ -7092,6 +7257,40 @@
         "title": "SkippedFile",
         "type": "object"
       },
+      "Source": {
+        "additionalProperties": false,
+        "description": "One piece of context the generation read.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "brief",
+              "criteria",
+              "ledger",
+              "kb",
+              "code"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ref": {
+            "maxLength": 300,
+            "title": "Ref",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref",
+          "title"
+        ],
+        "title": "Source",
+        "type": "object"
+      },
       "SourceOut": {
         "properties": {
           "kind": {
@@ -7115,6 +7314,338 @@
         ],
         "title": "SourceOut",
         "type": "object"
+      },
+      "SpecEdit": {
+        "additionalProperties": false,
+        "description": "What the owner may change (``PUT /api/task-specs/{spec_id}``). A PUT:\nevery field is replaced.",
+        "properties": {
+          "approach": {
+            "items": {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Approach",
+            "type": "array"
+          },
+          "complexity": {
+            "enum": [
+              "S",
+              "M",
+              "L",
+              "XL"
+            ],
+            "title": "Complexity",
+            "type": "string"
+          },
+          "complexity_reason": {
+            "maxLength": 500,
+            "title": "Complexity Reason",
+            "type": "string"
+          },
+          "open_questions": {
+            "items": {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Open Questions",
+            "type": "array"
+          },
+          "risks": {
+            "items": {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Risks",
+            "type": "array"
+          },
+          "tests": {
+            "items": {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Tests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "complexity",
+          "complexity_reason",
+          "approach",
+          "tests",
+          "risks",
+          "open_questions"
+        ],
+        "title": "SpecEdit",
+        "type": "object"
+      },
+      "SpecOut": {
+        "properties": {
+          "approach": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Approach",
+            "type": "array"
+          },
+          "complexity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "S",
+                  "M",
+                  "L",
+                  "XL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complexity"
+          },
+          "complexity_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complexity Reason"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_id": {
+            "title": "Created By Id",
+            "type": "string"
+          },
+          "created_by_kind": {
+            "title": "Created By Kind",
+            "type": "string"
+          },
+          "edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited At"
+          },
+          "edited_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited By Id"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "inputs_sha": {
+            "title": "Inputs Sha",
+            "type": "string"
+          },
+          "is_current": {
+            "title": "Is Current",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "model_tier": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fast",
+                  "standard",
+                  "strong"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Tier"
+          },
+          "open_questions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Open Questions",
+            "type": "array"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "risks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Risks",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "spec_id": {
+            "title": "Spec Id",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "generating",
+              "generated",
+              "edited",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SpecStatus"
+          },
+          "suggested_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Model"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "tests": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "spec_id",
+          "task_id",
+          "project_id",
+          "is_current",
+          "status",
+          "state",
+          "model",
+          "inputs_sha",
+          "stale",
+          "complexity",
+          "complexity_reason",
+          "model_tier",
+          "suggested_model",
+          "approach",
+          "tests",
+          "risks",
+          "open_questions",
+          "sources",
+          "error",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "created_by_kind",
+          "created_by_id",
+          "edited_at",
+          "edited_by_id"
+        ],
+        "title": "SpecOut",
+        "type": "object"
+      },
+      "SpecStatus": {
+        "description": "One generation's progress.",
+        "enum": [
+          "queued",
+          "running",
+          "done",
+          "failed"
+        ],
+        "title": "SpecStatus",
+        "type": "string"
       },
       "StatusChange": {
         "properties": {
@@ -7394,6 +7925,53 @@
             ],
             "title": "Result Excerpt"
           },
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpecOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spec_complexity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "S",
+                  "M",
+                  "L",
+                  "XL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Complexity"
+          },
+          "spec_regeneration": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpecOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spec_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpecStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
           },
@@ -7448,11 +8026,15 @@
           "result_excerpt",
           "criteria_total",
           "criteria_owner_checked",
+          "spec_complexity",
+          "spec_status",
           "brief",
           "acceptance",
           "result",
           "grants",
-          "criteria"
+          "criteria",
+          "spec",
+          "spec_regeneration"
         ],
         "title": "TaskDetail",
         "type": "object"
@@ -7726,6 +8308,19 @@
             ],
             "title": "Repo"
           },
+          "spec_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Id"
+          },
           "title": {
             "maxLength": 200,
             "minLength": 1,
@@ -7922,6 +8517,33 @@
             ],
             "title": "Result Excerpt"
           },
+          "spec_complexity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "S",
+                  "M",
+                  "L",
+                  "XL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Complexity"
+          },
+          "spec_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpecStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
           },
@@ -7975,7 +8597,9 @@
           "pr_head_sha",
           "result_excerpt",
           "criteria_total",
-          "criteria_owner_checked"
+          "criteria_owner_checked",
+          "spec_complexity",
+          "spec_status"
         ],
         "title": "TaskSummary",
         "type": "object"
@@ -8014,6 +8638,46 @@
           "text"
         ],
         "title": "TextPart",
+        "type": "object"
+      },
+      "TierModels": {
+        "description": "The model of each tier an execution spec suggests\n(BEACON_AI_TIER_MODELS); None where no model is named.",
+        "properties": {
+          "fast": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fast"
+          },
+          "standard": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standard"
+          },
+          "strong": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strong"
+          }
+        },
+        "title": "TierModels",
         "type": "object"
       },
       "TmuxCapture": {
@@ -13439,9 +14103,144 @@
         ]
       }
     },
+    "/api/task-specs": {
+      "post": {
+        "description": "Generate a spec for a task the New task dialog has not created yet.\nAttach it with ``spec_id`` on ``POST /api/tasks``.",
+        "operationId": "create_draft_api_task_specs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Draft",
+        "tags": [
+          "task-specs"
+        ]
+      }
+    },
+    "/api/task-specs/{spec_id}": {
+      "get": {
+        "operationId": "get_spec_api_task_specs__spec_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spec_id",
+            "required": true,
+            "schema": {
+              "title": "Spec Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Spec",
+        "tags": [
+          "task-specs"
+        ]
+      },
+      "put": {
+        "description": "Rewrite the spec's content. 409 ``spec_not_editable`` unless it is\ngenerated and current (or a draft), ``spec_generating`` while a new one\nof its task is being generated.",
+        "operationId": "edit_spec_api_task_specs__spec_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spec_id",
+            "required": true,
+            "schema": {
+              "title": "Spec Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpecEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Spec",
+        "tags": [
+          "task-specs"
+        ]
+      }
+    },
     "/api/tasks": {
       "get": {
-        "description": "Priority descending, then oldest first. Four queries in total,\nhowever many tasks there are (never one per task).",
+        "description": "Priority descending, then oldest first. Five queries in total,\nhowever many tasks there are (never one per task).",
         "operationId": "list_tasks_api_tasks_get",
         "parameters": [
           {
@@ -14388,6 +15187,95 @@
         "summary": "Submit Review",
         "tags": [
           "reviews"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/spec": {
+      "delete": {
+        "description": "Remove the task's spec with its earlier generations. Idempotent.",
+        "operationId": "delete_spec_api_tasks__task_id__spec_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Spec",
+        "tags": [
+          "task-specs"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/spec/generate": {
+      "post": {
+        "description": "Generate (or regenerate) the task's spec. 409 ``spec_generating``\nwhile one is open, ``spec_edited`` when the current spec holds your\nedits and ``replace_edits`` is false, ``ai_off``; 422\n``unknown_model``.",
+        "operationId": "generate_spec_api_tasks__task_id__spec_generate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Spec",
+        "tags": [
+          "task-specs"
         ]
       }
     },

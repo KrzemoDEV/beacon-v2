@@ -36,6 +36,8 @@ Configuration (read from the environment; beacon-hook.sh sources ~/.beacon/env):
     BEACON_TIMEOUT              seconds to wait for Beacon (default 2)
     BEACON_TRANSCRIPT=1         also send the last few conversation turns on
                                 the hooks where a human is likely to look
+    BEACON_TOOL_RESULTS=1       also send one line of each command's output
+                                and of each failure ("12 passed in 1.84s")
     BEACON_HOOK_CONTEXT=0       do not accept context from Beacon (default: on;
                                 BEACON_LEDGER_DIGEST is an older name for it)
     BEACON_DIRECTIVES=1         accept task briefs from Beacon's board
@@ -65,13 +67,16 @@ import hashlib
 import hmac
 import json
 import os
+import platform
 import re
+import shlex
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -102,6 +107,7 @@ INGEST_SECRET = os.environ.get("BEACON_INGEST_SECRET", "")
 # clock skew between this machine and Beacon.
 INGEST_TOKEN_TTL_SECONDS = 300
 TRANSCRIPT_ENABLED = os.environ.get("BEACON_TRANSCRIPT", "") == "1"
+TOOL_RESULTS_ENABLED = os.environ.get("BEACON_TOOL_RESULTS", "") == "1"
 GIT_ENABLED = os.environ.get("BEACON_GIT", "1") != "0"
 DEFAULT_TOOL = "claude-code"
 # The server accepts any 1-64 character name; this is the subset the reporter will send.
@@ -219,6 +225,170 @@ def build_message(hook_type: str, payload: dict[str, Any]) -> str | None:
     if hook_type == "StopFailure":
         return payload.get("error_type")
     return None
+
+
+# --- step results (BEACON_TOOL_RESULTS=1) -------------------------------------
+# One line of what a tool returned, so the board can show "12 passed in 1.84s" beside the step.
+# Opt-in, because a tool's output can be anything, a file's contents included: only the last line
+# that says something is sent, cut to RESULT_LIMIT, and only for a command (whose last line is
+# usually its verdict) or a failure (whose last line is usually why). Beacon drops a result that
+# looks like a credential, but the line does travel to the server first.
+
+RESULT_HOOKS = frozenset({"PostToolUse", "PostToolUseFailure"})
+COMMAND_TOOLS = frozenset({"Bash", "PowerShell"})
+# Beacon keeps at most this much of a result (RESULT_LIMIT in beacon/ingest/redaction.py).
+RESULT_LIMIT = 300
+# Only the end of the output is looked at, however long it is: the last line is all that is needed.
+RESULT_TAIL_CHARS = 64 * 1024
+# And only the start of that line: a cleaned line only ever gets shorter, and RESULT_LIMIT of it
+# is kept. Bounding it keeps the per-line work small whatever the output looks like.
+LINE_SCAN_CHARS = 4 * RESULT_LIMIT
+# Terminal escape sequences, which are not text: CSI (colours, cursor moves; 7-bit ESC [ or
+# 8-bit 0x9b), string sequences (OSC window titles, DCS sixel images, APC, PM, SOS; ended by BEL,
+# ESC \ or 0x9c, or at the end of the line) and two-character escapes. Each alternative's
+# character sets are disjoint from what follows them, so a match never backtracks far.
+ANSI_ESCAPE = re.compile(
+    r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
+    r"|(?:\x1b[\]P^_X]|[\x90\x98\x9d\x9e\x9f])[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)?"
+    r"|\x1b."
+)
+# A rule of ===== or ----- around a summary ("===== 12 passed in 1.84s =====").
+RULE_CHARS = "=-_*#~"
+
+
+def _output_text(response: Any) -> str | None:
+    """What a tool printed: a plain string, or a command's stdout (its stderr when stdout says
+    nothing). None for anything else: an image, a list of content blocks, structured data."""
+    if isinstance(response, str):
+        return response
+    if isinstance(response, dict) and not response.get("isImage"):
+        for key in ("stdout", "stderr"):
+            value = response.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+    return None
+
+
+def _plain(raw: str) -> str:
+    """One line of output as plain text: whitespace (tabs, odd spaces) collapsed to one space,
+    every other control, format or invisible character dropped (all Unicode categories starting
+    with "C": bidi overrides, byte order marks, zero-width joiners, C1 controls...) and a rule of
+    three or more ``=-_*#~`` at either end removed. Plain string methods only: no backtracking."""
+    visible = "".join(
+        char for char in raw if char.isspace() or not unicodedata.category(char).startswith("C")
+    )
+    line = " ".join(visible.split())
+    body = line.lstrip(RULE_CHARS)
+    if len(line) - len(body) < 3:
+        body = line
+    end = body.rstrip(RULE_CHARS)
+    if len(body) - len(end) >= 3:
+        body = end
+    return body.strip()
+
+
+def last_line(text: str) -> str | None:
+    """The last line of ``text`` that says something, as plain text cut to RESULT_LIMIT, or None.
+
+    Escape sequences are removed first, then each line is cleaned by ``_plain``. Text with a
+    NUL in it is binary, not output worth a line. Text that ends in the cut marker was cut by
+    whoever handed it over (omp's extension keeps the start of a long output), so its last line
+    is not the output's: nothing, rather than a line from the middle.
+    """
+    tail = text[-RESULT_TAIL_CHARS:]
+    if "\x00" in tail or tail.rstrip().endswith(CUT_MARKER):
+        return None
+    # splitlines() also splits on "\r", so a progress bar gives its final state.
+    for raw in reversed(ANSI_ESCAPE.sub("", tail).splitlines()):
+        line = _plain(raw[:LINE_SCAN_CHARS])
+        if line:
+            # A line longer than what was read went on: marked as cut, like any clipped line.
+            if len(raw) > LINE_SCAN_CHARS:
+                return line[: RESULT_LIMIT - 1] + CUT_MARKER
+            return clip(line, RESULT_LIMIT)
+    return None
+
+
+def build_result(hook_type: str, payload: dict[str, Any]) -> str | None:
+    """One line of what the tool returned, for its step on the board, or None.
+
+    Never raises: a result is a nicety, and the hook must not fail for it.
+    """
+    try:
+        if hook_type == "PostToolUseFailure":
+            # omp sends the failed tool's text as `tool_response`; Claude Code sends `error`.
+            text = _output_text(payload.get("tool_response"))
+            if text is None:
+                error = payload.get("error")
+                text = error if isinstance(error, str) else None
+        elif hook_type == "PostToolUse" and payload.get("tool_name") in COMMAND_TOOLS:
+            text = _output_text(payload.get("tool_response"))
+        else:
+            return None
+        return last_line(text) if text is not None else None
+    except Exception:
+        return None
+
+
+# --- the machine's OS, sent at enrollment and with every SessionStart ----------
+# So the Machines page can say "macOS 15.1 arm64". Beacon writes it only when it changed, and
+# only for an enrolled machine; SessionStart is rare enough that it costs nothing to repeat.
+
+OS_RELEASE_FILES = (Path("/etc/os-release"), Path("/usr/lib/os-release"))
+# Beacon keeps at most this much (OS_LIMIT and ARCH_LIMIT in backend/src/beacon/machines.py).
+OS_LIMIT = 100
+ARCH_LIMIT = 32
+
+
+def parse_os_release(text: str) -> str | None:
+    """``NAME VERSION_ID`` from an os-release file ("Ubuntu 24.04"), or ``PRETTY_NAME`` when it
+    has no NAME, or None. The file is shell-like: values may be quoted."""
+    fields: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.strip().partition("=")
+        if not sep or key.startswith("#"):
+            continue
+        try:
+            fields[key] = " ".join(shlex.split(value))
+        except ValueError:  # an unclosed quote
+            continue
+    name = fields.get("NAME")
+    if name:
+        version = fields.get("VERSION_ID")
+        return f"{name} {version}" if version else name
+    return fields.get("PRETTY_NAME") or None
+
+
+def os_name(system: str | None = None, release_files: Any = OS_RELEASE_FILES) -> str | None:
+    """The OS and its version: "macOS 15.1", "Ubuntu 24.04", else the kernel ("Linux 6.8.0")."""
+    system = system or platform.system()
+    if system == "Darwin":
+        version = platform.mac_ver()[0]
+        return f"macOS {version}" if version else "macOS"
+    if system == "Linux":
+        for path in release_files:
+            try:
+                name = parse_os_release(path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            if name:
+                return name
+    return f"{system} {platform.release()}".strip() or None
+
+
+def platform_fields() -> dict[str, str]:
+    """``os`` and ``arch`` for an enrollment or an event, leaving out whatever is unknown.
+    Never raises: each is looked up on its own, and a failure only leaves it out."""
+    fields: dict[str, str] = {}
+    with contextlib.suppress(Exception):
+        name = os_name()
+        if name:
+            fields["os"] = clip(name, OS_LIMIT)
+    with contextlib.suppress(Exception):
+        arch = platform.machine()
+        if arch:
+            fields["arch"] = clip(arch, ARCH_LIMIT)
+    return fields
 
 
 def _turn_text(message: dict[str, Any]) -> str:
@@ -533,6 +703,8 @@ def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         # True when this Stop follows a Stop hook that already kept the
         # session going; Beacon uses it to avoid continuation loops.
         event["stop_hook_active"] = payload.get("stop_hook_active") is True
+    if hook_type == "SessionStart":
+        event.update(platform_fields())
     if GIT_ENABLED:
         # Git context is a nicety; on any surprise the event goes out without it.
         with contextlib.suppress(Exception):
@@ -544,6 +716,10 @@ def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         transcript = read_transcript(payload.get("transcript_path"))
         if transcript:
             event["transcript"] = transcript
+    if TOOL_RESULTS_ENABLED and hook_type in RESULT_HOOKS:
+        result = build_result(hook_type, payload)
+        if result:
+            event["result"] = result
     return event
 
 
@@ -1066,7 +1242,12 @@ def copy_into(src: Path, dst: Path) -> None:
 
 def enroll(beacon_url: str, enroll_token: str, machine: str) -> str:
     """Trade a one-time enrollment token for this machine's reporter token."""
-    body = {"token": enroll_token, "machine": machine, "hostname": socket.gethostname()}
+    body = {
+        "token": enroll_token,
+        "machine": machine,
+        "hostname": socket.gethostname(),
+        **platform_fields(),
+    }
     try:
         _, raw = _request("POST", f"{beacon_url}/enroll", body)
     except urllib.error.HTTPError as exc:

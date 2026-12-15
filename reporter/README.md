@@ -92,6 +92,7 @@ Revoke the machine in the panel as well.
 | `BEACON_INGEST_SECRET` | alternative to a token: the server's shared secret (Beacon v1 setups) |
 | `BEACON_TIMEOUT` | seconds to wait for Beacon, default 2 |
 | `BEACON_TRANSCRIPT=1` | also send the last few conversation turns on Stop, Notification, PermissionRequest and failures |
+| `BEACON_TOOL_RESULTS=1` | also send one line of each command's output and of each failure, shown beside the step (off by default; see [step results](#step-results)) |
 | `BEACON_GIT=0` | do not send the repository's git remote, branch and HEAD (sent by default so Beacon can group sessions by project; any user or token in the remote URL is stripped first) |
 | `BEACON_HOOK_CONTEXT=0` | do not accept notes and digests from Beacon (on by default: text only; `BEACON_LEDGER_DIGEST` is an older name) |
 | `BEACON_DIRECTIVES=1` | accept task briefs and replies from Beacon's board (off by default) |
@@ -193,7 +194,7 @@ Every event carries one piece of text for the board (`message`):
 
 | Hook | Message |
 |---|---|
-| `PreToolUse`, `PostToolUse`, `PermissionRequest` | `Tool: detail`, at most 1000 characters. The detail is the first of these tool inputs that is set: `command` (Bash), `file_path`, `notebook_path`, `pattern` (Grep, Glob), `query` (WebSearch), `description` (Task). Just the tool name when there is none. `PostToolUse` repeats the `PreToolUse` line so the board still shows what the tool did after it finished; what the tool returned is never sent. |
+| `PreToolUse`, `PostToolUse`, `PermissionRequest` | `Tool: detail`, at most 1000 characters. The detail is the first of these tool inputs that is set: `command` (Bash), `file_path`, `notebook_path`, `pattern` (Grep, Glob), `query` (WebSearch), `description` (Task). Just the tool name when there is none. `PostToolUse` repeats the `PreToolUse` line so the board still shows what the tool did after it finished; what the tool returned is not in the message (see [step results](#step-results) for the one line `BEACON_TOOL_RESULTS=1` adds). |
 | `PostToolUseFailure` | `Tool: <the tool's response>`, at most 1000 characters |
 | `Notification` | the notification text, at most 2000 characters |
 | `UserPromptSubmit` | the prompt, at most 2000 characters |
@@ -211,6 +212,34 @@ lines, in transcript turns and in the tmux capture before it stores them; the bo
 inside a secret that is too short to recognise, so Beacon withholds its last word as well when it
 could be the start of one (`ghp_`, `sk-`, `Bearer`, `password=`, ...). The line still travels to the server as it is: do not
 put secrets on a command line you run under Claude Code if the Beacon server is not yours.
+
+### Step results
+
+With `BEACON_TOOL_RESULTS=1` in `~/.beacon/env`, `PostToolUse` of a command (`Bash`, `PowerShell`)
+and every `PostToolUseFailure` also carry a `result`: the last line of the output that says
+something, so a test run shows `12 passed in 1.84s` or `3 failed, 212 passed` beside its step.
+Terminal colours, control characters and a `=====` rule around the line are removed, and the line
+is cut to 300 characters. Only the end of the output is read (the last 64 KiB), output that is not
+text (an image, binary data, structured content) sends nothing, and so does any other tool: what
+`Read`, `Grep` or `Edit` return is file content. Building the line can never make the hook fail; on
+any error the event goes out without it.
+
+**The privacy trade-off.** The last line of a command is usually its verdict, but it can be
+anything the command printed: a line of a file it showed, a value from a config dump, a URL. That is
+why the switch is off by default and set per machine. Beacon runs the same secret scan on the line
+as on messages and **drops** the result (the event is still stored) if the scan finds anything in
+it, but like every line here it travels to the server before it is scanned. The line is stored with
+its event and shown in the session page's activity, as one plain line (Beacon removes line breaks,
+control and bidi characters again) and only on `PostToolUse` and `PostToolUseFailure`. A Beacon 2
+from before step results ignores the field, so the switch is harmless on a machine that reports to
+an older server.
+
+### The machine's OS
+
+Every `SessionStart` also says which OS the machine runs (`os`, for example `macOS 15.1` or
+`Ubuntu 24.04`, from `/etc/os-release` on Linux) and its architecture (`arch`, `platform.machine()`),
+and so does the install when it enrolls the machine. The Machines page shows them. Beacon stores
+them only for an enrolled machine (one with its own token) and writes them only when they changed.
 
 ## Git context and the cache
 

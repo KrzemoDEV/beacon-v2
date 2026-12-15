@@ -146,6 +146,10 @@ export function task(overrides: Partial<TaskDetail> = {}): TaskDetail {
     pr_url: null,
     pr_state: null,
     pr_head_sha: null,
+    spec: null,
+    spec_complexity: null,
+    spec_regeneration: null,
+    spec_status: null,
     ...overrides,
   };
 }
@@ -171,6 +175,8 @@ export function machine(overrides: Partial<MachineSummary> = {}): MachineSummary
     machine_id: "m1",
     name: "studio",
     hostname: "studio.local",
+    arch: null,
+    os: null,
     enrolled_at: "2026-11-21T10:00:00Z",
     last_seen_at: null,
     revoked_at: null,

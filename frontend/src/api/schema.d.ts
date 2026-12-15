@@ -1522,6 +1522,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/task-specs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Draft
+         * @description Generate a spec for a task the New task dialog has not created yet.
+         *     Attach it with ``spec_id`` on ``POST /api/tasks``.
+         */
+        post: operations["create_draft_api_task_specs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/task-specs/{spec_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Spec */
+        get: operations["get_spec_api_task_specs__spec_id__get"];
+        /**
+         * Edit Spec
+         * @description Rewrite the spec's content. 409 ``spec_not_editable`` unless it is
+         *     generated and current (or a draft), ``spec_generating`` while a new one
+         *     of its task is being generated.
+         */
+        put: operations["edit_spec_api_task_specs__spec_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks": {
         parameters: {
             query?: never;
@@ -1531,7 +1575,7 @@ export interface paths {
         };
         /**
          * List Tasks
-         * @description Priority descending, then oldest first. Four queries in total,
+         * @description Priority descending, then oldest first. Five queries in total,
          *     however many tasks there are (never one per task).
          */
         get: operations["list_tasks_api_tasks_get"];
@@ -1857,6 +1901,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/{task_id}/spec": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Spec
+         * @description Remove the task's spec with its earlier generations. Idempotent.
+         */
+        delete: operations["delete_spec_api_tasks__task_id__spec_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/spec/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Spec
+         * @description Generate (or regenerate) the task's spec. 409 ``spec_generating``
+         *     while one is open, ``spec_edited`` when the current spec holds your
+         *     edits and ``replace_edits`` is false, ``ai_off``; 422
+         *     ``unknown_model``.
+         */
+        post: operations["generate_spec_api_tasks__task_id__spec_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/{task_id}/status": {
         parameters: {
             query?: never;
@@ -2073,6 +2160,7 @@ export interface components {
             models: string[];
             /** Reachable */
             reachable?: boolean | null;
+            tier_models?: components["schemas"]["TierModels"];
         };
         /** AppendOut */
         AppendOut: {
@@ -2520,12 +2608,33 @@ export interface components {
             path: string;
             side: components["schemas"]["CommentSide"];
         };
+        /**
+         * DraftRequest
+         * @description ``POST /api/task-specs``: generate a spec for a task not created yet
+         *     (the New task dialog), from what the dialog holds so far.
+         */
+        DraftRequest: {
+            /** Acceptance */
+            acceptance?: string | null;
+            /** Brief */
+            brief: string;
+            /** Model */
+            model: string;
+            /** Project Id */
+            project_id: string;
+            /** Title */
+            title: string;
+        };
         /** EnrollRequest */
         EnrollRequest: {
+            /** Arch */
+            arch?: string | null;
             /** Hostname */
             hostname?: string | null;
             /** Machine */
             machine: string;
+            /** Os */
+            os?: string | null;
             /** Token */
             token: string;
         };
@@ -2714,6 +2823,8 @@ export interface components {
              * Format: date-time
              */
             received_at: string;
+            /** Result */
+            result: string | null;
             status: components["schemas"]["SessionStatus"];
             /** Turn Index */
             turn_index: number | null;
@@ -2750,6 +2861,16 @@ export interface components {
             mediaType?: string | null;
             /** Uri */
             uri: string;
+        };
+        /** GenerateRequest */
+        GenerateRequest: {
+            /** Model */
+            model: string;
+            /**
+             * Replace Edits
+             * @default false
+             */
+            replace_edits: boolean;
         };
         /** GitOut */
         GitOut: {
@@ -2840,6 +2961,8 @@ export interface components {
          *     default), so a newer reporter sending extra fields still works.
          */
         IngestEvent: {
+            /** Arch */
+            arch?: string | null;
             /** Cwd */
             cwd?: string | null;
             /** Event Id */
@@ -2856,10 +2979,14 @@ export interface components {
             machine: string;
             /** Message */
             message?: string | null;
+            /** Os */
+            os?: string | null;
             /** Permission Mode */
             permission_mode?: string | null;
             /** Project */
             project?: string | null;
+            /** Result */
+            result?: string | null;
             /** Session Id */
             session_id: string;
             status: components["schemas"]["SessionStatus"];
@@ -3224,6 +3351,8 @@ export interface components {
         /** MachineSummary */
         MachineSummary: {
             agent: components["schemas"]["AgentStatus"];
+            /** Arch */
+            arch: string | null;
             /**
              * Enrolled At
              * Format: date-time
@@ -3237,6 +3366,8 @@ export interface components {
             machine_id: string;
             /** Name */
             name: string;
+            /** Os */
+            os: string | null;
             /** Revoked At */
             revoked_at: string | null;
             sessions: components["schemas"]["SessionCounts"];
@@ -4020,6 +4151,21 @@ export interface components {
              */
             reason: "no_diff" | "secret" | "too_large_for_model";
         };
+        /**
+         * Source
+         * @description One piece of context the generation read.
+         */
+        Source: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "brief" | "criteria" | "ledger" | "kb" | "code";
+            /** Ref */
+            ref: string;
+            /** Title */
+            title: string;
+        };
         /** SourceOut */
         SourceOut: {
             /**
@@ -4030,6 +4176,94 @@ export interface components {
             /** Ref */
             ref: string;
         };
+        /**
+         * SpecEdit
+         * @description What the owner may change (``PUT /api/task-specs/{spec_id}``). A PUT:
+         *     every field is replaced.
+         */
+        SpecEdit: {
+            /** Approach */
+            approach: string[];
+            /**
+             * Complexity
+             * @enum {string}
+             */
+            complexity: "S" | "M" | "L" | "XL";
+            /** Complexity Reason */
+            complexity_reason: string;
+            /** Open Questions */
+            open_questions: string[];
+            /** Risks */
+            risks: string[];
+            /** Tests */
+            tests: string[];
+        };
+        /** SpecOut */
+        SpecOut: {
+            /** Approach */
+            approach: string[];
+            /** Complexity */
+            complexity: ("S" | "M" | "L" | "XL") | null;
+            /** Complexity Reason */
+            complexity_reason: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By Id */
+            created_by_id: string;
+            /** Created By Kind */
+            created_by_kind: string;
+            /** Edited At */
+            edited_at: string | null;
+            /** Edited By Id */
+            edited_by_id: string | null;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Inputs Sha */
+            inputs_sha: string;
+            /** Is Current */
+            is_current: boolean;
+            /** Model */
+            model: string;
+            /** Model Tier */
+            model_tier: ("fast" | "standard" | "strong") | null;
+            /** Open Questions */
+            open_questions: string[];
+            /** Project Id */
+            project_id: string | null;
+            /** Risks */
+            risks: string[];
+            /** Sources */
+            sources: components["schemas"]["Source"][];
+            /** Spec Id */
+            spec_id: string;
+            /** Stale */
+            stale: boolean;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "generating" | "generated" | "edited" | "failed";
+            status: components["schemas"]["SpecStatus"];
+            /** Suggested Model */
+            suggested_model: string | null;
+            /** Task Id */
+            task_id: string | null;
+            /** Tests */
+            tests: string[];
+        };
+        /**
+         * SpecStatus
+         * @description One generation's progress.
+         * @enum {string}
+         */
+        SpecStatus: "queued" | "running" | "done" | "failed";
         /** StatusChange */
         StatusChange: {
             /** Result */
@@ -4101,6 +4335,11 @@ export interface components {
             result: string | null;
             /** Result Excerpt */
             result_excerpt: string | null;
+            spec: components["schemas"]["SpecOut"] | null;
+            /** Spec Complexity */
+            spec_complexity: ("S" | "M" | "L" | "XL") | null;
+            spec_regeneration: components["schemas"]["SpecOut"] | null;
+            spec_status: components["schemas"]["SpecStatus"] | null;
             status: components["schemas"]["TaskStatus"];
             /** Task Id */
             task_id: string;
@@ -4179,6 +4418,8 @@ export interface components {
             project_id?: string | null;
             /** Repo */
             repo?: string | null;
+            /** Spec Id */
+            spec_id?: string | null;
             /** Title */
             title: string;
         };
@@ -4230,6 +4471,9 @@ export interface components {
             repo: string | null;
             /** Result Excerpt */
             result_excerpt: string | null;
+            /** Spec Complexity */
+            spec_complexity: ("S" | "M" | "L" | "XL") | null;
+            spec_status: components["schemas"]["SpecStatus"] | null;
             status: components["schemas"]["TaskStatus"];
             /** Task Id */
             task_id: string;
@@ -4259,6 +4503,19 @@ export interface components {
             kind: "text";
             /** Text */
             text: string;
+        };
+        /**
+         * TierModels
+         * @description The model of each tier an execution spec suggests
+         *     (BEACON_AI_TIER_MODELS); None where no model is named.
+         */
+        TierModels: {
+            /** Fast */
+            fast?: string | null;
+            /** Standard */
+            standard?: string | null;
+            /** Strong */
+            strong?: string | null;
         };
         /** TmuxCapture */
         TmuxCapture: {
@@ -7171,6 +7428,105 @@ export interface operations {
             };
         };
     };
+    create_draft_api_task_specs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpecOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_spec_api_task_specs__spec_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                spec_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpecOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_spec_api_task_specs__spec_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                spec_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpecEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpecOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_tasks_api_tasks_get: {
         parameters: {
             query?: {
@@ -7773,6 +8129,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_spec_api_tasks__task_id__spec_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_spec_api_tasks__task_id__spec_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpecOut"];
                 };
             };
             /** @description Validation Error */

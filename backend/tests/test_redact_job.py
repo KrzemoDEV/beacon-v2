@@ -230,6 +230,40 @@ def test_the_job_redacts_a_stored_tmux_capture(settings: Settings) -> None:
     )
 
 
+def test_the_job_drops_a_stored_result_with_a_credential(settings: Settings) -> None:
+    _seed(settings)
+
+    async def add_results(db: AsyncSession) -> None:
+        at = now()
+        for event_id, result in (("e4", f"token={GITHUB_TOKEN}"), ("e5", "12 passed in 1.84s")):
+            db.add(
+                Event(
+                    event_id=event_id,
+                    session_id="s3",
+                    machine="mac-mini",
+                    tool="claude-code",
+                    hook_event_name="PostToolUse",
+                    status=SessionStatus.WORKING,
+                    message="Bash: uv run pytest",
+                    event_at=at,
+                    received_at=at,
+                    result=result,
+                )
+            )
+
+    run_db(settings, add_results)
+    before = _versions(settings)
+
+    _run(settings, {})
+
+    rows = fetch(settings, "SELECT event_id, message, result FROM events WHERE event_id > 'e3'")
+    assert sorted(tuple(row) for row in rows) == [
+        ("e4", "Bash: uv run pytest", None),
+        ("e5", "Bash: uv run pytest", "12 passed in 1.84s"),
+    ]
+    assert _versions(settings)["e5"] == before["e5"]
+
+
 @pytest.mark.parametrize(
     "payload",
     [

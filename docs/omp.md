@@ -236,6 +236,7 @@ Beacon's own, in `~/.beacon/env` (the file the plain install writes; see
 | `BEACON_OMP_CONTEXT=0` | do not accept notes and digests from Beacon (on by default) |
 | `BEACON_OMP_DIRECTIVES=1` | accept task briefs and replies from the board (off by default; the server has its own switch too) |
 | `BEACON_TRANSCRIPT=1` | also send the last few turns of omp's session file on the hooks a human looks at |
+| `BEACON_TOOL_RESULTS=1` | also send the last line of each `bash` call's output and of each failure (see [step results](../reporter/README.md#step-results)) |
 | `BEACON_GIT=0` | do not send the git remote, branch and HEAD |
 
 `BEACON_OMP=0` turns the extension off completely: it reports nothing and runs nothing. The
@@ -276,12 +277,16 @@ What leaves the machine is what Claude Code's hooks send, from omp's session:
   text when omp retries, and the error type when a model error ends the turn;
 - the last 20 lines (at most 2000 characters) of the tmux pane omp runs in, if it runs in tmux;
 - with `BEACON_TRANSCRIPT=1`, the last six turns of omp's session file (prose only, 600 characters
-  each).
+  each);
+- with `BEACON_TOOL_RESULTS=1`, the last line of each `bash` call's output and of each failed
+  tool's text (300 characters at most). When the extension cut the output at 4000 characters, its
+  last line is not the output's, and nothing is sent;
+- the OS and architecture of the machine (`macOS 15.1`, `arm64`) with each session start.
 
-What a tool returned is sent only when it failed. The extension hands the reporter on the same
-machine a little more (tool inputs and results, each text cut at 4000 characters), but the reporter
-sends only what is listed here. Everything goes to your Beacon, is stored there and, when history
-search is on and `BEACON_TRANSCRIPT=1` sends transcript turns, goes into its search index.
+What a tool returned is otherwise sent only when it failed. The extension hands the reporter on the
+same machine a little more (tool inputs and results, each text cut at 4000 characters), but the
+reporter sends only what is listed here. Everything goes to your Beacon, is stored there and, when
+history search is on and `BEACON_TRANSCRIPT=1` sends transcript turns, goes into its search index.
 **Redaction happens on the server**: Beacon replaces text that looks like a credential before it
 stores it, but the text does travel to the server first, so do not put secrets on a command line
 you run under omp if the Beacon server is not yours. The machine token never appears in omp's

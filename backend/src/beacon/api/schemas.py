@@ -90,6 +90,10 @@ class EventSummary(BaseModel):
     hook_event_name: str | None
     status: SessionStatus
     message: str | None
+    # One line of what the tool returned ("12 passed in 1.84s"), on PostToolUse and
+    # PostToolUseFailure from machines that opted in; None otherwise. Untrusted text
+    # from the machine: show it as text, never as markup.
+    result: str | None
     event_at: datetime
     received_at: datetime
     # Only on a UserPromptSubmit: its 1-based number among all the session's
@@ -103,6 +107,7 @@ class EventSummary(BaseModel):
             hook_event_name=row.hook_event_name,
             status=row.status,
             message=row.message,
+            result=row.result,
             event_at=row.event_at,
             received_at=row.received_at,
             turn_index=turn_index,

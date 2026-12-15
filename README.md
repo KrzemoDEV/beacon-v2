@@ -731,7 +731,9 @@ the limits that come with them.
 
 - **Hook text is redacted** on the way in: message, transcript turns and tmux capture go through
   [`secret_scan.py`](backend/src/beacon/secret_scan.py), and only the redacted text is stored or
-  announced. The raw line still travels from the machine to the server.
+  announced. The raw line still travels from the machine to the server. A step result (one line
+  of a command's output, sent only by machines with `BEACON_TOOL_RESULTS=1`) in which the scan
+  finds anything is dropped instead; the event is kept.
 - **Ledger entries with a secret are refused**; knowledge-base pages are scanned before they are
   written; text is scanned before it is embedded.
 - **Fences everywhere** text crosses into a model's context: chat tool results, ledger digests,
@@ -956,6 +958,7 @@ you configure it, and each has its own design and safety notes:
 | AI chat and history search | `BEACON_AI_BASE_URL`, `BEACON_AI_MODEL` | [`docs/ai.md`](docs/ai.md) |
 | Machine agent | `BEACON_AGENT_ENABLED`, plus a switch per machine and the agent's own config | [`docs/agent.md`](docs/agent.md) |
 | Task pull requests and review | `BEACON_GITHUB_ENABLED` with a GitHub App; `BEACON_REVIEW_AI_BASE_URL` for the review model | [`docs/github.md`](docs/github.md) |
+| Task execution specs (storage and routes; the model call itself is not wired yet) | `BEACON_AI_BASE_URL`; `BEACON_AI_TIER_MODELS` for the suggested model per tier | [`docs/specs.md`](docs/specs.md) |
 | LLM traces (Audit → LLM calls) | `BEACON_PHOENIX_URL`; Phoenix itself is the compose profile `tracing` | [`docs/observability.md`](docs/observability.md) |
 
 <details>
@@ -987,7 +990,8 @@ notification; see [what each hook says](reporter/README.md#what-each-hook-says))
 credential-shaped text in it, in transcript turns and in the tmux capture before storing it: the
 board, the live stream, the AI chat and the digests see `[withheld: possible secret]` in its
 place. Events stored before that (by an older Beacon, or before a scanner rule existed) are
-redacted by a job you run by hand, as often as you like:
+redacted by a job you run by hand, as often as you like (it also drops a stored step result in
+which the scanner now finds something):
 
 ```bash
 docker compose exec worker beacon-worker enqueue redact_stored_events
@@ -1125,6 +1129,7 @@ the chat page says AI is off.
 | `BEACON_AI_MODEL` | required with the URL | The chat model. Never an "abliterated" (refusal-removed) model. |
 | `BEACON_AI_MODELS` | unset | More models offered in each conversation's model switch (comma-separated). |
 | `BEACON_AI_FAST_MODEL` | `BEACON_AI_MODEL` | Alert one-liners and summaries of old chat messages. |
+| `BEACON_AI_TIER_MODELS` | fast: the fast model; standard: `BEACON_AI_MODEL`; strong: unset | The model an execution spec suggests per tier, as `fast=…,standard=…,strong=…` (any subset). Each must be an offered model; a bad value stops the server at start. [`docs/specs.md`](docs/specs.md#model-tiers) |
 | `BEACON_AI_EMBED_MODEL` | unset (full-text only) | Embeddings for `search_history`. **Must return 1024 dimensions** (below). |
 | `BEACON_AI_EMBED_QUERY_PREFIX` | empty | An instruction some embedders want before search queries (never added to documents). |
 | `BEACON_AI_CONTEXT_TOKENS` | `32768` | The chat model's context; history is trimmed and summarised to fit. |

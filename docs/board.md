@@ -44,7 +44,8 @@ session went quiet afterwards.
 The task list (`GET /api/tasks`) stops at 500 tasks, live work first. True totals per status,
 overall and per project, over every task ever, come from `GET /api/tasks/counts`. Each task in
 the list carries `result_excerpt`: the first 200 characters of its result on one line (the reason
-of a `blocked` task, for example).
+of a `blocked` task, for example), and its execution spec's `spec_complexity` and `spec_status`
+([`specs.md`](specs.md)).
 
 ## Acceptance criteria
 
@@ -332,4 +333,6 @@ or a session filing a task), `task.update`, `task.assign`, `task.claim` (the ses
 `task.release`, `task.status`, `task.grant`, `task.grant_revoke`, `task.criteria_check` (you),
 `task.report` (the session), `task.deliver` and `task.sweep` (`system`). Replies: `session.message` and
 `session.message_cancel` (you), `session.message_deliver` (`system`), each naming the session and
-the message, never the text.
+the message, never the text. Execution specs: `task.spec_generate`, `task.spec_edit`,
+`task.spec_attach` and `task.spec_delete` (you), with the model and section sizes, never the text
+([`specs.md`](specs.md#safety)).
