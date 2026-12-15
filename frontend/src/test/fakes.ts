@@ -14,8 +14,10 @@ import type {
   TaskDetail,
 } from "../api/client";
 import type { LedgerEntry } from "../api/ledger";
-import type { KnowledgeInventory, MemoryChunk } from "../api/kb";
-import type { LlmCall, LlmCallDetail, LlmStatus } from "../api/llm";
+import type { ActionPolicy, AiStatus } from "../api/chat";
+import type { KbStatus, KnowledgeInventory, MemoryChunk } from "../api/kb";
+import type { AuditCounts, AuditRow } from "../api/audit";
+import type { LlmCall, LlmCallDetail, LlmStatus, LlmSummary } from "../api/llm";
 import { panelRoutes } from "../routes";
 
 /** Stand-in for the browser's EventSource, which jsdom does not provide. */
@@ -291,6 +293,54 @@ export function llmStatus(overrides: Partial<LlmStatus> = {}): LlmStatus {
   };
 }
 
+/** GET /api/kb/status of a link that polls fine. */
+export function kbStatus(overrides: Partial<KbStatus> = {}): KbStatus {
+  return {
+    enabled: true,
+    adapter: "silverbullet",
+    browse_url: null,
+    writes_enabled: true,
+    search_enabled: true,
+    last_poll_at: "2026-11-21T12:00:00Z",
+    last_ok_at: "2026-11-21T12:00:00Z",
+    last_error: null,
+    pages_total: 418,
+    pages_indexed: 412,
+    ...overrides,
+  };
+}
+
+/** GET /api/ai/status of a reachable endpoint. */
+export function aiStatus(overrides: Partial<AiStatus> = {}): AiStatus {
+  return {
+    configured: true,
+    reachable: true,
+    detail: null,
+    default_model: "orchestrator",
+    fast_model: "orchestrator-fast",
+    embed_model: "embed-small",
+    embed_backlog: 0,
+    models: ["orchestrator", "orchestrator-fast"],
+    checked_at: null,
+    ...overrides,
+  };
+}
+
+/** One row of GET /api/settings/action-policies: a bookkeeping action on its default. */
+export function actionPolicy(overrides: Partial<ActionPolicy> = {}): ActionPolicy {
+  return {
+    action: "ack_session",
+    description: "Acknowledge a session's alert.",
+    policy: "confirm",
+    is_default: true,
+    hard_floor: false,
+    allowed: ["auto", "confirm", "deny"],
+    updated_at: null,
+    updated_by: null,
+    ...overrides,
+  };
+}
+
 export function llmCall(overrides: Partial<LlmCall> = {}): LlmCall {
   return {
     span_id: "00f067aa0ba902b7",
@@ -304,7 +354,7 @@ export function llmCall(overrides: Partial<LlmCall> = {}): LlmCall {
     prompt_tokens: 1200,
     completion_tokens: 85,
     total_tokens: 1285,
-    caller: "192.0.2.10",
+    caller: "beacon.chat",
     route: "/v1/chat/completions",
     content_captured: true,
     url: null,
@@ -317,6 +367,72 @@ export function llmCallDetail(overrides: Partial<LlmCallDetail> = {}): LlmCallDe
     ...llmCall(),
     input: [{ role: "user", text: "Say hello", truncated: false }],
     output: [{ role: "assistant", text: "Hello!", truncated: false }],
+    ...overrides,
+  };
+}
+
+/** GET /api/llm/summary of a window with a few calls of one model. */
+export function llmSummary(overrides: Partial<LlmSummary> = {}): LlmSummary {
+  return {
+    calls: { total: 214, ok: 196, error: 11, unknown: 7 },
+    complete: true,
+    computed_at: "2026-11-21T12:00:00Z",
+    since: "2026-11-20T12:00:00Z",
+    until: "2026-11-21T12:00:00Z",
+    errors_by_model: [
+      { model: "reviewer", calls: 60, errors: 6 },
+      { model: "orchestrator", calls: 140, errors: 5 },
+    ],
+    tokens: {
+      total: 1_840_000,
+      prompt: 1_710_000,
+      completion: 128_000,
+      calls_without_counts: 0,
+      largest: { span_id: "00f067aa0ba902b7", total_tokens: 41_200 },
+    },
+    duration: {
+      p50_ms: 2300,
+      p95_ms: 18_400,
+      by_model: [
+        { model: "orchestrator", calls: 140, p50_ms: 2200, p95_ms: 4100 },
+        { model: "reviewer", calls: 60, p50_ms: 12_400, p95_ms: 29_800 },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+/** One row of GET /api/audit: an owner's routine, successful change. */
+export function auditRow(overrides: Partial<AuditRow> = {}): AuditRow {
+  return {
+    id: 1,
+    at: "2026-11-21T12:00:00Z",
+    actor_kind: "human",
+    actor_id: "owner",
+    action: "task.create",
+    target: "t-1049",
+    payload_digest: "sha256:9f2c4b7e01d3",
+    detail: null,
+    outcome: "ok",
+    ...overrides,
+  };
+}
+
+/** GET /api/audit/counts: every stored word is a key, zero when there is none. */
+export function auditCounts(overrides: Partial<AuditCounts> = {}): AuditCounts {
+  return {
+    total: 0,
+    by_outcome: { ok: 0, error: 0, denied: 0, refused: 0 },
+    by_actor_kind: {
+      human: 0,
+      machine: 0,
+      session: 0,
+      orchestrator: 0,
+      kb: 0,
+      policy: 0,
+      agent_conn: 0,
+      system: 0,
+    },
     ...overrides,
   };
 }

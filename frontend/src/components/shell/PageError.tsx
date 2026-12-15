@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useIsMobile } from "../../useIsMobile";
 import { AlertIcon, RefreshIcon } from "../icons";
 import { Button, Callout } from "../ui";
 import { failureLine, failureSentence } from "./failure";
@@ -26,6 +27,7 @@ export function PageError({
   /** What still works and what to do meanwhile. */
   children?: ReactNode;
 }) {
+  const phone = useIsMobile();
   return (
     <Callout
       tone={tone}
@@ -35,7 +37,7 @@ export function PageError({
       extra={<code className="app-error-line">{failureLine(error)}</code>}
       actions={
         onRetry && (
-          <Button variant="secondary" size="sm" icon={<RefreshIcon />} onClick={onRetry}>
+          <Button variant="secondary" size={phone ? "lg" : "sm"} icon={<RefreshIcon />} onClick={onRetry}>
             Retry
           </Button>
         )

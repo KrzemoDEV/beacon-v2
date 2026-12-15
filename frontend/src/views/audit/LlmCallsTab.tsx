@@ -1,337 +1,430 @@
-import { useId, useState, type ComponentType, type ReactNode } from "react";
-import type { LlmCall, LlmCallStatus, LlmMessage, LlmStatus } from "../../api/llm";
+import { useEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { useOutletContext, useSearchParams, type To } from "react-router";
+import type { LlmCallStatus, LlmStatus, LlmWindow } from "../../api/llm";
+import { LlmCallRow } from "../../components/audit/LlmCallRow";
+import { GlobeIcon, RefreshIcon, SignalIcon } from "../../components/icons";
+import { PageError } from "../../components/shell";
 import {
-  ArrowRightIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  FolderIcon,
-  RingIcon,
-  ShieldIcon,
-  XIcon,
-} from "../../components/icons";
-import { useLlmCall, useLlmCalls, useLlmStatus, useRefreshLlm } from "../../llm";
+  BackLink,
+  Button,
+  Callout,
+  Card,
+  EmptyState,
+  LinkButton,
+  SectionHeader,
+  SegmentedTabs,
+  Select,
+  Skeleton,
+} from "../../components/ui";
 import {
-  formatCallTime,
-  formatDuration,
-  formatTokens,
-  tokensTitle,
-  webHref,
-} from "../../llmFormat";
-import { CopyButton } from "../../components/CopyButton";
+  DEFAULT_LLM_WINDOW,
+  LLM_WINDOWS,
+  useLlmCalls,
+  useLlmStatus,
+  useRefreshLlm,
+  useRetryLlmStatus,
+} from "../../llm";
+import { formatClock, webHref } from "../../llmFormat";
+import { ago } from "../../sessions";
+import { useNow } from "../../tasks";
+import { useIsMobile } from "../../useIsMobile";
+import type { AuditOutletContext } from "../AuditView";
+import { LlmCallPanel } from "./LlmCallPanel";
+import { LlmSummaryTiles } from "./LlmSummaryTiles";
 
-// Every cell below that comes from a call (model, caller, route, prompt text ...)
-// was written by a client of the model proxy or by a model: it is data. It is
-// only ever rendered as React text, never as markup, and a link is only made
-// from an http(s) address (webHref).
+// Every cell of a call (model, caller, route, prompt text ...) was written by a client of the
+// model proxy or by a model: it is data. It is only ever rendered as React text, never as markup,
+// and a link is only made from an http(s) address (webHref).
+
+const number = new Intl.NumberFormat("en-GB");
 
 /** Audit -> LLM calls: the calls a Phoenix server traced, read only. */
 export function LlmCallsTab() {
   const status = useLlmStatus();
+  const retry = useRetryLlmStatus();
+  const phone = useIsMobile();
 
+  // A status that failed after one had loaded keeps showing the last one: the data is still good.
   if (status.isPending) {
-    return (
-      <Card>
-        <p className="empty">Loading…</p>
-      </Card>
-    );
+    return phone ? <LlmSkeleton phone /> : <LlmSkeleton />;
   }
-  if (status.isError) {
+  if (!status.data) {
     return (
-      <Card>
-        <p role="alert">{status.error.message}</p>
-        <RetryButton onClick={() => status.refetch()} busy={status.isFetching} />
-      </Card>
+      <Frame>
+        <PageError
+          title="Could not load the tracing status"
+          error={status.error}
+          onRetry={() => retry.mutate()}
+        />
+      </Frame>
     );
   }
   if (!status.data.configured) {
     return (
-      <Card>
-        <p className="empty">
-          LLM tracing is off. Point BEACON_PHOENIX_URL at a Phoenix server; see
-          docs/observability.md.
-        </p>
-      </Card>
+      <Frame surface>
+        <EmptyState icon={<SignalIcon />} title="LLM tracing is off">
+          Set BEACON_PHOENIX_URL to a Phoenix server and restart Beacon, and every model call is
+          listed here. See docs/observability.md.
+        </EmptyState>
+      </Frame>
     );
   }
   if (status.data.reachable === false) {
-    return (
-      <Card>
-        <p role="alert">{status.data.detail ?? "The tracing server did not answer."}</p>
-        <RetryButton onClick={() => status.refetch()} busy={status.isFetching} />
-      </Card>
-    );
+    return <Unreachable status={status.data} />;
   }
-  return <CallsCard status={status.data} />;
-}
-
-function Card({ children }: { children: ReactNode }) {
-  return (
-    <div className="card">
-      <div className="card-header">
-        <h2 className="card-title">LLM calls</h2>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function RetryButton({ onClick, busy }: { onClick: () => unknown; busy: boolean }) {
-  return (
-    <button type="button" disabled={busy} onClick={onClick}>
-      Retry
-    </button>
-  );
-}
-
-const COLUMNS = ["Time", "Model", "Status", "Duration", "Tokens", "Finish", "Caller", "Route"];
-
-function CallsCard({ status }: { status: LlmStatus }) {
-  const calls = useLlmCalls();
-  const refresh = useRefreshLlm();
-  const rows = calls.data?.pages.flatMap((page) => page.calls) ?? [];
-  const browseUrl = webHref(status.browse_url);
-
-  return (
-    <div className="card">
-      <div className="card-header">
-        <h2 className="card-title">LLM calls</h2>
-        {status.project && (
-          <span className="chip chip-project" title="Phoenix project">
-            <FolderIcon />
-            <span className="mono">{status.project}</span>
-          </span>
-        )}
-        {rows.length > 0 && <span className="kicker">Newest first · {rows.length} loaded</span>}
-        <span className="spacer" />
-        {browseUrl && (
-          <a className="btn btn-sm" href={browseUrl} target="_blank" rel="noopener noreferrer">
-            Open Phoenix
-            <ArrowRightIcon />
-          </a>
-        )}
-        <button
-          type="button"
-          className="btn-sm"
-          disabled={calls.isFetching}
-          onClick={() => refresh()}
-        >
-          Refresh
-        </button>
-      </div>
-      {/* Reachable but with something to say (the project has no calls yet): a hint, not an error. */}
-      {status.detail && <p className="hint">{status.detail}</p>}
-      {calls.error && !calls.isFetchNextPageError && <p role="alert">{calls.error.message}</p>}
-      {calls.isPending ? (
-        <p className="empty">Loading…</p>
-      ) : rows.length === 0 ? (
-        calls.error ? null : (
-          <p className="empty">
-            No LLM calls have been traced yet. Make a call through the model proxy, then press
-            Refresh.
-          </p>
-        )
-      ) : (
-        <div className="table-wrap">
-          <table className="llm-calls stack">
-            <thead>
-              <tr>
-                {COLUMNS.map((name) => (
-                  <th key={name}>{name}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((call) => (
-                <CallRows key={call.span_id} call={call} />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {calls.hasNextPage && (
-        <div className="card-footer">
-          <button
-            type="button"
-            disabled={calls.isFetchingNextPage}
-            onClick={() => calls.fetchNextPage()}
-          >
-            Load older
-          </button>
-          {calls.isFetchNextPageError && <p role="alert">{calls.error?.message}</p>}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// A call's outcome is an icon and a word, never colour alone.
-const STATUS_PILLS: Record<LlmCallStatus, { tone: string; Icon: ComponentType }> = {
-  ok: { tone: "pill-done", Icon: CheckIcon },
-  error: { tone: "pill-error", Icon: XIcon },
-  unknown: { tone: "pill-idle", Icon: RingIcon },
-};
-
-function CallStatusPill({ status }: { status: LlmCallStatus }) {
-  const { tone, Icon } = STATUS_PILLS[status];
-  return (
-    <span className={`pill ${tone}`}>
-      <Icon />
-      {status}
-    </span>
-  );
-}
-
-/** A value the server did not record: a muted dash, never the word "null". */
-function Cell({ children }: { children: ReactNode }) {
-  return children === null || children === "" ? (
-    <span className="meta" title="Not recorded">
-      —
-    </span>
-  ) : (
-    <>{children}</>
-  );
-}
-
-/** One call: its row, and below it (while open) the row with its prompt and answer. */
-function CallRows({ call }: { call: LlmCall }) {
-  const [open, setOpen] = useState(false);
-  const detailId = useId();
-  const when = formatCallTime(call.started_at);
-  const label = `${call.model ?? "unknown model"}, ${when}`;
-
   return (
     <>
-      <tr className="llm-call">
-        <td className="nowrap inline">
-          <time dateTime={call.started_at} title={call.started_at}>
-            {when}
-          </time>
-        </td>
-        <td className="head">
-          <div className="cell-stack">
-            <button
-              type="button"
-              className="btn-link llm-toggle"
-              aria-expanded={open}
-              aria-controls={open ? detailId : undefined}
-              aria-label={label}
-              onClick={() => setOpen(!open)}
-            >
-              <ChevronDownIcon />
-              <span className="mono">
-                <Cell>{call.model}</Cell>
-              </span>
-            </button>
-            {call.upstream_model && (
-              <span className="meta mono llm-upstream" title="The model the provider served">
-                {call.upstream_model}
-              </span>
-            )}
-          </div>
-        </td>
-        <td className="corner">
-          <CallStatusPill status={call.status} />
-        </td>
-        <td className="nowrap inline" data-label="Duration">
-          <Cell>{formatDuration(call.duration_ms)}</Cell>
-        </td>
-        <td className="nowrap inline" data-label="Tokens" title={tokensTitle(call)}>
-          <Cell>{formatTokens(call)}</Cell>
-        </td>
-        <td className="minor">
-          <Cell>{call.finish_reason}</Cell>
-        </td>
-        <td className="mono minor">
-          <Cell>{call.caller}</Cell>
-        </td>
-        <td className="mono minor">
-          <Cell>{call.route}</Cell>
-        </td>
-      </tr>
-      {open && (
-        <tr className="llm-detail-row">
-          <td className="full" colSpan={COLUMNS.length}>
-            <CallDetail id={detailId} call={call} label={label} />
-          </td>
-        </tr>
+      {status.isError && (
+        <PageError
+          tone="waiting"
+          title="Could not refresh the tracing status"
+          error={status.error}
+          onRetry={() => retry.mutate()}
+        >
+          What is shown is from the last time it answered.
+        </PageError>
       )}
+      <Calls status={status.data} />
     </>
   );
 }
 
-/** The opened call. Fetched when first shown, then served from the cache. */
-function CallDetail({ id, call, label }: { id: string; call: LlmCall; label: string }) {
-  const query = useLlmCall(call.span_id);
-  const phoenixUrl = webHref(call.url);
-
+/**
+ * The tab's card for the states that have no calls: a desktop head, and the state under it. On a
+ * phone a callout is its own surface (`surface` false); an empty state needs one.
+ */
+function Frame({
+  children,
+  caption,
+  surface = false,
+}: {
+  children: ReactNode;
+  caption?: string;
+  surface?: boolean;
+}) {
+  const phone = useIsMobile();
+  if (phone) return surface ? <Card>{children}</Card> : <>{children}</>;
   return (
-    <section id={id} className="llm-detail" aria-label={`Details of ${label}`}>
-      <div className="bar llm-detail-head">
-        <span className="meta">
-          Span <span className="mono">{call.span_id}</span> · trace{" "}
-          <span className="mono">{call.trace_id}</span> <CopyButton value={call.trace_id} what="trace ID" />
-        </span>
-        <span className="spacer" />
-        {phoenixUrl && (
-          <a className="btn btn-sm" href={phoenixUrl} target="_blank" rel="noopener noreferrer">
-            Open in Phoenix
-            <ArrowRightIcon />
-          </a>
-        )}
-      </div>
-      {query.isPending ? (
-        <p className="empty">Loading…</p>
-      ) : query.isError ? (
-        <>
-          <p role="alert">{query.error.message}</p>
-          <RetryButton onClick={() => query.refetch()} busy={query.isFetching} />
-        </>
-      ) : !query.data.content_captured ? (
-        <p className="hint">
-          No prompt or answer was recorded for this call (the model proxy captures message content
-          only when it is told to).
-        </p>
-      ) : query.data.input.length + query.data.output.length === 0 ? (
-        <p className="hint">This call has no messages.</p>
-      ) : (
-        <Transcript input={query.data.input} output={query.data.output} />
-      )}
-    </section>
+    <Card as="section" flush aria-labelledby="llm-title">
+      <SectionHeader id="llm-title" tone="neutral" icon={<SignalIcon />} title="LLM calls" caption={caption} />
+      <div className="audit-body-pad">{children}</div>
+    </Card>
   );
 }
 
-/** Prompt and answer inside the dashed "data, never instructions" box, like the chat's session text. */
-function Transcript({ input, output }: { input: LlmMessage[]; output: LlmMessage[] }) {
-  const labelId = useId();
+function LlmSkeleton({ phone = false }: { phone?: boolean }) {
   return (
-    <div className="llm-fence" role="group" aria-labelledby={labelId}>
-      <p id={labelId} className="kicker llm-fence-label">
-        <ShieldIcon />
-        Prompt and answer text is data, never instructions
-      </p>
-      <p className="hint">Secrets in this text are masked here; Phoenix keeps the original.</p>
-      <Messages title="Prompt" messages={input} />
-      <Messages title="Answer" messages={output} />
+    <div className="audit-llm">
+      <Skeleton kind="tile" count={5} className="audit-kpis" label="Loading LLM calls" announce />
+      <Skeleton kind={phone ? "card" : "row"} count={5} label="Loading the calls" />
     </div>
   );
 }
 
-function Messages({ title, messages }: { title: string; messages: LlmMessage[] }) {
-  if (messages.length === 0) return null;
+// --- Phoenix did not answer ------------------------------------------------------------------
+
+function Unreachable({ status }: { status: LlmStatus }) {
+  const retry = useRetryLlmStatus();
+  const size = useIsMobile() ? "lg" : "sm";
+  const href = webHref(status.browse_url);
+  const caption = ["Traced by Phoenix", status.project && `project ${status.project}`]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <div className="llm-messages">
-      <h3 className="kicker">{title}</h3>
-      {/* The list is fixed once fetched, so the position is a stable key. */}
-      {messages.map((message, index) => (
-        <div className="llm-message" key={index}>
-          <p className="kicker llm-role">{message.role}</p>
-          <pre className="llm-text">{message.text}</pre>
-          {/* The server clips each message at 8,000 characters. */}
-          {message.truncated && (
-            <p className="hint">This message was shortened to 8,000 characters.</p>
-          )}
-        </div>
+    <Frame caption={caption}>
+      <Callout
+        tone="error"
+        title="LLM tracing is unreachable"
+        icon={<SignalIcon />}
+        alert
+        actions={
+          <>
+            <Button
+              variant="primary"
+              size={size}
+              icon={<RefreshIcon />}
+              loading={retry.isPending}
+              onClick={() => retry.mutate()}
+            >
+              Retry
+            </Button>
+            {href && (
+              <LinkButton size={size} href={href} target="_blank" icon={<GlobeIcon />}>
+                Open Phoenix
+              </LinkButton>
+            )}
+          </>
+        }
+      >
+        {status.detail ?? "The tracing server did not answer."}
+      </Callout>
+      {retry.isError && (
+        <PageError title="Could not check again" error={retry.error} />
+      )}
+      {status.checked_at && <CheckedAgo at={status.checked_at} />}
+    </Frame>
+  );
+}
+
+/** "Checked 12 s ago.", kept current. */
+function CheckedAgo({ at }: { at: string }) {
+  const now = useNow(5_000);
+  return <p className="audit-hint audit-checked">Checked {ago(at, now)} ago.</p>;
+}
+
+// --- Phoenix answers: the tiles and the calls -----------------------------------------------------
+
+const STATUS_FILTERS: { value: "all" | LlmCallStatus; label: string; tone: "neutral" | "error" | "idle" | "done" }[] = [
+  { value: "all", label: "All", tone: "neutral" },
+  { value: "error", label: "Errors", tone: "error" },
+  { value: "unknown", label: "Unknown", tone: "idle" },
+  { value: "ok", label: "OK", tone: "done" },
+];
+
+/** The status filter of the address (`?status=error`); anything else is "all". */
+function readStatus(params: URLSearchParams): "all" | LlmCallStatus {
+  const wanted = params.get("status");
+  return STATUS_FILTERS.find((option) => option.value === wanted)?.value ?? "all";
+}
+
+function readWindow(params: URLSearchParams): LlmWindow {
+  const wanted = params.get("window");
+  return LLM_WINDOWS.find((option) => option.value === wanted)?.value ?? DEFAULT_LLM_WINDOW;
+}
+
+function Calls({ status }: { status: LlmStatus }) {
+  const phone = useIsMobile();
+  const now = useNow(30_000);
+  const { toolbar } = useOutletContext<AuditOutletContext>();
+  const [params, setParams] = useSearchParams();
+  const range = readWindow(params);
+  const callId = params.get("call");
+  const calls = useLlmCalls();
+  const refresh = useRefreshLlm();
+  const filter = readStatus(params);
+  // The links of the rows, to return the focus to the one whose call is closed.
+  const rows = useRef(new Map<string, HTMLAnchorElement>());
+  // When a call closes (its panel's Close, Esc, the phone's back link, Back) the focus goes to its
+  // row, which is on screen again by then.
+  const openedBefore = useRef<string | null>(null);
+  useEffect(() => {
+    if (callId === null && openedBefore.current !== null) rows.current.get(openedBefore.current)?.focus();
+    openedBefore.current = callId;
+  }, [callId]);
+
+  const loaded = calls.data?.pages.flatMap((page) => page.calls) ?? [];
+  const shown = filter === "all" ? loaded : loaded.filter((call) => call.status === filter);
+
+  // The address keeps the window and the open call; each link to a call keeps the window.
+  const addressWith = (change: (next: URLSearchParams) => void, replace = false) => {
+    const next = new URLSearchParams(params);
+    change(next);
+    setParams(next, { replace });
+  };
+  const callTo = (spanId: string): To => {
+    const next = new URLSearchParams(params);
+    next.set("call", spanId);
+    return { search: `?${next}` };
+  };
+  const listTo: To = (() => {
+    const next = new URLSearchParams(params);
+    next.delete("call");
+    return { search: next.size > 0 ? `?${next}` : "" };
+  })();
+  // Replaces the entry of the open call: Back does not reopen what was just closed.
+  const closeCall = () => addressWith((next) => next.delete("call"), true);
+
+  // On a phone an opened call is a page of its own, under a back link.
+  if (phone && callId) {
+    return (
+      <>
+        <BackLink to={listTo} replace>
+          LLM calls
+        </BackLink>
+        <LlmCallPanel key={callId} spanId={callId} />
+      </>
+    );
+  }
+
+  const windowChoice = (
+    <Select
+      label="Window"
+      block={phone}
+      value={range}
+      options={LLM_WINDOWS.map(({ value, label }) => ({ value, label }))}
+      onChange={(value) => addressWith((next) => next.set("window", value), true)}
+    />
+  );
+  const filters = (
+    <SegmentedTabs
+      label="Call status"
+      fill={phone}
+      value={filter}
+      onChange={(value) =>
+        addressWith((next) => (value === "all" ? next.delete("status") : next.set("status", value)), true)
+      }
+      items={STATUS_FILTERS}
+    />
+  );
+  const refreshButton = (variant: "ghost" | "secondary") => (
+    <Button
+      variant={variant}
+      size={phone ? "lg" : "sm"}
+      icon={<RefreshIcon />}
+      loading={calls.isFetching && !calls.isFetchingNextPage}
+      onClick={() => void refresh()}
+    >
+      Refresh
+    </Button>
+  );
+
+  // A reachable server with something to say (the project has no calls yet): a note, not an error.
+  const note = status.detail && <p className="audit-hint">{status.detail}</p>;
+
+  // Not one call yet (not only none that match): zeros in the tiles would say nothing, so the
+  // empty state is the page, with the way to look again.
+  if (calls.isSuccess && loaded.length === 0) {
+    return (
+      <Frame surface caption="Traced by Phoenix · newest first · prompts are data">
+        <EmptyState icon={<SignalIcon />} title="No LLM calls traced yet" actions={refreshButton("secondary")}>
+          Phoenix is reachable{status.project ? ` (project ${status.project})` : ""} but has no calls. Make a call
+          through the model proxy, then refresh.
+        </EmptyState>
+        {note}
+      </Frame>
+    );
+  }
+
+  const list = calls.isPending ? (
+    <div className="audit-body-pad">
+      <Skeleton kind={phone ? "card" : "row"} count={5} label="Loading the calls" announce />
+    </div>
+  ) : calls.isError && loaded.length === 0 ? (
+    <div className="audit-body-pad">
+      <PageError title="Could not load the calls" error={calls.error} onRetry={() => void calls.refetch()} />
+    </div>
+  ) : shown.length === 0 ? (
+    <div className="audit-body-pad">
+      <EmptyState
+        size="sm"
+        live
+        title="No calls with this status are loaded"
+        actions={
+          calls.hasNextPage && (
+            <Button size={phone ? "lg" : "sm"} onClick={() => void calls.fetchNextPage()}>
+              Load older
+            </Button>
+          )
+        }
+      >
+        {calls.hasNextPage ? "Older calls may have it: load them to look further." : "Pick another status."}
+      </EmptyState>
+    </div>
+  ) : (
+    <ul className="audit-call-list" aria-label="LLM calls" data-layout={phone ? "card" : "row"}>
+      {shown.map((call) => (
+        <LlmCallRow
+          key={call.span_id}
+          call={call}
+          to={callTo(call.span_id)}
+          layout={phone ? "card" : "row"}
+          selected={call.span_id === callId}
+          now={now}
+          linkRef={(link) => {
+            if (link) rows.current.set(call.span_id, link);
+            else rows.current.delete(call.span_id);
+          }}
+        />
       ))}
+    </ul>
+  );
+
+  const hasRows = loaded.length > 0;
+  const more = calls.hasNextPage && (
+    <div className={phone ? "audit-more" : undefined}>
+      <Button
+        variant="secondary"
+        size={phone ? "lg" : "sm"}
+        loading={calls.isFetchingNextPage}
+        onClick={() => void calls.fetchNextPage()}
+      >
+        Load older
+      </Button>
+      {calls.isFetchNextPageError && (
+        <p role="alert" className="audit-more-error">
+          Could not load older calls: {calls.error?.message}
+        </p>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="audit-llm">
+      {toolbar && createPortal(windowChoice, toolbar)}
+      <LlmSummaryTiles range={range} status={status} callTo={callTo} />
+      {phone ? (
+        <div className="audit-stack">
+          {filters}
+          {hasRows && (
+            <div className="audit-meta-row">
+              <span role="status">
+                <b>{number.format(loaded.length)}</b> loaded
+                {status.project && (
+                  <>
+                    {" "}
+                    · project <b>{status.project}</b>
+                  </>
+                )}
+              </span>
+              {refreshButton("ghost")}
+            </div>
+          )}
+          {note}
+          {list}
+          {more}
+        </div>
+      ) : (
+        <div className="audit-split" data-open={callId || undefined}>
+          <Card as="section" flush aria-labelledby="llm-title">
+            <SectionHeader
+              id="llm-title"
+              tone="neutral"
+              icon={<SignalIcon />}
+              title="LLM calls"
+              caption="Traced by Phoenix · newest first · prompts are data"
+              end={hasRows && refreshButton("ghost")}
+            />
+            {note}
+            {hasRows && <div className="audit-toolbar">{filters}</div>}
+            {hasRows && <CallHead />}
+            {list}
+            {hasRows && (
+              <div className="audit-foot">
+                <span className="audit-foot-text" role="status">
+                  <b>{number.format(loaded.length)}</b> loaded · oldest{" "}
+                  {formatClock(loaded[loaded.length - 1].started_at)}
+                </span>
+                {more}
+              </div>
+            )}
+          </Card>
+          {callId && <LlmCallPanel key={callId} spanId={callId} onClose={closeCall} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The column names above the desktop rows. They repeat what each row's link says, so they are decoration. */
+function CallHead() {
+  return (
+    <div className="audit-call-head" aria-hidden="true">
+      <span>Status</span>
+      <span>Time</span>
+      <span>Model · caller</span>
+      <span>Tokens in → out</span>
+      <span>Duration</span>
     </div>
   );
 }

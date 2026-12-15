@@ -347,7 +347,7 @@ test("the sessions board shows the task a session holds", async () => {
       json(200, [task({ status: "in_progress", assignment: lease({ session_id: "s1" }) })]),
   });
   renderWithProviders("/sessions");
-  const chip = await screen.findByRole("link", { name: "task: Fix the flaky test" });
+  const chip = await screen.findByRole("link", { name: /Fix the flaky test/ });
   expect(chip).toHaveAttribute("href", "/tasks/t1");
 });
 

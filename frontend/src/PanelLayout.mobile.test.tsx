@@ -308,3 +308,13 @@ test("the phone's title for a missing page is the short one of the design", asyn
   expect(screen.getByRole("heading", { level: 1, name: "Not found" })).toBeInTheDocument();
   expect(document.title).toBe("Page not found · Beacon");
 });
+
+test("on a phone the missing page's way out is a full-width 44 px button", async () => {
+  stubViewport(true);
+  routes();
+  renderWithProviders("/nope");
+
+  const link = await screen.findByRole("link", { name: "Go to Sessions" });
+  expect(link).toHaveAttribute("data-size", "lg");
+  expect(link).toHaveAttribute("data-block", "true");
+});

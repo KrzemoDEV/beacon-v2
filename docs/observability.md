@@ -4,7 +4,10 @@ Beacon's AI chat, its alert one-liners and its embeddings all go through one Ope
 endpoint, usually a model proxy such as LiteLLM. If that proxy exports its calls as
 OpenTelemetry traces to an [Arize Phoenix](https://arize.com/docs/phoenix) server, you can see
 each call: which model, how long, how many tokens, why it stopped, and (if you allow it) the
-prompt and the answer. Beacon adds a read-only **Audit → LLM calls** tab that lists them.
+prompt and the answer. Beacon adds a read-only **Audit → LLM calls** tab: tiles with the totals of
+the last hour, day or week (calls by status, errors, tokens, duration by model), the newest calls,
+and, beside the list, the facts and the prompt and answer of the call you open (its span id is in
+the address as `?call=`, so the link can be shared). Prompt and answer text is shown as plain text.
 
 Without the settings below nothing changes: no Phoenix, no extra traffic, no tab content. The
 tab then says tracing is off.

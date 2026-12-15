@@ -1,91 +1,180 @@
+import { type FormEvent, type ReactNode, useState } from "react";
+import { useNavigate } from "react-router";
 import type { AiStatus, ConversationDetail } from "../../api/chat";
-import { shortTime, useSetConversationModel } from "../../chat";
-import { DotIcon, XIcon } from "../icons";
+import { shortId, useArchiveConversation, useRenameConversation } from "../../chat";
+import { ago } from "../../sessions";
+import { useNow } from "../../tasks";
+import { useIsMobile } from "../../useIsMobile";
+import { MoreIcon, PencilIcon } from "../icons";
+import { BackLink, Button, ResponsiveOverlay, StatusPill, TextField } from "../ui";
 
 /**
- * The top of the conversation pane: its title and start, the model it talks
- * to and whether that endpoint answers.
+ * The top of the conversation: its title, when it started, Rename and the ⋯ menu (Archive).
+ * A phone has the way back to the list above the title, and the model picker and whether the
+ * endpoint answers in a row under it (`picker`; on a desktop the picker is in the composer).
  */
 export function ConversationHeader({
   id,
   conversation,
   ai,
-  busy,
+  picker,
 }: {
   id: string | undefined;
   conversation: ConversationDetail | undefined;
   ai: AiStatus | undefined;
-  busy: boolean;
+  picker: ReactNode;
 }) {
+  const mobile = useIsMobile();
+  const now = useNow(30_000);
+  const title = conversation?.title ?? (id ? "…" : "New conversation");
+  const actions = id && conversation && <ConversationActions conversation={conversation} mobile={mobile} />;
+
   return (
     <header className="chat-head">
-      <div className="chat-head-title">
-        <h2>{conversation?.title ?? (id ? "…" : "New conversation")}</h2>
-        <p className="meta">
-          {conversation && (
-            <>
-              Started{" "}
-              <time dateTime={conversation.created_at}>{shortTime(conversation.created_at)}</time>
-              {" · "}
-            </>
-          )}
-          it proposes, you decide
-        </p>
+      {mobile && (
+        <BackLink to="/chat">Conversations</BackLink>
+      )}
+      <div className="chat-head-main">
+        <div className="chat-head-title">
+          <h2>{title}</h2>
+          <p className="chat-head-meta">
+            {conversation ? (
+              <>
+                Started <time dateTime={conversation.created_at}>{ago(conversation.created_at, now)} ago</time>
+                {" · "}
+                <span className="chat-head-id" title={conversation.conversation_id}>
+                  {shortId(conversation.conversation_id)}
+                </span>
+                {" · "}
+              </>
+            ) : null}
+            It proposes, you decide
+            {!id && " · the first message names the conversation"}
+          </p>
+        </div>
+        {!mobile && actions}
       </div>
-      <span className="spacer" />
-      {ai?.configured && id && conversation && (
-        <ModelSelect id={id} conversation={conversation} ai={ai} busy={busy} />
-      )}
-      {ai?.configured && ai.reachable === true && (
-        <span className="pill pill-done">
-          <DotIcon />
-          endpoint reachable
-        </span>
-      )}
-      {ai?.configured && ai.reachable === false && (
-        <span className="pill pill-error">
-          <XIcon />
-          endpoint unreachable
-        </span>
+      {mobile && (
+        <div className="chat-head-row">
+          {picker}
+          {ai?.configured && ai.reachable === true && <StatusPill tone="done" label="reachable" />}
+          {ai?.configured && ai.reachable === false && <StatusPill tone="error" label="offline" />}
+          <span className="chat-head-spacer" />
+          {actions}
+        </div>
       )}
     </header>
   );
 }
 
-function ModelSelect({
-  id,
+/** Rename (its own button on a desktop, in the ⋯ sheet on a phone) and Archive, confirmed. */
+function ConversationActions({
   conversation,
-  ai,
-  busy,
+  mobile,
 }: {
-  id: string;
   conversation: ConversationDetail;
-  ai: AiStatus;
-  busy: boolean;
+  mobile: boolean;
 }) {
-  const setModel = useSetConversationModel(id);
-  const defaultModel = ai.default_model ?? null;
-  const others = ai.models.filter((m) => m !== defaultModel);
-  // One model to talk to is no choice: the select only appears with two.
-  if (others.length === 0) return null;
   return (
-    <div className="chat-model">
-      <label>
-        <span className="kicker">Model</span>
-        <select
-          value={conversation.model ?? ""}
-          disabled={busy || setModel.isPending}
-          onChange={(e) => setModel.mutate(e.target.value || null)}
+    <div className="chat-head-actions">
+      {!mobile && (
+        <ResponsiveOverlay
+          title="Rename conversation"
+          align="end"
+          trigger={(props) => (
+            <Button {...props} variant="ghost" icon={<PencilIcon />}>
+              Rename
+            </Button>
+          )}
         >
-          <option value="">default ({defaultModel})</option>
-          {others.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-      </label>
-      {setModel.error && <p role="alert">{setModel.error.message}</p>}
+          {({ close }) => <RenameForm conversation={conversation} onDone={close} />}
+        </ResponsiveOverlay>
+      )}
+      <ResponsiveOverlay
+        title="Conversation"
+        align="end"
+        trigger={(props) => (
+          <Button
+            {...props}
+            variant="ghost"
+            size={mobile ? "lg" : "md"}
+            iconOnly
+            aria-label="More actions"
+            icon={<MoreIcon />}
+          />
+        )}
+      >
+        {({ close }) => (
+          <div className="chat-menu">
+            {mobile && <RenameForm conversation={conversation} onDone={close} />}
+            <ArchivePanel conversation={conversation} onCancel={close} />
+          </div>
+        )}
+      </ResponsiveOverlay>
+    </div>
+  );
+}
+
+function RenameForm({ conversation, onDone }: { conversation: ConversationDetail; onDone: () => void }) {
+  const mobile = useIsMobile();
+  const rename = useRenameConversation(conversation.conversation_id);
+  const [title, setTitle] = useState(conversation.title);
+  const changed = title.trim() !== "" && title.trim() !== conversation.title;
+
+  function save(event: FormEvent) {
+    event.preventDefault();
+    if (!changed) return;
+    rename.mutate(title.trim(), { onSuccess: onDone });
+  }
+
+  return (
+    <form className="chat-rename" onSubmit={save}>
+      <TextField
+        label="Title"
+        value={title}
+        onChange={setTitle}
+        maxLength={200}
+        error={rename.error?.message}
+        data-autofocus
+      />
+      <Button
+        type="submit"
+        variant="primary"
+        size={mobile ? "lg" : "md"}
+        loading={rename.isPending}
+        disabled={!changed}
+      >
+        Save title
+      </Button>
+    </form>
+  );
+}
+
+/** Archiving leaves the list; it changes nothing that already ran, so the confirmation says what stays. */
+function ArchivePanel({ conversation, onCancel }: { conversation: ConversationDetail; onCancel: () => void }) {
+  const size = useIsMobile() ? "lg" : "md";
+  const navigate = useNavigate();
+  const archive = useArchiveConversation(conversation.conversation_id);
+  return (
+    <div className="chat-archive">
+      <p>
+        Archive this conversation? It leaves the list. The proposals it made, and what they did,
+        stay in the audit log.
+      </p>
+      {archive.error && <p role="alert">{archive.error.message}</p>}
+      <div className="chat-archive-actions">
+        <Button
+          variant="destructive"
+          size={size}
+          loading={archive.isPending}
+          onClick={() => archive.mutate(undefined, { onSuccess: () => void navigate("/chat", { state: { archived: true } }) })}
+        >
+          Archive conversation
+        </Button>
+        <Button variant="ghost" size={size} onClick={onCancel}>
+          Keep it
+        </Button>
+      </div>
     </div>
   );
 }

@@ -249,56 +249,6 @@ test("stranded status rows raise a banner", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(/3 ledger status entries/);
 });
 
-test("machines can be quarantined and the quarantine lifted", async () => {
-  let quarantines: object[] = [];
-  const live = {
-    quarantine_id: "q1",
-    project: null,
-    source_kind: "machine",
-    source_id: "m1",
-    reason: "from the panel",
-    created_at: "2026-11-21T12:00:00Z",
-    lifted_at: null,
-  };
-  const fetchMock = routeFetch({
-    "GET /api/machines": () =>
-      json(200, [
-        {
-          machine_id: "m1",
-          name: "mac-mini",
-          hostname: null,
-          enrolled_at: "2026-11-21T12:00:00Z",
-          last_seen_at: null,
-          revoked_at: null,
-        },
-      ]),
-    "GET /api/ledger/quarantine": () => json(200, quarantines),
-    "POST /api/ledger/quarantine": () => {
-      quarantines = [live];
-      return json(201, live);
-    },
-    "DELETE /api/ledger/quarantine/q1": () => {
-      quarantines = [];
-      return json(200, { ...live, lifted_at: "2026-11-21T13:00:00Z" });
-    },
-  });
-  renderWithProviders("/machines");
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Quarantine the ledger entries of mac-mini" }),
-  );
-  expect(fetchMock).toHaveBeenCalledWith(
-    "/api/ledger/quarantine",
-    expect.objectContaining({
-      body: JSON.stringify({ source_kind: "machine", source_id: "m1", reason: "from the panel" }),
-    }),
-  );
-  expect(await screen.findByText("ledger quarantined")).toBeInTheDocument();
-  await userEvent.click(
-    screen.getByRole("button", { name: "Lift the ledger quarantine on mac-mini" }),
-  );
-  await vi.waitFor(() => expect(screen.queryByText("ledger quarantined")).toBeNull());
-});
-
 test("ULIDs sort by time and use the server's alphabet", () => {
   const first = newUlid(1_700_000_000_000);
   const second = newUlid(1_700_000_000_001);

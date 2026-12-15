@@ -240,11 +240,11 @@ Design and safety notes: [`docs/board.md`](docs/board.md).
   ([`docs/agent.md`](docs/agent.md#from-the-chat)); with no agent connected they end as `failed`
   with "no machine agent connected".
 - **No fallback between models.** A model that is down shows "orchestrator offline".
-- **Where the panel differs from the picture:** the `SESSION TEXT` badge and the opened result of a
-  tool row appear once the turn has ended, because the streamed tool result does not say whether
-  it is untrusted; a stored row previews the first data line of its result, not a written summary.
-  A proposal that assigns the task of an earlier `create_task` proposal shows a sentence, not that
-  task's title. `Send` is an outlined button so it does not compete with the yellow Approve.
+- **Where the panel differs from the picture:** the `session text` mark and the opened result of a
+  tool line appear once the turn has ended, because the streamed tool result does not say whether
+  it is untrusted. A proposal that assigns the task of an earlier `create_task` proposal shows a
+  sentence, not that task's title. A waiting card past its time reads "expired" at once, before the
+  server's sweep marks it, and its buttons are gone.
 
 Design and safety notes: [`docs/ai.md`](docs/ai.md).
 

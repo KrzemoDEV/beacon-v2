@@ -1,5 +1,7 @@
 """Git remote normalisation (domain/remotes.py)."""
 
+import re
+
 import pytest
 
 from beacon.domain.remotes import normalize_remote
@@ -69,6 +71,31 @@ def test_credentials_never_survive(url: str) -> None:
 )
 def test_things_that_are_not_remotes(url: str | None) -> None:
     assert normalize_remote(url) is None
+
+
+LINE_BREAKS = ["\n", "\r", "\r\n", "\t", "\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\u2029"]
+
+
+@pytest.mark.parametrize("line_break", LINE_BREAKS, ids=repr)
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "https://github.com/owner/repo{}",
+        "https://github.com/owner{}/repo",
+        "https://github.com/owner/repo{}.git",
+        "ssh://git@github.com/owner/repo{}",
+        "git@github.com:owner/repo{}.git",
+        "git@github.com:owner/repo{}/",
+        "github.com/owner/repo{}/",
+        "github.com/owner/repo{}.git",
+    ],
+)
+def test_a_normalised_remote_never_holds_a_line_break(spelling: str, line_break: str) -> None:
+    # The panel offers the remote with a Copy button: a line break in it would paste as a
+    # second command. Whatever the input, the answer is None or one plain token.
+    normalized = normalize_remote(spelling.format(line_break))
+
+    assert normalized is None or re.fullmatch(r"[a-z0-9._~/-]+", normalized)
 
 
 # A marker that must never appear in any output when it sits in the userinfo.

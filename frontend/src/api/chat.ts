@@ -34,7 +34,8 @@ const base = "/api/chat/conversations";
 const one = (id: string) => `${base}/${encodeURIComponent(id)}`;
 
 export const chatApi = {
-  status: () => request<AiStatus>("/api/ai/status"),
+  // `fresh`: ask the endpoint again instead of taking the server's cached answer ("Check again").
+  status: (fresh = false) => request<AiStatus>(`/api/ai/status${fresh ? "?fresh=true" : ""}`),
   conversations: () => request<Conversation[]>(base),
   conversation: (id: string) => request<ConversationDetail>(one(id)),
   create: (body: { title?: string; model?: string | null } = {}) =>

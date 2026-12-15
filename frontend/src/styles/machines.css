@@ -1,0 +1,490 @@
+/*
+ * Machines (/machines): the KPI row, the "Enrolled" cards (one row of three that scrolls, or a
+ * wrapping grid), the Revoked rows, and the Add machine window. Imported into the `views` layer
+ * by src/styles.css. The primitives (Button, KpiTile, StatusPill, ...) are styled in ui.css; this
+ * file only lays them out and draws the parts that belong to this page. Every class starts with
+ * `mach-`. A phone is `max-width: 860px`, the same number as useIsMobile.
+ */
+
+.mach-page {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+/* --- KPI row ------------------------------------------------------------------------ */
+.mach-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+}
+.mach-kpi-line {
+  display: block;
+  margin-top: 10px;
+}
+
+/* --- The section: one card on a desktop, plain on a phone ------------------------------- */
+.mach-section {
+  /* The cards choose their layout from this box's width, not the window's. */
+  container: mach / inline-size;
+  min-width: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+.mach-empty {
+  padding: 32px 20px;
+}
+
+/* Narrow: the cards wrap and nothing scrolls. */
+.mach-row {
+  position: relative; /* the cards hold visually hidden text */
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+  margin: 0 20px 18px;
+  padding: 0;
+  list-style: none;
+}
+.mach-row > li {
+  min-width: 0;
+  display: grid;
+}
+.mach-pager {
+  display: none;
+}
+/* Wide: room for three cards of 340 px and two gaps (plus the 20 px margins): exactly three in
+   view, the rest by horizontal scroll that snaps per card. The pager shows with it. */
+@container mach (min-width: 1084px) {
+  .mach-row {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: calc((100% - 24px) / 3);
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .mach-row > li {
+    scroll-snap-align: start;
+  }
+  .mach-pager {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mach-row {
+    scroll-behavior: smooth;
+  }
+}
+.mach-count {
+  margin-right: 6px;
+  font: 500 12.5px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+
+/* --- A machine card ----------------------------------------------------------------------- */
+.mach-card {
+  --hue: var(--color-done);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr auto;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px 18px 14px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+/* The bar on the left is the state's lamp; a silent machine's is hollow. */
+.mach-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 16px;
+  bottom: 16px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--hue);
+}
+.mach-card[data-tone="stale"],
+.mach-card[data-tone="idle"] {
+  --hue: var(--color-idle);
+}
+.mach-card[data-tone="stale"]::before {
+  width: 4px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--hue);
+}
+.mach-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mach-seen {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 12px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+}
+.mach-id {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.mach-name {
+  margin: 0;
+  font: 650 var(--text-lg) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.mach-host {
+  font: 500 12.5px / 1.35 var(--font-mono);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.mach-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+.mach-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mach-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-line);
+}
+.mach-spacer {
+  flex: 1;
+}
+.mach-sessions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+
+/* --- The agent row -------------------------------------------------------------------------- */
+.mach-agent {
+  --hue: var(--color-done);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--color-surface);
+}
+.mach-agent[data-tone="waiting"] {
+  --hue: var(--color-waiting);
+}
+.mach-agent[data-tone="idle"] {
+  --hue: var(--color-idle);
+}
+.mach-agent-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.mach-agent-label {
+  font: 650 var(--text-sm) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+}
+.mach-agent-detail {
+  font: 400 12.5px / 1.35 var(--font-sans);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.mach-agent-end,
+.mach-agent-error {
+  grid-column: 2;
+}
+.mach-agent-error,
+.mach-error {
+  margin: 0;
+  font: 500 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-error);
+}
+
+/* --- Revoked machines ------------------------------------------------------------------------ */
+.mach-revoked {
+  margin: 0 20px 18px;
+}
+.mach-kicker {
+  margin: 0 0 8px;
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.mach-revoked-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mach-revoked-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 18px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--color-raised);
+}
+.mach-revoked-pill {
+  display: inline-flex;
+}
+.mach-revoked-id {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.mach-revoked-name {
+  font: 650 var(--text-md) / 1.2 var(--font-sans);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.mach-revoked-meta,
+.mach-revoked-seen {
+  font: 500 12px / 1.3 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+
+.mach-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 20px;
+  border-top: 1px solid var(--color-line);
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.mach-note .icon {
+  flex: none;
+}
+
+/* --- Revoke confirmation (popover or sheet) -------------------------------------------------- */
+.mach-revoke {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.mach-revoke-text {
+  margin: 0;
+  font: 400 var(--text-md) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.mach-revoke-text b {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.mach-revoke-actions {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-line);
+}
+
+/* --- Add machine ------------------------------------------------------------------------------ */
+.mach-steps {
+  display: grid;
+  align-content: start;
+  margin: 0;
+  padding: 22px 24px;
+  list-style: none;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.mach-options {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.mach-option {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: 14px;
+  align-items: baseline;
+  padding: 9px 12px;
+  background: var(--color-raised);
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.mach-option dt,
+.mach-option dd {
+  margin: 0;
+  min-width: 0;
+}
+.mach-option code {
+  font: 500 12.5px / 1.4 var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.mach-wait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font: 500 12.5px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.mach-side-card {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.mach-side-card h2 {
+  margin: 0;
+  font: 650 var(--text-md) / 1.2 var(--font-sans);
+}
+.mach-side-card p,
+.mach-side-card ul {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+.mach-side-card ul {
+  display: grid;
+  gap: 7px;
+  padding-left: 18px;
+}
+.mach-side-card li b {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+/* The phone folds the side cards into one row. */
+.mach-more {
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.mach-more summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 16px;
+  font: 600 var(--text-md) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.mach-more-body {
+  display: grid;
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+.mach-more .mach-side-card {
+  background: var(--color-raised);
+}
+
+/* --- Phone ------------------------------------------------------------------------------------- */
+@media (max-width: 860px) {
+  .mach-page {
+    gap: 16px;
+  }
+  /* The four tiles are a strip that scrolls inside its own box, never the page. */
+  .mach-kpis {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: max-content;
+    gap: 10px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .mach-kpis > * {
+    width: 176px;
+  }
+  .mach-kpis > :last-child {
+    width: 228px;
+  }
+  .mach-section {
+    background: none;
+    overflow: visible;
+  }
+  .mach-empty {
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+  }
+  /* The small section header has no padding of its own: it only needs air before the cards. */
+  .mach-head {
+    margin-bottom: 10px;
+  }
+  /* Sessions, Revoke… and the ⋯ menu stay on one line even at 320 px. */
+  .mach-foot {
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+  .mach-sessions {
+    padding-inline: 4px;
+    white-space: nowrap;
+  }
+  .mach-row,
+  .mach-revoked {
+    margin: 0 0 16px;
+  }
+  .mach-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mach-revoked-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "id pill menu"
+      "seen seen seen";
+    gap: 6px 10px;
+    background: var(--color-surface);
+  }
+  .mach-revoked-pill {
+    grid-area: pill;
+  }
+  .mach-revoked-id {
+    grid-area: id;
+  }
+  .mach-revoked-seen {
+    grid-area: seen;
+  }
+  .mach-revoked-row > :last-child {
+    grid-area: menu;
+  }
+  .mach-note {
+    padding: 0;
+    border-top: 0;
+    line-height: 1.45;
+  }
+  .mach-note .icon {
+    display: none;
+  }
+  .mach-steps {
+    padding: 18px 16px;
+  }
+  .mach-option {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}

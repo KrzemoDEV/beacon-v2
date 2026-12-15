@@ -1,10 +1,13 @@
-import { type ReactNode, useMemo } from "react";
-import type { ChatMessage } from "../../api/chat";
-import { shortTime, toolFailed, toolPreview } from "../../chat";
+import { type ReactNode, useMemo, useState } from "react";
+import type { ChatMessage, Proposal } from "../../api/chat";
+import { describeNotice, isLongAnswer, shortTime, toolLine, tokenSummary } from "../../chat";
 import { parseMarkdown } from "../../eventText";
+import { useIsMobile } from "../../useIsMobile";
+import { SparkleIcon } from "../icons";
 import { Markdown } from "../Markdown";
-import { DotIcon, SparkleIcon } from "../icons";
-import { ToolCallRow } from "./ToolCallRow";
+import { StatusPill } from "../ui";
+import { ChatNotice } from "./ChatNotice";
+import { ToolCallLine } from "./ToolCallLine";
 
 /**
  * The model's answer as formatted Markdown. The model writes Markdown, and
@@ -19,92 +22,155 @@ export function ChatMarkdown({ text, tail }: { text: string; tail?: ReactNode })
 }
 
 /**
- * An answer of the orchestrator: the avatar mark, "Orchestrator · model ·
- * time", and the text. While a turn runs the same shell shows the streamed
- * text with a `streaming` pill and a cursor block at its end.
+ * An answer of the orchestrator: the spark avatar, "Orchestrator", the model, the time and what
+ * it cost, then the text. While a turn runs the same shell shows the streamed text with a
+ * `streaming` pill and a cursor at its end. On a phone a long, finished answer is cut after a
+ * few lines (`clamp`) until "Show the whole answer".
  */
 export function OrchestratorMessage({
   model,
   at,
+  tokens,
   state,
   streaming = false,
+  clamp = false,
   children,
 }: {
   model: string | null;
   at?: string;
+  tokens?: string | null;
   state?: string;
   streaming?: boolean;
+  clamp?: boolean;
   children: ReactNode;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const cut = clamp && !expanded;
   return (
     // aria-busy while streaming: a screen reader waits for the finished
     // answer instead of re-reading the message on every new word.
-    <div className="msg-orchestrator" aria-busy={streaming || undefined}>
-      <span className="msg-avatar">
+    <div className="chat-answer" aria-busy={streaming || undefined}>
+      <span className="chat-avatar" aria-hidden="true">
         <SparkleIcon />
       </span>
-      <div className="msg-main">
-        <p className="msg-head">
-          <span>Orchestrator</span>
-          {/* ADR-033: every answer says which model wrote it. */}
-          {model && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>{model}</span>
-            </>
+      <div className="chat-answer-main">
+        <p className="chat-answer-head">
+          <span className="chat-who">Orchestrator</span>
+          {/* ADR-033: every answer says which model wrote it (a phone's header may say it for all). */}
+          {[
+            model && <span key="model" className="chat-meta">{model}</span>,
+            at && (
+              <time key="time" className="chat-meta" dateTime={at}>
+                {shortTime(at)}
+              </time>
+            ),
+            tokens && <span key="tokens" className="chat-meta chat-meta-tokens">{tokens}</span>,
+          ]
+            .filter(Boolean)
+            .flatMap((item, i) =>
+              i === 0
+                ? [item]
+                : [
+                    <span key={`dot${i}`} className="chat-meta" aria-hidden="true">
+                      ·
+                    </span>,
+                    item,
+                  ],
+            )}
+          {streaming && <StatusPill tone="working" label="streaming" />}
+          {state && state !== "complete" && (
+            <StatusPill tone={state === "error" ? "error" : "stale"} label={state} />
           )}
-          {at && (
-            <>
-              <span aria-hidden="true">·</span>
-              <time dateTime={at}>{shortTime(at)}</time>
-            </>
-          )}
-          {streaming && (
-            <span className="pill pill-working">
-              <DotIcon />
-              streaming
-            </span>
-          )}
-          {state && state !== "complete" && <span className="chip chip-stale">{state}</span>}
         </p>
-        <div className="msg-body">{children}</div>
+        <div className="chat-answer-body" data-clamped={cut || undefined}>
+          {children}
+        </div>
+        {clamp && (
+          <button
+            type="button"
+            className="chat-more"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? "Show less" : "Show the whole answer"}
+          </button>
+        )}
       </div>
     </div>
   );
 }
 
-/** One stored message of a conversation, by its role. */
-export function StoredMessage({ message }: { message: ChatMessage }) {
+/** One of your messages: a bubble at the right, the time under it. */
+export function UserMessage({ text, at }: { text: string; at?: string }) {
+  return (
+    // Not announced as it is added: you typed it, and the stored copy that replaces the pending one
+    // at the end of a turn would otherwise be read out a second time.
+    <div className="chat-user" aria-live="off">
+      <div className="chat-user-bubble">
+        <span className="visually-hidden">You:</span>
+        {text}
+      </div>
+      {at && (
+        <time className="chat-meta" dateTime={at}>
+          {shortTime(at)}
+        </time>
+      )}
+    </div>
+  );
+}
+
+/**
+ * One stored message of a conversation, by its role. `last`: the newest message of the
+ * conversation, which a phone does not cut (it is what you came to read).
+ */
+export function StoredMessage({
+  message,
+  proposals,
+  last,
+  currentModel = null,
+}: {
+  message: ChatMessage;
+  proposals: Proposal[];
+  last: boolean;
+  /** The model the conversation talks to now. A phone's header names it, so an answer by that
+   *  model does not repeat it on its meta line (one that another model wrote still names it). */
+  currentModel?: string | null;
+}) {
+  const mobile = useIsMobile();
   if (message.role === "tool") {
+    const line = toolLine(message);
     return (
-      <ToolCallRow
+      <ToolCallLine
         name={message.tool_name ?? "tool"}
-        preview={toolPreview(message.content)}
-        ok={!toolFailed(message.content)}
+        preview={line.preview}
+        ok={line.ok}
         untrusted={message.untrusted}
         content={message.content}
       />
     );
   }
   if (message.role === "action_result") {
-    return <p className="chat-notice">{message.content}</p>;
+    const notice = describeNotice(message.content ?? "", proposals);
+    return notice && <ChatNotice tone={notice.tone} text={notice.text} at={message.created_at} />;
   }
   if (message.role === "assistant" && !message.content) {
-    // Only tool calls; their results show as rows.
+    // Only tool calls; their results show as lines.
     if (message.state === "complete") return null;
-    return <p className="hint chat-notice">(no answer: {message.state})</p>;
+    return <p className="chat-hint">(no answer: {message.state})</p>;
   }
   if (message.role === "user") {
-    return (
-      <div className="msg-user">
-        <span className="visually-hidden">You:</span>
-        <div className="msg-body">{message.content}</div>
-      </div>
-    );
+    return <UserMessage text={message.content ?? ""} at={message.created_at} />;
   }
+  const text = message.content ?? "";
   return (
-    <OrchestratorMessage model={message.model} at={message.created_at} state={message.state}>
-      <ChatMarkdown text={message.content ?? ""} />
+    <OrchestratorMessage
+      model={mobile && currentModel != null && message.model === currentModel ? null : message.model}
+      at={message.created_at}
+      tokens={tokenSummary(message.prompt_tokens, message.completion_tokens)}
+      state={message.state}
+      clamp={mobile && !last && isLongAnswer(text)}
+    >
+      <ChatMarkdown text={text} />
     </OrchestratorMessage>
   );
 }

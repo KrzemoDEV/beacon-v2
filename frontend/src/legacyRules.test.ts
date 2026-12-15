@@ -87,7 +87,7 @@ test("the guard itself recognises a bare control rule and lets :where() and clas
 
 test("the phone's minimum height leaves the ui- controls to their own size", () => {
   const rule = selectors(SHEETS["./styles/mobile.css"]).find(
-    (selector) => selector.includes("button:not(") && selector.includes(".llm-toggle"),
+    (selector) => selector.includes("button:not(") && selector.includes(".btn-link"),
   );
   expect(rule).toBeDefined();
   for (const control of [".ui-button", ".ui-tab", ".ui-chip", ".ui-switch"]) expect(rule).toContain(control);

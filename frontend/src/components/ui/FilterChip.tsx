@@ -1,3 +1,4 @@
+import { formatCount } from "./formatCount";
 import { cx, type Tone } from "./tones";
 
 /**
@@ -33,7 +34,7 @@ export function FilterChip({
     >
       <span className="ui-chip-swatch" aria-hidden="true" />
       {label}
-      {count !== undefined && <span className="ui-chip-count">{count}</span>}
+      {count !== undefined && <span className="ui-chip-count">{formatCount(count)}</span>}
     </button>
   );
 }

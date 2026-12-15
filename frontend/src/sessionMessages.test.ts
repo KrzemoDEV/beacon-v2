@@ -1,4 +1,5 @@
-import { hasPending, isLongReply, replyLength } from "./sessionMessages";
+import { ApiError } from "./api/client";
+import { blockedReason, hasPending, isLongReply, replyLength, replyRefusal } from "./sessionMessages";
 import { sessionMessage } from "./test/fakes";
 
 test("a reply's length counts characters the way the server does, not UTF-16 units", () => {
@@ -23,4 +24,26 @@ test.each([
   ["1\n2\n3\n4\n5", true],
 ])("a reply of %j needs Show more: %s", (text, long) => {
   expect(isLongReply(text)).toBe(long);
+});
+
+test.each([
+  ["secret_detected", /secret/],
+  ["too_many_pending", /Too many replies/],
+  ["reply_not_pending", /already reached/],
+  ["directives_off", /switched off/],
+  ["tool_unsupported", /codex session/],
+])("a refusal coded %s is explained in words, not in the server's", (code, words) => {
+  const error = new ApiError(409, "the server's own wording (BEACON_DIRECTIVES_ENABLED)", { code });
+  expect(replyRefusal(error, "codex")).toMatch(words);
+  expect(replyRefusal(error, "codex")).not.toMatch(/BEACON_/);
+});
+
+test("a refusal with no code keeps the server's message", () => {
+  expect(replyRefusal(new ApiError(500, "boom"), "codex")).toBe("boom");
+  expect(replyRefusal(new Error("offline"), "codex")).toBe("offline");
+});
+
+test("Reply is blocked for the reason, in words", () => {
+  expect(blockedReason("directives_off", "claude-code")).toMatch(/switched off/);
+  expect(blockedReason("tool_unsupported", "codex")).toContain("codex");
 });

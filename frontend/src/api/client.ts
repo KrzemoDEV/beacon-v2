@@ -10,9 +10,9 @@ export type MessageStatus = components["schemas"]["MessageStatus"];
 export type AuthState = components["schemas"]["AuthState"];
 export type MachineSummary = components["schemas"]["MachineSummary"];
 export type EnrollmentCreated = components["schemas"]["EnrollmentCreated"];
+export type EnrollmentStatus = components["schemas"]["EnrollmentStatus"];
 export type Project = components["schemas"]["ProjectOut"];
 export type UnassignedRepo = components["schemas"]["UnassignedRepo"];
-export type AuditRow = components["schemas"]["AuditRow"];
 export type TaskSummary = components["schemas"]["TaskSummary"];
 export type TaskDetail = components["schemas"]["TaskDetail"];
 export type TaskStatus = components["schemas"]["TaskStatus"];
@@ -218,6 +218,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify(baseUrl ? { base_url: baseUrl } : {}),
     }),
+  // Where an enrollment stands: not used, used (the machine exists), or its machine has reported.
+  enrollment: (enrollmentId: string) =>
+    request<EnrollmentStatus>(`/api/enrollments/${encodeURIComponent(enrollmentId)}`),
+  // Let Beacon start (or stop starting) sessions on a machine. Idempotent.
+  setAgentEnabled: (machineId: string, enabled: boolean) =>
+    request<MachineSummary>(`/api/machines/${encodeURIComponent(machineId)}/agent`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+    }),
   revoke: (machineId: string) =>
     request<MachineSummary>(`/api/machines/${encodeURIComponent(machineId)}/revoke`, {
       method: "POST",
@@ -327,10 +336,4 @@ export const api = {
     request<ReviewRun>(`/api/tasks/${encodeURIComponent(taskId)}/review/model-run`, {
       method: "POST",
     }),
-  audit: (beforeId?: number) =>
-    request<AuditRow[]>(
-      `/api/audit?limit=${AUDIT_PAGE}${beforeId ? `&before_id=${beforeId}` : ""}`,
-    ),
 };
-
-export const AUDIT_PAGE = 50;

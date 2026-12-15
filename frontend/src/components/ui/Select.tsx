@@ -92,6 +92,8 @@ type SelectProps = {
   footer?: string;
   /** The heading of the overlay; defaults to the label. */
   title?: string;
+  /** The button fills its container (a toolbar on a phone) instead of being as wide as its value. A phone's button always does. */
+  block?: boolean;
 };
 
 /**
@@ -105,7 +107,7 @@ type SelectProps = {
  * field), Esc closes and returns the focus to the button. The focus stays on the list (or the
  * search field) and `aria-activedescendant` names the highlighted option.
  */
-export function Select({ label, value, onChange, options, searchable, footer, title }: SelectProps) {
+export function Select({ label, value, onChange, options, searchable, footer, title, block = false }: SelectProps) {
   const phone = useIsMobile();
   const selected = options.find((option) => option.value === value);
   return (
@@ -114,7 +116,7 @@ export function Select({ label, value, onChange, options, searchable, footer, ti
       haspopup="listbox"
       openOnArrowDown
       width={360}
-      trigger={(props) => <SelectButton {...props} label={label} selected={selected} phone={phone} />}
+      trigger={(props) => <SelectButton {...props} label={label} selected={selected} phone={phone} block={block} />}
     >
       {({ close, panelId, sheet }) => (
         <Listbox
@@ -139,8 +141,9 @@ function SelectButton({
   label,
   selected,
   phone,
+  block,
   ...trigger
-}: OverlayTriggerProps & { label: string; selected: SelectItem | undefined; phone: boolean }) {
+}: OverlayTriggerProps & { label: string; selected: SelectItem | undefined; phone: boolean; block: boolean }) {
   return (
     <button
       {...trigger}
@@ -148,6 +151,7 @@ function SelectButton({
       className={cx("ui-select", "ui-hue")}
       data-tone={selected?.tone ?? "none"}
       data-size={phone ? "phone" : "desktop"}
+      data-block={block || undefined}
       data-state={trigger["aria-expanded"] ? "open" : "rest"}
     >
       <span className="ui-select-label">{label}</span>

@@ -1,6 +1,13 @@
-import type { MachineSummary, SessionStatus, SessionSummary, TaskSummary } from "./api/client";
-import { parseToolMessage } from "./eventText";
-import { columnOf } from "./tasks";
+import type {
+  MachineSummary,
+  Project,
+  SessionStatus,
+  SessionSummary,
+  TaskCounts,
+} from "./api/client";
+import type { SessionStats } from "./api/sessions";
+import type { BarSegment, Tone } from "./components/ui";
+import { CUT_MARK, describeEvent, parseToolMessage } from "./eventText";
 
 /** Newest activity first, the same order the backend returns. */
 export function sortSessions(sessions: SessionSummary[]): SessionSummary[] {
@@ -63,13 +70,12 @@ export function ago(iso: string, now: number = Date.now()): string {
 
 // --- the summary strip -------------------------------------------------------
 
-/** The statuses in the order the strip and its legend show them. */
-export const STATUS_ORDER: SessionStatus[] = ["working", "idle", "waiting", "error", "done"];
+/** The statuses in the order the board's bars, legends and tabs show them. */
+export const STATUS_ORDER: SessionStatus[] = ["working", "waiting", "error", "idle", "done"];
 
-export function countByStatus(sessions: SessionSummary[]): Record<SessionStatus, number> {
-  const counts: Record<SessionStatus, number> = { working: 0, idle: 0, waiting: 0, error: 0, done: 0 };
-  for (const s of sessions) counts[s.status] += 1;
-  return counts;
+/** The session counts as the segments of a stacked bar, in `STATUS_ORDER`. */
+export function statusSegments(counts: SessionStats["by_status"]): BarSegment[] {
+  return STATUS_ORDER.map((status) => ({ label: status, count: counts[status], tone: status }));
 }
 
 /**
@@ -83,29 +89,45 @@ export function needsYou(sessions: SessionSummary[]): SessionSummary[] {
     .sort((a, b) => Date.parse(a.last_event_received_at) - Date.parse(b.last_event_received_at));
 }
 
-/** The sessions that stopped reporting (the server's `stale` flag), and the machines they run on. */
-export function staleSummary(sessions: SessionSummary[]): { count: number; machines: string[] } {
-  const stale = sessions.filter((s) => s.stale);
-  return { count: stale.length, machines: [...new Set(stale.map((s) => s.machine))].sort() };
+/** Tasks that are somewhere between a session picking them up and the review ending: not queued, not closed. */
+export function tasksInFlight(counts: TaskCounts["by_status"]): number {
+  return counts.assigned + counts.in_progress + counts.blocked + counts.review;
 }
 
-/**
- * Tasks by where they are on the board. `inProgress` is the board's whole
- * "in progress" column (assigned, in progress and blocked); `blocked` is the
- * part of it that is stuck.
- */
-export function tasksInFlight(tasks: TaskSummary[]): {
-  inProgress: number;
-  blocked: number;
-  review: number;
-  queued: number;
-} {
-  return {
-    inProgress: tasks.filter((t) => columnOf(t.status) === "in progress").length,
-    blocked: tasks.filter((t) => t.status === "blocked").length,
-    review: tasks.filter((t) => t.status === "review").length,
-    queued: tasks.filter((t) => t.status === "queued").length,
-  };
+export type TaskBar = { key: string; label: string; count: number; tone: Tone };
+
+/** The bars of the "Tasks by status" tile: queued, active (assigned or in progress), blocked, review, done, failed. */
+export function taskBars(counts: TaskCounts["by_status"]): TaskBar[] {
+  return [
+    { key: "queued", label: "Queued", count: counts.queued, tone: "idle" },
+    { key: "active", label: "Active", count: counts.assigned + counts.in_progress, tone: "working" },
+    { key: "blocked", label: "Blocked", count: counts.blocked, tone: "waiting" },
+    { key: "review", label: "Review", count: counts.review, tone: "review" },
+    { key: "done", label: "Done", count: counts.done, tone: "done" },
+    { key: "failed", label: "Failed", count: counts.failed, tone: "error" },
+  ];
+}
+
+export type ProjectRow = {
+  projectId: string;
+  /** The project's name; its id until the projects are loaded. */
+  name: string;
+  total: number;
+  segments: BarSegment[];
+};
+
+/** Projects with sessions, the busiest first: the rows of the "Projects" tile. */
+export function projectRows(stats: SessionStats, projects: Project[] | undefined): ProjectRow[] {
+  const names = new Map(projects?.map((p) => [p.project_id, p.name]));
+  return stats.by_project
+    .map((p) => ({
+      projectId: p.project_id,
+      name: names.get(p.project_id) ?? p.project_id,
+      total: STATUS_ORDER.reduce((sum, status) => sum + p.by_status[status], 0),
+      segments: statusSegments(p.by_status),
+    }))
+    .filter((row) => row.total > 0)
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
 }
 
 /**
@@ -215,4 +237,60 @@ export function describeMessage(status: SessionStatus, message: string | null): 
     default:
       return { ...prose, kicker: null, text };
   }
+}
+
+// --- the one-line summary of a session's message ---------------------------------
+
+/** A session's message as a card or a row shows it: what kind it is, then the text. */
+export type MessageLine = {
+  /** "Prompt", "Finished", "Notice", "Failed", "Wants to run": small and in the status hue. Empty when there is nothing to say. */
+  kind: string;
+  text: string;
+  /** The text is a command or a path: set it in monospace. */
+  mono: boolean;
+  /** The whole message as it was reported, for a tooltip. */
+  full: string | null;
+};
+
+const NO_MESSAGE: MessageLine = { kind: "", text: "No message yet", mono: false, full: null };
+
+/**
+ * What to print for a session's message (`shownMessage` decides which one): the newest prompt or
+ * final answer, or, for a session that waits or failed, the current message. The text was
+ * reported by the session, so it is cleaned (`describeEvent`) and shown as plain text.
+ */
+export function messageLine(
+  s: MessageSource & Pick<SessionSummary, "cwd">,
+): MessageLine {
+  const shown = shownMessage(s);
+  if (shown.source === "none") return NO_MESSAGE;
+
+  if (shown.source === "turn") {
+    // The hook is known, so a prompt that starts "Bash: ..." is not taken for a tool call.
+    const description = describeEvent(
+      { hook_event_name: shown.turn === "prompt" ? "UserPromptSubmit" : "Stop", status: "idle", message: shown.message },
+      { cwd: s.cwd },
+    );
+    if (!description.summary) return NO_MESSAGE;
+    return {
+      kind: description.label,
+      text: description.summary + (description.truncated ? CUT_MARK : ""),
+      mono: false,
+      full: shown.message,
+    };
+  }
+
+  const message = shown.message;
+  if (!message?.trim()) return NO_MESSAGE;
+  const parts = describeMessage(s.status, message);
+  // No hook name: the kind is guessed from the text and the status.
+  const description = describeEvent({ hook_event_name: null, status: s.status, message }, { cwd: s.cwd });
+  const verb = parts.verb ? parts.verb.charAt(0).toUpperCase() + parts.verb.slice(1) : null;
+  const text = description.path ? description.path.dir + description.path.name : description.summary;
+  return {
+    kind: verb ?? parts.kicker ?? parts.tool ?? "",
+    text: text + (description.truncated ? CUT_MARK : ""),
+    mono: description.mono,
+    full: message,
+  };
 }

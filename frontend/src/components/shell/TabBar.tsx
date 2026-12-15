@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import { Link } from "react-router";
 import { TAB_ITEMS } from "../../navigation";
 import { GridIcon } from "../icons";
+import { formatCount } from "../ui";
 import type { NavBadge } from "./NavItem";
 
 function TabContent({ icon: Icon, label, badge }: { icon: ComponentType; label: string; badge?: NavBadge }) {
@@ -14,7 +15,7 @@ function TabContent({ icon: Icon, label, badge }: { icon: ComponentType; label: 
       {/* After the label, so the link reads "Sessions 3 need you"; the styles draw the count over the icon. */}
       {badge && (
         <span className="app-tab-count">
-          {badge.count}
+          {formatCount(badge.count)}
           <span className="visually-hidden"> {badge.label}</span>
         </span>
       )}

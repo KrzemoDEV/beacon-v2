@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { XIcon } from "../icons";
 import { useIsMobile } from "../../useIsMobile";
-import { Button } from "./Button";
+import { Button, type ButtonVariant } from "./Button";
 import { Portal } from "./overlay/Portal";
 import { useEscapeKey } from "./overlay/useEscapeKey";
 import { useBackDismiss } from "./overlay/useBackDismiss";
@@ -12,6 +12,8 @@ type Primary = {
   /** What the phone's narrow bar shows instead of `label` ("Create" for "Create task"). */
   shortLabel?: string;
   onClick: () => void;
+  /** The signal-yellow `primary` unless the modal only shows something (a secondary "Done"). */
+  variant?: ButtonVariant;
   icon?: ReactNode;
   disabled?: boolean;
   /** The request is running: the button keeps its label and ignores clicks (`Button loading`). */
@@ -30,6 +32,11 @@ type Props = {
   /** The one recommended action: also Ctrl/⌘+Enter. */
   primary: Primary;
   cancelLabel?: string;
+  /**
+   * No Cancel button: the modal has nothing to cancel (Add machine shows a command and ends with
+   * "Done"). The X (named "Close") and Esc still end it.
+   */
+  hideCancel?: boolean;
   /** True while the form holds changes that would be lost. */
   dirty?: boolean;
   /**
@@ -50,6 +57,7 @@ function Modal({
   onCancel,
   primary,
   cancelLabel = "Cancel",
+  hideCancel = false,
   dirty = false,
   confirmDiscard,
   shortcutHint,
@@ -118,7 +126,7 @@ function Modal({
     >
       <header className="ui-modal-bar">
         {/* On a phone the X is the Cancel (and says so); beside a Cancel button it is "Close", so no two buttons share a name. */}
-        <button type="button" className="ui-modal-close" aria-label={phone ? cancelLabel : "Close"} onClick={cancel}>
+        <button type="button" className="ui-modal-close" aria-label={phone && !hideCancel ? cancelLabel : "Close"} onClick={cancel}>
           <XIcon />
         </button>
         <div className="ui-modal-title">
@@ -128,13 +136,13 @@ function Modal({
         <div className="ui-modal-actions">
           {shortcutHint && !phone && <span className="ui-modal-shortcut">{shortcutHint}</span>}
           {/* The X is the phone's Cancel; a second button would crowd the bar. */}
-          {!phone && (
+          {!phone && !hideCancel && (
             <Button variant="ghost" onClick={cancel}>
               {cancelLabel}
             </Button>
           )}
           <Button
-            variant="primary"
+            variant={primary.variant ?? "primary"}
             size={phone ? "lg" : "md"}
             icon={primary.icon}
             disabled={primary.disabled}

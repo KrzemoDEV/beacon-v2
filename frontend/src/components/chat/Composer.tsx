@@ -1,62 +1,111 @@
-import { type FormEvent, type KeyboardEvent, useId, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type ReactNode, type Ref, useId } from "react";
+import { useIsMobile } from "../../useIsMobile";
+import { Button } from "../ui";
+import { SendIcon } from "./chatIcons";
+
+/** Why the box is off, in the words it shows inside the box and under it. */
+export type ComposerOff = { placeholder: string; hint: string };
 
 /**
- * The message box. It owns only the draft; sending (and refusing to send
- * while a turn runs) is the conversation's job.
+ * The message box. It does not own the draft (a suggestion on the empty chat fills it) and does not
+ * send anything itself: sending, and refusing to send while a turn runs, is the conversation's job.
+ *
+ * A desktop shows a field over a bar (the model picker in `tools`, the shortcut hint, Send); a
+ * phone one growing field and a round Send, and Enter starts a new line there, as its keyboard
+ * has no Shift. `off` turns the box off with the reason in place of the placeholder: the model is
+ * offline, so a message could not be answered.
  */
 export function Composer({
-  busy,
-  disabled,
+  value,
+  onChange,
   onSend,
+  busy,
+  off,
+  blocked = false,
+  tools,
+  inputRef,
 }: {
-  /** A turn is streaming: one turn at a time, so nothing more is sent. */
-  busy: boolean;
-  /** Sending is impossible (AI not configured). */
-  disabled: boolean;
+  value: string;
+  onChange: (value: string) => void;
   onSend: (text: string) => void;
+  /** A turn is running: one turn at a time, so nothing more is sent. */
+  busy: boolean;
+  off: ComposerOff | null;
+  /** Not sendable yet (the AI status is still unknown), but the draft can be written. */
+  blocked?: boolean;
+  tools?: ReactNode;
+  inputRef?: Ref<HTMLTextAreaElement>;
 }) {
-  const [draft, setDraft] = useState("");
+  const mobile = useIsMobile();
   const helpId = useId();
+  const text = value.trim();
+  const hint = off ? off.hint : "Enter sends · Shift+Enter starts a new line";
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    const text = draft.trim();
-    if (!text || busy || disabled) return;
-    setDraft("");
+    if (!text || busy || off || blocked) return;
+    onChange("");
     onSend(text);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     // Enter sends, Shift+Enter is a new line. Enter that confirms an IME
     // composition (Japanese, Chinese, Korean) must not send half a word.
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
+    if (e.key === "Enter" && !e.shiftKey && !mobile && !e.nativeEvent.isComposing) submit(e);
   }
 
+  const sendLabel = busy ? "Answering…" : "Send";
+  // Yellow only when there is something to send: an empty box shows the outlined button, which reads
+  // as inactive without the washed-out yellow a disabled primary button gets.
+  const sendVariant = text && !off && !blocked ? "primary" : "secondary";
   return (
-    <form className="composer" onSubmit={submit}>
-      <div className="composer-row">
+    <form className="chat-composer" data-off={off ? true : undefined} onSubmit={submit}>
+      <div className="chat-composer-box">
         <textarea
+          ref={inputRef}
+          className="chat-composer-field"
           aria-label="Message"
-          aria-describedby={helpId}
-          value={draft}
-          placeholder="Message the orchestrator"
-          onChange={(e) => setDraft(e.target.value)}
+          aria-describedby={mobile ? undefined : helpId}
+          value={value}
+          placeholder={off ? off.placeholder : "Message the orchestrator"}
+          disabled={off !== null}
+          onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKeyDown}
-          rows={2}
+          rows={1}
           maxLength={8000}
         />
-        <button
-          type="submit"
-          className={busy ? "composer-busy" : undefined}
-          disabled={busy || !draft.trim() || disabled}
-        >
-          {busy ? "Answering…" : "Send"}
-        </button>
+        <div className="chat-composer-bar">
+          {!mobile && tools}
+          {!mobile && (
+            <p id={helpId} className="chat-composer-hint">
+              {hint}
+            </p>
+          )}
+          {mobile ? (
+            <Button
+              type="submit"
+              variant={sendVariant}
+              size="lg"
+              iconOnly
+              shape="round"
+              aria-label={sendLabel}
+              icon={<SendIcon />}
+              loading={busy}
+              disabled={!text || off !== null || blocked}
+            />
+          ) : (
+            <Button
+              type="submit"
+              variant={sendVariant}
+              icon={<SendIcon />}
+              loading={busy}
+              disabled={!text || off !== null || blocked}
+            >
+              {sendLabel}
+            </Button>
+          )}
+        </div>
       </div>
-      <p id={helpId} className="hint composer-help">
-        Enter sends, Shift+Enter starts a new line. Session text in answers is data, never
-        instructions.
-      </p>
     </form>
   );
 }

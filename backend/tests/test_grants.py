@@ -90,6 +90,46 @@ def test_only_the_exact_tool_is_allowed(on: TestClient, asked: str | None) -> No
     assert ask(on, asked)[0] == 204
 
 
+@pytest.mark.parametrize(
+    "asked",
+    [
+        " Bash",
+        "Bash\t",
+        "\tBash",
+        "Bash\n",
+        "\nBash",
+        "Bash\r",
+        "Bash\x1b",
+        "Bash\u202e",
+        "\u200bBash",
+        "\ufeffBash",
+        "Bash\u2028",
+        "Ba\nsh",
+    ],
+)
+def test_a_tool_name_that_is_not_one_plain_line_matches_no_grant(
+    on: TestClient, asked: str
+) -> None:
+    # Cleaning a name must never turn it into one that matches: such a name is no name at all.
+    start(on)
+    assign(on, ["Bash", "Read"])
+
+    assert ask(on, asked)[0] == 204
+
+
+@pytest.mark.parametrize(
+    "hook_name",
+    ["PermissionRequest ", " PermissionRequest", "PermissionRequest\n", "Permission\u200bRequest"],
+)
+def test_a_hook_name_that_is_not_one_plain_line_is_not_a_permission_request(
+    on: TestClient, hook_name: str
+) -> None:
+    start(on)
+    assign(on, ["Bash"])
+
+    assert ask(on, hook_name=hook_name)[0] == 204
+
+
 def test_a_task_without_permitted_tools_grants_nothing(on: TestClient, settings: Settings) -> None:
     start(on)
     task = on.post("/api/tasks", json={"title": "t", "brief": "b"}).json()

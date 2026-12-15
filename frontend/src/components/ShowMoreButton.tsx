@@ -1,3 +1,6 @@
+import { useIsMobile } from "../useIsMobile";
+import { Button } from "./ui";
+
 /** The "Show more" / "Show less" toggle under a clamped text; `controls` is the id of the text it opens. */
 export function ShowMoreButton({
   open,
@@ -12,15 +15,11 @@ export function ShowMoreButton({
   label: string;
   openLabel: string;
 }) {
+  // A quiet button, and the 44 px target on a phone.
+  const size = useIsMobile() ? "lg" : "sm";
   return (
-    <button
-      type="button"
-      className="btn-link btn-sm step-more"
-      aria-expanded={open}
-      aria-controls={controls}
-      onClick={onToggle}
-    >
+    <Button variant="ghost" size={size} aria-expanded={open} aria-controls={controls} onClick={onToggle}>
       {open ? openLabel : label}
-    </button>
+    </Button>
   );
 }

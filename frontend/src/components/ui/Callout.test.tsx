@@ -42,3 +42,19 @@ test("the body can hold block content", () => {
   expect(container.querySelector("p pre")).toBeNull();
   expect(screen.getByText(/make: \*\*\*/)).toBeInTheDocument();
 });
+
+test("the title is a heading of the level asked for, and plain text otherwise", () => {
+  const { rerender } = render(
+    <Callout tone="waiting" title="Waiting for permission">
+      Allow it?
+    </Callout>,
+  );
+  expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+
+  rerender(
+    <Callout tone="waiting" title="Waiting for permission" level={3}>
+      Allow it?
+    </Callout>,
+  );
+  expect(screen.getByRole("heading", { level: 3, name: "Waiting for permission" })).toBeInTheDocument();
+});

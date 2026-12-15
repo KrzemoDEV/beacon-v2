@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Link, type To } from "react-router";
+import { formatCount } from "./formatCount";
 
 export type UnderlineItem = {
   /** Which tab is open: matches `current`. */
@@ -54,7 +55,7 @@ export function UnderlineTabs({
                 aria-current={isOpen ? "page" : undefined}
               >
                 {item.label}
-                {item.count !== undefined && item.count > 0 && <span className="ui-underline-count">{item.count}</span>}
+                {item.count !== undefined && item.count > 0 && <span className="ui-underline-count">{formatCount(item.count)}</span>}
               </Link>
             </li>
           );

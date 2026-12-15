@@ -1,116 +1,138 @@
-import { useState } from "react";
-import { Link } from "react-router";
+import type { ReactNode } from "react";
 import type { SessionSummary, TaskSummary } from "../../api/client";
-import { ago, needsYou } from "../../sessions";
-import { CopyButton } from "../CopyButton";
-import { StatusPill } from "../StatusPill";
-import { MessageLine } from "./MessageLine";
-import { AckButton, TaskChip, sessionPath, whereLabel } from "./SessionBits";
+import type { SessionStats } from "../../api/sessions";
+import { useSessionsWithStatus } from "../../sessionQueries";
+import { STATUS_ORDER, needsYou } from "../../sessions";
+import { BellIcon, PulseIcon } from "../icons";
+import { EmptyState, SectionCount, SectionHeader, SegmentedTabs } from "../ui";
+import { ReviewBand } from "./NeedsYouCard";
+import { SessionCard } from "./SessionCard";
+import { useUrlChoice } from "./useUrlChoice";
 
 type Filter = "needs" | "working" | "all";
 
-const EMPTY: Record<Filter, string> = {
-  needs:
-    "Nothing needs you. A session that waits, fails or finishes shows up here until you Ack it.",
-  working: "No session is working right now.",
-  all: "No sessions yet. Connect a machine and start Claude Code or omp.",
-};
-
 /**
- * The sessions page on a phone: a filter and a list of cards, not the four
- * summary tiles and a four-column table. It opens on "Needs you" when
- * something does, because that is what a phone is picked up for; a tap on a
- * card opens the session, and Ack is on the card.
+ * The sessions page on a phone: three tabs and a list of cards, under the KPI strip. "Needs you"
+ * (the page's first screen) shows what needs you, then what is working now; "Working" and "All"
+ * are one list. A tap on a card opens the session; Ack and Reply are on the card, 44 px high.
  */
 export function MobileSessions({
   sessions,
+  stats,
   tasks,
   now,
 }: {
   sessions: SessionSummary[];
+  stats: SessionStats | undefined;
   /** session_id -> the task it holds. */
   tasks: Map<string, TaskSummary>;
   now: number;
 }) {
+  const [filter, setFilter] = useUrlChoice<Filter>("show", ["needs", "working", "all"], "needs");
   const needs = needsYou(sessions);
-  const working = sessions.filter((s) => s.status === "working");
-  // Chosen once, when the page opens: acking the last alert must not move the
-  // list to another filter under the thumb.
-  const [filter, setFilter] = useState<Filter>(needs.length > 0 ? "needs" : "all");
-  const shown = { needs, working, all: sessions }[filter];
-  const chips: { id: Filter; label: string; count: number }[] = [
-    { id: "needs", label: "Needs you", count: needs.length },
-    { id: "working", label: "Working", count: working.length },
-    { id: "all", label: "All", count: sessions.length },
-  ];
+  const total = stats ? STATUS_ORDER.reduce((sum, status) => sum + stats.by_status[status], 0) : sessions.length;
+  // The page's list is the newest page of sessions: when the server has more, Working asks for itself.
+  const capped = total > sessions.length;
+  const remoteWorking = useSessionsWithStatus("working", capped && filter !== "all");
+  const working = capped && remoteWorking.data ? remoteWorking.data : sessions.filter((s) => s.status === "working");
+  const counts = {
+    needs: stats?.alerting ?? needs.length,
+    working: stats?.by_status.working ?? working.length,
+    all: total,
+  };
 
   return (
     <>
-      <div className="filter-chips" role="group" aria-label="Show sessions">
-        {chips.map(({ id, label, count }) => (
-          <button
-            key={id}
-            type="button"
-            className={filter === id ? "filter-chip active" : "filter-chip"}
-            aria-pressed={filter === id}
-            onClick={() => setFilter(id)}
-          >
-            {label}
-            <span className="count">{count}</span>
-          </button>
-        ))}
-      </div>
-      {shown.length === 0 ? (
-        <div className="empty">
-          <p>{EMPTY[filter]}</p>
-          {filter !== "all" && sessions.length > 0 && (
-            <button type="button" onClick={() => setFilter("all")}>
-              Show all sessions
-            </button>
-          )}
-        </div>
-      ) : (
-        <ul className="scards">
-          {shown.map((s) => (
-            <SessionCard key={s.session_id} session={s} task={tasks.get(s.session_id)} now={now} />
-          ))}
-        </ul>
+      <SegmentedTabs
+        fill
+        label="Show sessions"
+        value={filter}
+        onChange={(value) => setFilter(value as Filter)}
+        items={[
+          { value: "needs", label: "Needs you", count: counts.needs, tone: "accent" },
+          { value: "working", label: "Working", count: counts.working, tone: "working" },
+          { value: "all", label: "All", count: counts.all },
+        ]}
+      />
+      {filter === "needs" && (
+        <>
+          <Section title="Needs you" icon={<BellIcon />} tone="accent" note="longest wait first" sessions={needs} tasks={tasks} now={now}>
+            <EmptyState size="sm" tone="done" title="Nothing needs you">
+              A session that waits, fails or finishes shows up here until you Ack it.
+            </EmptyState>
+          </Section>
+          <ReviewBand short />
+        </>
+      )}
+      {filter !== "all" && (
+        <Section
+          title="Working now"
+          icon={<PulseIcon />}
+          tone="working"
+          count={counts.working}
+          sessions={working}
+          tasks={tasks}
+          now={now}
+        >
+          <EmptyState size="sm" title="No session is working right now">
+            A session that starts a turn shows up here.
+          </EmptyState>
+        </Section>
+      )}
+      {filter === "all" && (
+        <Section title="All sessions" icon={<PulseIcon />} tone="sessions" count={counts.all} sessions={sessions} tasks={tasks} now={now}>
+          <EmptyState size="sm" title="No sessions yet">
+            Connect a machine and start Claude Code or omp: its sessions appear here.
+          </EmptyState>
+        </Section>
       )}
     </>
   );
 }
 
-function SessionCard({
-  session: s,
-  task,
+function Section({
+  title,
+  icon,
+  tone,
+  note,
+  count,
+  sessions,
+  tasks,
   now,
+  children,
 }: {
-  session: SessionSummary;
-  task: TaskSummary | undefined;
+  title: string;
+  icon: ReactNode;
+  tone: "accent" | "working" | "sessions";
+  /** A muted word at the end of the heading ("longest wait first"). */
+  note?: string;
+  count?: number;
+  sessions: SessionSummary[];
+  tasks: Map<string, TaskSummary>;
   now: number;
+  /** Shown when `sessions` is empty. */
+  children: ReactNode;
 }) {
-  const classes = ["scard", `st-${s.status}`, s.alerting && "alerting", s.stale && "stale"];
   return (
-    <li className={classes.filter(Boolean).join(" ")}>
-      <div className="scard-top">
-        <StatusPill status={s.status} />
-        {s.stale && <span className="chip chip-stale">stale</span>}
-        <span className="spacer" />
-        <time className="seen mono" dateTime={s.last_event_received_at}>
-          {ago(s.last_event_received_at, now)} ago
-        </time>
-      </div>
-      {/* The title is the card's link: its ::after stretches over the card. */}
-      <Link className="session-link scard-title" to={sessionPath(s.session_id)}>
-        {whereLabel(s)}
-      </Link>
-      <MessageLine session={s} />
-      <div className="scard-foot">
-        {task && <TaskChip task={task} />}
-        <span className="spacer" />
-        <CopyButton value={s.session_id} text="Copy ID" what={`of ${whereLabel(s)}`} />
-        {s.alerting && <AckButton session={s} />}
-      </div>
-    </li>
+    <div className="sess-phone-section" data-focus-home tabIndex={-1}>
+      <SectionHeader
+        size="sm"
+        tone={tone}
+        icon={icon}
+        title={title}
+        end={note ? <span className="sess-phone-note">{note}</span> : count !== undefined ? <SectionCount size="sm">{count}</SectionCount> : undefined}
+      />
+      {sessions.length === 0 ? (
+        children
+      ) : (
+        <ul className="sess-card-list">
+          {sessions.map((s) => (
+            <li key={s.session_id}>
+              <SessionCard session={s} task={tasks.get(s.session_id)} now={now} size="lg" />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

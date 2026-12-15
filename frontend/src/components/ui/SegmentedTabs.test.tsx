@@ -117,3 +117,9 @@ test("Alt + arrow is left to the browser (back and forward)", async () => {
   expect(screen.getByRole("radio", { name: "All 9" })).toBeChecked();
   expect(screen.getByRole("radio", { name: "All 9" })).toHaveFocus();
 });
+
+test("a big count is written with a thousands separator", () => {
+  render(<SegmentedTabs label="Status" items={[{ value: "all", label: "All", count: 4821 }]} value="all" onChange={() => undefined} />);
+
+  expect(screen.getByRole("radio", { name: "All 4,821" })).toBeInTheDocument();
+});

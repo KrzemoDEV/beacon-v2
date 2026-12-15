@@ -9,7 +9,7 @@
 @media (max-width: 860px) {
   /* The `ui-` controls size themselves (a `size` prop), so they are left out. */
   :where(
-      button:not(.btn-link, .llm-toggle, .ui-button, .ui-tab, .ui-chip, .ui-switch),
+      button:not(.btn-link, .ui-button, .ui-tab, .ui-chip, .ui-switch),
       select,
       input:not([type="checkbox"], [type="radio"]),
       textarea
@@ -31,82 +31,6 @@
 .shell-mobile .content {
   min-width: 0;
   overflow-x: clip;
-}
-
-/* --- Sessions as cards ---------------------------------------------------------------- */
-.filter-chips {
-  display: flex;
-  gap: 0.5rem;
-  margin-bottom: 0.9rem;
-  overflow-x: auto;
-}
-.filter-chip {
-  flex: 1 0 auto;
-  gap: 0.4rem;
-  padding-inline: 0.6rem;
-  border-radius: var(--radius-pill);
-  background: var(--color-surface);
-}
-.filter-chip .count {
-  min-width: 1.4rem;
-  padding: 0 0.4rem;
-  border-radius: var(--radius-pill);
-  background: var(--color-overlay);
-  font-size: 0.8125rem;
-  text-align: center;
-}
-.filter-chip.active {
-  color: var(--color-accent-ink);
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-}
-.filter-chip.active .count {
-  background: color-mix(in srgb, var(--color-accent-ink) 18%, transparent);
-}
-.scards {
-  display: grid;
-  gap: 0.75rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.scard {
-  position: relative;
-  display: grid;
-  gap: 0.5rem;
-  padding: 0.9rem 1rem;
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-left-width: 4px;
-  border-radius: var(--radius-lg);
-}
-.scard.alerting.st-waiting {
-  border-left-color: var(--color-waiting);
-}
-.scard.alerting.st-done {
-  border-left-color: var(--color-done);
-}
-.scard.alerting.st-error {
-  border-left-color: var(--color-error);
-}
-.scard.stale {
-  opacity: 0.75;
-}
-.scard-top,
-.scard-foot {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-.scard-title {
-  font-size: 1.0625rem;
-}
-/* What is clickable inside the card sits above the title link's stretched ::after. */
-.scard a:not(.session-link),
-.scard button,
-.scard [role="alert"] {
-  position: relative;
-  z-index: 1;
 }
 
 /* --- Tables as stacked cards ---------------------------------------------------------- */
@@ -204,10 +128,6 @@
   table.stack td.minor {
     display: none;
   }
-  /* The row that opens under a call or page is a card of its own. */
-  table.stack tr.llm-detail-row {
-    padding: 0.5rem;
-  }
 }
 
 /* --- Pages: the list first, the form to add to it after -------------------------------- */
@@ -216,49 +136,12 @@
   order: 1;
 }
 
-/* --- Chat: the conversation fills the screen, the composer stays in reach ---------------- */
-/* The top bar (3.25rem, its 1px border and the top safe area) and the page padding (1rem above,
-   5.5rem and the bottom safe area below, room for the tab bar) come off the window's height. */
-.shell-mobile .chat {
-  grid-template-rows: auto minmax(0, 1fr);
-  height: calc(
-    100dvh - 3.25rem - 1px - 6.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)
-  );
-  min-height: 22rem;
-}
-/* The conversation list is one row to swipe, not a block above the conversation. */
-.shell-mobile .chat-list {
-  flex-direction: row;
-  align-items: stretch;
-  max-height: none;
-  overflow: auto hidden;
-}
-.shell-mobile .chat-list-head {
-  flex: none;
-  padding: 0.4rem 0.75rem;
-  border-bottom: 0;
-}
-.shell-mobile .chat-list-items {
-  display: flex;
-}
-.shell-mobile .chat-list-items a {
-  min-width: 10rem;
-  max-width: 14rem;
-  border-bottom: 0;
-  border-left: 1px solid var(--color-line);
-}
-.shell-mobile .chat-log {
-  max-height: none;
-}
-
 /* --- Tabs inside a page: one row to swipe --------------------------------------------- */
-.shell-mobile .project-tabs,
-.shell-mobile .page-tabs {
+.shell-mobile .project-tabs {
   flex-wrap: nowrap;
   overflow-x: auto;
 }
-.shell-mobile .project-tabs .tab,
-.shell-mobile .page-tabs .tab {
+.shell-mobile .project-tabs .tab {
   flex: none;
 }
 

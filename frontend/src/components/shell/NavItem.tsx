@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import { Link } from "react-router";
-import type { Tone } from "../ui";
+import { formatCount, type Tone } from "../ui";
 
 /** A count beside a page: what it counts is said in words for a screen reader. */
 export type NavBadge = { count: number; label: string; accent: boolean };
@@ -42,7 +42,7 @@ export function NavItem({
         <>
           {/* A space between the label and the count keeps the link's name "Sessions 2 need you"; the flex layout does not draw it. */}{" "}
           <span className="app-nav-count">
-            {badge.count}
+            {formatCount(badge.count)}
             <span className="visually-hidden"> {badge.label}</span>
           </span>
         </>

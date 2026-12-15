@@ -1,9 +1,14 @@
 import { Link, type To } from "react-router";
 
-/** The way back from a detail page to its list ("Sessions", "Tasks"). Its name reads "Back to Sessions". */
-export function BackLink({ to, children }: { to: To; children: string }) {
+/**
+ * The way back from a detail page to its list ("Sessions", "Tasks"). Its name reads "Back to Sessions".
+ * `replace` swaps the current history entry instead of adding one: for a page whose state lives in
+ * the address (a call opened with `?call=`), so the browser's Back from the list does not return
+ * to the page just left.
+ */
+export function BackLink({ to, replace = false, children }: { to: To; replace?: boolean; children: string }) {
   return (
-    <Link to={to} className="ui-back-link">
+    <Link to={to} replace={replace} className="ui-back-link">
       <svg
         viewBox="0 0 24 24"
         width="16"

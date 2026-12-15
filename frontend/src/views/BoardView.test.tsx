@@ -1,6 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
+import { stubViewport } from "../test/viewport";
 import {
   FakeEventSource,
   health,
@@ -13,6 +14,7 @@ import {
   session,
   task,
 } from "../test/fakes";
+import { sessionStats, taskCounts } from "../test/sessionFakes";
 
 const NOW = "2026-11-21T12:10:00Z";
 
@@ -32,25 +34,22 @@ afterEach(() => {
 function routes(overrides: Parameters<typeof routeFetch>[0] = {}) {
   return routeFetch({
     "GET /api/sessions": () => json(200, []),
+    "GET /api/sessions/stats": () => json(200, sessionStats()),
     "GET /api/tasks": () => json(200, []),
+    "GET /api/tasks/counts": () => json(200, taskCounts()),
     "GET /api/machines": () => json(200, []),
     "GET /api/projects": () => json(200, []),
     "GET /api/health": () => json(200, health()),
     "GET /api/ledger/health": () => json(200, { pending_reviews: 0, default_partition_rows: 0 }),
+    "GET /api/ledger/quarantine": () => json(200, []),
     ...overrides,
   });
 }
 
 // The regions appear once the sessions have loaded, so they are awaited.
-function monitor() {
-  return screen.findByRole("region", { name: "Session monitor" });
-}
-function needsYou() {
-  return screen.findByRole("region", { name: "Needs you" });
-}
-function strip() {
-  return screen.findByRole("region", { name: "Summary" });
-}
+const monitor = () => screen.findByRole("region", { name: "Session monitor" });
+const needsYou = () => screen.findByRole("region", { name: "Needs you" });
+const tile = (name: string) => screen.findByRole("group", { name });
 
 /** A session that waits for permission since `at`. */
 function waiting(id: string, at: string, overrides = {}) {
@@ -64,456 +63,187 @@ function waiting(id: string, at: string, overrides = {}) {
   });
 }
 
-test("says it is loading until the sessions arrive", () => {
+test("while the sessions load, the page keeps its shape with skeletons, not a bare 'Loading…'", () => {
   routes({ "GET /api/sessions": () => new Promise<Response>(() => {}) });
   renderWithProviders("/sessions");
-  expect(screen.getByText("Loading…")).toBeInTheDocument();
+  expect(screen.getByText("Loading sessions")).toBeInTheDocument();
+  expect(screen.getByText("Loading the sessions summary")).toBeInTheDocument();
+  expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
 });
 
-test("a failed read says why, with no board to mislead", async () => {
+test("a failed read says what failed and offers Retry, with no board to mislead", async () => {
   routes({ "GET /api/sessions": () => json(500, { detail: "database is down" }) });
   renderWithProviders("/sessions");
-  expect(await screen.findByRole("alert")).toHaveTextContent("database is down");
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not load sessions");
+  expect(alert).toHaveTextContent("database is down");
+  expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Session monitor" })).not.toBeInTheDocument();
 });
 
-test("no sessions leaves the monitor with its empty hint, and nothing needs you", async () => {
+test("with no sessions the monitor says what to do, and nothing needs you", async () => {
   routes();
   renderWithProviders("/sessions");
 
-  expect((await monitor()).querySelector(".empty")).not.toBeNull();
-  expect(within(await needsYou()).getByText(/Nothing needs you/)).toBeInTheDocument();
+  const empty = await monitor();
+  expect(within(empty).getByText("No sessions yet")).toBeInTheDocument();
+  expect(within(empty).getByRole("link", { name: "Add a machine" })).toHaveAttribute("href", "/machines");
+  expect(within(await needsYou()).getByText("Nothing needs you")).toBeInTheDocument();
 });
 
-test("lists sessions once the stream says hello", async () => {
+// --- the KPI tiles ----------------------------------------------------------------------------------
+
+test("the tiles show the server's true counts, not a count of the list the page holds", async () => {
   routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        session({ project: "mopla", last_turn_kind: "prompt", last_turn_message: "run the tests" }),
-      ]),
-  });
-  renderWithProviders("/sessions");
-  act(() => FakeEventSource.latest().emit("hello", {}));
-
-  const row = (await within(await monitor()).findByText("mopla")).closest("tr")!;
-  expect(within(row).getByText("working")).toBeInTheDocument();
-  expect(within(row).getByText("mac-mini")).toBeInTheDocument();
-  expect(within(row).getByText("\u201crun the tests\u201d")).toBeInTheDocument();
-  // 12:00:00 against the 12:10:00 clock.
-  expect(within(row).getByText("10 min ago")).toBeInTheDocument();
-});
-
-test("a streamed session update replaces its row", async () => {
-  routes({ "GET /api/sessions": () => json(200, [session()]) });
-  renderWithProviders("/sessions");
-  act(() => FakeEventSource.latest().emit("hello", {}));
-  await within(await monitor()).findByText("working");
-
-  const update = session({
-    status: "waiting",
-    alerting: true,
-    last_message: "Claude needs your permission to use Bash",
-    last_event_received_at: "2026-11-21T12:01:00Z",
-  });
-  act(() => FakeEventSource.latest().emit("session", { type: "session", session: update }));
-
-  expect(await within(await monitor()).findByText("waiting")).toBeInTheDocument();
-  expect(within(await monitor()).queryByText("working")).not.toBeInTheDocument();
-  expect(within(await needsYou()).getByText("waiting")).toBeInTheDocument();
-  expect(document.title).toBe("(1) Sessions · Beacon");
-});
-
-test("a row shows its tool, what the session wants to run and the task it holds", async () => {
-  routes({
-    "GET /api/sessions": () => json(200, [waiting("s1", "2026-11-21T12:08:00Z", { project: "billing-api" })]),
-    "GET /api/tasks": () =>
-      json(200, [task({ task_id: "t9", title: "Fix flaky invoice test", status: "in_progress", assignment: lease({ session_id: "s1", task_id: "t9" }) })]),
-  });
-  renderWithProviders("/sessions");
-
-  const row = (await within(await monitor()).findByText("wants to run", { exact: false })).closest("tr")!;
-  expect(within(row).getByText("Bash")).toBeInTheDocument();
-  expect(within(row).getByText("rm -rf .pytest_cache")).toBeInTheDocument();
-  expect(await within(row).findByRole("link", { name: "task: Fix flaky invoice test" })).toHaveAttribute(
-    "href",
-    "/tasks/t9",
-  );
-});
-
-test("a row shows the command without the set and cd noise, and the whole text in the tooltip", async () => {
-  const message = "Bash: set -euo pipefail\ncd /home/dev/beacon && uv run pytest -q";
-  routes({
-    "GET /api/sessions": () => json(200, [waiting("s1", "2026-11-21T12:08:00Z", { last_message: message })]),
-  });
-  renderWithProviders("/sessions");
-
-  const row = (await within(await monitor()).findByText("wants to run", { exact: false })).closest("tr")!;
-
-  expect(within(row).getByText("uv run pytest -q")).toBeInTheDocument();
-  expect(row).not.toHaveTextContent("set -euo pipefail");
-  expect(row.querySelector(".msg")).toHaveAttribute("title", message);
-  // Needs you shows the same line, cleaned the same way.
-  expect(within(await needsYou()).getByText("uv run pytest -q")).toBeInTheDocument();
-});
-
-test("a row shows a file as its directory, muted, and its name", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        session({
-          status: "waiting",
-          alerting: true,
-          last_message: "Read: /home/dev/beacon/src/lib/format.ts",
-          cwd: "/home/dev/beacon",
+    // The list is the newest page; the server knows of far more sessions.
+    "GET /api/sessions": () => json(200, [waiting("s1", "2026-11-21T12:04:00Z")]),
+    "GET /api/sessions/stats": () =>
+      json(
+        200,
+        sessionStats({
+          alerting: 12,
+          oldest_alert_at: "2026-11-21T12:04:00Z",
+          by_status: { working: 30, waiting: 7, error: 5, idle: 10, done: 48 },
         }),
-      ]),
+      ),
   });
   renderWithProviders("/sessions");
 
-  const row = (await within(await monitor()).findByText("format.ts")).closest("tr")!;
+  const needs = await tile("Needs you");
+  expect(within(needs).getByText("12")).toBeInTheDocument();
+  expect(within(needs).getByText("of 100 sessions")).toBeInTheDocument();
+  expect(within(needs).getByText("Oldest waits")).toHaveTextContent("Oldest waits 6 min");
 
-  expect(within(row).getByText("src/lib/")).toBeInTheDocument();
-  expect(within(row).getByText("Read")).toBeInTheDocument();
+  const sessions = await tile("Sessions");
+  expect(within(sessions).getByText("100")).toBeInTheDocument();
+  expect(within(sessions).getByRole("img", { name: /30 working, 7 waiting, 5 error, 10 idle, 48 done/ })).toBeInTheDocument();
 });
 
-test("a finished answer in a row is plain text: no markdown marks, a table as cells", async () => {
+test("Tasks by status is a chart with a sentence for a screen reader, and counts what is in flight", async () => {
   routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        session({
-          status: "idle",
-          last_turn_kind: "finished",
-          last_turn_message: "**Done** with `x`\n\n| Co | Wynik |\n|---|---|\n| a | b |",
+    "GET /api/sessions": () => json(200, [session()]),
+    "GET /api/tasks/counts": () =>
+      json(200, taskCounts({ queued: 2, assigned: 1, in_progress: 1, blocked: 1, review: 1, done: 9, failed: 1 })),
+  });
+  renderWithProviders("/sessions");
+
+  const tasks = await tile("Tasks by status");
+  // Assigned and in progress are one bar, "Active"; in flight is everything between queued and closed.
+  expect(within(tasks).getByRole("img", { name: "Tasks by status: 2 queued, 2 active, 1 blocked, 1 review, 9 done, 1 failed" })).toBeInTheDocument();
+  expect(within(tasks).getByText("4")).toBeInTheDocument();
+  expect(within(tasks).getByText("in flight")).toBeInTheDocument();
+});
+
+test("the Projects tile lists the busiest projects with their sessions split by status", async () => {
+  const zero = { working: 0, waiting: 0, error: 0, idle: 0, done: 0 };
+  routes({
+    "GET /api/sessions": () => json(200, [session()]),
+    "GET /api/projects": () => json(200, [project({ project_id: "p1", name: "billing-api" })]),
+    "GET /api/sessions/stats": () =>
+      json(
+        200,
+        sessionStats({
+          by_status: { ...zero, working: 3, done: 1 },
+          by_project: [{ project_id: "p1", stale: 0, by_status: { ...zero, working: 3, done: 1 } }],
         }),
-      ]),
+      ),
   });
   renderWithProviders("/sessions");
 
-  const row = (await within(await monitor()).findByText("Finished")).closest("tr")!;
-
-  expect(row.querySelector(".msg-text")).toHaveTextContent("Done with x \u21b5 Co \u00b7 Wynik \u21b5 a \u00b7 b");
-  expect(row.querySelector(".msg-text")).not.toHaveTextContent(/[*`|]/);
+  const projects = await tile("Projects");
+  expect(within(projects).getByText("active · 4 sessions")).toBeInTheDocument();
+  expect(await within(projects).findByText("billing-api")).toBeInTheDocument();
+  expect(within(projects).getByRole("img", { name: "Sessions of billing-api: 3 working, 1 done" })).toBeInTheDocument();
 });
 
-test("a row keeps the ellipsis of a message the server clipped, once", async () => {
+test("the Machines tile counts the machines reporting and names the quietest", async () => {
   routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        session({ status: "idle", last_turn_kind: "finished", last_turn_message: `All done, here is why\u2026` }),
-      ]),
-  });
-  renderWithProviders("/sessions");
-
-  const row = (await within(await monitor()).findByText("Finished")).closest("tr")!;
-
-  expect(row.querySelector(".msg-text")).toHaveTextContent(/^\u201cAll done, here is why\u2026\u201d$/);
-});
-
-test("a session's own words are text, never markup", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        session({
-          status: "idle",
-          last_turn_kind: "finished",
-          last_turn_message: "<img src=x onerror=alert(1)> done",
-        }),
-      ]),
-  });
-  renderWithProviders("/sessions");
-
-  const row = (await within(await monitor()).findByText("Finished")).closest("tr")!;
-  expect(row.querySelector("img")).toBeNull();
-  expect(within(row).getByText(/<img src=x onerror=alert\(1\)> done/)).toBeInTheDocument();
-});
-
-test("a working session shows its last prompt, not the tool call it is running", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        session({
-          status: "working",
-          last_message: "Bash: uv run pytest -q",
-          last_turn_kind: "prompt",
-          last_turn_message: "Fix the flaky invoice test",
-        }),
-      ]),
-  });
-  renderWithProviders("/sessions");
-
-  const row = (await within(await monitor()).findByText("Prompt")).closest("tr")!;
-
-  expect(row.querySelector(".msg-text")).toHaveTextContent(/^\u201cFix the flaky invoice test\u201d$/);
-  expect(within(row).queryByText("Bash")).not.toBeInTheDocument();
-  expect(within(row).queryByText("uv run pytest -q")).not.toBeInTheDocument();
-  expect(row.querySelector(".msg")).toHaveAttribute("title", "Fix the flaky invoice test");
-});
-
-test("an idle session shows its last answer under FINISHED, whatever tool ran after it", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        session({
-          status: "idle",
-          last_message: "Read: src/app.py",
-          last_turn_kind: "finished",
-          last_turn_message: "All green.",
-        }),
-      ]),
-  });
-  renderWithProviders("/sessions");
-
-  const row = (await within(await monitor()).findByText("Finished")).closest("tr")!;
-
-  expect(row.querySelector(".msg-text")).toHaveTextContent(/^\u201cAll green\.\u201d$/);
-  expect(within(row).queryByText("Read")).not.toBeInTheDocument();
-});
-
-test("a prompt that looks like a tool call is still shown as the prompt's words", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [session({ last_turn_kind: "prompt", last_turn_message: "Bash: explain what this does" })]),
-  });
-  renderWithProviders("/sessions");
-
-  const row = (await within(await monitor()).findByText("Prompt")).closest("tr")!;
-
-  expect(row.querySelector(".msg-text")).toHaveTextContent("\u201cBash: explain what this does\u201d");
-  expect(row.querySelector(".chip-tool-call")).toBeNull();
-});
-
-test("a waiting session still shows the permission request, not an old answer", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        waiting("s1", "2026-11-21T12:08:00Z", {
-          last_turn_kind: "finished",
-          last_turn_message: "An old answer",
-        }),
-      ]),
-  });
-  renderWithProviders("/sessions");
-
-  const row = (await within(await monitor()).findByText("wants to run", { exact: false })).closest("tr")!;
-
-  expect(within(row).getByText("Bash")).toBeInTheDocument();
-  expect(within(row).getByText("rm -rf .pytest_cache")).toBeInTheDocument();
-  expect(within(row).queryByText(/An old answer/)).not.toBeInTheDocument();
-  // Needs you shows the same request.
-  expect(within(await needsYou()).getByText("rm -rf .pytest_cache")).toBeInTheDocument();
-});
-
-test("a failed session shows its failure, not an old prompt", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        session({
-          status: "error",
-          alerting: true,
-          last_message: "rate_limit",
-          last_turn_kind: "prompt",
-          last_turn_message: "An old prompt",
-        }),
-      ]),
-  });
-  renderWithProviders("/sessions");
-
-  const row = (await within(await monitor()).findByText("Failed")).closest("tr")!;
-
-  expect(within(row).getByText("rate_limit")).toBeInTheDocument();
-  expect(within(row).queryByText(/An old prompt/)).not.toBeInTheDocument();
-});
-
-test("Needs you shows a finished session's last answer", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        session({
-          status: "done",
-          alerting: true,
-          last_turn_kind: "finished",
-          last_turn_message: "Shipped it.",
-        }),
-      ]),
-  });
-  renderWithProviders("/sessions");
-
-  const card = await needsYou();
-
-  expect(await within(card).findByText("\u201cShipped it.\u201d")).toBeInTheDocument();
-  expect(within(card).getByText("Finished")).toBeInTheDocument();
-});
-
-test("a closed session with no turn says the session closed", async () => {
-  routes({
-    "GET /api/sessions": () => json(200, [session({ status: "done", last_message: null })]),
-  });
-  renderWithProviders("/sessions");
-
-  expect(await within(await monitor()).findByText("session closed")).toBeInTheDocument();
-});
-
-test("a session with no turn yet says there is no message, whatever tool it ran", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [session({ status: "idle", last_message: "Bash: ls", last_turn_kind: null })]),
-  });
-  renderWithProviders("/sessions");
-
-  const row = (await within(await monitor()).findByText("No message yet")).closest("tr")!;
-
-  expect(within(row).queryByText("ls")).not.toBeInTheDocument();
-});
-
-test("a session in a project links to the project", async () => {
-  routes({
-    "GET /api/sessions": () => json(200, [session({ project: "beacon", project_id: "p1" })]),
-    "GET /api/projects": () => json(200, [project({ slug: "demo" })]),
-  });
-  renderWithProviders("/sessions");
-  const link = await within(await monitor()).findByRole("link", { name: "beacon" });
-  expect(link).toHaveAttribute("href", "/projects/demo");
-});
-
-test("a row opens its session", async () => {
-  routes({
-    "GET /api/sessions": () => json(200, [session({ session_id: "s7" })]),
-    "GET /api/sessions/s7": () =>
-      json(200, { ...session({ session_id: "s7" }), recent_events: [] }),
-  });
-  const { router } = renderWithProviders("/sessions");
-
-  await userEvent.click(await within(await monitor()).findByRole("link", { name: "mac-mini, open session" }));
-
-  expect(router.state.location.pathname).toBe("/sessions/s7");
-});
-
-test("Quarantine is offered for a session in a project only", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        session({ session_id: "in", machine: "alpha", project_id: "p1" }),
-        session({ session_id: "out", machine: "beta", project_id: null }),
-      ]),
-    "GET /api/ledger/quarantine": () => json(200, []),
-  });
-  renderWithProviders("/sessions");
-
-  const inProject = (await within(await monitor()).findByText("alpha")).closest("tr")!;
-  const outside = within(await monitor()).getByText("beta").closest("tr")!;
-  expect(within(inProject).getByRole("button", { name: /Quarantine/ })).toBeInTheDocument();
-  expect(within(outside).queryByRole("button", { name: /Quarantine/ })).not.toBeInTheDocument();
-});
-
-test("Needs you lists the alerting sessions, the longest wait first", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        waiting("recent", "2026-11-21T12:08:00Z", { machine: "recent-box" }),
-        session({ session_id: "fine", machine: "fine-box" }),
-        waiting("long", "2026-11-21T11:56:00Z", { machine: "long-box" }),
-      ]),
-  });
-  renderWithProviders("/sessions");
-
-  const items = await within(await needsYou()).findAllByRole("listitem");
-  expect(items.map((item) => within(item).getByRole("link", { name: /box/ }).textContent)).toEqual([
-    "long-box \u00b7 beacon",
-    "recent-box \u00b7 beacon",
-  ]);
-  // The age of each wait, from Beacon's receive time.
-  expect(within(items[0]).getByText("14 min")).toBeInTheDocument();
-  expect(within(items[1]).getByText("2 min")).toBeInTheDocument();
-});
-
-test("ledger proposals waiting are counted under Needs you, and link to Review", async () => {
-  routes({
-    "GET /api/sessions": () => json(200, [waiting("a", "2026-11-21T12:08:00Z")]),
-    "GET /api/ledger/health": () => json(200, { pending_reviews: 2, default_partition_rows: 0 }),
-  });
-  renderWithProviders("/sessions");
-
-  expect(await within(await needsYou()).findByText("2 ledger proposals wait")).toBeInTheDocument();
-  expect(within(await needsYou()).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/review");
-});
-
-test("with no proposals waiting the Needs you card has no Review line", async () => {
-  routes({ "GET /api/sessions": () => json(200, [waiting("a", "2026-11-21T12:08:00Z")]) });
-  renderWithProviders("/sessions");
-
-  await within(await needsYou()).findByText("waiting");
-  expect(within(await needsYou()).queryByRole("link", { name: "Review" })).not.toBeInTheDocument();
-});
-
-test("the summary strip counts what needs you, the sessions by status, tasks and stale ones", async () => {
-  routes({
-    "GET /api/sessions": () =>
-      json(200, [
-        waiting("w", "2026-11-21T11:56:00Z"),
-        session({ session_id: "e", status: "error", alerting: true, last_event_received_at: "2026-11-21T12:04:00Z" }),
-        session({ session_id: "d", status: "done", alerting: true, last_event_received_at: "2026-11-21T12:05:00Z" }),
-        session({ session_id: "k", status: "idle", stale: true, machine: "edge-box" }),
-        session({ session_id: "g" }),
-      ]),
-    "GET /api/tasks": () =>
-      json(200, [
-        task({ task_id: "1", status: "in_progress" }),
-        task({ task_id: "2", status: "blocked" }),
-        task({ task_id: "3", status: "review" }),
-        task({ task_id: "4", status: "queued" }),
-      ]),
-  });
-  renderWithProviders("/sessions");
-
-  const needs = within(await within(await strip()).findByRole("group", { name: "Needs you" }));
-  expect(needs.getByText("3")).toBeInTheDocument();
-  expect(needs.getByText("1 waiting")).toBeInTheDocument();
-  expect(needs.getByText("1 error")).toBeInTheDocument();
-  expect(needs.getByText("1 done")).toBeInTheDocument();
-  expect(needs.getByText("14 min")).toBeInTheDocument(); // the oldest wait
-
-  const all = within(within(await strip()).getByRole("group", { name: "Sessions" }));
-  expect(all.getByText("5")).toBeInTheDocument();
-  expect(all.getByText("working", { exact: false })).toHaveTextContent("working 1");
-
-  const tasks = within(await within(await strip()).findByRole("group", { name: "Tasks in flight" }));
-  await tasks.findByText("2"); // in progress and blocked
-  expect(tasks.getByRole("link", { name: "Open the board" })).toHaveAttribute("href", "/tasks");
-
-  const stale = within(within(await strip()).getByRole("group", { name: "Stale" }));
-  expect(stale.getByText("1")).toBeInTheDocument();
-  expect(stale.getByText("edge-box")).toBeInTheDocument();
-});
-
-test("the machines tile counts the machines reporting and names the quietest", async () => {
-  routes({
+    "GET /api/sessions": () => json(200, [session()]),
     "GET /api/machines": () =>
       json(200, [
-        machine({ machine_id: "a", name: "mac-mini", last_seen_at: "2026-11-21T12:09:00Z" }),
-        machine({ machine_id: "b", name: "edge-box", last_seen_at: "2026-11-21T09:10:00Z" }),
+        machine({ machine_id: "m1", name: "studio", last_seen_at: "2026-11-21T12:09:00Z" }),
+        machine({ machine_id: "m2", name: "laptop", last_seen_at: "2026-11-20T17:10:00Z" }),
       ]),
   });
   renderWithProviders("/sessions");
 
-  const tile = within(await within(await strip()).findByRole("group", { name: "Machines" }));
-  expect(await tile.findByText(/reported in the last 15 min/)).toBeInTheDocument();
-  expect(tile.getByText("1")).toBeInTheDocument();
-  expect(tile.getByText("edge-box")).toBeInTheDocument();
-  expect(tile.getByText(/last seen 3 h ago/)).toBeInTheDocument();
+  const machines = await tile("Machines");
+  expect(within(machines).getByText("1")).toBeInTheDocument();
+  expect(within(machines).getByText("/ 2")).toBeInTheDocument();
+  expect(within(machines).getByText("laptop")).toBeInTheDocument();
+  expect(within(machines).getByText(/off 19 h/)).toBeInTheDocument();
 });
 
 test("a tile whose data cannot be read says so without hiding the rest", async () => {
   routes({
     "GET /api/sessions": () => json(200, [session()]),
-    "GET /api/tasks": () => json(500, { detail: "tasks are down" }),
+    "GET /api/tasks/counts": () => json(500, { detail: "boom" }),
   });
   renderWithProviders("/sessions");
 
-  expect(await within(await strip()).findByRole("alert")).toHaveTextContent("tasks are down");
-  expect(within(await monitor()).getByText("working")).toBeInTheDocument();
+  const tasks = await tile("Tasks by status");
+  expect(within(tasks).getByRole("alert")).toHaveTextContent("boom");
+  expect(await tile("Needs you")).toBeInTheDocument();
 });
 
-test("ack silences an alerting session in the monitor and in Needs you", async () => {
+// --- Needs you -----------------------------------------------------------------------------------------
+
+test("Needs you lists the alerting sessions, the longest wait first, on cards that name the status in words", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        waiting("recent", "2026-11-21T12:08:00Z", { machine: "studio" }),
+        session({ session_id: "quiet", machine: "quiet-box", status: "waiting", alerting: false }),
+        waiting("long", "2026-11-21T12:00:00Z", { machine: "build-box", status: "error", last_message: "pytest: 3 failed" }),
+      ]),
+  });
+  renderWithProviders("/sessions");
+
+  const card = await needsYou();
+  const titles = within(card).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+  expect(titles).toEqual(["build-box/beacon", "studio/beacon"]);
+  expect(within(card).getByText("10 min")).toBeInTheDocument();
+  expect(within(card).getByText("error")).toBeInTheDocument();
+  expect(within(card).getByText("waiting")).toBeInTheDocument();
+});
+
+test("a waiting session offers Reply, a failed one Copy ID; both Ack", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        waiting("w", "2026-11-21T12:08:00Z", { machine: "studio" }),
+        waiting("e", "2026-11-21T12:00:00Z", { machine: "build-box", status: "error", last_message: "pytest: 3 failed" }),
+      ]),
+  });
+  renderWithProviders("/sessions");
+
+  const card = await needsYou();
+  expect(within(card).getByRole("link", { name: "Reply to studio \u00b7 beacon" })).toHaveAttribute("href", "/sessions/w");
+  expect(within(card).queryByRole("link", { name: /Reply to build-box/ })).not.toBeInTheDocument();
+  expect(within(card).getByRole("button", { name: "Copy ID of build-box \u00b7 beacon" })).toBeInTheDocument();
+  expect(within(card).getAllByRole("button", { name: /^Ack/ })).toHaveLength(2);
+});
+
+test("ledger proposals waiting are counted under Needs you and link to Review", async () => {
+  routes({
+    "GET /api/sessions": () => json(200, [session()]),
+    "GET /api/ledger/health": () => json(200, { pending_reviews: 3, default_partition_rows: 0 }),
+  });
+  renderWithProviders("/sessions");
+
+  const card = await needsYou();
+  expect(await within(card).findByText(/ledger proposals wait/)).toHaveTextContent("3 ledger proposals wait for your review");
+  expect(within(card).getByRole("link", { name: /Open review/ })).toHaveAttribute("href", "/review");
+});
+
+test("with no proposals waiting the Needs you card has no Review line", async () => {
+  routes({ "GET /api/sessions": () => json(200, [session()]) });
+  renderWithProviders("/sessions");
+  expect(within(await needsYou()).queryByRole("link", { name: /review/i })).not.toBeInTheDocument();
+});
+
+test("ack silences an alerting session everywhere and keeps its row", async () => {
   const alerting = waiting("s1", "2026-11-21T12:08:00Z");
   const fetchMock = routes({
     "GET /api/sessions": () => json(200, [alerting]),
@@ -531,9 +261,26 @@ test("ack silences an alerting session in the monitor and in Needs you", async (
     }),
   );
   expect(within(row).queryByRole("button", { name: /^Ack/ })).not.toBeInTheDocument();
-  expect(within(await needsYou()).getByText(/Nothing needs you/)).toBeInTheDocument();
-  // The row itself stays: an Ack silences the alert, it does not hide the session.
+  expect(within(await needsYou()).getByText("Nothing needs you")).toBeInTheDocument();
+  // An Ack silences the alert, it does not hide the session.
   expect(within(await monitor()).getByText("waiting")).toBeInTheDocument();
+});
+
+test("the Ack button goes with the alert, and the focus stays on the page, in the card it was in", async () => {
+  const alerting = waiting("s1", "2026-11-21T12:08:00Z");
+  routes({
+    "GET /api/sessions": () => json(200, [alerting]),
+    "POST /api/sessions/s1/ack": () => json(200, { ...alerting, alerting: false }),
+  });
+  renderWithProviders("/sessions");
+
+  const card = await needsYou();
+  const ack = within(card).getByRole("button", { name: /^Ack/ });
+  ack.focus();
+  await userEvent.click(ack);
+
+  await vi.waitFor(() => expect(within(card).queryByRole("button", { name: /^Ack/ })).not.toBeInTheDocument());
+  await vi.waitFor(() => expect(card).toHaveFocus());
 });
 
 test("a failed Ack says why and leaves the session needing you", async () => {
@@ -549,14 +296,250 @@ test("a failed Ack says why and leaves the session needing you", async () => {
   expect(within(await needsYou()).getByRole("button", { name: /^Ack/ })).toBeEnabled();
 });
 
-// An expired login (401) is handled once for every query and mutation by the
-// QueryCache in App; see "a 401 from a query shows the login screen" in App.test.tsx.
+// --- the monitor ------------------------------------------------------------------------------------------
 
-test("closes the stream when the board goes away", () => {
-  routes();
-  const { unmount } = renderWithProviders("/sessions");
-  unmount();
-  expect(FakeEventSource.latest().closed).toBe(true);
+test("a row shows the status in words, when it last reported, the machine, the project and the message", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [session({ project: "mopla", last_turn_kind: "prompt", last_turn_message: "run the tests" })]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("mopla")).closest("tr")!;
+  expect(within(row).getByText("working")).toBeInTheDocument();
+  expect(within(row).getByText("mac-mini")).toBeInTheDocument();
+  expect(within(row).getByText("Prompt")).toBeInTheDocument();
+  expect(within(row).getByText("run the tests")).toBeInTheDocument();
+  // 12:00:00 against the 12:10:00 clock.
+  expect(within(row).getByText("10 min ago")).toBeInTheDocument();
+});
+
+test("a row shows the task the session holds, and opens the session", async () => {
+  routes({
+    "GET /api/sessions": () => json(200, [session({ session_id: "s1", machine: "studio" })]),
+    "GET /api/tasks": () =>
+      json(200, [task({ task_id: "t9", title: "Fix flaky invoice test", status: "in_progress", assignment: lease({ session_id: "s1", task_id: "t9" }) })]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByRole("link", { name: "studio, open session" })).closest("tr")!;
+  expect(within(row).getByRole("link", { name: /Fix flaky invoice test/ })).toHaveAttribute("href", "/tasks/t9");
+  expect(within(row).getByRole("link", { name: "studio, open session" })).toHaveAttribute("href", "/sessions/s1");
+});
+
+test("a stale session is a hollow 'stale' pill, not the status it last reported", async () => {
+  routes({ "GET /api/sessions": () => json(200, [session({ status: "working", stale: true })]) });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("stale")).closest("tr")!;
+  expect(within(row).queryByText("working")).not.toBeInTheDocument();
+  expect(row).toHaveAttribute("data-dim");
+});
+
+test("a session in a project links to the project", async () => {
+  routes({
+    "GET /api/sessions": () => json(200, [session({ project: "mopla", project_id: "p1" })]),
+    "GET /api/projects": () => json(200, [project({ project_id: "p1", slug: "mopla", name: "mopla" })]),
+  });
+  renderWithProviders("/sessions");
+
+  expect(await within(await monitor()).findByRole("link", { name: "mopla" })).toHaveAttribute("href", "/projects/mopla");
+});
+
+test("the status tabs show the server's counts and filter the rows", async () => {
+  const user = userEvent.setup();
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        session({ session_id: "a", machine: "alpha", status: "working" }),
+        session({ session_id: "b", machine: "beta", status: "waiting", alerting: true }),
+      ]),
+    "GET /api/sessions/stats": () =>
+      json(200, sessionStats({ alerting: 1, by_status: { working: 1, waiting: 1, error: 0, idle: 0, done: 0 } })),
+  });
+  renderWithProviders("/sessions");
+
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  expect(await within(tabs).findByRole("radio", { name: /^All\s*2$/ })).toBeChecked();
+  expect(within(tabs).getByRole("radio", { name: /^Working\s*1$/ })).toBeInTheDocument();
+
+  await user.click(within(tabs).getByRole("radio", { name: /^Waiting/ }));
+
+  const table = within(await monitor()).getByRole("table");
+  expect(within(table).getByText("beta")).toBeInTheDocument();
+  expect(within(table).queryByText("alpha")).not.toBeInTheDocument();
+});
+
+test("when the server has more sessions than the list holds, a status tab asks it for that status", async () => {
+  const user = userEvent.setup();
+  const fetchMock = routes({
+    "GET /api/sessions": () => json(200, [session({ session_id: "recent", machine: "recent-box", status: "working" })]),
+    "GET /api/sessions?status=done": () =>
+      json(200, [session({ session_id: "old", machine: "old-box", status: "done" })]),
+    "GET /api/sessions/stats": () =>
+      json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 600 } })),
+  });
+  renderWithProviders("/sessions");
+
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  await user.click(await within(tabs).findByRole("radio", { name: /^Done\s*600$/ }));
+
+  expect(await within(await monitor()).findByText("old-box")).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledWith("/api/sessions?status=done", expect.anything());
+});
+
+test("a tab with no sessions says so and offers all of them", async () => {
+  const user = userEvent.setup();
+  routes({
+    "GET /api/sessions": () => json(200, [session({ status: "working" })]),
+    "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 0 } })),
+  });
+  renderWithProviders("/sessions");
+
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  await user.click(within(tabs).getByRole("radio", { name: /^Error/ }));
+
+  expect(await within(await monitor()).findByRole("status")).toHaveTextContent("No error sessions");
+  await user.click(screen.getByRole("button", { name: "Show all sessions" }));
+  expect(within(await monitor()).getByRole("table")).toBeInTheDocument();
+});
+
+test("a streamed session update replaces its row, and the counts are read again", async () => {
+  const fetchMock = routes({ "GET /api/sessions": () => json(200, [session()]) });
+  renderWithProviders("/sessions");
+  act(() => FakeEventSource.latest().emit("hello", {}));
+  await within(await monitor()).findByText("working");
+  const statsCalls = () => fetchMock.mock.calls.filter(([url]) => url === "/api/sessions/stats").length;
+  const before = statsCalls();
+
+  const update = session({
+    status: "waiting",
+    alerting: true,
+    last_message: "Claude needs your permission to use Bash",
+    last_event_received_at: "2026-11-21T12:01:00Z",
+  });
+  act(() => FakeEventSource.latest().emit("session", { type: "session", session: update }));
+
+  expect(await within(await monitor()).findByText("waiting")).toBeInTheDocument();
+  // A `session` frame changes only the list: the tiles and tabs read their numbers again.
+  await vi.waitFor(() => expect(statsCalls()).toBeGreaterThan(before), { timeout: 3000 });
+});
+
+test("the status tab lives in the address: choosing one writes it, opening a link picks it", async () => {
+  const user = userEvent.setup();
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        session({ session_id: "a", machine: "alpha", status: "working" }),
+        session({ session_id: "b", machine: "beta", status: "error" }),
+      ]),
+  });
+  const { router } = renderWithProviders("/sessions?status=error");
+
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  expect(within(tabs).getByRole("radio", { name: /^Error/ })).toBeChecked();
+  expect(within(within(await monitor()).getByRole("table")).queryByText("alpha")).not.toBeInTheDocument();
+
+  await user.click(within(tabs).getByRole("radio", { name: /^All/ }));
+  expect(router.state.location.search).toBe("");
+  await user.click(within(tabs).getByRole("radio", { name: /^Working/ }));
+  expect(router.state.location.search).toBe("?status=working");
+});
+
+test("an unknown status in the address shows every session", async () => {
+  routes({ "GET /api/sessions": () => json(200, [session({ machine: "alpha" })]) });
+  renderWithProviders("/sessions?status=bogus");
+
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  expect(within(tabs).getByRole("radio", { name: /^All/ })).toBeChecked();
+});
+
+test("a burst of session frames makes the tiles read their counts once, not once per tile", async () => {
+  const fetchMock = routes({ "GET /api/sessions": () => json(200, [session()]) });
+  renderWithProviders("/sessions");
+  act(() => FakeEventSource.latest().emit("hello", {}));
+  await within(await monitor()).findByText("working");
+  const statsCalls = () => fetchMock.mock.calls.filter(([url]) => url === "/api/sessions/stats").length;
+  await vi.waitFor(() => expect(statsCalls()).toBeGreaterThan(0));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const before = statsCalls();
+
+  for (const at of ["12:01", "12:02", "12:03"]) {
+    const update = session({ last_event_received_at: `2026-11-21T${at}:00Z`, last_message: `step ${at}` });
+    act(() => FakeEventSource.latest().emit("session", { type: "session", session: update }));
+  }
+
+  await vi.waitFor(() => expect(statsCalls()).toBeGreaterThan(before), { timeout: 3000 });
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  expect(statsCalls() - before).toBe(1);
+});
+
+test("an Ack on a status tab that asks the server for its list shows in that list", async () => {
+  const user = userEvent.setup();
+  const alerting = waiting("w", "2026-11-21T12:08:00Z", { machine: "studio" });
+  let acked = false;
+  routes({
+    "GET /api/sessions": () => json(200, [alerting]),
+    "GET /api/sessions?status=waiting": () => json(200, [acked ? { ...alerting, alerting: false } : alerting]),
+    "POST /api/sessions/w/ack": () => {
+      acked = true;
+      return json(200, { ...alerting, alerting: false });
+    },
+    "GET /api/sessions/stats": () =>
+      json(200, sessionStats({ alerting: 1, by_status: { working: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
+  });
+  renderWithProviders("/sessions");
+
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  await user.click(await within(tabs).findByRole("radio", { name: /^Waiting\s*600$/ }));
+  const row = (await within(await monitor()).findByRole("link", { name: "studio, open session" })).closest("tr")!;
+  await user.click(within(row).getByRole("button", { name: /^Ack/ }));
+
+  await vi.waitFor(() => expect(within(row).queryByRole("button", { name: /^Ack/ })).not.toBeInTheDocument());
+});
+
+test("a session's own words are text, never markup", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [session({ status: "idle", last_turn_kind: "finished", last_turn_message: "<img src=x onerror=alert(1)> **done**" })]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await monitor()).querySelector("tbody tr")!;
+  expect(row.querySelector("img")).toBeNull();
+  expect(row).toHaveTextContent("<img src=x onerror=alert(1)> done");
+});
+
+test("Quarantine is offered for a session in a project only", async () => {
+  const user = userEvent.setup();
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        session({ session_id: "in", machine: "alpha", project_id: "p1" }),
+        session({ session_id: "out", machine: "beta", project_id: null }),
+      ]),
+  });
+  renderWithProviders("/sessions");
+
+  const inProject = (await within(await monitor()).findByText("alpha")).closest("tr")!;
+  const outside = within(await monitor()).getByText("beta").closest("tr")!;
+  expect(within(outside).queryByRole("button", { name: /More actions/ })).not.toBeInTheDocument();
+
+  await user.click(within(inProject).getByRole("button", { name: /More actions/ }));
+  expect(await screen.findByRole("menuitem", { name: /Quarantine ledger/ })).toBeInTheDocument();
+});
+
+test("a session whose ledger is quarantined says so on its row", async () => {
+  routes({
+    "GET /api/sessions": () => json(200, [session({ session_id: "s1" })]),
+    "GET /api/ledger/quarantine": () =>
+      json(200, [
+        { quarantine_id: "q1", source_kind: "session", source_id: "s1", project: null, reason: "", created_at: NOW, lifted_at: null },
+      ]),
+  });
+  renderWithProviders("/sessions");
+
+  expect(await within(await monitor()).findByText("ledger quarantined")).toBeInTheDocument();
 });
 
 test("a monitor row copies its session's ID without opening the session", async () => {
@@ -567,7 +550,117 @@ test("a monitor row copies its session's ID without opening the session", async 
   });
   renderWithProviders("/sessions");
 
-  await user.click(await screen.findByRole("button", { name: "Copy ID of studio \u00b7 mopla" }));
+  await user.click(await within(await monitor()).findByRole("button", { name: "Copy ID of studio \u00b7 mopla" }));
   expect(await navigator.clipboard.readText()).toBe("01a25288-09e2-7551-a1c0-da5be035e8f2");
   expect(screen.getByRole("heading", { name: "Session monitor" })).toBeInTheDocument();
+});
+
+test("closes the stream when the board goes away", () => {
+  routes();
+  const { unmount } = renderWithProviders("/sessions");
+  unmount();
+  expect(FakeEventSource.latest().closed).toBe(true);
+});
+
+// --- a phone ----------------------------------------------------------------------------------------------
+
+describe("on a phone", () => {
+  beforeEach(() => stubViewport(true));
+
+  const phoneSessions = () => [
+    waiting("w", "2026-11-21T12:08:00Z", { machine: "studio" }),
+    session({ session_id: "work", machine: "field-box", status: "working" }),
+    session({ session_id: "fin", machine: "done-box", status: "done" }),
+  ];
+
+  test("opens on Needs you, then what is working now, with 44 px actions", async () => {
+    routes({ "GET /api/sessions": () => json(200, phoneSessions()) });
+    renderWithProviders("/sessions");
+
+    const tabs = await screen.findByRole("radiogroup", { name: "Show sessions" });
+    expect(within(tabs).getByRole("radio", { name: /^Needs you/ })).toBeChecked();
+    expect(screen.getByRole("heading", { name: "Needs you" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Working now" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /field-box/ })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /done-box/ })).not.toBeInTheDocument();
+    // The big target is the phone's: Ack is `lg`.
+    expect(screen.getByRole("button", { name: /^Ack/ })).toHaveAttribute("data-size", "lg");
+  });
+
+  test("the tabs switch between the lists", async () => {
+    const user = userEvent.setup();
+    routes({ "GET /api/sessions": () => json(200, phoneSessions()) });
+    renderWithProviders("/sessions");
+
+    const tabs = await screen.findByRole("radiogroup", { name: "Show sessions" });
+    await user.click(within(tabs).getByRole("radio", { name: /^All/ }));
+    expect(screen.getByRole("heading", { name: "All sessions" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /done-box/ })).toBeInTheDocument();
+
+    await user.click(within(tabs).getByRole("radio", { name: /^Working/ }));
+    expect(screen.queryByRole("heading", { name: "Needs you" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /field-box/ })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /done-box/ })).not.toBeInTheDocument();
+  });
+
+  test("with nothing that needs you the first screen says so and still shows the work", async () => {
+    routes({ "GET /api/sessions": () => json(200, [session({ machine: "field-box" })]) });
+    renderWithProviders("/sessions");
+
+    expect(await screen.findByText("Nothing needs you")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /field-box/ })).toBeInTheDocument();
+  });
+
+  test("the review band is short, and the strip names the Working tile instead of Sessions", async () => {
+    routes({
+      "GET /api/sessions": () => json(200, phoneSessions()),
+      "GET /api/ledger/health": () => json(200, { pending_reviews: 3, default_partition_rows: 0 }),
+      "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, waiting: 1, error: 0, idle: 0, done: 1 } })),
+    });
+    renderWithProviders("/sessions");
+
+    expect(await screen.findByText(/ledger proposals wait/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Review →" })).toHaveAttribute("href", "/review");
+    expect(await tile("Working")).toHaveTextContent("of 3");
+  });
+
+  test("the filter lives in the address", async () => {
+    const user = userEvent.setup();
+    routes({ "GET /api/sessions": () => json(200, phoneSessions()) });
+    const { router } = renderWithProviders("/sessions?show=all");
+
+    const tabs = await screen.findByRole("radiogroup", { name: "Show sessions" });
+    expect(within(tabs).getByRole("radio", { name: /^All/ })).toBeChecked();
+    await user.click(within(tabs).getByRole("radio", { name: /^Working/ }));
+    expect(router.state.location.search).toBe("?show=working");
+    await user.click(within(tabs).getByRole("radio", { name: /^Needs you/ }));
+    expect(router.state.location.search).toBe("");
+  });
+
+  test("acking the last alert stays on Needs you, which then says nothing needs you", async () => {
+    const user = userEvent.setup();
+    const alerting = waiting("w", "2026-11-21T12:08:00Z", { machine: "studio" });
+    routes({
+      "GET /api/sessions": () => json(200, [alerting, session({ session_id: "work", machine: "field-box" })]),
+      "POST /api/sessions/w/ack": () => json(200, { ...alerting, alerting: false }),
+    });
+    renderWithProviders("/sessions");
+
+    await user.click(await screen.findByRole("button", { name: /^Ack/ }));
+
+    expect(await screen.findByText("Nothing needs you")).toBeInTheDocument();
+    expect(within(screen.getByRole("radiogroup", { name: "Show sessions" })).getByRole("radio", { name: /^Needs you/ })).toBeChecked();
+  });
+
+  test("a card copies its session's ID", async () => {
+    const user = userEvent.setup();
+    routes({
+      "GET /api/sessions": () =>
+        json(200, [waiting("01a25288-09e2", "2026-11-21T12:08:00Z", { machine: "studio", project: "mopla", status: "error" })]),
+    });
+    renderWithProviders("/sessions");
+
+    await user.click(await screen.findByRole("button", { name: "Copy ID of studio \u00b7 mopla" }));
+    expect(await navigator.clipboard.readText()).toBe("01a25288-09e2");
+  });
 });

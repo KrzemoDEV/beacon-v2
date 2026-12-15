@@ -1,639 +1,904 @@
 /*
- * Sessions (BoardView, SessionDetailView and components/sessions/*): the
- * summary strip, the session monitor, the "Needs you" card and the page of one
- * session. Imported into the `views` layer by src/styles.css, so a rule here
- * wins over a shared rule of the same specificity. Tokens and shared classes
- * are documented in src/styles.css; this file adds only what these pages need.
+ * Sessions ("dark signal"): the board (BoardView, components/sessions/*) and the page of one
+ * session (SessionDetailView). Imported into the `views` layer by src/styles.css. The primitives
+ * (Card, KpiTile, Callout, DetailHeader, ...) have their own `ui-` classes in styles/ui.css;
+ * this file only lays them out and styles what the two pages add: the session card and row, the
+ * task bars, the turns, the steps and the replies. Every class starts with `sess-`.
  *
- * `.st-<status>` sets --tone (the status colour) for everything inside it:
- * the monitor's left edge, the strip's legend, the Needs you entries.
+ * Phone rules sit under `max-width: 860px`, the same number as MOBILE_QUERY (useIsMobile.ts).
  */
 
-.st-working {
-  --tone: var(--color-working);
+/* --- The hue of a status ------------------------------------------------------ */
+.sess-card,
+.sess-row {
+  --hue: var(--color-working);
 }
-.st-idle {
-  --tone: var(--color-idle);
+:is(.sess-card, .sess-row)[data-tone="waiting"] {
+  --hue: var(--color-waiting);
 }
-.st-waiting {
-  --tone: var(--color-waiting);
+:is(.sess-card, .sess-row)[data-tone="error"] {
+  --hue: var(--color-error);
 }
-.st-error {
-  --tone: var(--color-error);
+:is(.sess-card, .sess-row)[data-tone="done"] {
+  --hue: var(--color-done);
 }
-.st-done {
-  --tone: var(--color-done);
+:is(.sess-card, .sess-row)[data-tone="idle"] {
+  --hue: var(--color-idle);
 }
 
-/* --- Page ------------------------------------------------------------------ */
-.board,
-.session-page {
+/* --- Pages ------------------------------------------------------------------------ */
+.sess-board,
+.sess-detail {
   display: grid;
-  gap: 1.25rem;
+  /* minmax(0, ...): a long nowrap text inside must not widen the column past the screen. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
   align-content: start;
+  min-width: 0;
 }
-.board .page-title {
-  margin-top: 0;
+
+/* Where the focus goes when the button that had it leaves (an Ack): a place, not a control. */
+[data-focus-home]:focus {
+  outline: none;
 }
-.board .page-title p {
+
+/* A titled section: a card (a header, a body inset like it, full-width extras) or, on a phone, flat. */
+.sess-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.sess-body {
+  min-width: 0;
+  margin: 0 20px 20px;
+}
+/* The header's own bottom space is already a gap: the body starts a little closer. */
+.sess-section > .sess-body {
+  margin-top: -6px;
+}
+/* The reply form and the list of replies sent are two blocks of one body. */
+.reply-card .sess-body {
+  display: grid;
+  gap: 18px;
+}
+/* A section with no header: the body brings its own top space. */
+.sess-section[data-headless] > .sess-body {
+  margin-top: 20px;
+}
+.sess-flat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+/* The header's own inset is for a card: on the page itself it lines up with the page. */
+.sess-flat-head {
+  margin: -8px -20px;
+}
+.sess-flat > .sess-body {
   margin: 0;
 }
-
-/* --- Summary strip -------------------------------------------------------- */
-.kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+/* What sat on a card's tone sits on the page's: the next tone up keeps it apart from the ground. */
+.sess-flat .sess-turn,
+.sess-flat .sess-reply-item {
   background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
 }
-.kpi {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
+
+/* The small uppercase label of a group ("Replies sent · 2"). */
+.sess-kicker {
+  margin: 0;
+  font: 700 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+/* What a card says about a session's message: PROMPT, NOTICE, FAILED, in the status hue. */
+.sess-kind {
+  font: 700 10.5px / 1 var(--font-sans);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--hue);
+}
+
+/* --- KPI strip ------------------------------------------------------------------------ */
+.sess-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
   min-width: 0;
-  padding: 0 1.1rem 1rem;
-  border-left: 1px solid var(--color-line);
 }
-.kpi:first-child {
-  border-left: 0;
+@media (min-width: 1281px) {
+  .sess-kpis {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1fr);
+  }
 }
-.kpi-highlight {
+@media (min-width: 861px) and (max-width: 1280px) {
+  .sess-kpis {
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  }
+}
+.sess-kpi-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.sess-kpi-note {
+  margin: 0;
+  color: var(--color-ink-muted);
+}
+.sess-kpi-note strong {
+  color: var(--color-ink);
+}
+.sess-kpi-note a {
+  color: var(--color-ink);
+}
+.sess-nobreak {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sess-block {
+  display: block;
+}
+.sess-kpi-bar {
+  margin-bottom: 8px;
+}
+
+/* Tasks by status: one column per status, the number above, the word under. */
+.sess-bars {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 92px;
+}
+.sess-bar {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: visible;
+  display: grid;
+  justify-items: center;
+  align-content: end;
+  gap: 4px;
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+}
+.sess-bar-count {
+  font-family: var(--font-mono);
+  color: var(--hue);
+}
+.sess-bar-fill {
+  width: 100%;
+  max-width: 30px;
+  border-radius: 6px;
+  background: var(--hue);
+}
+.sess-bar-label {
+  white-space: nowrap;
+  color: var(--color-ink-muted);
+  font-weight: 500;
+  font-size: 10.5px;
+}
+
+/* Projects: name, the sessions split by status, how many. */
+.sess-project-bars {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.sess-project-bars li {
+  display: grid;
+  grid-template-columns: minmax(0, 5.5rem) minmax(0, 1fr) 1.5rem;
+  align-items: center;
+  gap: 10px;
+}
+.sess-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.sess-project-count {
+  text-align: right;
+  font-family: var(--font-mono);
+}
+
+/* The phone's strip scrolls sideways; the chart tile is wider. */
+@media (max-width: 860px) {
+  .sess-kpis {
+    display: flex;
+    overflow-x: auto;
+    gap: 10px;
+    margin-inline: -16px;
+    padding-inline: 16px;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: 16px;
+    scrollbar-width: none;
+  }
+  .sess-kpis > * {
+    flex: 0 0 10.5rem;
+    scroll-snap-align: start;
+  }
+  .sess-kpis > :nth-child(3),
+  .sess-kpis > :nth-child(4) {
+    flex-basis: 16rem;
+  }
+}
+
+/* --- The session card ------------------------------------------------------------------ */
+.sess-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px 14px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.sess-card[data-on="surface"] {
   background: var(--color-raised);
 }
-.kpi-head {
+.sess-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 16px;
+  bottom: 16px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--hue);
+}
+.sess-card[data-dim] {
+  opacity: 0.72;
+}
+.sess-card-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 0 -1.1rem 0.4rem;
-  padding: 0.8rem 1.1rem 0.4rem;
-  color: var(--color-ink-muted);
+  gap: 8px;
 }
-.kpi-highlight .kpi-head {
-  border-bottom: 1px solid var(--color-line);
-}
-.kpi-head h3 {
-  margin: 0;
-}
-.kpi-value {
-  margin: 0;
-  font-size: 2.25rem;
-  font-weight: 700;
-  line-height: 1.1;
-}
-.kpi-of {
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--color-ink-muted);
-}
-.kpi-note {
-  margin: 0;
-  color: var(--color-ink-muted);
-}
-.kpi-note strong {
-  color: var(--color-ink);
-}
-.kpi-chips {
-  display: flex;
+.sess-card-flags {
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  margin: 0;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
-.kpi a {
-  align-self: start;
-  color: var(--color-ink);
-}
-
-.kpi .meter {
-  /* .meter is a flex item (flex-basis: 100% in the sidebar's row); in this column
-     that basis would be a height, so reset it. */
+.sess-card-time {
+  display: inline-flex;
   flex: none;
-  height: 6px;
-  margin: 0.35rem 0 0.15rem;
-}
-
-.stack-bar {
-  display: flex;
-  gap: 2px;
-  height: 6px;
-  border-radius: 3px;
-  overflow: hidden;
-  background: var(--color-line);
-}
-.seg {
-  flex: 0 1 0;
-  background: var(--tone);
-}
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.15rem 0.9rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  white-space: nowrap;
+  align-items: center;
+  gap: 5px;
+  font: 500 var(--text-xs) / 1 var(--font-mono);
   color: var(--color-ink-muted);
 }
-.legend strong {
+.sess-card-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+  font: 650 var(--text-md) / 1.25 var(--font-sans);
   color: var(--color-ink);
 }
-.swatch {
-  display: inline-block;
-  width: 0.6rem;
-  height: 0.6rem;
-  margin-right: 0.3rem;
-  border-radius: 2px;
-  background: var(--tone);
+.sess-card-sep {
+  color: var(--color-ink-faint);
+  font-weight: 400;
 }
-
-/* --- Monitor and Needs you cards ------------------------------------------- */
-.board-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(19rem, 25vw, 23rem);
-  gap: 1.25rem;
-  align-items: start;
-}
-/* Under this width the monitor needs the whole row, or its message column is
-   squeezed to nothing. Needs you moves above it: it is the part to act on. */
-@media (max-width: 1440px) {
-  .board-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .needs-card {
-    order: -1;
-  }
-}
-/* A card whose rows run edge to edge: no padding, the head carries its own. */
-.board-card {
-  --card-pad: 0;
-  gap: 0;
+.sess-card-project {
   overflow: hidden;
-}
-.board-head {
-  padding: 1rem 1.25rem;
-  background: transparent;
-  border-bottom: 0;
-}
-.board-head p {
-  margin: 0.2rem 0 0;
-}
-.board-card > .empty {
-  margin: 0;
-  padding: 1rem 1.25rem 1.5rem;
-}
-
-/* --- Monitor table ---------------------------------------------------------- */
-.monitor-wrap {
-  margin-top: 0;
-}
-.monitor th {
-  padding: 0.6rem 1rem;
-  border-top: 1px solid var(--color-line);
-}
-.monitor th {
+  text-overflow: ellipsis;
   white-space: nowrap;
-}
-.monitor td {
-  padding: 0.7rem 1rem;
-  vertical-align: middle;
-}
-/* The machine column keeps a width of its own: without it the long message
-   column takes everything and "api-server" wraps letter by letter. */
-.monitor th:nth-child(2),
-.monitor td:nth-child(2) {
-  min-width: 9.5rem;
-}
-.session-row {
-  position: relative;
-}
-.session-row:hover td {
-  background: var(--color-raised);
-}
-/* The coloured left edge: a session that needs you. The pill says the same in words. */
-.session-row.alerting td:first-child {
-  box-shadow: inset 3px 0 0 var(--tone);
-}
-.session-row.stale td {
-  opacity: 0.55;
-}
-.session-row.alerting .ui-pill:is([data-tone="waiting"], [data-tone="error"]) {
-  animation: pulse 1.6s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .session-row.alerting .ui-pill {
-    animation: none;
-  }
-}
-@keyframes pulse {
-  50% {
-    opacity: 0.45;
-  }
-}
-.monitor th:first-child,
-.monitor td:first-child {
-  padding-left: 1.25rem;
-}
-.monitor td:first-child {
-  white-space: nowrap;
-}
-.seen {
-  display: block;
-  margin-top: 0.3rem;
   color: var(--color-ink-muted);
+  font-weight: 500;
 }
-.chip-stale {
-  margin-left: 0.4rem;
+.sess-card-msg {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.sess-card-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: 400 var(--text-base) / 1.45 var(--font-sans);
+  color: var(--color-ink);
+}
+:is(.sess-card-text, .sess-what-text)[data-mono] {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.sess-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.sess-card-foot:not(:has(*)) {
+  display: none;
+}
+.sess-card-task {
+  display: flex;
+  flex: 1 1 11rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.sess-card-task:empty {
+  display: none;
+}
+.sess-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+/* On a phone the task takes its own line and the 44 px actions sit under it. */
+@media (max-width: 860px) {
+  .sess-card-foot {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+  }
+  .sess-card-task {
+    flex-basis: auto;
+  }
 }
 
-/* The machine name is the row's link: its ::after stretches over the row, and
-   everything else clickable in the row sits above it. */
-.session-link {
+/* The link that opens the session covers its card or row; the buttons in it sit above it. */
+.sess-link {
+  color: inherit;
   font-weight: 650;
   text-decoration: none;
 }
-.session-link::after {
+.sess-link::after {
   content: "";
   position: absolute;
   inset: 0;
 }
-.session-row a:not(.session-link),
-.session-row button,
-.session-row [role="alert"] {
+.sess-card :is(a:not(.sess-link), button, [role="alert"]),
+.sess-row :is(a:not(.sess-link), button, [role="alert"]) {
   position: relative;
   z-index: 1;
 }
-.project {
+
+/* The task a session holds, as a chip that links to it. */
+.sess-task-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 5px 10px 5px 8px;
+  border-radius: 8px;
+  background: var(--color-raised);
+  color: var(--color-ink);
+  font: 600 var(--text-sm) / 1.2 var(--font-sans);
+  text-decoration: none;
+}
+.sess-card[data-on="surface"] .sess-task-chip {
+  background: var(--color-overlay);
+}
+.sess-task-chip:hover {
+  background: var(--color-overlay);
+}
+.sess-task-chip-icon {
+  display: inline-flex;
+  color: var(--color-tasks);
+}
+.sess-task-chip-id {
+  flex: none;
+  font-family: var(--font-mono);
+  color: var(--color-tasks);
+}
+.sess-task-chip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sess-copy-failed {
+  font-size: var(--text-sm);
+}
+/* A value the panel will not offer to copy (control characters): the reason, in the action's place. */
+.sess-unsafe {
+  color: var(--color-waiting);
+  font-size: var(--text-xs);
+  line-height: 1.3;
+}
+
+/* --- Needs you, the review band ------------------------------------------------------- */
+.sess-needs-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 12px;
+  list-style: none;
+  padding: 0;
+}
+.sess-review-band {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--color-line);
+  color: var(--color-ink-muted);
+  font-size: var(--text-sm);
+}
+.sess-review-band strong {
+  color: var(--color-ink);
+}
+.sess-review-band a {
+  margin-left: auto;
+  color: var(--color-accent);
+  font-weight: 650;
+  text-decoration: none;
+}
+.sess-review-band a:hover {
+  text-decoration: underline;
+}
+@media (max-width: 860px) {
+  .sess-review-band {
+    border-top: 0;
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--color-accent) 7%, var(--color-surface));
+  }
+}
+
+/* --- The monitor -------------------------------------------------------------------------- */
+.sess-monitor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  margin: 0 20px 12px;
+}
+.sess-monitor-hint {
+  color: var(--color-ink-muted);
+  font-size: var(--text-sm);
+}
+.sess-table-wrap {
+  /* The scroll box is also the containing block of the table's visually hidden words, so none of
+     them can stick out of it and widen the page. */
+  position: relative;
+  overflow-x: auto;
+}
+.sess-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-base);
+}
+/* The older table rules (a header band, a hairline under each row) are not part of this design. */
+.sess-table :is(th, td) {
+  border: 0;
+}
+.sess-table th {
+  padding: 10px 12px;
+  background: transparent;
+  text-align: left;
+  font: 700 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+}
+.sess-table th:first-child,
+.sess-table td:first-child {
+  padding-left: 22px;
+}
+.sess-table th:last-child,
+.sess-table td:last-child {
+  padding-right: 20px;
+}
+.sess-row {
+  position: relative;
+}
+.sess-row td {
+  padding: 12px;
+  vertical-align: middle;
+}
+.sess-row:hover td {
+  background: var(--color-raised);
+}
+.sess-row[data-dim] td {
+  opacity: 0.72;
+}
+.sess-cell-state {
+  position: relative;
+  min-width: 8.5rem;
+  white-space: nowrap;
+}
+.sess-cell-state::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--hue);
+}
+.sess-seen {
   display: block;
+  margin-top: 7px;
+  font: 500 var(--text-xs) / 1 var(--font-mono);
   color: var(--color-ink-muted);
 }
-.project a {
+.sess-cell-where {
+  min-width: 9.5rem;
+}
+.sess-cell-where .sess-link {
+  display: block;
+  font-size: var(--text-base);
+}
+.sess-project {
+  display: block;
+  margin-top: 4px;
+  color: var(--color-ink-muted);
+  font-size: var(--text-sm);
+}
+.sess-project a {
   color: inherit;
   text-decoration: none;
 }
-.project a:hover {
+.sess-project a:hover {
   text-decoration: underline;
 }
-
-/* The actions cell of a monitor row. Scoped to the cell: the Machines page
-   has its own .row-actions (a flex row) and must not inherit these. */
-td.row-actions {
-  white-space: nowrap;
-  text-align: right;
+/* width + max-width 0: the cell takes what is left, and its chips shrink instead of widening the table past its card. */
+.sess-cell-what {
+  width: 100%;
+  min-width: 14rem;
+  max-width: 0;
 }
-td.row-actions > * + * {
-  margin-left: 0.4rem;
-}
-
-/* --- A session's last message: a lead (tool chip or kicker) and the text ---- */
-.msg {
-  display: flex;
+.sess-what {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
   align-items: baseline;
-  gap: 0.75rem;
-  margin: 0;
+  gap: 12px;
 }
-.msg-lead {
-  flex: 0 0 4.25rem;
-}
-.msg-lead:empty {
-  flex-basis: 0;
-}
-.monitor .msg-lead {
-  flex-basis: 5.25rem;
-}
-.msg-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+.sess-what-text {
   overflow: hidden;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink);
 }
-.msg-verb {
-  font-family: var(--font-sans);
-  font-weight: 650;
-  color: var(--tone);
-}
-.chip-tool-call {
-  padding-block: 0.15rem;
-  background: var(--color-ground);
-}
-.chip-tool-call .icon {
-  color: var(--color-ink-muted);
-}
-.session-row .chip-task,
-.needs-item .chip-task,
-.session-body .chip-task {
-  display: inline-flex;
-  margin-top: 0.4rem;
-  background: var(--color-ground);
-}
-.chip-task .icon {
-  color: var(--color-ink-muted);
-}
-.chip-task {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-/* --- Needs you ---------------------------------------------------------------- */
-.needs-card .board-head {
+.sess-what-extra {
+  display: flex;
   flex-wrap: nowrap;
-  background: var(--color-raised);
-  border-bottom: 1px solid var(--color-line);
-}
-.board-head > div {
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0 calc(5rem + 12px);
   min-width: 0;
 }
-.needs-card .count {
-  font-size: 2.25rem;
-  font-weight: 700;
-  line-height: 1;
+.sess-what-extra:empty {
+  display: none;
 }
-.needs-list {
+.sess-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.sess-cell-actions {
+  text-align: right;
+}
+
+/* --- The phone's lists ---------------------------------------------------------------- */
+.sess-phone-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.sess-phone-note {
+  font: 500 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.sess-card-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.needs-item {
+
+/* --- One session: the layout ------------------------------------------------------------ */
+.sess-detail-grid {
   display: grid;
-  gap: 0.6rem;
-  padding: 0.9rem 1.25rem 0.9rem 1.1rem;
-  border-top: 1px solid var(--color-line);
-  border-left: 3px solid var(--tone);
-  background: color-mix(in srgb, var(--tone) 7%, var(--color-surface));
+  grid-template-columns: minmax(0, 1fr) clamp(19rem, 28vw, 23.5rem);
+  gap: 20px;
+  align-items: start;
 }
-.needs-top {
+.sess-detail-side {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
 }
-.needs-where {
-  font-weight: 650;
+@media (max-width: 1180px) {
+  .sess-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* What to do first goes above the history. */
+  .sess-detail-side {
+    order: -1;
+  }
 }
-.needs-top .seen {
-  display: inline;
+.sess-now-text {
   margin: 0;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
 }
-.needs-actions {
+.sess-now-text[data-mono] {
+  font: 500 var(--text-base) / 1.45 var(--font-mono);
+}
+.sess-reply-blocked {
+  margin: 8px 0 0;
+  color: var(--color-ink-muted);
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+}
+
+/* --- Task ---------------------------------------------------------------------------------- */
+.sess-task {
+  gap: 12px;
+}
+.sess-task .sess-body {
+  display: grid;
+  gap: 12px;
+}
+.sess-task-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-}
-.needs-item .chip-task {
-  margin-top: 0;
-}
-.needs-card .card-footer {
-  margin: 0;
-  padding: 0.8rem 1.25rem;
+  gap: 8px 12px;
   color: var(--color-ink-muted);
+  font-size: var(--text-sm);
+}
+.sess-task-meta strong {
+  color: var(--color-ink);
 }
 
-/* --- One session ------------------------------------------------------------ */
-.back-link .icon {
-  margin-right: 0.35rem;
-  transform: scaleX(-1);
-}
-.session-page > p {
-  margin: 0;
-}
-.session-body {
-  margin: 0;
-  padding: 0.25rem 1.25rem 1.25rem;
-}
-
-/* The page of one session: the head (shared .hero, in the colour of .st-<status>),
-   then what the session said on the left and what to do about it on the right;
-   one column below 80rem, like a task's page. */
-.session-layout {
+/* --- Activity: turns -------------------------------------------------------------------------- */
+.sess-activity-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 26rem;
-  gap: 1.25rem;
-  align-items: start;
+  gap: 12px;
 }
-.session-main,
-.session-side {
-  display: grid;
-  gap: 1.25rem;
-  min-width: 0;
+.sess-activity-body:focus {
+  outline: none;
 }
-@media (max-width: 80rem) {
-  .session-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.sess-turn {
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
 }
-.session-stats .stat-machine {
-  --tone: var(--color-working);
+.sess-turn-head {
+  margin: 0;
+  font: inherit;
 }
-.session-stats .stat-project {
-  --tone: var(--color-accent);
+.sess-turn-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-.session-stats .stat-tool {
-  --tone: var(--color-tasks);
-}
-.session-stats .stat-branch {
-  --tone: var(--color-waiting);
-}
-.session-stats .stat-seen {
-  --tone: var(--color-done);
-}
-.session-stats .stat-branch dd {
-  font-size: 0.9375rem;
-}
-
-/* Every card has a colour of its own: its top edge and a square before its title.
-   Decoration only: each card names itself. */
-.session-detail .board-card {
-  --tone: var(--color-ink-faint);
-  border-top: 3px solid var(--tone);
-}
-.session-detail .board-head .card-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-.session-detail .board-head .card-title::before {
-  content: "";
+.sess-turn-icon {
+  display: inline-grid;
+  place-items: center;
   flex: none;
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 2px;
-  background: var(--tone);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--color-working);
+  background: color-mix(in srgb, var(--color-working) 15%, transparent);
 }
-.session-detail .session-last {
-  --tone: var(--color-accent);
-}
-.session-detail .session-events {
-  --tone: var(--color-tasks);
-}
-.session-detail .session-task {
-  --tone: var(--color-working);
-}
-.session-detail .session-workspace {
-  --tone: var(--color-waiting);
-}
-.session-detail .reply-card {
-  --tone: var(--color-done);
-}
-.session-task-body {
+.sess-turn-text {
   display: grid;
-  gap: 0.75rem;
-}
-.session-task-body .chip-task {
-  margin-top: 0;
-}
-.session-workspace .facts {
-  align-items: center;
-  row-gap: 0.5rem;
-}
-.session-workspace .facts dd {
+  gap: 6px;
+  flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
 }
-.session-workspace > .empty {
-  margin: 0;
-}
-
-/* What a message is, as a colour: a prompt is yours (the accent), an answer is
-   done, a notice waits, a failure is red. Decoration: the chip or the kicker
-   says it in words. */
-.msg-kind-prompt {
-  --kind-tone: var(--color-accent);
-}
-.msg-kind-finished {
-  --kind-tone: var(--color-done);
-}
-.msg-kind-notice {
-  --kind-tone: var(--color-waiting);
-}
-.msg-kind-failed {
-  --kind-tone: var(--color-error);
-}
-:is(.step, .last-message) .chip-tool-call .icon {
-  color: var(--kind-tone, var(--color-working));
-}
-
-/* The last message in full: lead (chip, verb), formatted text, raw text on request,
-   with a bar in the colour of its kind down its left side. */
-.last-message {
-  display: grid;
-  gap: 0.6rem;
-  justify-items: start;
-  padding-left: 0.9rem;
-  border-left: 3px solid var(--kind-tone, var(--color-ink-faint));
-}
-.last-message > .kicker {
-  color: var(--kind-tone, var(--color-ink-muted));
-}
-.last-lead {
+.sess-turn-kicker {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 8px;
+  font: 700 10.5px / 1 var(--font-sans);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-working);
 }
-
-/* A path: the directory is background, the file name is the point. */
-.path-dir {
+.sess-turn-kicker time {
+  font: 500 11px / 1 var(--font-mono);
+  letter-spacing: 0;
   color: var(--color-ink-muted);
 }
-.path-name {
-  font-weight: 650;
+.sess-turn-prompt {
+  overflow-wrap: anywhere;
+  font: 600 var(--text-md) / 1.4 var(--font-sans);
+  color: var(--color-ink);
 }
-
-/* The "Prompts & answers / All events" switch: two buttons joined into one control. The
-   pressed one is filled and bold, so it reads without its colour. */
-.view-toggle {
-  display: inline-flex;
-}
-.view-toggle button {
-  border-radius: 0;
+.sess-turn:not([data-open]) .sess-turn-prompt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
+  color: var(--color-ink-muted);
 }
-.view-toggle button + button {
-  margin-left: -1px;
+.sess-turn-end {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 10px;
 }
-.view-toggle button:first-child {
-  border-radius: var(--radius-md) 0 0 var(--radius-md);
+.sess-turn-steps {
+  font: 500 12px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
 }
-.view-toggle button:last-child {
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+.sess-turn-chevron {
+  display: inline-flex;
+  color: var(--color-ink-muted);
+  transition: transform 0.15s;
 }
-.view-toggle button[aria-pressed="true"] {
-  font-weight: 700;
-  background: var(--color-overlay);
-  border-color: var(--color-ink);
-  /* Above its neighbour, so the whole outline of the pressed button shows. */
-  position: relative;
+.sess-turn[data-open] .sess-turn-chevron {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sess-turn-chevron {
+    transition: none;
+  }
+}
+.sess-turn-body {
+  padding: 0 16px 14px;
+}
+.sess-turn-empty {
+  margin: 0;
+  color: var(--color-ink-muted);
+  font-size: var(--text-sm);
+}
+@media (max-width: 860px) {
+  .sess-turn-toggle {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 8px;
+  }
+  .sess-turn-end {
+    grid-column: 2;
+  }
+  .sess-turn-chevron {
+    margin-left: auto;
+  }
 }
 
-/* --- Recent events: a timeline, one row per step -------------------------------- */
-.event-list {
+/* A step: when, a lamp on the rail, the tool and what it did, what it reported. */
+.sess-steps {
+  display: grid;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.step {
+.sess-steps-before,
+.sess-steps-flat {
+  padding: 0 4px;
+}
+.sess-step {
+  --hue: var(--color-done);
   display: grid;
-  /* time, state mark and chip share the height of the content's first line, so
-     they sit on it however tall the content grows. */
-  --step-line: calc(1.45 * 0.875rem);
-  grid-template-columns: 5rem 1.25rem 8.5rem minmax(0, 1fr);
+  grid-template-columns: 62px 18px minmax(0, 1fr);
+  column-gap: 10px;
   align-items: start;
-  gap: 0.75rem;
-  padding: 0.6rem 1.25rem;
-  border-top: 1px solid var(--color-line);
+  min-height: 34px;
 }
-/* A prompt or an answer stands out of the tool calls around it: a tint and a
-   bar in its colour, and its chip in the same colour. */
-.step.msg-kind-prompt,
-.step.msg-kind-finished {
-  background: color-mix(in srgb, var(--kind-tone) 6%, transparent);
-  box-shadow: inset 3px 0 0 var(--kind-tone);
+.sess-step[data-tone="running"] {
+  --hue: var(--color-working);
 }
-.step.msg-kind-prompt .chip-tool-call,
-.step.msg-kind-finished .chip-tool-call {
-  color: var(--kind-tone);
-  border-color: color-mix(in srgb, var(--kind-tone) 50%, var(--color-line));
+.sess-step[data-tone="waiting"] {
+  --hue: var(--color-waiting);
 }
-.step-time {
-  line-height: var(--step-line);
+.sess-step[data-tone="failed"] {
+  --hue: var(--color-error);
+}
+.sess-step[data-tone="info"] {
+  --hue: var(--color-idle);
+}
+.sess-step-time {
+  padding-top: 9px;
+  text-align: right;
+  font: 500 11.5px / 1 var(--font-mono);
   color: var(--color-ink-muted);
 }
-.step-state {
-  display: inline-flex;
-  align-items: center;
-  height: var(--step-line);
+.sess-step-rail {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-self: stretch;
+}
+.sess-step-rail::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--color-overlay);
+}
+.sess-step-rail i {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  margin-top: 9px;
+  border-radius: 50%;
+  background: var(--color-raised);
+  box-shadow: inset 0 0 0 2px var(--hue);
+}
+.sess-step:is([data-tone="running"], [data-tone="waiting"], [data-tone="failed"]) .sess-step-rail i {
+  background: var(--hue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hue) 25%, transparent);
+}
+.sess-step-body {
+  min-width: 0;
+  padding: 5px 0 7px;
+}
+.sess-step-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.sess-step-tool {
+  flex: none;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--color-overlay);
+  color: var(--color-ink);
+  font: 600 11.5px / 1 var(--font-mono);
+}
+.sess-step:is([data-tone="waiting"], [data-tone="failed"]) .sess-step-tool {
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 14%, transparent);
+}
+.sess-step-detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  margin: 6px 0 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: 400 12px / 1.5 var(--font-mono);
   color: var(--color-ink-muted);
 }
-.step-done .step-state {
-  color: var(--color-done);
-}
-.step-running .step-state {
-  color: var(--color-working);
-  animation: pulse 1.6s ease-in-out infinite;
-}
-.step-waiting .step-state {
-  color: var(--color-waiting);
-}
-.step-failed .step-state {
-  color: var(--color-error);
-}
-@media (prefers-reduced-motion: reduce) {
-  .step-running .step-state {
-    animation: none;
+@media (max-width: 860px) {
+  .sess-step {
+    grid-template-columns: 38px 14px minmax(0, 1fr);
+    column-gap: 8px;
   }
 }
-.step .chip-tool-call {
-  justify-self: start;
-  align-self: start;
-  height: var(--step-line);
-  padding-block: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
+
+/* What a step says (EventContent): a command, a path, a failure, a prompt or an answer. */
 .step-content {
   display: grid;
-  gap: 0.3rem;
+  gap: 4px;
+  flex: 1;
   min-width: 0;
 }
 .step-content p {
@@ -641,24 +906,24 @@ td.row-actions > * + * {
 }
 .step-line {
   overflow-wrap: anywhere;
-}
-/* The trailing "…" of a message the reporter cut. */
-.cut {
-  color: var(--color-ink-muted);
-  cursor: help;
-}
-.last-cut {
-  margin: 0;
-  font-size: 0.8125rem;
+  font: 400 13px / 1.45 var(--font-mono);
+  color: var(--color-ink);
 }
 .step-where {
   display: block;
+  color: var(--color-ink-muted);
+}
+.step-line .danger,
+.step-cmd .danger {
+  color: var(--color-error);
 }
 .cmd,
 .cmd-full {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font: 400 13px / 1.45 var(--font-mono);
+  color: var(--color-ink);
 }
 .cmd-prompt {
   color: var(--color-ink-muted);
@@ -666,96 +931,176 @@ td.row-actions > * + * {
 }
 .cmd-full {
   max-height: 16rem;
-  padding: 0.5rem 0.65rem;
+  padding: 8px 10px;
   overflow: auto;
   background: var(--color-ground);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
 }
 .step-prose blockquote {
   margin: 0;
-  padding-left: 0.75rem;
+  padding-left: 12px;
   border-left: 2px solid var(--color-ink-faint);
 }
-@media (max-width: 700px) {
-  .step {
-    grid-template-columns: auto auto minmax(0, 1fr);
-  }
-  .step-content {
-    grid-column: 1 / -1;
-  }
+.path-dir {
+  color: inherit;
+}
+.path-name {
+  color: var(--color-ink);
+  font-weight: inherit;
+}
+/* The trailing "…" of a message the reporter cut. */
+.cut {
+  color: var(--color-ink-muted);
+  cursor: help;
 }
 
-/* --- Reply card -------------------------------------------------------------
-   Status chips reuse the shared .pill tones; nothing here is colour alone. */
-.reply-body {
+/* The answer that closes a turn, on a green panel. */
+.sess-answer {
   display: grid;
-  gap: 1.25rem;
+  gap: 8px;
+  min-width: 0;
+  margin: 6px 0 2px 90px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-done) 8%, var(--color-raised));
+  font: 400 var(--text-base) / 1.55 var(--font-sans);
+  overflow-wrap: anywhere;
 }
-.reply-form {
-  display: grid;
-  gap: 0.5rem;
+.sess-answer-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-.reply-form label {
-  font-weight: 600;
+.sess-answer-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 700 10.5px / 1 var(--font-sans);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-done);
 }
-.reply-form textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 5rem;
-  resize: vertical;
+.sess-answer-head time {
+  font: 500 11px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
 }
-.reply-form p {
+.sess-answer .step-content {
+  font: inherit;
+}
+@media (max-width: 860px) {
+  .sess-answer {
+    margin-left: 0;
+  }
+}
+.sess-more {
+  display: flex;
+  justify-content: center;
+}
+.sess-more-error {
   margin: 0;
 }
-.reply-actions {
+
+/* --- Replies ------------------------------------------------------------------------------------ */
+.sess-reply-context {
+  color: var(--color-ink-muted);
+  font-size: var(--text-sm);
+}
+.sess-reply-form {
+  display: grid;
+  gap: 12px;
+}
+.sess-textarea {
+  min-height: 92px;
+  resize: vertical;
+}
+.sess-reply-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
+  gap: 10px;
 }
-.reply-count {
+.sess-reply-actions:not(:has(*:not(:empty))) {
+  display: none;
+}
+.sess-reply-shortcut {
+  color: var(--color-ink-muted);
+  font-size: var(--text-sm);
+}
+.sess-reply-count {
   margin-left: auto;
+  color: var(--color-ink-muted);
+  font-size: var(--text-sm);
 }
-.reply-sent {
-  display: grid;
-  gap: 0.5rem;
+.sess-reply-count[data-over] {
+  color: var(--color-error);
 }
-.reply-sent > .empty {
+.sess-reply-error {
   margin: 0;
+  color: var(--color-error);
+  font-size: var(--text-sm);
 }
-.reply-list {
+.sess-replies {
   display: grid;
-  gap: 0.6rem;
+  gap: 12px;
+}
+.sess-reply-list {
+  display: grid;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.reply-item {
+.sess-reply-item {
   display: grid;
-  gap: 0.4rem;
-  justify-items: start;
-  padding: 0.6rem 0.75rem;
-  background: var(--color-ground);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--color-raised);
 }
-.reply-head {
+.sess-reply-item:focus {
+  outline: none;
+}
+.sess-reply-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem 0.6rem;
+  gap: 8px;
+}
+.sess-reply-cancel {
+  margin-left: auto;
+}
+.sess-reply-meta {
+  color: var(--color-ink-muted);
+  font: 500 12px / 1.3 var(--font-sans);
 }
 /* The reply is the operator's own text: line breaks kept, long words broken. */
-.reply-text {
-  max-width: 100%;
+.sess-reply-text {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font: 400 var(--text-base) / 1.5 var(--font-sans);
 }
-.reply-text-clamped {
+.sess-reply-item[data-dim] .sess-reply-text {
+  color: var(--color-ink-muted);
+}
+.sess-reply-text[data-clamped] {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
   overflow: hidden;
+}
+.sess-sheet-send {
+  width: 100%;
+}
+
+/* --- The quarantine confirmation (QuarantineMenuItem, in a menu of any page) ------------------------- */
+.quarantine-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.quarantine-error {
+  margin: 4px 12px 8px;
+  color: var(--color-error);
+  font-size: var(--text-sm);
 }

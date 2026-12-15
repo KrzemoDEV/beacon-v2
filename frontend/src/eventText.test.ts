@@ -5,7 +5,7 @@ import {
   CUT_MARK,
   describeEvent,
   describeStep,
-  isTurnHook,
+  groupTurns,
   parseMarkdown,
   plainLines,
   shortenPath,
@@ -68,15 +68,6 @@ test("a prompt, an answer, a notice, a start and an end each have a kind of thei
   expect(describe_("SessionStart", "")).toMatchObject({ kind: "start", summary: "Session started" });
   expect(describe_("SessionEnd", null, "done")).toMatchObject({ kind: "end", summary: "Session ended" });
   expect(describe_("SessionEnd", "logout", "done")).toMatchObject({ kind: "end", summary: "logout" });
-});
-
-test("only the prompt and the final answer hooks are turns, not a subagent's answer or a tool call", () => {
-  expect(isTurnHook("UserPromptSubmit")).toBe(true);
-  expect(isTurnHook("Stop")).toBe(true);
-  expect(isTurnHook("SubagentStop")).toBe(false);
-  expect(isTurnHook("PreToolUse")).toBe(false);
-  expect(isTurnHook("Notification")).toBe(false);
-  expect(isTurnHook(null)).toBe(false);
 });
 
 test("a hook the panel does not know is shown by its name and never crashes", () => {
@@ -699,14 +690,14 @@ test("a permission prompt inside a call does not split its Pre from its Post", (
   ]);
 });
 
-test("a call waiting on its permission prompt is running, one that was denied is over", () => {
+test("a call waiting on its permission prompt is waiting, one that was denied is over", () => {
   const pending = collapseToolPairs([
     ev("perm", "PermissionRequest", "Bash: make", { status: "waiting" }),
     ev("pre", "PreToolUse", "Bash: make"),
   ]);
   expect(pending.map((s) => [s.event_id, s.state])).toEqual([
     ["perm", "waiting"],
-    ["pre", "running"],
+    ["pre", "waiting"],
   ]);
 
   const denied = collapseToolPairs([
@@ -855,4 +846,72 @@ test("the item's raw text keeps its markup; its plain text does not", () => {
   const [item] = taskItems(parseMarkdown("- [ ] run `make` **now**"));
   expect(item.raw).toBe("run `make` **now**");
   expect(item.text).toBe("run make now");
+});
+
+// --- turns ---------------------------------------------------------------------------------------------
+
+test("a prompt opens a turn, the last Stop answers it, steps run oldest first, turns newest first", () => {
+  const { turns, before } = groupTurns(
+    collapseToolPairs([
+      ev("p2", "UserPromptSubmit", "Add a downgrade", { turn_index: 2 }),
+      ev("stop1", "Stop", "Migration added"),
+      ev("post", "PostToolUse", "Bash: pytest"),
+      ev("pre", "PreToolUse", "Bash: pytest"),
+      ev("read", "PostToolUse", "Read: a.py"),
+      ev("p1", "UserPromptSubmit", "Write the migration", { turn_index: 1 }),
+      ev("start", "SessionStart", ""),
+    ]),
+    { complete: true },
+  );
+  // Newest first here, because the list is: p2 is the newest event.
+  expect(turns.map((turn) => [turn.number, turn.prompt?.event_id, turn.answer?.event_id ?? null])).toEqual([
+    [2, "p2", null],
+    [1, "p1", "stop1"],
+  ]);
+  expect(turns[1].steps.map((step) => step.event_id)).toEqual(["read", "post"]);
+  expect(before.map((step) => step.event_id)).toEqual(["start"]);
+});
+
+test("a turn is open until its Stop, and steps after the answer stay in the turn", () => {
+  const { turns } = groupTurns(
+    collapseToolPairs([
+      ev("note", "Notification", "Claude is waiting for your input", { status: "waiting" }),
+      ev("stop", "Stop", "Done"),
+      ev("p", "UserPromptSubmit", "Go", { turn_index: 1 }),
+    ]),
+    { complete: true },
+  );
+  expect(turns).toHaveLength(1);
+  expect(turns[0].answer?.event_id).toBe("stop");
+  expect(turns[0].steps.map((step) => step.event_id)).toEqual(["note"]);
+});
+
+test("when older events are missing, steps before the first prompt belong to a turn without one", () => {
+  const events = collapseToolPairs([
+    ev("p", "UserPromptSubmit", "Go", { turn_index: 4 }),
+    ev("edit", "PostToolUse", "Edit: a.py"),
+  ]);
+  const partial = groupTurns(events, { complete: false });
+  expect(partial.turns.map((turn) => [turn.number, turn.prompt?.event_id ?? null])).toEqual([
+    [4, "p"],
+    [null, null],
+  ]);
+  expect(partial.turns[1].steps.map((step) => step.event_id)).toEqual(["edit"]);
+  expect(partial.before).toEqual([]);
+});
+
+test("a permission prompt is not a step of its own: the call waits and the notice says why", () => {
+  const { turns } = groupTurns(
+    collapseToolPairs([
+      ev("note", "Notification", "Allow Bash: make?", { status: "waiting" }),
+      ev("perm", "PermissionRequest", "Bash: make", { status: "waiting" }),
+      ev("pre", "PreToolUse", "Bash: make"),
+      ev("p", "UserPromptSubmit", "Build it", { turn_index: 1 }),
+    ]),
+    { complete: true },
+  );
+  expect(turns[0].steps.map((step) => [step.event_id, step.state])).toEqual([
+    ["pre", "waiting"],
+    ["note", "waiting"],
+  ]);
 });

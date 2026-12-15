@@ -1,8 +1,11 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { vi } from "vitest";
+import { afterEach, vi } from "vitest";
 import { ApiError } from "../../api/client";
+import { stubViewport } from "../../test/viewport";
 import { PageError } from "./PageError";
+
+afterEach(() => vi.unstubAllGlobals());
 
 const unavailable = new ApiError(503, "the database is not reachable", {
   method: "GET",
@@ -39,4 +42,11 @@ test("a request that got no answer is said in words, with what the browser repor
   render(<PageError title="Could not load tasks" error={new TypeError("Failed to fetch")} />);
   expect(screen.getByRole("alert")).toHaveTextContent("The panel could not reach the server.");
   expect(screen.getByText("TypeError: Failed to fetch")).toBeInTheDocument();
+});
+
+test("Retry is the 44 px target on a phone", () => {
+  stubViewport(true);
+  render(<PageError title="Could not load sessions" error={unavailable} onRetry={() => undefined} />);
+
+  expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute("data-size", "lg");
 });

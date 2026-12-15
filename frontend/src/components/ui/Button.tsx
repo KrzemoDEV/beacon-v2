@@ -1,4 +1,4 @@
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, MouseEvent, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, MouseEvent, ReactNode, Ref } from "react";
 import { Link, type LinkProps } from "react-router";
 import { cx } from "./tones";
 
@@ -22,6 +22,13 @@ type Look = {
   size?: ButtonSize;
   /** A leading icon (an `aria-hidden` icon component). */
   icon?: ReactNode;
+  /**
+   * `round`: a circle (the phone composer's Send). For an icon-only button: with a label the
+   * pill-shaped end would crowd it, so the shape is only drawn when `iconOnly`.
+   */
+  shape?: "square" | "round";
+  /** Fill the width of the container (a sheet's footer, a phone's card): one button, edge to edge. */
+  block?: boolean;
 };
 
 /** With `iconOnly` only the icon is drawn, so the name must be given: a button nobody can name is unusable. */
@@ -42,10 +49,15 @@ type ButtonProps = Look &
   Naming &
   Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type" | "children" | "aria-label"> & {
     type?: "button" | "submit";
+    ref?: Ref<HTMLButtonElement>;
     /**
      * A request is running: `aria-busy` is set, clicks (and a form's submit) are ignored and a
      * spinner replaces the icon. It is `aria-disabled`, not `disabled`, so focus stays where it
      * was. Keep the label: it says what is happening.
+     *
+     * A caller's own `aria-disabled` works the same way: the button is unavailable, ignores clicks
+     * and stays focusable, so what `aria-describedby` says about *why* can still be reached (a
+     * native `disabled` button cannot be focused). Use it when the reason matters.
      */
     loading?: boolean;
   };
@@ -57,14 +69,18 @@ export function Button({
   icon,
   loading = false,
   iconOnly = false,
+  shape = "square",
+  block = false,
   type = "button",
   className,
   children,
   onClick,
+  "aria-disabled": ariaDisabled,
   ...rest
 }: ButtonProps) {
+  const unavailable = loading || ariaDisabled === true || ariaDisabled === "true";
   function click(event: MouseEvent<HTMLButtonElement>) {
-    if (loading) {
+    if (unavailable) {
       // Also stops the form's submit, which a click on a submit button would start.
       event.preventDefault();
       return;
@@ -79,8 +95,10 @@ export function Button({
       data-variant={variant}
       data-size={size}
       data-icon-only={iconOnly || undefined}
+      data-shape={iconOnly && shape === "round" ? "round" : undefined}
+      data-block={block || undefined}
       aria-busy={loading || undefined}
-      aria-disabled={loading || undefined}
+      aria-disabled={unavailable || ariaDisabled}
       onClick={click}
     >
       <Content icon={loading ? <span className="ui-spinner" aria-hidden="true" /> : icon}>{children}</Content>
@@ -93,7 +111,7 @@ type LinkButtonProps = Look &
   (
     | ({ to: LinkProps["to"]; href?: never } & Omit<LinkProps, "className" | "children" | "to" | "aria-label">)
     | ({ href: string; to?: never } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "className" | "children" | "href" | "aria-label">)
-  ) & { className?: string };
+  ) & { className?: string; ref?: Ref<HTMLAnchorElement> };
 
 /**
  * A link that looks like a `Button` (Open session, Open the task): navigation is a link, not a
@@ -105,6 +123,8 @@ export function LinkButton({
   size = "md",
   icon,
   iconOnly = false,
+  shape = "square",
+  block = false,
   className,
   children,
   ...rest
@@ -114,6 +134,8 @@ export function LinkButton({
     "data-variant": variant,
     "data-size": size,
     "data-icon-only": iconOnly || undefined,
+    "data-shape": iconOnly && shape === "round" ? "round" : undefined,
+    "data-block": block || undefined,
   };
   if (rest.href !== undefined) {
     return (

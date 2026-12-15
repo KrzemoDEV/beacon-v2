@@ -7,6 +7,7 @@ import { PageHeader, PhoneHeader } from "./components/shell/PageHeader";
 import { PhoneTabBar } from "./components/shell/TabBar";
 import { ReconnectingNotice } from "./components/shell/ReconnectingNotice";
 import { pageHeading, panelHandle } from "./components/shell/pageHeading";
+import { PageTitleContext } from "./components/shell/pageTitle";
 import { useHidingTabBar } from "./components/shell/tabBarVisibility";
 import { useNavBadges } from "./components/shell/useNavBadges";
 import { usePanelStream, type Connection } from "./components/shell/usePanelStream";
@@ -44,7 +45,10 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
 
   const mobile = useIsMobile();
   const { pathname } = useLocation();
-  const heading = pageHeading(pathname, useMatches().map((match) => panelHandle(match.handle)));
+  // A page may rename itself for a state its route cannot see (usePageTitle).
+  const [pageTitle, setPageTitle] = useState<string | null>(null);
+  const routeHeading = pageHeading(pathname, useMatches().map((match) => panelHandle(match.handle)));
+  const heading = pageTitle === null ? routeHeading : { ...routeHeading, title: pageTitle, phoneTitle: pageTitle };
   // "(2) Sessions · Beacon": the page, so a tab, the history and a screen reader name it, and the
   // number of sessions that need you in front.
   useEffect(() => {
@@ -96,7 +100,9 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
           the next run moves them.
         </p>
       )}
-      <Outlet context={context} />
+      <PageTitleContext value={setPageTitle}>
+        <Outlet context={context} />
+      </PageTitleContext>
     </main>
   );
 

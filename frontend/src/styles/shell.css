@@ -379,16 +379,39 @@
   border-radius: 9px;
   font-size: 18px;
 }
+/* The title gives way: on a narrow phone a long one ends in an ellipsis, it never runs under the
+   page's action. The action and the connection keep their size. */
 .app-phone-header .app-page-title {
+  flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 24px;
   line-height: 1.1;
 }
 .app-phone-end {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   margin-left: auto;
+}
+/* A 320 px phone: a smaller title and tighter gaps leave the title room for its word next to the action. */
+@media (max-width: 360px) {
+  .app-phone-header {
+    gap: 8px;
+  }
+  .app-phone-header .app-page-title {
+    font-size: 20px;
+  }
+  .app-phone-end {
+    gap: 6px;
+  }
+  /* The page's action keeps its 44 px height; its side padding is what gives. */
+  .app-phone-end .ui-button {
+    padding-inline: 12px;
+  }
 }
 /* Room under the page for the bar, so the last line is not covered by it. */
 .shell-mobile .content {

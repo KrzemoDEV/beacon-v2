@@ -1,118 +1,119 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { LockIcon } from "../components/icons";
-import { type ActionPolicy, chatApi, type Policy } from "../api/chat";
-import { policiesKey, useActionPolicies } from "../chat";
+import { useId, type ReactNode } from "react";
+import type { ActionPolicy } from "../api/chat";
+import { useActionPolicies } from "../chat";
+import { FloorNote } from "../components/settings/FloorNote";
+import { PolicyRow } from "../components/settings/PolicyRow";
+import { LockIcon, ShieldIcon, GridIcon } from "../components/icons";
+import { PageError } from "../components/shell";
+import { Callout, Card, EmptyState, Lamp, SectionHeader, Skeleton, type Tone } from "../components/ui";
+import { useIsMobile } from "../useIsMobile";
 
-const POLICIES: { value: Policy; label: string; help: string }[] = [
-  { value: "auto", label: "Auto", help: "runs at once, in the chat turn" },
-  { value: "confirm", label: "Confirm", help: "waits for your Approve on its card" },
-  { value: "deny", label: "Deny", help: "refused; the model is told" },
+/** What each policy means, in the legend of the first group (a desktop reads it there). */
+const LEGEND: { tone: Tone; word: string; text: string }[] = [
+  { tone: "working", word: "Auto", text: "runs at once, in the chat turn" },
+  { tone: "waiting", word: "Confirm", text: "waits for your Approve on its card" },
+  { tone: "error", word: "Deny", text: "refused; the model is told" },
 ];
 
-const FLOOR_NOTE =
-  "Never automatic (ADR-037, per-action execution policy): this action reaches into a " +
-  "running session or grants a permission. Changing that needs a new decision record.";
-
-/** `/settings/actions`: the panel alone, under the Settings heading. */
-export function ActionPoliciesView() {
-  return (
-    <section className="page">
-      <ActionPoliciesPanel />
-    </section>
-  );
-}
-
 /**
- * Settings -> Actions: which of the chat's actions run by themselves, wait
- * for a click, or are refused (ADR-037). A turn that read session text never
- * auto-runs anything, whatever is chosen here.
+ * Settings -> Actions: which of the chat's actions run by themselves, wait for a click, or are
+ * refused (ADR-037). Two groups by the hard floor: bookkeeping (any policy) and the actions that
+ * reach into a session (never Auto). A conversation that read session text never auto-runs
+ * anything, whatever is chosen here: the callout says so first.
  */
 export function ActionPoliciesPanel() {
   const query = useActionPolicies();
+  const phone = useIsMobile();
+  const floorNoteId = useId();
+  const rows = query.data;
+
   return (
-    <div className="card" id="actions">
-      <div className="card-header">
-        <h2 className="card-title">Actions</h2>
-        <span className="kicker">Chat policy</span>
-      </div>
-      <p className="hint">
-        What the chat may do when the model asks for it. A conversation that has read text
-        reported by sessions always waits for your click, even under Auto.
-      </p>
-      {query.error && <p role="alert">{query.error.message}</p>}
-      {!query.data ? (
-        query.error ? null : (
-          <p className="empty">Loading…</p>
-        )
+    <div className="settings-stack">
+      <Callout tone="working" icon={<ShieldIcon />} title="Session text never runs anything by itself">
+        A conversation that has read text reported by sessions always waits for your click, even under Auto.
+      </Callout>
+      {rows && rows.length === 0 ? (
+        <Card>
+          <EmptyState title="No chat actions to set" icon={<ShieldIcon />}>
+            Beacon lists no actions the chat could take, so there is nothing to choose here. If you expected some, reload
+            the page.
+          </EmptyState>
+        </Card>
+      ) : rows ? (
+        <>
+          <PolicyGroup
+            title="Bookkeeping"
+            caption={phone ? "May run automatically" : "Changes Beacon's own records · may run automatically"}
+            icon={<GridIcon />}
+            tone="tasks"
+            rows={rows.filter((row) => !row.hard_floor)}
+            phone={phone}
+          >
+            {!phone && (
+              <ul className="settings-legend" aria-label="What the policies mean">
+                {LEGEND.map(({ tone, word, text }) => (
+                  <li key={word}>
+                    <Lamp tone={tone} halo />
+                    <strong>{word}</strong> {text}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </PolicyGroup>
+          <PolicyGroup
+            title="Reaches into a session"
+            caption={phone ? "Never automatic · tap the lock to see why" : "Never automatic"}
+            icon={<LockIcon />}
+            tone="neutral"
+            rows={rows.filter((row) => row.hard_floor)}
+            phone={phone}
+            floorNoteId={floorNoteId}
+          >
+            {!phone && <FloorNote id={floorNoteId} />}
+          </PolicyGroup>
+        </>
+      ) : query.isError ? (
+        <PageError title="Could not load the action policies" error={query.error} onRetry={() => void query.refetch()} />
       ) : (
-        <div className="table-wrap">
-          <table className="policy-table stack">
-            <thead>
-              <tr>
-                <th>Action</th>
-                <th>Policy</th>
-              </tr>
-            </thead>
-            <tbody>
-              {query.data.map((row) => (
-                <PolicyRow key={row.action} row={row} />
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Card>
+          <Skeleton kind="row" count={3} label="Loading the action policies" />
+        </Card>
       )}
     </div>
   );
 }
 
-function PolicyRow({ row }: { row: ActionPolicy }) {
-  const queryClient = useQueryClient();
-  const change = useMutation({
-    mutationFn: (policy: Policy) => chatApi.setPolicy(row.action, policy),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: policiesKey }),
-  });
+/** One group of actions as a card: header, what goes above the rows (legend, floor note), the rows. */
+function PolicyGroup({
+  title,
+  caption,
+  icon,
+  tone,
+  rows,
+  phone,
+  floorNoteId,
+  children,
+}: {
+  title: string;
+  caption: string;
+  icon: ReactNode;
+  tone: Tone;
+  rows: ActionPolicy[];
+  phone: boolean;
+  floorNoteId?: string;
+  children?: ReactNode;
+}) {
+  const titleId = useId();
+  if (rows.length === 0) return null;
   return (
-    <tr>
-      <td className="head">
-        <code>{row.action}</code>
-        <div className="hint">{row.description}</div>
-      </td>
-      <td className="full">
-        <fieldset
-          className="policy-options"
-          aria-label={`Policy for ${row.action}`}
-          disabled={change.isPending}
-        >
-          {POLICIES.map((p) => {
-            const floored = !row.allowed.includes(p.value);
-            return (
-              <label key={p.value} title={floored ? FLOOR_NOTE : p.help}>
-                <input
-                  type="radio"
-                  name={`policy-${row.action}`}
-                  value={p.value}
-                  checked={row.policy === p.value}
-                  disabled={floored}
-                  onChange={() => change.mutate(p.value)}
-                />{" "}
-                {p.label}
-              </label>
-            );
-          })}
-        </fieldset>
-        {(row.hard_floor || row.is_default) && (
-          <div className="policy-notes">
-            {row.hard_floor && (
-              <span className="chip">
-                <LockIcon />
-                Never auto (ADR-037).
-              </span>
-            )}
-            {row.is_default && <span className="chip chip-stale">default</span>}
-          </div>
-        )}
-        {change.error && <p role="alert">{change.error.message}</p>}
-      </td>
-    </tr>
+    <Card as="section" flush aria-labelledby={titleId} className="settings-group">
+      <SectionHeader id={titleId} title={title} caption={caption} icon={icon} tone={tone} />
+      {children}
+      <ul className="settings-rows">
+        {rows.map((row) => (
+          <PolicyRow key={row.action} row={row} phone={phone} floorNoteId={floorNoteId} />
+        ))}
+      </ul>
+    </Card>
   );
 }

@@ -47,3 +47,13 @@ test("on a phone the open tab is scrolled into view", () => {
     Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   }
 });
+
+test("a big count is written with a thousands separator", () => {
+  render(
+    <MemoryRouter>
+      <UnderlineTabs label="Sections" current="log" items={[{ key: "log", to: "/audit", label: "Audit log", count: 4821 }]} />
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByRole("link", { name: "Audit log 4,821" })).toBeInTheDocument();
+});

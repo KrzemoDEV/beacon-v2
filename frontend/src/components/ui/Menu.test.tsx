@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, vi } from "vitest";
 import { stubViewport } from "../../test/viewport";
-import { Menu, MenuItem } from "./Menu";
+import { Menu, MenuItem, useMenuClose } from "./Menu";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -156,5 +156,44 @@ test("on a phone the same menu opens as a bottom sheet", async () => {
 
   expect(onCopy).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(button).toHaveFocus();
+});
+
+test("a large menu has the 44 px button of a phone", () => {
+  render(
+    <Menu label="More actions" size="lg">
+      <MenuItem label="Copy ID" onSelect={() => undefined} />
+    </Menu>,
+  );
+
+  expect(screen.getByRole("button", { name: "More actions" })).toHaveAttribute("data-size", "lg");
+});
+
+test("a keepOpen item runs without closing the menu, and the item can close it when it is done", async () => {
+  const user = userEvent.setup();
+  // What an item that opens its own confirmation does once the confirmed action is finished.
+  function Done() {
+    const close = useMenuClose();
+    return <MenuItem label="Finish" keepOpen onSelect={close} />;
+  }
+  const onSelect = vi.fn();
+  render(
+    <Menu label="More actions">
+      <MenuItem label="Lift" keepOpen onSelect={onSelect} />
+      <Done />
+    </Menu>,
+  );
+  const button = screen.getByRole("button", { name: "More actions" });
+  await user.click(button);
+
+  await user.click(screen.getByRole("menuitem", { name: "Lift" }));
+
+  expect(onSelect).toHaveBeenCalledOnce();
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+
+  // An item may close the menu itself when its own work is done; the focus is then on the button.
+  await user.click(screen.getByRole("menuitem", { name: "Finish" }));
+
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   expect(button).toHaveFocus();
 });

@@ -14,8 +14,14 @@ type CopyState = "idle" | "copied" | "failed";
  *
  * The button's name is `text` plus `what` ("Copy" + "session ID"); `what` is
  * read by a screen reader only, because the value itself sits next to the
- * button. The name never changes: the result is a separate status line, so a
- * screen reader announces it and a test finds the button by one name.
+ * button. Without `what` the name is `text` alone (a button that says what it
+ * copies in its own words: "Copy command"). The name never changes: the result is
+ * a separate status line, so a screen reader announces it and a test finds the
+ * button by one name.
+ *
+ * `prominent` is the full button (primary, 36 px; 44 px and the width of its
+ * container on a phone) for the one thing a page asks you to copy; the default is
+ * the quiet small ghost button that sits beside a value.
  *
  * The Clipboard API exists only on https or localhost, and a browser may
  * refuse it: then the button says so and shows the value, selected with one
@@ -25,14 +31,17 @@ export function CopyButton({
   value,
   what,
   text = "Copy",
+  prominent = false,
 }: {
   value: string;
-  what: string;
+  what?: string;
   text?: string;
+  prominent?: boolean;
 }) {
   const [state, setState] = useState<CopyState>("idle");
-  // A quiet button of its own size; on a phone it is the 44 px target.
-  const size = useIsMobile() ? "lg" : "sm";
+  // A quiet button is small; on a phone every one is the 44 px target.
+  const phone = useIsMobile();
+  const size = phone ? "lg" : prominent ? "md" : "sm";
 
   // "Copied" is a moment, not a state of the page: the timer takes it away.
   useEffect(() => {
@@ -54,9 +63,15 @@ export function CopyButton({
 
   return (
     <span className="copy">
-      <Button variant="ghost" size={size} icon={<CopyIcon />} onClick={() => void copy()}>
+      <Button
+        variant={prominent ? "primary" : "ghost"}
+        size={size}
+        block={prominent && phone}
+        icon={<CopyIcon />}
+        onClick={() => void copy()}
+      >
         {text}
-        <span className="visually-hidden"> {what}</span>
+        {what && <span className="visually-hidden"> {what}</span>}
       </Button>
       {/* Always in the page, so the screen reader announces the text when it appears. */}
       <span role="status" className="copy-note">

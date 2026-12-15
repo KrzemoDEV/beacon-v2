@@ -1,14 +1,12 @@
 /*
- * The pages without a mock-up: Machines, Projects (and a project's tabs),
- * Audit and Settings (with Settings -> Actions). Imported
+ * The pages without a mock-up: Projects (and a project's tabs). Imported
  * into the `views` layer by src/styles.css, so a rule here wins over a shared
  * rule of the same specificity.
  *
  * They are built from the shared vocabulary (cards with a header strip,
  * kickers, pills, chips, .table-wrap); this file only adds layout: how cards
- * stack on a page, how a table sits flush inside a card, form grids and the
- * tabs (a project's, Audit's) and the Audit -> LLM calls table with its
- * opened rows.
+ * stack on a page, how a table sits flush inside a card, form grids and a
+ * project's tabs.
  *
  * Shared rules these pages would want, kept here until the foundation owner
  * moves them: a table that bleeds to its card's edges (".card > .table-wrap"),
@@ -67,17 +65,12 @@
 .page .card table tbody tr:hover {
   background: color-mix(in srgb, var(--color-raised) 45%, transparent);
 }
-/* A revoked machine or an archived project: still readable, plainly out of play. */
+/* An archived project: still readable, plainly out of play. */
 .page .card table tr.stale td {
   opacity: 0.6;
 }
 .cell-title {
   font-weight: 600;
-}
-.cell-stack {
-  display: grid;
-  justify-items: start;
-  gap: 0.4rem;
 }
 .cell-message {
   max-width: 40ch;
@@ -85,22 +78,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.nowrap {
-  white-space: nowrap;
-}
-/* A payload digest is long and rarely read: muted and cut short (the title has it all). */
-.digest-cell {
-  max-width: 16rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-ink-muted);
-}
 
-/* The buttons at the end of a Machines row, pushed to the right. */
-.actions.row-actions {
-  justify-content: flex-end;
-}
 /* The second click of a two-step destructive action: the red button is outlined. */
 .confirm {
   border-color: color-mix(in srgb, var(--color-error) 75%, transparent); /* 3:1 on every surface */
@@ -178,21 +156,6 @@
   margin: 1rem;
 }
 
-/* --- Machines ------------------------------------------------------------------ */
-.enrollment pre {
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  overflow-x: auto;
-  background: var(--color-ground);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
-}
-.enrollment pre code {
-  padding: 0;
-  background: none;
-  border: 0;
-}
-
 /* --- A project ------------------------------------------------------------------ */
 .page-head {
   display: flex;
@@ -212,18 +175,12 @@
   text-decoration: underline;
 }
 
-/* Tabs in the sidebar's active-item language: a raised item with the yellow bar.
-   A project's tabs are buttons; Audit's are links (NavLink adds aria-current). */
-.project-tabs,
-.page-tabs {
+/* A project's tabs, in the sidebar's active-item language: a raised item with the yellow bar. */
+.project-tabs {
   flex-wrap: wrap;
   gap: 0.15rem;
 }
-.page-tabs a.tab {
-  text-decoration: none;
-}
-.project-tabs .tab,
-.page-tabs .tab {
+.project-tabs .tab {
   position: relative;
   padding: 0.5rem 0.9rem 0.5rem 1.1rem;
   font-weight: 500;
@@ -231,17 +188,14 @@
   border: 0;
   border-radius: 0.65rem;
 }
-.project-tabs .tab:hover,
-.page-tabs .tab:hover {
+.project-tabs .tab:hover {
   background: color-mix(in srgb, var(--color-raised) 60%, transparent);
 }
-.project-tabs .tab[aria-current="page"],
-.page-tabs .tab[aria-current="page"] {
+.project-tabs .tab[aria-current="page"] {
   font-weight: 650;
   background: var(--color-raised);
 }
-.project-tabs .tab[aria-current="page"]::before,
-.page-tabs .tab[aria-current="page"]::before {
+.project-tabs .tab[aria-current="page"]::before {
   content: "";
   position: absolute;
   left: 0.4rem;
@@ -414,143 +368,14 @@
   border-radius: var(--radius-md);
 }
 
-/* --- Audit -> LLM calls ------------------------------------------------------------- */
-/* The model is the button that opens the row; the chevron turns when it is open. */
-.llm-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0;
-  text-align: left;
-}
-.llm-toggle .icon {
-  flex: none;
-  transition: transform 0.15s;
-}
-.llm-toggle[aria-expanded="true"] .icon {
-  transform: rotate(180deg);
-}
-@media (prefers-reduced-motion: reduce) {
-  .llm-toggle .icon {
-    transition: none;
-  }
-}
-/* "Load older" failed: the error sits next to the button. */
+/* A failed action in a card footer: its error sits next to the button. */
 .card-footer > p[role="alert"] {
   margin: 0;
 }
-.llm-upstream {
-  overflow-wrap: anywhere;
-}
-/* The opened call is part of its row, not a new row to hover. */
-.page .card table tbody tr.llm-detail-row:hover {
-  background: transparent;
-}
-.page .card table tbody tr.llm-detail-row td {
-  padding-top: 0;
-  background: color-mix(in srgb, var(--color-raised) 45%, transparent);
-}
-/* width 0 + min-width 100%: a long prompt must not stretch the table past the
-   card (an auto-layout cell grows to its widest content); the text wraps and
-   scrolls inside this block instead. */
-.llm-detail {
-  display: grid;
-  gap: 0.75rem;
-  width: 0;
-  min-width: 100%;
-  padding-top: 0.75rem;
-}
-.llm-detail > p {
-  margin: 0;
-}
-.llm-detail-head {
-  margin: 0;
-}
-/* Same dashed look as the chat's fenced session text: this text is data. */
-.llm-fence {
-  display: grid;
-  gap: 0.75rem;
-  padding: 0.75rem;
-  background: var(--color-ground);
-  border: 1px dashed var(--color-ink-faint);
-  border-radius: var(--radius-md);
-}
-.llm-fence > .hint {
-  margin: 0;
-}
-.llm-fence-label {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  margin: 0;
-  color: var(--color-ink);
-}
-.llm-messages {
-  display: grid;
-  gap: 0.5rem;
-}
-.llm-messages > h3 {
-  margin: 0;
-}
-.llm-message {
-  display: grid;
-  gap: 0.25rem;
-}
-.llm-message > p {
-  margin: 0;
-}
-.llm-text {
-  max-height: 20rem;
-  margin: 0;
-  overflow: auto;
-  padding: 0.6rem 0.8rem;
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
-}
 
-/* --- Settings ---------------------------------------------------------------------- */
+/* --- Facts directly inside a card ------------------------------------------------------ */
 .page .card > .facts {
   padding: 0.25rem 0;
-}
-.policy-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.policy-options label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.2rem 0.65rem;
-  white-space: nowrap;
-  border: 1px solid var(--color-control);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-}
-/* The chosen option: bold, filled and a bright edge, like a pressed .view-toggle button. */
-.policy-options label:has(input:checked) {
-  font-weight: 650;
-  background: var(--color-raised);
-  border-color: var(--color-ink);
-}
-.policy-options label:has(input:disabled) {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.policy-notes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-top: 0.4rem;
 }
 
 /* --- Project -> Knowledge ------------------------------------------------------------ */

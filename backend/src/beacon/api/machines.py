@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy import and_, func, literal, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +23,7 @@ from beacon.config import Settings
 from beacon.domain.status import SessionStatus
 from beacon.errors import Invalid
 from beacon.ids import new_id
+from beacon.ingest.redaction import optional_line
 from beacon.models import AgentConnection, AgentSession, Enrollment, Machine, Project, Timestamp
 from beacon.realtime.bus import notify
 
@@ -321,7 +322,8 @@ async def revoke_machine(
 class EnrollRequest(BaseModel):
     token: str = Field(max_length=200)
     machine: str = Field(pattern=machines.MACHINE_NAME)
-    hostname: str | None = Field(default=None, max_length=255)
+    # Shown on the Machines page: one line, like the short fields of an event (`single_line`).
+    hostname: Annotated[str | None, Field(max_length=255), AfterValidator(optional_line)] = None
     # Sent by newer reporters. Extra fields are allowed, so an older server ignores these
     # (as every server ignores the "tool" v1 reporters send). Cleaned and cut, never refused.
     os: machines.OsText = None

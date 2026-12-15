@@ -1,27 +1,66 @@
-import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type { SessionSummary, TaskSummary } from "../../api/client";
-import { ago } from "../../sessions";
-import { CopyButton } from "../CopyButton";
-import { QuarantineButton } from "../QuarantineButton";
-import { StatusPill } from "../StatusPill";
-import { MessageLine } from "./MessageLine";
-import { AckButton, TaskChip, sessionPath, whereLabel } from "./SessionBits";
+import type { SessionStatus, SessionSummary, TaskSummary } from "../../api/client";
+import type { SessionStats } from "../../api/sessions";
+import { useSessionsWithStatus } from "../../sessionQueries";
+import { STATUS_ORDER, ago, messageLine } from "../../sessions";
+import { useUrlChoice } from "./useUrlChoice";
+import { PulseIcon } from "../icons";
+import { Button, EmptyState, LinkButton, SectionHeader, SegmentedTabs, type SegmentedItem } from "../ui";
+import { SessionSection } from "./SessionSection";
+import {
+  AckButton,
+  CopyIdButton,
+  QuarantinedTag,
+  SessionMenu,
+  TaskChip,
+  sessionPath,
+  whereLabel,
+} from "./SessionBits";
+import { SessionStatusPill } from "./SessionCard";
+
+type Tab = "all" | SessionStatus;
+
+const TAB_LABELS: Record<SessionStatus, string> = {
+  working: "Working",
+  waiting: "Waiting",
+  error: "Error",
+  idle: "Idle",
+  done: "Done",
+};
+
+/** The tabs: All, then one per status, each with the server's true count when it is known. */
+function tabItems(stats: SessionStats | undefined): SegmentedItem[] {
+  const total = stats ? STATUS_ORDER.reduce((sum, status) => sum + stats.by_status[status], 0) : undefined;
+  return [
+    { value: "all", label: "All", count: total },
+    ...STATUS_ORDER.map((status) => ({
+      value: status,
+      label: TAB_LABELS[status],
+      tone: status,
+      count: stats?.by_status[status],
+    })),
+  ];
+}
 
 /**
- * The session monitor: one row per session, newest activity first (the order
- * of the cache, which the layout keeps). While the pointer is over the table
- * the layout holds the order still, so a row never moves under a click.
+ * The session monitor: one row per session, newest activity first (the order of the cache, which
+ * the layout keeps), under tabs that filter by status. While the pointer is over the table the
+ * layout holds the order still, so a row never moves under a click.
+ *
+ * A tab filters the list the page already holds. When the server has more sessions than that list
+ * (it is capped at the newest page) the tab asks the server for that status instead, so Done and
+ * Idle reach past the newest sessions.
  */
 export function SessionMonitor({
   sessions,
+  stats,
   tasks,
   slugs,
   now,
   onPointerOver,
-  children,
 }: {
   sessions: SessionSummary[];
+  stats: SessionStats | undefined;
   /** session_id -> the task it holds. */
   tasks: Map<string, TaskSummary>;
   /** project_id -> slug, for the project links. */
@@ -29,56 +68,103 @@ export function SessionMonitor({
   now: number;
   /** Called with true when the pointer enters the table and false when it leaves. */
   onPointerOver: (over: boolean) => void;
-  /** Shown instead of the table when there are no sessions. */
-  children?: ReactNode;
 }) {
+  const [tab, setTab] = useUrlChoice<Tab>("status", ["all", ...STATUS_ORDER], "all");
+  const total = stats ? STATUS_ORDER.reduce((sum, status) => sum + stats.by_status[status], 0) : 0;
+  const capped = total > sessions.length;
+  const remote = useSessionsWithStatus(tab === "all" ? "working" : tab, tab !== "all" && capped);
+  const local = tab === "all" ? sessions : sessions.filter((s) => s.status === tab);
+  const shown = tab !== "all" && capped && remote.data ? remote.data : local;
+
   return (
-    <section className="card board-card" aria-labelledby="monitor-title">
-      <div className="card-header board-head">
-        <div>
-          <h2 id="monitor-title" className="card-title">
-            Session monitor
-          </h2>
-          <p className="meta">
-            Newest activity first · updates live · message text is reported by sessions · a row opens
-            its session
-          </p>
-        </div>
+    <SessionSection
+      id="monitor-title"
+      header={
+        <SectionHeader
+          id="monitor-title"
+          tone="sessions"
+          icon={<PulseIcon />}
+          title="Session monitor"
+          caption="Newest activity first · updates live · message text is reported by the sessions"
+        />
+      }
+      after={
+        shown.length === 0 ? (
+          <div className="sess-body">
+            <MonitorEmpty tab={tab} anySessions={sessions.length > 0 || total > 0} onShowAll={() => setTab("all")} />
+          </div>
+        ) : (
+          <div
+            className="sess-table-wrap"
+            onMouseEnter={() => onPointerOver(true)}
+            onMouseLeave={() => onPointerOver(false)}
+          >
+            <table className="sess-table">
+              <caption className="visually-hidden">Sessions, newest activity first</caption>
+              <thead>
+                <tr>
+                  <th scope="col">State · seen</th>
+                  <th scope="col">Machine · project</th>
+                  <th scope="col">Last message · task</th>
+                  <th scope="col">
+                    <span className="visually-hidden">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((s) => (
+                  <SessionRow
+                    key={s.session_id}
+                    session={s}
+                    task={tasks.get(s.session_id)}
+                    slug={s.project_id ? slugs.get(s.project_id) : undefined}
+                    now={now}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      }
+    >
+      <div className="sess-monitor-bar">
+        <SegmentedTabs label="Sessions by status" items={tabItems(stats)} value={tab} onChange={(value) => setTab(value as Tab)} />
+        <span className="sess-monitor-hint">A row opens its session</span>
       </div>
-      {sessions.length === 0 ? (
-        children
-      ) : (
-        <div
-          className="table-wrap monitor-wrap"
-          onMouseEnter={() => onPointerOver(true)}
-          onMouseLeave={() => onPointerOver(false)}
-        >
-          <table className="monitor">
-            <thead>
-              <tr>
-                <th>State · seen</th>
-                <th>Machine · project</th>
-                <th>Last message · task</th>
-                <th>
-                  <span className="visually-hidden">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s) => (
-                <SessionRow
-                  key={s.session_id}
-                  session={s}
-                  task={tasks.get(s.session_id)}
-                  slug={s.project_id ? slugs.get(s.project_id) : undefined}
-                  now={now}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
+    </SessionSection>
+  );
+}
+
+function MonitorEmpty({ tab, anySessions, onShowAll }: { tab: Tab; anySessions: boolean; onShowAll: () => void }) {
+  if (!anySessions) {
+    return (
+      <EmptyState
+        title="No sessions yet"
+        icon={<PulseIcon />}
+        tone="sessions"
+        actions={
+          <LinkButton to="/machines" size="sm">
+            Add a machine
+          </LinkButton>
+        }
+      >
+        Connect a machine and start Claude Code or omp: its sessions appear here.
+      </EmptyState>
+    );
+  }
+  return (
+    <EmptyState
+      size="sm"
+      live
+      title={tab === "all" ? "No sessions" : `No ${tab} sessions`}
+      actions={
+        <Button size="sm" onClick={onShowAll}>
+          Show all sessions
+        </Button>
+      }
+    >
+      Sessions show here when they are {tab === "all" ? "reporting" : tab}.
+    </EmptyState>
   );
 }
 
@@ -93,39 +179,45 @@ function SessionRow({
   slug: string | undefined;
   now: number;
 }) {
-  const classes = ["session-row", `st-${s.status}`, s.alerting && "alerting", s.stale && "stale"];
+  const line = messageLine(s);
+  const where = whereLabel(s);
   return (
-    <tr className={classes.filter(Boolean).join(" ")}>
-      <td>
-        <StatusPill status={s.status} />
-        {s.stale && <span className="chip chip-stale">stale</span>}
-        <time className="seen mono" dateTime={s.last_event_received_at}>
+    <tr className="sess-row" data-tone={s.stale ? "idle" : s.status} data-dim={s.stale || undefined} data-focus-home tabIndex={-1}>
+      <td className="sess-cell-state">
+        <SessionStatusPill session={s} />
+        <time className="sess-seen" dateTime={s.last_event_received_at}>
           {ago(s.last_event_received_at, now)} ago
         </time>
       </td>
-      <td title={s.cwd ?? undefined}>
-        {/* The link covers the whole row (see .session-link in sessions.css). */}
-        <Link
-          className="session-link"
-          to={sessionPath(s.session_id)}
-          aria-label={`${s.machine}, open session`}
-        >
+      <td className="sess-cell-where" title={s.cwd ?? undefined}>
+        {/* The link covers the whole row (see .sess-link in sessions.css). */}
+        <Link className="sess-link" to={sessionPath(s.session_id)} aria-label={`${s.machine}, open session`}>
           {s.machine}
         </Link>
-        <span className="project">
+        <span className="sess-project">
           {slug ? <Link to={`/projects/${encodeURIComponent(slug)}`}>{s.project ?? slug}</Link> : (s.project ?? "—")}
         </span>
       </td>
-      <td>
-        <MessageLine session={s} />
-        {task && <TaskChip task={task} />}
-      </td>
-      <td className="row-actions">
-        {s.alerting && <AckButton session={s} />}
-        <CopyButton value={s.session_id} text="Copy ID" what={`of ${whereLabel(s)}`} />
-        {s.project_id && (
-          <QuarantineButton kind="session" id={s.session_id} label={whereLabel(s)} />
+      <td className="sess-cell-what">
+        <div className="sess-what">
+          {line.kind && <span className="sess-kind">{line.kind}</span>}
+          <span className="sess-what-text" data-mono={line.mono || undefined} title={line.full ?? undefined}>
+            {line.text}
+          </span>
+        </div>
+        {(task || s.project_id) && (
+          <div className="sess-what-extra">
+            {task && <TaskChip task={task} />}
+            <QuarantinedTag sessionId={s.session_id} />
+          </div>
         )}
+      </td>
+      <td className="sess-cell-actions">
+        <div className="sess-actions">
+          {s.alerting && <AckButton session={s} variant="secondary" size="sm" />}
+          <CopyIdButton sessionId={s.session_id} where={where} size="sm" />
+          <SessionMenu session={s} />
+        </div>
       </td>
     </tr>
   );

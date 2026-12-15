@@ -1,222 +1,264 @@
-import type { ComponentType, ReactNode } from "react";
 import { Link } from "react-router";
-import type { SessionStatus, SessionSummary } from "../../api/client";
-import { useHealth, useMachines } from "../../queries";
+import type { SessionSummary } from "../../api/client";
+import { useHealth, useMachines, useProjects } from "../../queries";
+import { useSessionStats } from "../../sessionQueries";
 import {
   STATUS_ORDER,
   ago,
-  countByStatus,
   needsYou,
+  projectRows,
+  type ProjectRow,
   quietestMachine,
-  span,
-  staleSummary,
+  statusSegments,
+  taskBars,
   tasksInFlight,
 } from "../../sessions";
 import { DEFAULT_STALE_AFTER_S, machineCounts } from "../../systemStatus";
-import { useTasks } from "../../tasks";
-import {
-  BellIcon,
-  BoardIcon,
-  CheckIcon,
-  ClockIcon,
-  MonitorIcon,
-  PauseIcon,
-  PulseIcon,
-  XIcon,
-} from "../icons";
+import { useTaskCounts } from "../../tasks";
+import { useIsMobile } from "../../useIsMobile";
+import { BellIcon, BoardIcon, FolderIcon, MonitorIcon, PulseIcon } from "../icons";
+import { failureSentence } from "../shell";
+import { KpiTile, Legend, LegendRow, Skeleton, StackedBar, StatusPill, type StatusTone } from "../ui";
+import { TaskBars } from "./TaskBars";
 
-// The three statuses that can need you, with the same icon the status pill uses.
-const NEED_ICONS = {
-  waiting: PauseIcon,
-  error: XIcon,
-  done: CheckIcon,
-} satisfies Partial<Record<SessionStatus, ComponentType>>;
+/** How many projects the "Projects" tile lists before it points at the Projects page. */
+const PROJECTS_SHOWN = 3;
 
 /**
- * Five tiles: who needs you, how many sessions in which state, how many
- * tasks are moving, how many sessions went quiet, how many machines report.
- * Everything is derived from the lists the panel already holds (sessions,
- * tasks, machines); nothing is asked of the server for the strip alone.
+ * Five tiles: who needs you, the sessions by status, the tasks by status, the projects the
+ * sessions work for, the machines that report. The sessions' numbers are the server's true counts
+ * (`/api/sessions/stats`), not a count of the capped list; `sessions` only says which of the ones
+ * that need you wait, failed or finished. On a phone the strip scrolls sideways and the Sessions
+ * tile becomes "Working".
  */
 export function SummaryStrip({ sessions, now }: { sessions: SessionSummary[]; now: number }) {
+  const mobile = useIsMobile();
   return (
-    <section className="kpi-strip" aria-label="Summary">
-      <NeedsYouTile sessions={sessions} now={now} />
-      <SessionsTile sessions={sessions} />
+    // A strip that scrolls sideways on a phone is reachable from the keyboard: it is a tab stop.
+    <section className="sess-kpis" aria-label="Summary" {...(mobile ? { tabIndex: 0 } : {})}>
+      <NeedsYouTile sessions={sessions} mobile={mobile} />
+      <SessionsTile mobile={mobile} />
       <TasksTile />
-      <StaleTile sessions={sessions} />
+      <ProjectsTile />
       <MachinesTile now={now} />
     </section>
   );
 }
 
-function Tile({
-  id,
-  title,
-  icon: Icon,
-  highlight = false,
-  children,
+/** A tile whose numbers have not arrived, or could not: its place is kept. */
+function TilePlaceholder({
+  label,
+  loadingLabel,
+  error,
 }: {
-  id: string;
-  title: string;
-  icon: ComponentType;
-  highlight?: boolean;
-  children: ReactNode;
+  label: string;
+  loadingLabel: string;
+  error: Error | null;
 }) {
+  if (!error) return <Skeleton kind="tile" label={loadingLabel} />;
   return (
-    // A group, not a region: the "Needs you" card below has the same name and is the landmark.
-    <div className={highlight ? "kpi kpi-highlight" : "kpi"} role="group" aria-labelledby={id}>
-      <div className="kpi-head">
-        <h3 id={id} className="kicker">
-          {title}
-        </h3>
-        <Icon />
-      </div>
-      {children}
-    </div>
+    <KpiTile
+      label={label}
+      value="–"
+      meta={<span role="alert">Could not load: {failureSentence(error)}</span>}
+    />
   );
 }
 
-function NeedsYouTile({ sessions, now }: { sessions: SessionSummary[]; now: number }) {
+const NEED_TONES: StatusTone[] = ["waiting", "error", "done"];
+
+function NeedsYouTile({ sessions, mobile }: { sessions: SessionSummary[]; mobile: boolean }) {
+  const stats = useSessionStats();
+  if (!stats.data) {
+    return <TilePlaceholder label="Needs you" loadingLabel="Loading the sessions summary" error={stats.error} />;
+  }
   const waiting = needsYou(sessions);
-  const counts = countByStatus(waiting);
+  const total = STATUS_ORDER.reduce((sum, status) => sum + stats.data.by_status[status], 0);
   return (
-    <Tile id="kpi-needs-you" title="Needs you" icon={BellIcon} highlight>
-      <p className="kpi-value">{waiting.length}</p>
-      {waiting.length === 0 ? (
-        <p className="kpi-note">Nothing is waiting for you.</p>
-      ) : (
-        <>
-          <p className="kpi-chips">
-            {(["waiting", "error", "done"] as const).map((status) => {
-              const Icon = NEED_ICONS[status];
-              return (
-                counts[status] > 0 && (
-                  <span key={status} className={`pill pill-${status}`}>
-                    <Icon />
-                    {counts[status]} {status}
-                  </span>
-                )
-              );
-            })}
-          </p>
-          <p className="kpi-note">
-            Oldest unacknowledged: <strong>{ago(waiting[0].last_event_received_at, now)}</strong>
-          </p>
-        </>
-      )}
-    </Tile>
+    <KpiTile
+      tone="accent"
+      label="Needs you"
+      value={stats.data.alerting}
+      unit={mobile ? undefined : `of ${total} sessions`}
+      icon={<BellIcon />}
+      meta={
+        stats.data.alerting === 0 ? (
+          <p className="sess-kpi-note">Nothing is waiting for you.</p>
+        ) : (
+          <>
+            <div className="sess-kpi-pills">
+              {NEED_TONES.map((tone) => {
+                const count = waiting.filter((s) => s.status === tone).length;
+                return count > 0 && <StatusPill key={tone} tone={tone} label={`${count} ${tone}`} />;
+              })}
+            </div>
+            {!mobile && stats.data.oldest_alert_at && (
+              <p className="sess-kpi-note">
+                Oldest waits <strong>{ago(stats.data.oldest_alert_at)}</strong>
+              </p>
+            )}
+          </>
+        )
+      }
+    />
   );
 }
 
-function SessionsTile({ sessions }: { sessions: SessionSummary[] }) {
-  const counts = countByStatus(sessions);
+function SessionsTile({ mobile }: { mobile: boolean }) {
+  const stats = useSessionStats();
+  if (!stats.data) {
+    return (
+      <TilePlaceholder
+        label={mobile ? "Working" : "Sessions"}
+        loadingLabel="Loading the sessions summary"
+        error={stats.error}
+      />
+    );
+  }
+  const counts = stats.data.by_status;
+  const total = STATUS_ORDER.reduce((sum, status) => sum + counts[status], 0);
+  const segments = statusSegments(counts);
   return (
-    <Tile id="kpi-sessions" title="Sessions" icon={PulseIcon}>
-      <p className="kpi-value">{sessions.length}</p>
-      {/* The bar is the picture; the legend below says the same in words. */}
-      <div className="stack-bar" aria-hidden="true">
-        {STATUS_ORDER.map((status) => (
-          <span key={status} className={`seg st-${status}`} style={{ flexGrow: counts[status] }} />
-        ))}
-      </div>
-      <ul className="legend">
-        {STATUS_ORDER.map((status) => (
-          <li key={status} className={`st-${status}`}>
-            <span className="swatch" aria-hidden="true" />
-            {status} <strong>{counts[status]}</strong>
-          </li>
-        ))}
-      </ul>
-    </Tile>
+    <KpiTile
+      tone="sessions"
+      label={mobile ? "Working" : "Sessions"}
+      value={mobile ? counts.working : total}
+      unit={mobile ? `of ${total}` : undefined}
+      icon={<PulseIcon />}
+      meta={
+        <>
+          <div className="sess-kpi-bar">
+            <StackedBar label="Sessions by status" segments={segments} />
+          </div>
+          {!mobile && (
+            <Legend>
+              {segments
+                .filter((segment) => segment.count > 0)
+                .map((segment) => (
+                  <LegendRow key={segment.label} tone={segment.tone} label={segment.label} count={segment.count} />
+                ))}
+            </Legend>
+          )}
+        </>
+      }
+    />
   );
 }
 
 function TasksTile() {
-  const query = useTasks();
-  const flight = tasksInFlight(query.data ?? []);
+  const counts = useTaskCounts();
+  if (!counts.data) {
+    return <TilePlaceholder label="Tasks by status" loadingLabel="Loading the task counts" error={counts.error} />;
+  }
   return (
-    <Tile id="kpi-tasks" title="Tasks in flight" icon={BoardIcon}>
-      {query.error ? (
-        <p role="alert">{query.error.message}</p>
-      ) : !query.data ? (
-        <p className="kpi-note">Loading…</p>
-      ) : (
-        <>
-          <p className="kpi-value">{flight.inProgress}</p>
-          <p className="kpi-note">
-            in progress, <strong>{flight.blocked}</strong> blocked
-            <br />
-            <strong>{flight.review}</strong> in review · <strong>{flight.queued}</strong> queued
-          </p>
-          <Link to="/tasks">Open the board</Link>
-        </>
-      )}
-    </Tile>
+    <KpiTile
+      tone="tasks"
+      label="Tasks by status"
+      value={tasksInFlight(counts.data.by_status)}
+      unit="in flight"
+      icon={<BoardIcon />}
+      meta={<TaskBars bars={taskBars(counts.data.by_status)} />}
+    />
   );
 }
 
-function StaleTile({ sessions }: { sessions: SessionSummary[] }) {
-  const stale = staleSummary(sessions);
-  const quantifier = stale.count === 2 ? "both" : stale.count > 2 ? "all" : "";
-  const on = stale.machines.length === 1 ? "on" : "across";
+function ProjectsTile() {
+  const stats = useSessionStats();
+  const projects = useProjects();
+  if (!stats.data) {
+    return <TilePlaceholder label="Projects" loadingLabel="Loading the sessions summary" error={stats.error} />;
+  }
+  const rows = projectRows(stats.data, projects.data);
+  const sessions = rows.reduce((sum, row) => sum + row.total, 0);
   return (
-    <Tile id="kpi-stale" title="Stale" icon={ClockIcon}>
-      <p className="kpi-value">{stale.count}</p>
-      {stale.count === 0 ? (
-        <p className="kpi-note">Every live session reported within its project&rsquo;s limit.</p>
-      ) : (
-        <p className="kpi-note">
-          no report past the project&rsquo;s limit
-          <br />
-          {quantifier} {on} <strong>{stale.machines.join(", ")}</strong>
+    <KpiTile
+      tone="projects"
+      label="Projects"
+      value={rows.length}
+      unit={`active · ${sessions} ${sessions === 1 ? "session" : "sessions"}`}
+      icon={<FolderIcon />}
+      meta={<ProjectBars rows={rows} />}
+    />
+  );
+}
+
+function ProjectBars({ rows }: { rows: ProjectRow[] }) {
+  if (rows.length === 0) return <p className="sess-kpi-note">No session belongs to a project yet.</p>;
+  const hidden = rows.length - PROJECTS_SHOWN;
+  return (
+    <>
+      <ul className="sess-project-bars">
+        {rows.slice(0, PROJECTS_SHOWN).map((row) => (
+          <li key={row.projectId}>
+            <span className="sess-project-name">{row.name}</span>
+            <StackedBar label={`Sessions of ${row.name}`} segments={row.segments} />
+            <span className="sess-project-count">{row.total}</span>
+          </li>
+        ))}
+      </ul>
+      {hidden > 0 && (
+        <p className="sess-kpi-note">
+          and {hidden} more · <Link to="/projects">Projects</Link>
         </p>
       )}
-    </Tile>
+    </>
   );
 }
 
 function MachinesTile({ now }: { now: number }) {
   const machines = useMachines();
   const health = useHealth();
+  if (!machines.data) {
+    return <TilePlaceholder label="Machines" loadingLabel="Loading the machines" error={machines.error} />;
+  }
   // The same threshold the sidebar's machine count uses.
   const staleAfter = health.data?.stale_after_seconds ?? DEFAULT_STALE_AFTER_S;
-  const counts = machineCounts(machines.data ?? [], staleAfter, now);
-  const quietest = quietestMachine(machines.data ?? []);
-  const share = counts.total > 0 ? Math.round((counts.reporting / counts.total) * 100) : 0;
-  return (
-    <Tile id="kpi-machines" title="Machines" icon={MonitorIcon}>
-      {machines.error ? (
-        <p role="alert">{machines.error.message}</p>
-      ) : !machines.data ? (
-        <p className="kpi-note">Loading…</p>
-      ) : counts.total === 0 ? (
-        <>
-          <p className="kpi-value">0</p>
-          <p className="kpi-note">No machine is enrolled.</p>
-          <Link to="/machines">Add a machine</Link>
-        </>
-      ) : (
-        <>
-          <p className="kpi-value">
-            {counts.reporting}
-            <span className="kpi-of"> / {counts.total}</span>
+  const { reporting, total } = machineCounts(machines.data, staleAfter, now);
+  if (total === 0) {
+    return (
+      <KpiTile
+        tone="machines"
+        label="Machines"
+        value={0}
+        icon={<MonitorIcon />}
+        meta={
+          <p className="sess-kpi-note">
+            No machine is enrolled. <Link to="/machines">Add a machine</Link>
           </p>
-          <span className="meter" aria-hidden="true">
-            <span style={{ width: `${share}%` }} />
-          </span>
-          <p className="kpi-note">
-            reported in the last {span(staleAfter)}
-            {quietest && (
-              <>
-                <br />
-                <strong>{quietest.name}</strong>{" "}
-                {quietest.lastSeenAt ? `last seen ${ago(quietest.lastSeenAt, now)} ago` : "never seen"}
-              </>
+        }
+      />
+    );
+  }
+  const quietest = quietestMachine(machines.data);
+  const quiet = quietest && reporting < total ? quietest : null;
+  return (
+    <KpiTile
+      tone="machines"
+      label="Machines"
+      value={reporting}
+      unit={`/ ${total}`}
+      icon={<MonitorIcon />}
+      meta={
+        <>
+          <div className="sess-kpi-bar">
+            <StackedBar
+              label="Machines reporting"
+              segments={[
+                { label: "reporting", count: reporting, tone: "machines" },
+                { label: "not reporting", count: total - reporting, tone: "idle" },
+              ]}
+            />
+          </div>
+          <p className="sess-kpi-note">
+            <span className="sess-block">reporting</span>
+            {quiet && (
+              <span className="sess-nobreak">
+                <strong>{quiet.name}</strong> {quiet.lastSeenAt ? `off ${ago(quiet.lastSeenAt, now)}` : "never seen"}
+              </span>
             )}
           </p>
         </>
-      )}
-    </Tile>
+      }
+    />
   );
 }

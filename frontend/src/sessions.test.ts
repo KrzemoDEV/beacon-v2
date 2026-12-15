@@ -1,18 +1,20 @@
 import {
   ago,
   applySessionUpdate,
-  countByStatus,
   describeMessage,
+  messageLine,
   needsYou,
+  projectRows,
   quietestMachine,
   shownMessage,
   sortSessions,
   span,
-  staleSummary,
+  statusSegments,
+  taskBars,
   tasksInFlight,
   upsertSession,
 } from "./sessions";
-import { machine, session, task } from "./test/fakes";
+import { machine, project, session } from "./test/fakes";
 
 test("newest activity first", () => {
   const old = session({ session_id: "old", last_event_received_at: "2026-11-21T10:00:00Z" });
@@ -85,15 +87,6 @@ test("span is the same short form as ago, for a number of seconds", () => {
   expect([span(5), span(900), span(10_800), span(172_800)]).toEqual(["5 s", "15 min", "3 h", "2 d"]);
 });
 
-test("sessions are counted per status, every status present", () => {
-  const counts = countByStatus([
-    session({ status: "working" }),
-    session({ status: "working" }),
-    session({ status: "error" }),
-  ]);
-  expect(counts).toEqual({ working: 2, idle: 0, waiting: 0, error: 1, done: 0 });
-});
-
 test("needs you is the alerting sessions, longest wait first", () => {
   const recent = session({ session_id: "recent", alerting: true, last_event_received_at: "2026-11-21T12:10:00Z" });
   const quiet = session({ session_id: "quiet", alerting: false, status: "waiting" });
@@ -102,27 +95,72 @@ test("needs you is the alerting sessions, longest wait first", () => {
   expect(needsYou([recent, quiet, long]).map((s) => s.session_id)).toEqual(["long", "recent"]);
 });
 
-test("stale counts the server's stale flag and names each machine once", () => {
-  const summary = staleSummary([
-    session({ stale: true, machine: "edge-box" }),
-    session({ stale: true, machine: "edge-box" }),
-    session({ stale: true, machine: "build-box" }),
-    session({ stale: false, machine: "mac-mini" }),
-  ]);
-  expect(summary).toEqual({ count: 3, machines: ["build-box", "edge-box"] });
+const BY_STATUS = { assigned: 1, blocked: 1, cancelled: 4, done: 3, failed: 1, in_progress: 2, queued: 5, review: 1 };
+
+test("tasks in flight are the ones a session holds or a review waits on, not queued or closed", () => {
+  expect(tasksInFlight(BY_STATUS)).toBe(5);
 });
 
-test("tasks in flight follow the board's columns", () => {
-  const flight = tasksInFlight([
-    task({ status: "assigned" }),
-    task({ status: "in_progress" }),
-    task({ status: "blocked" }),
-    task({ status: "review" }),
-    task({ status: "queued" }),
-    task({ status: "queued" }),
-    task({ status: "done" }),
+test("the task bars merge assigned and in progress into Active, in the tile's order", () => {
+  expect(taskBars(BY_STATUS).map((bar) => [bar.label, bar.count, bar.tone])).toEqual([
+    ["Queued", 5, "idle"],
+    ["Active", 3, "working"],
+    ["Blocked", 1, "waiting"],
+    ["Review", 1, "review"],
+    ["Done", 3, "done"],
+    ["Failed", 1, "error"],
   ]);
-  expect(flight).toEqual({ inProgress: 3, blocked: 1, review: 1, queued: 2 });
+});
+
+test("session counts become the segments of a bar, one per status", () => {
+  const segments = statusSegments({ working: 3, waiting: 2, error: 1, idle: 0, done: 4 });
+  expect(segments.map((segment) => [segment.label, segment.count])).toEqual([
+    ["working", 3],
+    ["waiting", 2],
+    ["error", 1],
+    ["idle", 0],
+    ["done", 4],
+  ]);
+});
+
+test("the projects tile lists projects with sessions, the busiest first, named when they are known", () => {
+  const zero = { working: 0, waiting: 0, error: 0, idle: 0, done: 0 };
+  const stats = {
+    alerting: 0,
+    oldest_alert_at: null,
+    stale: 0,
+    by_status: zero,
+    by_project: [
+      { project_id: "small", stale: 0, by_status: { ...zero, working: 1 } },
+      { project_id: "empty", stale: 0, by_status: zero },
+      { project_id: "big", stale: 0, by_status: { ...zero, working: 1, done: 3 } },
+    ],
+  };
+  const rows = projectRows(stats, [project({ project_id: "big", name: "billing-api" })]);
+  // A project that is not loaded yet shows its id; one with no session is left out.
+  expect(rows.map((row) => [row.name, row.total])).toEqual([
+    ["billing-api", 4],
+    ["small", 1],
+  ]);
+});
+
+test("a message line reads as its kind and its text, whatever the session reported", () => {
+  const prompt = session({ status: "working", last_turn_kind: "prompt", last_turn_message: "Round invoice totals", cwd: null });
+  expect(messageLine(prompt)).toMatchObject({ kind: "Prompt", text: "Round invoice totals", mono: false });
+
+  const waiting = session({ status: "waiting", last_message: "Bash: alembic upgrade head", cwd: null });
+  expect(messageLine(waiting)).toMatchObject({ kind: "Wants to run", text: "alembic upgrade head", mono: true });
+
+  const notice = session({ status: "waiting", last_message: "Allow Bash: make?", cwd: null });
+  expect(messageLine(notice)).toMatchObject({ kind: "Notice", text: "Allow Bash: make?" });
+
+  const cut = session({ status: "idle", last_turn_kind: "finished", last_turn_message: "All done\u2026", cwd: null });
+  expect(messageLine(cut).text).toBe("All done\u2026");
+
+  expect(messageLine(session({ status: "working", last_turn_kind: null, last_turn_message: null }))).toMatchObject({
+    kind: "",
+    text: "No message yet",
+  });
 });
 
 test("the quietest machine is the one seen longest ago, a never-seen one first", () => {

@@ -1,4 +1,5 @@
 import { useRef, type KeyboardEvent } from "react";
+import { formatCount } from "./formatCount";
 import { cx, type Tone } from "./tones";
 
 export type SegmentedItem = {
@@ -76,7 +77,7 @@ export function SegmentedTabs({
         >
           <span className="ui-tab-dot" aria-hidden="true" />
           {item.label}
-          {item.count !== undefined && <span className="ui-tab-count">{item.count}</span>}
+          {item.count !== undefined && <span className="ui-tab-count">{formatCount(item.count)}</span>}
         </button>
       ))}
     </div>

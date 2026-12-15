@@ -359,3 +359,41 @@ test("while it is open the app behind is inert and scrolling is locked, and a sh
   expect(document.body.style.overflow).toBe("hidden");
   expect(container).toHaveAttribute("inert");
 });
+
+test("a modal that only shows something has a secondary Done, no Cancel, and the X still closes it", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  render(
+    <FullscreenModal open title="Add machine" onCancel={onClose} hideCancel primary={{ label: "Done", variant: "secondary", onClick: onClose }}>
+      <p>Run this command</p>
+    </FullscreenModal>,
+  );
+
+  expect(screen.getByRole("button", { name: "Done" })).toHaveAttribute("data-variant", "secondary");
+  expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Close" }));
+
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+test("the primary action is the signal-yellow one unless it says otherwise", () => {
+  render(
+    <FullscreenModal open title="New task" onCancel={() => undefined} primary={{ label: "Create task", onClick: () => undefined }}>
+      <p>Form</p>
+    </FullscreenModal>,
+  );
+
+  expect(screen.getByRole("button", { name: "Create task" })).toHaveAttribute("data-variant", "primary");
+});
+
+test("on a phone the X of a modal without Cancel is named Close, not Cancel", () => {
+  stubViewport(true);
+  render(
+    <FullscreenModal open title="Add machine" onCancel={() => undefined} hideCancel primary={{ label: "Done", onClick: () => undefined }}>
+      <p>Run this command</p>
+    </FullscreenModal>,
+  );
+
+  expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+});

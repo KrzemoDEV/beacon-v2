@@ -20,3 +20,9 @@ test("a chip is a checkbox that toggles on click and on Space", async () => {
   await user.keyboard(" ");
   expect(chip).not.toBeChecked();
 });
+
+test("a big count is written with a thousands separator", () => {
+  render(<FilterChip label="Transcript" count={4821} on={false} onChange={() => undefined} />);
+
+  expect(screen.getByRole("checkbox", { name: "Transcript 4,821" })).toBeInTheDocument();
+});

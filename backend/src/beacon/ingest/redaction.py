@@ -33,21 +33,50 @@ def cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + CUT_MARKER
 
 
+def _invisible(char: str) -> bool:
+    """Whether ``char`` is a control, format or other invisible character (the Unicode
+    categories starting with "C": line breaks, escapes, bidi overrides, byte order marks) or a
+    line or paragraph separator (U+2028, U+2029), which some terminals also break a line on."""
+    category = unicodedata.category(char)
+    return category.startswith("C") or category in ("Zl", "Zp")
+
+
+def single_line(text: str) -> str:
+    """``text`` on one line: each run of invisible characters (``_invisible``) becomes one
+    space, and the ends are stripped. Everything printable is kept as it came, so a path with
+    two spaces, accents or an emoji survives; only what could break or disguise the line goes.
+
+    For the short fields of a hook event the panel only shows (a branch, a project name): a
+    field Beacon matches on is checked with it instead, never cleaned (see ``api/events.py``).
+    """
+    parts: list[str] = []
+    for char in text:
+        if not _invisible(char):
+            parts.append(char)
+        elif not parts or parts[-1] != " ":
+            parts.append(" ")
+    return "".join(parts).strip()
+
+
+def optional_line(text: str | None) -> str | None:
+    """``single_line`` for an optional field: None when nothing visible is left."""
+    return (single_line(text) or None) if text is not None else None
+
+
 def one_line(text: str | None, limit: int) -> str | None:
     """``text`` as one plain line of at most ``limit`` characters, ending in ``…`` if it was
     cut, or None when nothing visible is left. For short untrusted text a machine sends about
     itself or its tools (an OS name, a step result).
 
-    Every control, format or other invisible character (the Unicode categories starting with
-    "C": line breaks, escapes, bidi overrides, byte order marks) becomes a space, and runs of
-    whitespace one space. Only the first ``4 * limit`` characters are looked at, so a huge text
-    costs no more than a short one; a text that went on past them is marked as cut as well, so
-    that a secret the cut interrupted is still withheld (``withhold_cut_tail``).
+    Every invisible character (``_invisible``) becomes a space, and runs of whitespace one
+    space. Only the first ``4 * limit`` characters are looked at, so a huge text costs no more
+    than a short one; a text that went on past them is marked as cut as well, so that a secret
+    the cut interrupted is still withheld (``withhold_cut_tail``).
     """
     if text is None:
         return None
     head = text[: 4 * limit]
-    visible = "".join(" " if unicodedata.category(char).startswith("C") else char for char in head)
+    visible = "".join(" " if _invisible(char) else char for char in head)
     line = " ".join(visible.split())
     if not line:
         return None

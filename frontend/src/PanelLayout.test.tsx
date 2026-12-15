@@ -634,3 +634,21 @@ test("the live region for the reconnecting notice is on the page from the start"
   expect(screen.getByRole("main").querySelector('[role="status"].app-live')).toBe(region);
   expect(region).toHaveTextContent(/What you see may be old/);
 });
+
+test("the page header reads: connection, what needs you, the page's own action, Log out", async () => {
+  routeFetch({
+    "GET /api/sessions": () => json(200, [session({ status: "waiting", alerting: true })]),
+    "GET /api/machines": () => json(200, [machine()]),
+  });
+  renderWithProviders("/machines");
+
+  const top = screen.getByRole("banner");
+  const needYou = await within(top).findByRole("link", { name: "1 need you" });
+  const add = await within(top).findByRole("button", { name: "Add machine" });
+  const connection = within(top).getByText("Connecting");
+  const logOut = within(top).getByRole("button", { name: "Log out" });
+  const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(follows(connection, needYou)).toBe(true);
+  expect(follows(needYou, add)).toBe(true);
+  expect(follows(add, logOut)).toBe(true);
+});

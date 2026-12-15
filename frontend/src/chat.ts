@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "./api/client";
 import { chatApi } from "./api/chat";
 
 // Everything under ["chat"]: a `chat` or `proposal` frame from the global
@@ -12,7 +13,16 @@ export const policiesKey = ["chat", "action-policies"] as const;
 export function useAiStatus() {
   // The server caches reachability for 15 s; re-asking every 30 s keeps the
   // "offline" banner honest without a click.
-  return useQuery({ queryKey: aiStatusKey, queryFn: chatApi.status, refetchInterval: 30_000 });
+  return useQuery({ queryKey: aiStatusKey, queryFn: () => chatApi.status(), refetchInterval: 30_000 });
+}
+
+/** Settings' "Check again": ask the endpoint now and put the answer in the status the page shows. */
+export function useCheckAiAgain() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => chatApi.status(true),
+    onSuccess: (status) => queryClient.setQueryData(aiStatusKey, status),
+  });
 }
 
 export function useActionPolicies() {
@@ -23,11 +33,17 @@ export function useConversations() {
   return useQuery({ queryKey: conversationsKey, queryFn: chatApi.conversations });
 }
 
+/**
+ * One conversation. While the server says a turn is running (this tab's own, another tab's or
+ * the follow-up after an Approve) it is read again every 2 s, as a safety net for a `chat` frame
+ * that did not arrive: the answer then shows up without a reload.
+ */
 export function useConversation(id: string | undefined) {
   return useQuery({
     queryKey: conversationKey(id ?? ""),
     queryFn: () => chatApi.conversation(id!),
     enabled: id !== undefined,
+    refetchInterval: (query) => (query.state.data?.answering ? 2000 : false),
   });
 }
 
@@ -36,7 +52,24 @@ export function useSetConversationModel(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (model: string | null) => chatApi.update(id, { model }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: conversationKey(id) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: chatKey }),
+  });
+}
+
+export function useRenameConversation(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (title: string) => chatApi.update(id, { title }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: chatKey }),
+  });
+}
+
+/** Archiving takes the conversation off the list; its proposals stay in the audit log. */
+export function useArchiveConversation(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => chatApi.archive(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: chatKey }),
   });
 }
 
@@ -106,4 +139,127 @@ export function toolPreview(text: string | null | undefined): string {
 /** A stored tool result is an error when the server wrote `{"error": ...}`. */
 export function toolFailed(text: string | null | undefined): boolean {
   return (text ?? "").startsWith('{"error"');
+}
+
+// --- The conversation list ---------------------------------------------------------------------
+
+/** The list's two groups: what moved today, and the rest. Each keeps the order it came in (newest first). */
+export function groupConversations<T extends { updated_at: string }>(
+  list: T[],
+  now: Date = new Date(),
+): { label: "Today" | "Earlier"; items: T[] }[] {
+  const today = list.filter((c) => sameDay(new Date(c.updated_at), now));
+  const earlier = list.filter((c) => !sameDay(new Date(c.updated_at), now));
+  return [
+    { label: "Today" as const, items: today },
+    { label: "Earlier" as const, items: earlier },
+  ].filter((group) => group.items.length > 0);
+}
+
+// --- Proposals ---------------------------------------------------------------------------------
+
+/**
+ * What a card shows as the proposal's status. The server marks a proposal `expired` only when
+ * its sweep runs, so a pending one whose time has passed is shown as expired at once: its
+ * Approve would be refused anyway.
+ */
+export function proposalState(p: { status: string; expires_at: string }, now: number): string {
+  return p.status === "pending" && Date.parse(p.expires_at) <= now ? "expired" : p.status;
+}
+
+/** "in under a minute", "in 50 min", "in 2 h": how far off a time is. */
+export function relativeFuture(iso: string, now: number = Date.now()): string {
+  const minutes = (Date.parse(iso) - now) / 60_000;
+  if (minutes < 1) return "in under a minute";
+  if (minutes < 60) return `in ${Math.round(minutes)} min`;
+  return `in ${Math.round(minutes / 60)} h`;
+}
+
+/** How long a proposal waited for a decision: "30 min", "1 h". */
+export function waited(createdIso: string, expiresIso: string): string {
+  const minutes = Math.round((Date.parse(expiresIso) - Date.parse(createdIso)) / 60_000);
+  return minutes < 60 ? `${Math.max(minutes, 1)} min` : `${Math.round(minutes / 60)} h`;
+}
+
+/** The one line a lost Approve / Reject race gets (the 409's code), or null for any other failure. */
+export function decisionNote(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  if (error.code === "proposal_expired") return "It expired before you decided; nothing ran.";
+  if (error.code === "proposal_not_pending") {
+    return "It was decided already, here or in another tab; the card shows how.";
+  }
+  return null;
+}
+
+type NoticeTone = "done" | "error" | "idle" | "working";
+
+/**
+ * Beacon writes a line into the conversation when a proposal is decided or a machine finishes it,
+ * but it is addressed to the model (a sentence and the outcome as JSON). The log shows the sentence
+ * as a quiet notice: its tone and a short text, from the wording Beacon itself uses. Text that does
+ * not match is not shown (null): a notice must never repeat words someone else could have written.
+ */
+export function describeNotice(
+  content: string,
+  proposals: { proposal_id: string; status: string; error: string | null }[],
+): { tone: NoticeTone; text: string } | null {
+  const approved = /^\[Beacon\] The operator approved proposal \S+ \((\w+)\); it (was executed|was sent to the machine's agent|failed)\./.exec(
+    content,
+  );
+  if (approved) {
+    const [, action, outcome] = approved;
+    if (outcome === "was executed") return { tone: "done", text: `Approved ${action}: it ran.` };
+    if (outcome === "failed") return { tone: "error", text: `Approved ${action}: it failed.` };
+    return { tone: "working", text: `Approved ${action}: sent to the machine's agent.` };
+  }
+  const rejected = /^\[Beacon\] The operator rejected proposal \S+ \((\w+)\)/.exec(content);
+  if (rejected) return { tone: "idle", text: `Rejected ${rejected[1]}: nothing ran.` };
+  const finished = /^\[Beacon\] The machine's agent finished proposal (\S+) \((\w+)\)/.exec(content);
+  if (finished) {
+    const [, proposalId, action] = finished;
+    const proposal = proposals.find((p) => p.proposal_id === proposalId);
+    if (proposal?.status === "executed") return { tone: "done", text: `${action} finished on the machine.` };
+    return { tone: "error", text: `${action} failed on the machine.` };
+  }
+  const stranded = /^\[Beacon\] Proposal \S+ \((\w+)\) was approved but did not finish\./.exec(content);
+  if (stranded) return { tone: "error", text: `${stranded[1]} was approved but did not finish.` };
+  return null;
+}
+
+// --- Messages ----------------------------------------------------------------------------------
+
+/** "4.2k in / 162 out", or null when the server did not count (a user message, an old one). */
+export function tokenSummary(prompt: number | null, completion: number | null): string | null {
+  if (prompt === null && completion === null) return null;
+  const short = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+  return `${short(prompt ?? 0)} in / ${short(completion ?? 0)} out`;
+}
+
+/** "transcript" for a result fenced `<<<UNTRUSTED:transcript:7f3a1c>>>`: where the text came from. */
+export function fenceSource(text: string | null | undefined): string | null {
+  return /<<<UNTRUSTED:([\w-]+):/.exec(text ?? "")?.[1] ?? null;
+}
+
+/**
+ * Whether a phone cuts an answer after a few lines ("Show the whole answer"). About what fits in
+ * the cut (6 lines of 40 characters or so); measuring the box would need the layout, which a
+ * test and the first paint do not have.
+ */
+export function isLongAnswer(text: string): boolean {
+  return text.length > 320 || text.split("\n").length > 6;
+}
+
+/**
+ * A stored tool message as its collapsed line: the preview and outcome the server saved, or, for a
+ * message saved before it did, what can be read from the result itself.
+ */
+export function toolLine(message: {
+  preview: string | null;
+  tool_ok: boolean | null;
+  content: string | null;
+}): { preview: string; ok: boolean } {
+  return {
+    preview: message.preview ?? toolPreview(message.content),
+    ok: message.tool_ok ?? !toolFailed(message.content),
+  };
 }

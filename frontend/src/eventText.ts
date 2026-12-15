@@ -127,15 +127,6 @@ export function isToolKind(kind: EventKind): boolean {
   return ["command", "file", "search", "web", "agent", "mcp", "skill", "tool"].includes(kind);
 }
 
-// The hooks that make a "turn": what was asked and what was answered. They mirror the
-// server's `last_turn_*` (a SubagentStop is not one: it is a subagent's answer, not the session's).
-const TURN_HOOKS: readonly string[] = ["UserPromptSubmit", "Stop"];
-
-/** True for the hook of a prompt or a final answer, the events the timeline shows by default. */
-export function isTurnHook(hook: string | null): boolean {
-  return hook !== null && TURN_HOOKS.includes(hook);
-}
-
 // --- the description ------------------------------------------------------------
 
 export type EventDescription = {
@@ -818,7 +809,8 @@ function stateOf(events: StepEvent[], index: number, pairedFailures: Set<number>
   if (event.hook_event_name === "PostToolUseFailure" || event.status === "error") return "failed";
   if (event.hook_event_name === "PreToolUse") {
     // A Pre with no Post is still running when everything newer is a Pre or a
-    // Post (parallel calls), the permission prompt it is waiting on, or the
+    // Post (parallel calls), the permission prompt it is waiting on (then it is
+    // waiting, not running), or the
     // failure of another call that was matched to its own Pre. Once a prompt,
     // a stop or a failure that could not be matched followed, it is over:
     // denied, interrupted, failed, or its Post was never sent.
@@ -830,7 +822,9 @@ function stateOf(events: StepEvent[], index: number, pairedFailures: Set<number>
         INSIDE_A_CALL.includes(e.hook_event_name ?? "") ||
         pairedFailures.has(i),
     );
-    return running ? "running" : "done";
+    if (!running) return "done";
+    // Asked for permission and not answered yet: the call is on hold, not running.
+    return newer.some((e) => INSIDE_A_CALL.includes(e.hook_event_name ?? "")) ? "waiting" : "running";
   }
   return event.status === "waiting" ? "waiting" : "done";
 }
@@ -912,4 +906,71 @@ export function describeStep<E extends StepEvent>(
   const argument = parseToolMessage(text, { trusted: true })?.argument ?? "";
   const lines = argument === "" || argument === "{}" ? [] : argument.replace(/\r\n?/g, "\n").split("\n");
   return { description, error: { detailLines: trimBlankEnds(lines), truncated } };
+}
+
+// --- turns: what a prompt started ------------------------------------------------------
+
+/**
+ * One turn of a session: what the person (or Beacon) asked, the steps the session took, and the
+ * answer that closed it. Built from the steps by `groupTurns`.
+ */
+export type Turn = {
+  /** The prompt's number over the whole session (1 is the first); null when the prompt is not among the loaded events. */
+  number: number | null;
+  /** The `UserPromptSubmit` that opened the turn; null for steps whose prompt is not loaded. */
+  prompt: EventStep | null;
+  /** The steps between the prompt and the answer, oldest first. */
+  steps: EventStep[];
+  /** The turn's last `Stop`: what the session finally said. Null while the turn is open. */
+  answer: EventStep | null;
+};
+
+/** The session's activity as turns, newest first, and what came before the first prompt. */
+export type Activity = {
+  turns: Turn[];
+  /** Steps before the first prompt (the session starting), oldest first. */
+  before: EventStep[];
+};
+
+/**
+ * Group a session's steps (newest first, as `collapseToolPairs` returns them) into turns. A prompt
+ * (`UserPromptSubmit`) opens a turn and a `Stop` closes it: the turn's last one is its answer. What
+ * a turn did runs oldest first. The permission prompt of a call is left out of the steps: the call
+ * itself shows that it waits, and the notice next to it says what for.
+ *
+ * `complete` says that no older event is missing. Steps before the first prompt are then the
+ * session starting (`before`); otherwise they are the end of a turn whose prompt is not loaded yet
+ * (a turn of more than the server's row cap), so they form a turn with no prompt.
+ */
+export function groupTurns(stepsNewestFirst: EventStep[], { complete }: { complete: boolean }): Activity {
+  const turns: Turn[] = [];
+  const before: EventStep[] = [];
+  let open: Turn | null = null;
+
+  for (const step of [...stepsNewestFirst].reverse()) {
+    if (step.hook_event_name === "UserPromptSubmit") {
+      open = { number: step.turn_index, prompt: step, steps: [], answer: null };
+      turns.push(open);
+      continue;
+    }
+    if (open === null) {
+      if (complete) {
+        before.push(step);
+        continue;
+      }
+      open = { number: null, prompt: null, steps: [], answer: null };
+      turns.push(open);
+    }
+    if (step.hook_event_name === "PermissionRequest") continue;
+    open.steps.push(step);
+  }
+
+  for (const turn of turns) {
+    for (let i = turn.steps.length - 1; i >= 0; i -= 1) {
+      if (turn.steps[i].hook_event_name !== "Stop") continue;
+      turn.answer = turn.steps.splice(i, 1)[0];
+      break;
+    }
+  }
+  return { turns: turns.reverse(), before };
 }

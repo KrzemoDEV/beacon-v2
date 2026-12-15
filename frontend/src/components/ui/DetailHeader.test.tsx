@@ -1,5 +1,7 @@
 import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, MemoryRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { BackLink } from "./BackLink";
 import { Button } from "./Button";
 import { DetailHeader, MetaItem } from "./DetailHeader";
@@ -53,4 +55,34 @@ test("a back link says where it goes: Back to Sessions", () => {
 
   const link = screen.getByRole("link", { name: "Back to Sessions" });
   expect(link).toHaveAttribute("href", "/sessions");
+});
+
+function backFrom(replace: boolean) {
+  const router = createMemoryRouter(
+    [
+      { path: "/call", element: <BackLink to="/list" replace={replace}>LLM calls</BackLink> },
+      { path: "/list", element: <p>The list</p> },
+    ],
+    { initialEntries: ["/call"] },
+  );
+  render(<RouterProvider router={router} />);
+  return router;
+}
+
+test("a back link goes to its list as a new history entry, so the browser's Back returns to the page", async () => {
+  const router = backFrom(false);
+
+  await userEvent.click(screen.getByRole("link", { name: "Back to LLM calls" }));
+
+  expect(router.state.location.pathname).toBe("/list");
+  expect(router.state.historyAction).toBe("PUSH");
+});
+
+test("a back link that replaces takes the page's own history entry, so Back does not return to it", async () => {
+  const router = backFrom(true);
+
+  await userEvent.click(screen.getByRole("link", { name: "Back to LLM calls" }));
+
+  expect(router.state.location.pathname).toBe("/list");
+  expect(router.state.historyAction).toBe("REPLACE");
 });

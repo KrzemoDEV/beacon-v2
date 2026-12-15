@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { IconChip } from "./IconChip";
+import { formatCount } from "./formatCount";
 import { cx, type Tone } from "./tones";
 
 /**
@@ -47,7 +48,15 @@ export function SectionHeader({
   );
 }
 
-/** A big count for a SectionHeader's `end` slot, in the section's hue. */
-export function SectionCount({ children }: { children: ReactNode }) {
-  return <span className="ui-section-header-count">{children}</span>;
+/**
+ * A count for a SectionHeader's `end` slot, written with a thousands separator. `md` is the big
+ * number in the section's hue (the "2" of "Needs you"); `sm` is the quiet mono one beside a
+ * heading on a phone.
+ */
+export function SectionCount({ children, size = "md" }: { children: number; size?: "md" | "sm" }) {
+  return (
+    <span className="ui-section-header-count" data-size={size}>
+      {formatCount(children)}
+    </span>
+  );
 }

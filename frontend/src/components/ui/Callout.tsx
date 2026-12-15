@@ -12,6 +12,9 @@ import type { StatusTone } from "./tones";
  * It is a plain block, not an alert: a screen reader meets it in reading order. Pass
  * `alert` only when it appears after something the person did (a failed save), so
  * it is announced at once.
+ *
+ * The title is plain text. Give `level` (2 to 4) when it is a heading of the page's outline
+ * (a callout that opens a section), so a screen reader can jump to it.
  */
 export function Callout({
   tone,
@@ -20,6 +23,7 @@ export function Callout({
   extra,
   actions,
   alert = false,
+  level,
   children,
 }: {
   tone: StatusTone | "accent";
@@ -29,9 +33,12 @@ export function Callout({
   extra?: ReactNode;
   actions?: ReactNode;
   alert?: boolean;
+  /** Draws the title as a heading of this level (2 to 4); without it the title is not a heading. */
+  level?: 2 | 3 | 4;
   /** The body: what is wanted, in a sentence or two (any block content). */
   children?: ReactNode;
 }) {
+  const Title = level ? (`h${level}` as "h2" | "h3" | "h4") : "span";
   return (
     <section className="ui-callout ui-hue" data-tone={tone} role={alert ? "alert" : undefined}>
       <div className="ui-callout-head">
@@ -40,7 +47,7 @@ export function Callout({
             {icon}
           </span>
         )}
-        <span className="ui-callout-title">{title}</span>
+        <Title className="ui-callout-title">{title}</Title>
       </div>
       {children && <div className="ui-callout-body">{children}</div>}
       {extra && <div className="ui-callout-extra">{extra}</div>}

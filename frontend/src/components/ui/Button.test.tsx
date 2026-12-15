@@ -129,3 +129,55 @@ test("an icon-only link is named by its aria-label", () => {
 
   expect(screen.getByRole("link", { name: "All tasks" })).toBeInTheDocument();
 });
+
+test("a button hands its element to a ref, a link button too", () => {
+  const button = { current: null as HTMLButtonElement | null };
+  const link = { current: null as HTMLAnchorElement | null };
+  render(
+    <MemoryRouter>
+      <Button ref={button}>Reply</Button>
+      <LinkButton ref={link} to="/tasks">
+        Tasks
+      </LinkButton>
+    </MemoryRouter>,
+  );
+
+  expect(button.current).toBe(screen.getByRole("button", { name: "Reply" }));
+  expect(link.current).toBe(screen.getByRole("link", { name: "Tasks" }));
+});
+
+test("an aria-disabled button keeps focus, is announced as unavailable, and ignores clicks", async () => {
+  const user = userEvent.setup();
+  const onClick = vi.fn();
+  render(
+    <>
+      <Button aria-disabled aria-describedby="why" onClick={onClick}>
+        Reply
+      </Button>
+      <p id="why">Replies are switched off.</p>
+    </>,
+  );
+  const button = screen.getByRole("button", { name: "Reply" });
+
+  await user.click(button);
+  button.focus();
+  await user.keyboard("{Enter}");
+
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(button).toHaveAccessibleDescription("Replies are switched off.");
+  expect(button).toHaveFocus();
+  expect(onClick).not.toHaveBeenCalled();
+});
+
+test("aria-disabled false leaves the button working", async () => {
+  const onClick = vi.fn();
+  render(
+    <Button aria-disabled={false} onClick={onClick}>
+      Reply
+    </Button>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+
+  expect(onClick).toHaveBeenCalledOnce();
+});

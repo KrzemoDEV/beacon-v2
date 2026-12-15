@@ -1,67 +1,58 @@
-import { CheckIcon, RingIcon } from "../components/icons";
+import { Fragment } from "react";
+import { Outlet, useMatch } from "react-router";
+import { AiStatusCard, aiFailing } from "../components/settings/AiStatusCard";
+import { KbStatusCard, kbFailing } from "../components/settings/KbStatusCard";
+import { LlmStatusCard, llmFailing } from "../components/settings/LlmStatusCard";
+import { UnderlineTabs, type UnderlineItem } from "../components/ui";
+import { useAiStatus, useActionPolicies } from "../chat";
 import { useKbStatus } from "../kb";
-import { ago } from "../sessions";
-import { ActionPoliciesPanel } from "./ActionPoliciesPanel";
+import { useLlmStatus } from "../llm";
+import { useIsMobile } from "../useIsMobile";
 
-/** Settings: the KB link's state, and the chat's action policies. */
+/** The three integrations the first tab shows. */
+const INTEGRATIONS = 3;
+
+/**
+ * Settings: two tabs, each its own route (`/settings` Integrations, `/settings/actions` Actions).
+ * The page's `h1` is the shell's.
+ */
 export function SettingsView() {
+  const phone = useIsMobile();
+  const policies = useActionPolicies();
+  const onActions = useMatch("/settings/actions") !== null;
+  const items: UnderlineItem[] = [
+    { key: "integrations", to: "/settings", label: "Integrations", count: INTEGRATIONS },
+    { key: "actions", to: "/settings/actions", label: "Actions", count: policies.data?.length },
+  ];
   return (
-    <section className="page">
-      <KbStatusPanel />
-      <ActionPoliciesPanel />
+    <section className="settings-page">
+      <UnderlineTabs label="Settings sections" items={items} current={onActions ? "actions" : "integrations"} phone={phone} />
+      <Outlet />
     </section>
   );
 }
 
-function KbStatusPanel() {
-  const query = useKbStatus();
-  const status = query.data;
+/**
+ * Settings -> Integrations: the knowledge base, the AI endpoint and LLM tracing, side by side on
+ * a desktop. On a phone a card that is failing comes first.
+ */
+export function IntegrationsPanel() {
+  const phone = useIsMobile();
+  const kb = useKbStatus();
+  const ai = useAiStatus();
+  const llm = useLlmStatus();
+  const cards = [
+    { key: "kb", failing: kbFailing(kb.data) || (kb.isError && !kb.data), card: <KbStatusCard query={kb} phone={phone} /> },
+    { key: "ai", failing: aiFailing(ai.data) || (ai.isError && !ai.data), card: <AiStatusCard query={ai} phone={phone} /> },
+    { key: "llm", failing: llmFailing(llm.data) || (llm.isError && !llm.data), card: <LlmStatusCard query={llm} phone={phone} /> },
+  ];
+  // A stable sort: the failing cards move up and keep their order.
+  const shown = phone ? [...cards].sort((a, b) => Number(!!b.failing) - Number(!!a.failing)) : cards;
   return (
-    <div className="card">
-      <div className="card-header">
-        <h2 className="card-title">Knowledge base</h2>
-        {status && (
-          <span className={status.enabled ? "pill pill-done" : "pill pill-idle"}>
-            {status.enabled ? <CheckIcon /> : <RingIcon />}
-            {status.enabled ? "enabled" : "off"}
-          </span>
-        )}
-      </div>
-      {query.error && <p role="alert">{query.error.message}</p>}
-      {!status ? (
-        query.error ? null : (
-          <p className="empty">Loading…</p>
-        )
-      ) : !status.enabled ? (
-        <p className="empty">
-          KB integration is off. Set <code>BEACON_KB_URL</code> (and, for writes,{" "}
-          <code>BEACON_KB_WRITE_URL</code>) in Beacon's environment; see the README.
-        </p>
-      ) : (
-        <>
-          <dl className="facts">
-            <dt>Adapter</dt>
-            <dd>{status.adapter}</dd>
-            <dt>Writes</dt>
-            <dd>{status.writes_enabled ? "on" : "off (read-only)"}</dd>
-            <dt>Search tool</dt>
-            <dd>{status.search_enabled ? "kb_search offered to agents" : "off"}</dd>
-            <dt>Last poll</dt>
-            <dd>{status.last_poll_at ? `${ago(status.last_poll_at)} ago` : "not yet"}</dd>
-            <dt>Last good poll</dt>
-            <dd>{status.last_ok_at ? `${ago(status.last_ok_at)} ago` : "not yet"}</dd>
-            <dt>Pages</dt>
-            <dd>
-              {status.pages_total} listed, {status.pages_indexed} read
-            </dd>
-          </dl>
-          {status.last_error && (
-            <p role="alert" className="banner">
-              Last poll failed: {status.last_error}
-            </p>
-          )}
-        </>
-      )}
+    <div className="settings-grid">
+      {shown.map(({ key, card }) => (
+        <Fragment key={key}>{card}</Fragment>
+      ))}
     </div>
   );
 }

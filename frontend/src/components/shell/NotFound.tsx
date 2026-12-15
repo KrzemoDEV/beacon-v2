@@ -19,7 +19,7 @@ export function NotFound() {
         icon={<SearchIcon />}
         actions={
           <>
-            <LinkButton to="/sessions" variant="primary" size={mobile ? "lg" : "md"} icon={<PulseIcon />}>
+            <LinkButton to="/sessions" variant="primary" size={mobile ? "lg" : "md"} block={mobile} icon={<PulseIcon />}>
               Go to Sessions
             </LinkButton>
             {key !== "default" && (

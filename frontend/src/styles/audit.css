@@ -1,0 +1,1015 @@
+/*
+ * Audit: the audit log and the LLM calls (views/AuditView.tsx, views/audit/*,
+ * components/audit/*). Imported into the `views` layer by src/styles.css.
+ *
+ * Built from the primitives of components/ui (cards, section headers, tabs, chips, KPI tiles,
+ * facts, buttons); this file adds only what they do not have: the log's table, the call rows and
+ * the duration bar, the opened call's side panel, the message blocks and the model chart.
+ * Every class starts with `audit-`.
+ *
+ * A row is drawn two ways from the same markup (`data-layout="row"` on a desktop, `"card"` on a
+ * phone, chosen by `useIsMobile`); a phone never sees a table.
+ */
+
+/* --- Page ---------------------------------------------------------------------- */
+.audit-page {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  min-width: 0;
+}
+/* The page tabs, with the LLM tab's window choice at the right. On a phone the choice has its own line. */
+.audit-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+.audit-tabs-end {
+  margin-left: auto;
+  min-width: 0;
+}
+.audit-tabs-end:empty {
+  display: none;
+}
+.audit-tabs[data-phone] {
+  display: grid;
+  gap: 10px;
+}
+.audit-tabs[data-phone] .audit-tabs-end {
+  margin-left: 0;
+}
+
+/* A short line above a list on a phone: "18 of 4,821 · newest first" and its button. */
+.audit-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--color-ink-muted);
+  font: 500 var(--text-sm) / 1.3 var(--font-sans);
+}
+.audit-meta-row b,
+.audit-foot b {
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.audit-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--color-line);
+  color: var(--color-ink-muted);
+  font: 400 var(--text-sm) / 1.3 var(--font-sans);
+}
+.audit-foot-text {
+  margin-right: auto;
+}
+.audit-more {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.audit-more-error {
+  margin: 0;
+  color: var(--color-error);
+  font: 500 var(--text-sm) / 1.4 var(--font-sans);
+}
+.audit-hint {
+  margin: 0;
+  padding: 0 20px 12px;
+  color: var(--color-ink-muted);
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+}
+.audit-body-pad {
+  padding: 0 20px 20px;
+}
+.audit-body-pad > .audit-hint,
+.audit-hint.audit-checked {
+  padding-right: 0;
+  padding-left: 0;
+}
+
+/* --- The log's filters --------------------------------------------------------- */
+.audit-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 14px;
+  padding: 0 20px 12px;
+}
+.audit-actors {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.audit-actors-label {
+  margin-right: 4px;
+  color: var(--color-ink-muted);
+  font: 400 var(--text-sm) / 1 var(--font-sans);
+}
+.audit-sheet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* --- The log: a table of rows on a desktop, a list of cards on a phone ---------- */
+.audit-table {
+  container-type: inline-size;
+  min-width: 0;
+}
+.audit-head-row,
+.audit-entry[data-layout="row"] {
+  display: grid;
+  grid-template-columns: 92px 72px 168px minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.1fr) 48px;
+  align-items: center;
+  gap: 16px;
+}
+.audit-head-row {
+  padding: 8px 22px 8px 26px;
+  border-top: 1px solid var(--color-line);
+}
+.audit-head-cell {
+  font: 600 11px / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.audit-head-cell:last-child {
+  text-align: right;
+}
+.audit-rows {
+  display: grid;
+  gap: 2px;
+  padding: 0 8px 6px;
+}
+.audit-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px 6px;
+  font: 600 12px / 1 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.audit-day-count {
+  font: 500 12px / 1 var(--font-mono);
+  color: var(--color-ink-faint);
+}
+.audit-day::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--color-line);
+}
+
+.audit-entry {
+  position: relative;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 14px 8px 18px;
+  border-radius: 10px;
+}
+/* The status bar at the left: the outcome's hue (`--hue`, from `.ui-hue` and `data-tone`). */
+.audit-entry::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--hue);
+}
+.audit-entry:hover {
+  background: var(--color-raised);
+}
+.audit-entry > * {
+  min-width: 0;
+}
+.audit-entry-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--hue);
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  white-space: nowrap;
+}
+.audit-entry[data-outcome="ok"] .audit-entry-outcome {
+  color: var(--color-ink-muted);
+}
+.audit-entry-time {
+  font: 500 var(--text-sm) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+}
+.audit-entry-actor {
+  display: flex;
+}
+.audit-entry-action,
+.audit-entry-target,
+.audit-entry-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.audit-entry-action {
+  font: 600 13px / 1.3 var(--font-mono);
+  color: var(--color-ink);
+}
+.audit-entry-target {
+  font: 500 13px / 1.3 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.audit-entry-detail {
+  font: 400 12.5px / 1.3 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.audit-entry-id {
+  font: 500 12px / 1 var(--font-mono);
+  color: var(--color-ink-faint);
+  text-align: right;
+}
+/* The action is the button that opens the entry; it looks like the text it holds. */
+.audit-entry-toggle {
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.audit-entry-toggle:hover {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* The opened entry: its full values with a Copy each, under the row. */
+.audit-entry-full {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 6px 0 8px;
+}
+
+/* On a narrower page (the sidebar leaves ~600 px) the target and the details go under the action. */
+@container (max-width: 760px) {
+  .audit-head-row {
+    display: none;
+  }
+  .audit-entry[data-layout="row"] {
+    grid-template-columns: 92px 72px 168px minmax(0, 1fr) 48px;
+    row-gap: 4px;
+  }
+  .audit-entry[data-layout="row"] .audit-entry-target,
+  .audit-entry[data-layout="row"] .audit-entry-detail {
+    grid-column: 4 / 5;
+  }
+  .audit-entry[data-layout="row"] .audit-entry-detail:empty {
+    display: none;
+  }
+}
+
+/* The phone's card: action and outcome, then actor, target and time, then the details. */
+.audit-entry[data-layout="card"] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "x x o"
+    "a g t"
+    "d d d"
+    "f f f";
+  gap: 9px 10px;
+  align-items: center;
+  min-height: 64px;
+  padding: 13px 16px 13px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.audit-entry[data-layout="card"]::before {
+  top: 14px;
+  bottom: 14px;
+  left: 7px;
+}
+.audit-entry[data-layout="card"] .audit-entry-action {
+  grid-area: x;
+  font-size: 14.5px;
+}
+.audit-entry[data-layout="card"] .audit-entry-outcome {
+  grid-area: o;
+  justify-self: end;
+}
+.audit-entry[data-layout="card"] .audit-entry-actor {
+  grid-area: a;
+}
+.audit-entry[data-layout="card"] .audit-entry-target {
+  grid-area: g;
+  font-size: 12.5px;
+}
+.audit-entry[data-layout="card"] .audit-entry-time {
+  grid-area: t;
+  justify-self: end;
+  font-size: 12px;
+}
+.audit-entry[data-layout="card"] .audit-entry-detail {
+  grid-area: d;
+  font-size: 12px;
+}
+.audit-entry[data-layout="card"] .audit-entry-detail:empty,
+.audit-entry[data-layout="card"] .audit-entry-id {
+  display: none;
+}
+.audit-entry[data-layout="card"] .audit-entry-full {
+  grid-area: f;
+  position: relative;
+}
+/* The whole card is the target of its toggle (44 px and more); the opened values stay above it. */
+.audit-entry[data-layout="card"] .audit-entry-toggle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-lg);
+}
+.audit-entry[data-layout="card"] .audit-entry-full {
+  z-index: 1;
+}
+.audit-entry[data-layout="card"]:hover {
+  background: var(--color-surface);
+}
+.audit-day[data-layout="card"] {
+  padding: 8px 4px 2px;
+  font-size: var(--text-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.audit-day[data-layout="card"]::after {
+  display: none;
+}
+.audit-cards {
+  display: grid;
+  gap: 10px;
+}
+
+/* --- ActorTag ---------------------------------------------------------------------- */
+.audit-actor {
+  --hue: var(--color-ink-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--hue) 13%, transparent);
+  white-space: nowrap;
+}
+.audit-actor-kind {
+  flex: none;
+  font: 700 10.5px / 1 var(--font-sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--hue);
+}
+.audit-actor-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 600 12px / 16px var(--font-mono);
+  color: var(--color-ink);
+}
+.audit-actor[data-group="human"] {
+  --hue: var(--color-ink);
+}
+.audit-actor[data-group="ai"] {
+  --hue: var(--color-chat);
+}
+.audit-actor[data-group="session"] {
+  --hue: var(--color-sessions);
+}
+.audit-actor[data-group="machine"] {
+  --hue: var(--color-machines);
+}
+.audit-actor[data-group="kb"] {
+  --hue: var(--color-projects);
+}
+.audit-actor[data-group="system"],
+.audit-actor[data-group="other"] {
+  --hue: var(--color-idle);
+}
+
+/* --- LLM calls: the tiles ------------------------------------------------------------ */
+/* A strip of tiles; on a phone it scrolls sideways inside itself (positioned: it holds text meant for screen readers). */
+.audit-kpis {
+  position: relative;
+  display: grid;
+  grid-template-columns:
+    minmax(0, 0.8fr) minmax(0, 0.85fr) minmax(0, 0.95fr) minmax(0, 1.9fr) minmax(0, 0.9fr);
+  gap: 14px;
+  min-width: 0;
+}
+.audit-kpis > * {
+  min-width: 0;
+}
+@container (max-width: 900px) {
+  .audit-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+/* The phone's strip (MOBILE_QUERY, 860 px): 150 px tiles, the chart wider, scrolling sideways. */
+@media (max-width: 860px) {
+  .audit-kpis {
+    display: flex;
+    overflow-x: auto;
+    gap: 10px;
+    padding-bottom: 4px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+  .audit-kpis > * {
+    flex: 0 0 150px;
+    scroll-snap-align: start;
+  }
+  .audit-kpis > [data-wide] {
+    flex-basis: 300px;
+  }
+  /* A link in a tile is a line of text: its hit area grows to 44 px without moving the lines. */
+  .audit-mini a {
+    display: inline-block;
+    margin: -14px 0;
+    padding: 14px 0;
+  }
+}
+.audit-llm {
+  container-type: inline-size;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.audit-mini {
+  display: block;
+  color: var(--color-ink-muted);
+  font: 500 var(--text-sm) / 1.4 var(--font-sans);
+}
+.audit-mini b {
+  color: var(--color-ink);
+  font-weight: 650;
+}
+.audit-mini + .audit-mini,
+.audit-kpi-gap {
+  margin-top: 6px;
+}
+.audit-mini a {
+  color: var(--color-ink);
+  text-underline-offset: 3px;
+}
+.audit-kpi-block {
+  display: grid;
+  gap: 8px;
+}
+.audit-legend {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.audit-legend li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-ink-muted);
+}
+.audit-legend b {
+  color: var(--color-ink);
+  font-weight: 650;
+}
+.audit-partial {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--color-waiting);
+  font: 500 var(--text-sm) / 1.4 var(--font-sans);
+}
+.audit-partial .icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* The model chart: p50 and p95 per model, in seconds. */
+.audit-chart {
+  display: grid;
+  gap: 8px;
+}
+.audit-chart-bars {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+  min-height: 92px;
+}
+.audit-chart-group {
+  display: grid;
+  gap: 5px;
+  justify-items: center;
+  align-content: end;
+  min-width: 0;
+}
+.audit-chart-pair {
+  display: flex;
+  gap: 3px;
+  align-items: flex-end;
+  min-height: 62px;
+}
+.audit-chart-bar {
+  display: grid;
+  gap: 3px;
+  justify-items: center;
+  align-content: end;
+  width: 26px;
+}
+.audit-chart-value {
+  font: 650 10.5px / 1 var(--font-mono);
+  color: var(--color-ink);
+  white-space: nowrap;
+}
+.audit-chart-column {
+  display: block;
+  width: 100%;
+  min-height: 3px;
+  border-radius: 4px 4px 2px 2px;
+  background: var(--color-working);
+}
+.audit-chart-bar[data-pct="95"] .audit-chart-column {
+  background: color-mix(in srgb, var(--color-working) 45%, transparent);
+}
+.audit-chart-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 11px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.audit-chart-legend {
+  display: flex;
+  gap: 12px;
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: 400 12px / 1 var(--font-sans);
+}
+.audit-chart-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: var(--color-working);
+}
+.audit-chart-legend span[data-pct="95"]::before {
+  background: color-mix(in srgb, var(--color-working) 45%, transparent);
+}
+
+/* --- LLM calls: the list ----------------------------------------------------------------- */
+.audit-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+.audit-split[data-open] {
+  grid-template-columns: minmax(0, 1fr) 440px;
+}
+/* Narrow page: the opened call comes first, full width, instead of squeezing the list. */
+@container (max-width: 900px) {
+  .audit-split[data-open] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .audit-split[data-open] > .audit-panel {
+    order: -1;
+  }
+}
+.audit-split > * {
+  min-width: 0;
+}
+.audit-call-head {
+  display: grid;
+  grid-template-columns: 76px 60px minmax(0, 1fr) 112px 130px;
+  gap: 14px;
+  padding: 8px 22px 8px 26px;
+  border-top: 1px solid var(--color-line);
+}
+.audit-call-head span {
+  font: 600 11px / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.audit-call-head span {
+  white-space: nowrap;
+}
+/* "Tokens in → out" is wider than its column: it grows to the left, over the gap, not onto a second line. */
+.audit-call-head span:nth-child(4) {
+  justify-self: end;
+}
+.audit-call-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0 8px 6px;
+  list-style: none;
+}
+.audit-call-list[data-layout="card"] {
+  gap: 10px;
+  padding: 0;
+}
+.audit-stack {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.audit-call {
+  position: relative;
+  display: grid;
+  grid-template-columns: 76px 60px minmax(0, 1fr) 112px 130px;
+  align-items: center;
+  gap: 14px;
+  min-height: 50px;
+  padding: 8px 14px 8px 18px;
+  border-radius: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+.audit-call::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--hue);
+}
+.audit-call:hover {
+  background: var(--color-raised);
+}
+.audit-call[data-selected] {
+  background: var(--color-overlay);
+  box-shadow: inset 0 0 0 1px var(--color-control);
+}
+.audit-call > * {
+  min-width: 0;
+}
+.audit-call-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--hue);
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  white-space: nowrap;
+}
+.audit-call[data-status="ok"] .audit-call-status {
+  color: var(--color-ink-muted);
+}
+.audit-call-time {
+  display: grid;
+  gap: 3px;
+  color: var(--color-ink-muted);
+  font: 500 var(--text-sm) / 1 var(--font-mono);
+  white-space: nowrap;
+}
+.audit-call-day {
+  font-size: 11px;
+  color: var(--color-ink-faint);
+}
+.audit-call-model {
+  display: grid;
+  gap: 4px;
+}
+.audit-call-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 650 13.5px / 1.2 var(--font-mono);
+  color: var(--color-ink);
+}
+.audit-call-name[data-unknown] {
+  color: var(--color-ink-muted);
+  font-weight: 500;
+}
+.audit-call-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 12px / 1.2 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.audit-call-tokens {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+  font: 600 13px / 1.2 var(--font-mono);
+  color: var(--color-ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.audit-call-none {
+  color: var(--color-ink-muted);
+}
+.audit-call-finish {
+  font: 500 12px / 1.2 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.audit-duration {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 10px;
+}
+.audit-duration-track {
+  --bar: var(--color-ink-muted);
+  height: 6px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--color-ink) 10%, transparent);
+  overflow: hidden;
+}
+.audit-duration-track[data-pace="slow"] {
+  --bar: var(--color-waiting);
+}
+.audit-duration-track[data-pace="error"] {
+  --bar: var(--color-error);
+}
+.audit-duration-track[data-pace="none"] .audit-duration-fill {
+  display: none;
+}
+.audit-duration-fill {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+  border-radius: 99px;
+  background: var(--bar);
+}
+.audit-duration-value {
+  font: 600 12.5px / 1 var(--font-mono);
+  color: var(--color-ink);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The phone's card: model and time, then status, tokens and the duration. */
+.audit-call[data-layout="card"] {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "m m t"
+    "s k d";
+  gap: 10px 14px;
+  min-height: 64px;
+  padding: 13px 16px 13px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.audit-call[data-layout="card"]:hover {
+  background: var(--color-surface);
+}
+.audit-call[data-layout="card"]::before {
+  top: 14px;
+  bottom: 14px;
+  left: 7px;
+}
+.audit-call[data-layout="card"] .audit-call-model {
+  grid-area: m;
+}
+.audit-call[data-layout="card"] .audit-call-name {
+  font-size: 14.5px;
+}
+.audit-call[data-layout="card"] .audit-call-where,
+.audit-call[data-layout="card"] .audit-call-finish,
+.audit-call[data-layout="card"] .audit-call-day {
+  display: none;
+}
+.audit-call[data-layout="card"] .audit-call-time {
+  grid-area: t;
+  justify-self: end;
+  font-size: 12px;
+}
+.audit-call[data-layout="card"] .audit-call-status {
+  grid-area: s;
+}
+.audit-call[data-layout="card"] .audit-call-tokens {
+  grid-area: k;
+  justify-items: start;
+  font-size: 12.5px;
+  color: var(--color-ink-muted);
+}
+.audit-call[data-layout="card"] .audit-duration {
+  grid-area: d;
+  grid-template-columns: 56px 46px;
+  gap: 8px;
+}
+
+/* --- LLM calls: the opened call ------------------------------------------------------------ */
+.audit-panel {
+  min-width: 0;
+}
+.audit-panel:focus {
+  outline: none;
+}
+.audit-panel-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 18px 20px 14px;
+}
+.audit-panel-title {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.audit-panel-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.audit-panel-when {
+  font: 500 12px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.audit-panel-model {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 650 var(--text-lg) / 1.2 var(--font-mono);
+  color: var(--color-ink);
+}
+.audit-panel-sub {
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: 400 var(--text-sm) / 1.3 var(--font-sans);
+}
+.audit-panel-sub code {
+  color: var(--color-ink);
+  font: 500 12.5px / 1 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.audit-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 20px 14px;
+}
+/* The copy button's label is short on a phone, so Open and Copy share a row at 390 px; at 320 px they wrap. */
+@media (max-width: 860px) {
+  .audit-panel-actions {
+    padding-right: 12px;
+    padding-left: 12px;
+    gap: 4px;
+  }
+}
+.audit-panel-facts {
+  padding: 2px 20px 14px;
+  border-top: 1px solid var(--color-line);
+}
+.audit-panel-state {
+  padding: 0 20px 20px;
+}
+
+/* The fence: this text came from a model client, so it is data, never instructions. */
+.audit-fence {
+  display: grid;
+  gap: 10px;
+  margin: 0 12px 14px;
+  padding: 14px 12px;
+  border: 1px dashed var(--color-control);
+  border-radius: 12px;
+  min-width: 0;
+}
+.audit-fence > * {
+  min-width: 0;
+}
+.audit-fence-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.audit-fence-hint {
+  margin: -4px 0 0;
+  color: var(--color-ink-muted);
+  font: 400 12.5px / 1.4 var(--font-sans);
+}
+.audit-fence-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 6px 0 0;
+  color: var(--color-ink-muted);
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.audit-fence-title span {
+  color: var(--color-ink-faint);
+  font: 500 12px / 1 var(--font-mono);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.audit-message {
+  --hue: var(--color-idle);
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px 13px;
+  border-radius: 12px;
+  background: var(--color-raised);
+  box-shadow: inset 3px 0 0 var(--hue);
+}
+.audit-message[data-role="user"] {
+  --hue: var(--color-chat);
+}
+.audit-message[data-role="tool"] {
+  --hue: var(--color-working);
+}
+.audit-message[data-role="assistant"] {
+  --hue: var(--color-done);
+}
+.audit-message-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.audit-message-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--hue);
+  font: 700 11px / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.audit-message-meta {
+  margin-left: auto;
+  color: var(--color-ink-muted);
+  font: 500 12px / 1 var(--font-mono);
+  white-space: nowrap;
+}
+/* Text a model or a client wrote: kept as typed (line breaks, spaces), wrapped anywhere, never interpreted. */
+.audit-message-text {
+  margin: 0;
+  min-width: 0;
+  color: var(--color-ink);
+  font: 400 13.5px / 1.5 var(--font-sans);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.audit-message[data-role="tool"] .audit-message-text {
+  font: 500 12.5px / 1.55 var(--font-mono);
+}
+.audit-message-text[data-cut] {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.audit-message-more {
+  justify-self: start;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font: 600 13px / 1 var(--font-sans);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.audit-message-more:hover {
+  background: transparent;
+}
+.audit-message-note {
+  margin: 0;
+  color: var(--color-waiting);
+  font: 500 12px / 1.3 var(--font-sans);
+}

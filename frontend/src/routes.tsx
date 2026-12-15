@@ -8,9 +8,9 @@ import { MachinesView } from "./views/MachinesView";
 import { ProjectDetailView } from "./views/ProjectDetailView";
 import { ProjectsView } from "./views/ProjectsView";
 import { ReviewQueue } from "./views/project/ReviewQueue";
-import { ActionPoliciesView } from "./views/ActionPoliciesPanel";
+import { ActionPoliciesPanel } from "./views/ActionPoliciesPanel";
 import { SessionDetailView } from "./views/SessionDetailView";
-import { SettingsView } from "./views/SettingsView";
+import { IntegrationsPanel, SettingsView } from "./views/SettingsView";
 import { ReviewView } from "./views/ReviewView";
 import { TaskDetailView } from "./views/TaskDetailView";
 import { TasksView } from "./views/TasksView";
@@ -32,7 +32,12 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
       children: [
         { path: "/", element: <Navigate to="/sessions" replace /> },
         { path: "/sessions", element: <BoardView /> },
-        { path: "/sessions/:sessionId", element: <SessionDetailView /> },
+        {
+          path: "/sessions/:sessionId",
+          element: <SessionDetailView />,
+          // The page's head card is its own h1; the shell shows the kind of page.
+          handle: { ownsHeading: true, title: "Session", shortTitle: "Session" },
+        },
         { path: "/tasks", element: <TasksView /> },
         { path: "/tasks/:taskId", element: <TaskDetailView /> },
         { path: "/tasks/:taskId/review", element: <ReviewView /> },
@@ -40,8 +45,14 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
         { path: "/projects", element: <ProjectsView /> },
         { path: "/projects/:slug", element: <ProjectDetailView /> },
         { path: "/review", element: <ReviewQueue /> },
-        // One optional segment: starting a conversation keeps the page mounted.
-        { path: "/chat/:conversationId?", element: <ChatView /> },
+        // One page for all three routes (the list, a new conversation, one conversation): the
+        // children draw nothing, so starting a conversation keeps ChatView mounted in the middle
+        // of its first answer. On a phone each is its own screen.
+        {
+          path: "/chat",
+          element: <ChatView />,
+          children: [{ path: "new" }, { path: ":conversationId" }],
+        },
         // Audit's two tabs share a page with the tab links; the log is the index.
         {
           path: "/audit",
@@ -51,9 +62,15 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
             { path: "llm", element: <LlmCallsTab /> },
           ],
         },
-        { path: "/settings", element: <SettingsView /> },
-        // Settings -> Actions on its own (the hard-floor tooltips point here).
-        { path: "/settings/actions", element: <ActionPoliciesView /> },
+        // Settings' two tabs are routes under one page; Integrations is the index.
+        {
+          path: "/settings",
+          element: <SettingsView />,
+          children: [
+            { index: true, element: <IntegrationsPanel /> },
+            { path: "actions", element: <ActionPoliciesPanel /> },
+          ],
+        },
         // A page the person did not ask for: focus goes to its title.
         { path: "*", element: <NotFound />, handle: { title: "Page not found", shortTitle: "Not found", outsideNav: true, focusTitle: true } },
       ],

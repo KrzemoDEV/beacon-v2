@@ -21,9 +21,6 @@
  *               .card-footer   full-width strip at the bottom (the actions)
  *               .card-title    the card's title text; .card-meta  muted line under it
  *               .panel         older name for a plain bordered surface (forms, dialogs)
- *   Pills       .pill          rounded, icon + word. Tones: .pill-working .pill-idle
- *               .pill-waiting .pill-error .pill-done (StatusPill), .pill-accent (yellow,
- *               "4 need you")
  *   Chips       .chip          square-ish label: .chip-project (folder + name),
  *               .chip-tool (tool name, mono), .task-chip (TaskStatusChip: coloured
  *               square + uppercase status), .chip-stale, .chip-quarantined, .chip-ledger
@@ -71,6 +68,9 @@
 @import "./styles/tasks.css" layer(views);
 @import "./styles/chat.css" layer(views);
 @import "./styles/review.css" layer(views);
+@import "./styles/machines.css" layer(views);
+@import "./styles/settings.css" layer(views);
+@import "./styles/audit.css" layer(views);
 @import "./styles/other.css" layer(views);
 @import "./styles/mobile.css" layer(views);
 
@@ -355,56 +355,6 @@
     border-radius: var(--radius-lg);
   }
 
-  /* --- Pills (rounded, icon + word) ----------------------------------------- */
-  .pill {
-    --tone: var(--color-ink-muted);
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.1rem 0.6rem;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    line-height: 1.4;
-    white-space: nowrap;
-    color: var(--color-ink);
-    background: transparent;
-    border: 1px solid var(--color-line);
-    border-radius: var(--radius-pill);
-    text-decoration: none;
-  }
-  .pill .icon {
-    font-size: 0.85em;
-  }
-  .pill-working,
-  .pill-idle,
-  .pill-waiting,
-  .pill-error,
-  .pill-done,
-  .pill-accent {
-    color: var(--tone);
-    background: color-mix(in srgb, var(--tone) 14%, transparent);
-    border-color: color-mix(in srgb, var(--tone) 55%, transparent);
-  }
-  .pill-working {
-    --tone: var(--color-working);
-  }
-  .pill-idle {
-    --tone: var(--color-idle);
-  }
-  .pill-waiting {
-    --tone: var(--color-waiting);
-  }
-  .pill-error {
-    --tone: var(--color-error);
-  }
-  .pill-done {
-    --tone: var(--color-done);
-  }
-  .pill-accent {
-    --tone: var(--color-accent);
-    padding-block: 0.3rem;
-  }
-
   /* --- Chips (square-ish labels) -------------------------------------------- */
   .chip {
     display: inline-flex;
@@ -430,12 +380,8 @@
   .chip-project .icon {
     color: var(--color-ink-muted);
   }
-  .chip-tool,
-  .chip-tool-call {
+  .chip-tool {
     font-family: var(--font-mono);
-  }
-  .chip-task {
-    font-weight: 600;
   }
   .chip-stale {
     color: var(--color-ink-muted);
@@ -521,10 +467,6 @@
     color: var(--color-ink);
     border: 1.5px solid var(--color-ink-faint);
     border-radius: var(--radius-pill);
-  }
-  .badge-accent {
-    color: var(--color-accent);
-    border-color: var(--color-accent);
   }
 
   /* --- Text ------------------------------------------------------------------ */

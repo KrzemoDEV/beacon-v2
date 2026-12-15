@@ -9,7 +9,8 @@ page says AI is off.
 Code: `backend/src/beacon/ai/` (client, fence, tools, loop, actions, policy, executor, handlers,
 alerts, summaries), `backend/src/beacon/retrieval/` (chunking, embedding backlog, hybrid search),
 `api/chat.py`, `api/proposals.py`, `api/action_policies.py`, `api/ai_status.py`; the panel's
-`views/ChatView.tsx`, `components/ProposalCard.tsx` and `views/ActionPoliciesPanel.tsx`.
+`views/ChatView.tsx`, `components/chat/`, `components/ProposalCard.tsx` and
+`views/ActionPoliciesPanel.tsx`.
 
 ## Off unless configured (fail closed)
 
@@ -102,7 +103,8 @@ Every message is stored as it is written; an answer cut short (closed tab, resta
 `tool_ok`, so a reloaded conversation shows the same summary.
 
 `GET /api/chat/conversations/{id}` says `answering: true` while a turn holds that lock, in any
-tab or process (also the follow-up turn after an Approve click). Every conversation carries
+tab or process (also the follow-up turn after an Approve click); the panel then shows the answer as
+streaming and reads the conversation every 2 s until it is done. Every conversation carries
 `pending_proposals`: its proposals still `pending` and not yet past `expires_at`.
 
 History is trimmed to the model's context (`BEACON_AI_CONTEXT_TOKENS`, estimated at 3 characters per

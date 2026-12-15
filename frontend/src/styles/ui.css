@@ -92,6 +92,17 @@
   cursor: not-allowed;
   filter: none;
 }
+/* A disabled primary is not the signal yellow made dim (olive on olive, low contrast that still reads
+   as live): it goes neutral, a raised fill and faint ink. A loading one stays dimmed yellow, it is
+   busy, not unavailable. */
+.ui-button[data-variant="primary"]:disabled,
+.ui-button[data-variant="primary"]:disabled:hover,
+.ui-button[data-variant="primary"][aria-disabled="true"]:not([aria-busy="true"]),
+.ui-button[data-variant="primary"][aria-disabled="true"]:not([aria-busy="true"]):hover {
+  background: var(--color-raised);
+  color: var(--color-ink-faint);
+  opacity: 1;
+}
 .ui-button[aria-busy="true"] {
   cursor: progress;
 }
@@ -147,6 +158,12 @@
   padding: 0 18px;
   font-size: var(--text-md);
 }
+/* `block`: edge to edge in its container (a sheet's footer, a phone's card). */
+.ui-button[data-block] {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+}
 .ui-button[data-icon-only] {
   padding: 0;
   width: 36px;
@@ -156,6 +173,9 @@
 }
 .ui-button[data-icon-only][data-size="lg"] {
   width: 44px;
+}
+.ui-button[data-shape="round"] {
+  border-radius: 50%;
 }
 /* The spinner of a loading button: a ring with one open quarter. */
 .ui-spinner {
@@ -224,6 +244,11 @@
   background: color-mix(in srgb, var(--hue) 12%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue) 30%, transparent);
 }
+.ui-pill[data-size="sm"] {
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px 0 6px;
+}
 .ui-pill[data-tone="stale"] {
   background: transparent;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue) 40%, transparent);
@@ -289,6 +314,7 @@
   font-size: 16px;
 }
 .ui-callout-title {
+  margin: 0;
   font: 700 var(--text-xs) / 1 var(--font-sans);
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -351,6 +377,11 @@
   font: 650 28px / 1 var(--font-sans);
   color: var(--hue);
   font-variant-numeric: tabular-nums;
+}
+/* The small count beside a heading on a phone: quiet, mono, not the section's hue. */
+.ui-section-header-count[data-size="sm"] {
+  font: 600 var(--text-sm) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
 }
 .ui-section-header[data-size="sm"] {
   padding: 0;
@@ -473,14 +504,14 @@
   color: var(--color-ink-muted);
   background: var(--color-raised);
 }
-/* The selected segment: a lighter tone and a 1 px edge in the control colour, so the choice
-   does not rest on tone alone (3:1 on the track). */
+/* The selected segment is a raised fill (the guide's "active segment" tone) with ink text, as in the
+   frames: no outline, which would read as the focus ring. The focus ring below stays yellow. */
 .ui-tab[aria-checked="true"],
 .ui-tab[aria-checked="true"]:hover {
   background: var(--color-overlay);
   color: var(--color-ink);
   box-shadow:
-    inset 0 0 0 1px var(--color-control),
+    inset 0 1px 0 rgb(255 255 255 / 0.04),
     0 2px 8px rgb(0 0 0 / 0.25);
 }
 /* The count is in ink: a status hue on this tone is under 4.5:1 for some hues. The dot and the
@@ -648,10 +679,20 @@
   color: var(--color-ink);
   background: var(--color-raised);
   white-space: nowrap;
+  /* A tag may be narrower than its text: the text is cut, the icon is not. */
+  max-width: 100%;
+  min-width: 0;
 }
 .ui-tag-icon {
   display: inline-grid;
+  flex: none;
   color: var(--hue);
+}
+.ui-tag-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ui-tag[data-mono] {
   font-family: var(--font-mono);
@@ -666,10 +707,12 @@
   margin: 0;
   padding: 0;
   min-width: 0;
+  /* The label column's width, when `FactList labelWidth` sets it inline; unset (initial) it is the layout's own. */
+  --ui-facts-label: initial;
 }
 .ui-fact {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr) auto;
+  grid-template-columns: var(--ui-facts-label, 96px) minmax(0, 1fr) auto;
   grid-template-areas: "label value action";
   align-items: center;
   column-gap: 12px;
@@ -734,17 +777,10 @@
 .ui-fact[data-state="off"] .ui-fact-value {
   color: var(--color-ink-muted);
 }
-/* FactStack's row layout: a fixed 110 px label column that lines up from card to card. */
+/* FactStack's row layout: a fixed 110 px label column that lines up from card to card. The row is
+   as dense as a FactRow (the design's 34 px, 13 px text): no padding or size of its own. */
 .ui-fact[data-layout="row"] {
-  grid-template-columns: 110px minmax(0, 1fr) auto;
-  min-height: 40px;
-  padding: 6px 0;
-}
-.ui-fact[data-layout="row"] .ui-fact-value {
-  font-size: var(--text-base);
-}
-.ui-fact[data-layout="row"][data-mono] .ui-fact-value {
-  font-size: 12.5px;
+  grid-template-columns: var(--ui-facts-label, 110px) minmax(0, 1fr) auto;
 }
 
 /* --- Legend, LegendRow -------------------------------------------------------- */
@@ -948,15 +984,18 @@
 .ui-meta-item[data-mono] .ui-meta-item-value {
   font: 500 12.5px / 1.2 var(--font-mono);
 }
+/* On a phone the actions stay at the top right, beside the status and the title, as drawn: a 44 px
+   button reaches into the card's padding so its top lines up with the card's. */
 @media (max-width: 860px) {
-  .ui-detail-header {
-    flex-direction: column;
-  }
   .ui-detail-header-title {
     font-size: 24px;
   }
   .ui-detail-header-actions {
     flex-wrap: wrap;
+    justify-content: flex-end;
+    align-self: flex-start;
+    max-width: 50%;
+    margin: -8px -10px 0 0;
   }
 }
 
@@ -1020,6 +1059,12 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
+}
+/* On a phone the actions of a centred empty state take the card's width: a full-width button. */
+@media (max-width: 860px) {
+  .ui-empty[data-size="md"] .ui-empty-actions {
+    justify-self: stretch;
+  }
 }
 /* The small one: a single row inside a section. */
 .ui-empty[data-size="sm"] {
@@ -1253,8 +1298,91 @@
   color: var(--color-ink-muted);
   overflow-wrap: anywhere;
 }
+/* A prominent field: the value on its own, the full copy button under it. */
+.ui-copy-field[data-prominent] .ui-copy-field-box {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px;
+}
+.ui-copy-field[data-prominent] .copy {
+  display: flex;
+  justify-content: flex-start;
+}
 .ui-copy-field[data-hint-style="code"] .ui-copy-field-hint {
   font: 500 var(--text-xs) / 1.5 var(--font-mono);
+}
+
+/* --- StepItem ------------------------------------------------------------------------------------ */
+.ui-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  padding-bottom: 24px;
+}
+/* The rail from one number to the next. */
+.ui-step::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 36px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--color-line);
+}
+.ui-step[data-last] {
+  padding-bottom: 0;
+}
+.ui-step[data-last]::before {
+  display: none;
+}
+.ui-step-number {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--color-ink-faint);
+  font: 650 13px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.ui-step[data-state="active"] .ui-step-number {
+  box-shadow: inset 0 0 0 2px var(--color-ink);
+  color: var(--color-ink);
+}
+.ui-step[data-state="done"] .ui-step-number {
+  background: color-mix(in srgb, var(--color-done) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-done) 40%, transparent);
+  color: var(--color-done);
+}
+.ui-step-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 4px;
+}
+.ui-step-title {
+  margin: 0;
+  font: 650 var(--text-md) / 1.3 var(--font-sans);
+  color: var(--color-ink);
+}
+.ui-step[data-state="todo"] .ui-step-title {
+  color: var(--color-ink-muted);
+}
+.ui-step-detail {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.ui-step-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 8px;
+  min-width: 0;
 }
 
 /* --- Switch ------------------------------------------------------------------------------------ */
@@ -1927,13 +2055,18 @@
   transform: rotate(180deg);
 }
 .ui-select[data-size="phone"] {
-  display: flex;
-  width: 100%;
   height: 44px;
   padding: 0 12px 0 14px;
   font-size: var(--text-md);
 }
-.ui-select[data-size="phone"] .ui-select-value {
+/* A phone's button, and `block`, fill the container; the value takes the room the chevron leaves. */
+.ui-select[data-size="phone"],
+.ui-select[data-block] {
+  display: flex;
+  width: 100%;
+}
+.ui-select[data-size="phone"] .ui-select-value,
+.ui-select[data-block] .ui-select-value {
   flex: 1;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -2362,6 +2495,16 @@
 }
 .ui-md-editor[data-disabled] {
   opacity: 0.6;
+}
+/* Under 16 px iOS Safari zooms the page in when a text field gets the focus: every text input of
+   the library is at least that on a phone (the title input is 20 px, the markdown source has its own
+   rule below). phoneInputs.test.ts reads this. */
+@media (max-width: 860px) {
+  .ui-field-input,
+  .ui-search-input,
+  .ui-stepper-input {
+    font-size: 16px;
+  }
 }
 @media (max-width: 860px) {
   .ui-md-tool {

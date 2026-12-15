@@ -1,5 +1,5 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AUDIT_PAGE, api } from "./api/client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "./api/client";
 
 // Query keys name the cached data. TanStack Query stores each result under its
 // key, so every component that asks for ["sessions"] shares one copy, and
@@ -75,16 +75,4 @@ export function useRefreshProjects() {
       queryClient.invalidateQueries({ queryKey: sessionsKey }),
       queryClient.invalidateQueries({ queryKey: auditKey }),
     ]);
-}
-
-/** The audit log, newest first, one page per "Load older". */
-export function useAudit() {
-  return useInfiniteQuery({
-    queryKey: auditKey,
-    // `pageParam` is the smallest id seen so far; undefined for the first page.
-    queryFn: ({ pageParam }) => api.audit(pageParam),
-    initialPageParam: undefined as number | undefined,
-    // A short page means there is nothing older.
-    getNextPageParam: (last) => (last.length < AUDIT_PAGE ? undefined : last[last.length - 1].id),
-  });
 }

@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import type { SessionDetail, SessionMessage } from "../api/client";
+import { stubViewport } from "../test/viewport";
 import {
   FakeEventSource,
   health,
@@ -13,6 +14,7 @@ import {
   sessionMessage,
   task,
 } from "../test/fakes";
+import { eventPage, sessionDetail, sessionStats, taskCounts } from "../test/sessionFakes";
 
 beforeEach(() => {
   FakeEventSource.instances = [];
@@ -26,18 +28,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function detail(overrides: Partial<SessionDetail> = {}): SessionDetail {
-  return {
-    ...session(),
-    recent_events: [],
-    can_reply: false,
-    event_count: 0,
-    reply_blocked: null,
-    turn_count: 0,
-    ...overrides,
-  };
-}
-
 /**
  * The server's list of replies as a variable the test can change, and the
  * routes the page needs. `send` answers the POST the way the server does:
@@ -48,18 +38,22 @@ function serve({
   state = { messages },
   status = "working",
   send = (text: string) => json(201, sessionMessage({ message_id: "new", text })),
-  overrides = {},
+  detail: overrides = {},
+  routes: extra = {},
 }: {
   messages?: SessionMessage[];
   /** The server's list, when the test's own routes must change it. */
   state?: { messages: SessionMessage[] };
   status?: SessionDetail["status"];
   send?: (text: string) => Response;
-  overrides?: Parameters<typeof routeFetch>[0];
+  /** Fields of the session's own page that differ from the default (`can_reply`, `reply_blocked`, `tool`). */
+  detail?: Partial<SessionDetail>;
+  routes?: Parameters<typeof routeFetch>[0];
 } = {}) {
   const fetchMock = routeFetch({
     "GET /api/sessions": () => json(200, [session({ status })]),
-    "GET /api/sessions/s1": () => json(200, detail({ status })),
+    "GET /api/sessions/s1": () => json(200, sessionDetail({ status, ...overrides })),
+    "GET /api/sessions/s1/events?turns=3": () => json(200, eventPage([])),
     "GET /api/sessions/s1/messages": () => json(200, state.messages),
     "POST /api/sessions/s1/messages": (init) => {
       const { text } = JSON.parse(String(init?.body)) as { text: string };
@@ -75,7 +69,9 @@ function serve({
     "GET /api/health": () => json(200, health()),
     "GET /api/ledger/health": () => json(200, { pending_reviews: 0, default_partition_rows: 0 }),
     "GET /api/ledger/quarantine": () => json(200, []),
-    ...overrides,
+    "GET /api/tasks/counts": () => json(200, taskCounts()),
+    "GET /api/sessions/stats": () => json(200, sessionStats()),
+    ...extra,
   });
   return { state, fetchMock };
 }
@@ -96,8 +92,8 @@ test("the card has a labelled box, a disabled Send while empty and says nothing 
 
   expect(await box()).toHaveValue("");
   expect(sendButton()).toBeDisabled();
-  expect(await screen.findByText("No replies sent to this session yet.")).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "Reply to this session" })).toBeInTheDocument();
+  expect(await screen.findByText("No replies yet")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Reply" })).toBeInTheDocument();
 });
 
 test("sending clears the box, keeps focus in it and lists the reply as pending", async () => {
@@ -108,7 +104,7 @@ test("sending clears the box, keeps focus in it and lists the reply as pending",
   await user.type(await box(), "Use the staging database.");
   await user.click(sendButton());
 
-  const list = await screen.findByRole("list", { name: "Replies sent" });
+  const list = await screen.findByRole("list", { name: /^Replies sent/ });
   expect(within(list).getByText("Use the staging database.")).toBeInTheDocument();
   expect(within(list).getByText("pending")).toBeInTheDocument();
   expect(JSON.parse(String(posts(fetchMock, "/api/sessions/s1/messages")[0]?.[1]?.body))).toEqual({
@@ -116,29 +112,43 @@ test("sending clears the box, keeps focus in it and lists the reply as pending",
   });
   expect(screen.getByRole("textbox", { name: "Your reply" })).toHaveValue("");
   expect(screen.getByRole("textbox", { name: "Your reply" })).toHaveFocus();
-  const card = screen.getByRole("region", { name: "Reply to this session" });
+  const card = screen.getByRole("region", { name: "Reply" });
   expect(within(card).getByRole("status")).toHaveTextContent("Reply queued");
 });
 
 test.each([
-  [409, "The session's machine does not take directives."],
-  [422, "That text looks like a credential (aws-access-key)."],
-])("a %i is shown as the server wrote it and the text stays", async (status, detailText) => {
-  serve({ send: () => json(status, { detail: detailText }) });
+  [409, "directives_off", /switched off/],
+  [422, "secret_detected", /looks like it contains a secret/],
+  [409, "too_many_pending", /Too many replies/],
+])("a %i (%s) is explained in words, not in the server's, and the text stays", async (status, code, words) => {
+  serve({ send: () => json(status, { detail: "BEACON_DIRECTIVES_ENABLED / rule 'aws-access-key'", code }) });
   renderWithProviders("/sessions/s1");
   const user = userEvent.setup();
 
   await user.type(await box(), "my reply");
   await user.click(sendButton());
 
-  expect(await screen.findByRole("alert")).toHaveTextContent(detailText);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(words);
+  expect(alert).not.toHaveTextContent("BEACON_");
   expect(screen.getByRole("textbox", { name: "Your reply" })).toHaveValue("my reply");
   expect(sendButton()).toBeEnabled();
   expect(screen.queryByText("my reply", { selector: "li *" })).not.toBeInTheDocument();
 });
 
+test("a refusal with no code shows the server's message", async () => {
+  serve({ send: () => json(500, { detail: "database is down" }) });
+  renderWithProviders("/sessions/s1");
+  const user = userEvent.setup();
+
+  await user.type(await box(), "my reply");
+  await user.click(sendButton());
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("database is down");
+});
+
 test("editing the text after a refusal clears the refusal", async () => {
-  serve({ send: () => json(409, { detail: "directives are off" }) });
+  serve({ send: () => json(409, { detail: "directives are off", code: "directives_off" }) });
   renderWithProviders("/sessions/s1");
   const user = userEvent.setup();
 
@@ -198,7 +208,7 @@ test("a reply of only blanks cannot be sent", async () => {
   expect(sendButton()).toBeDisabled();
 });
 
-test("each status is a word with an icon; only a pending reply can be cancelled", async () => {
+test("each status is a word; only a pending reply can be cancelled", async () => {
   serve({
     messages: [
       sessionMessage({ message_id: "m4", text: "fourth", status: "cancelled" }),
@@ -214,7 +224,7 @@ test("each status is a word with an icon; only a pending reply can be cancelled"
   });
   renderWithProviders("/sessions/s1");
 
-  const items = within(await screen.findByRole("list", { name: "Replies sent" })).getAllByRole(
+  const items = within(await screen.findByRole("list", { name: /^Replies sent/ })).getAllByRole(
     "listitem",
   );
   expect(items).toHaveLength(4);
@@ -229,10 +239,6 @@ test("each status is a word with an icon; only a pending reply can be cancelled"
   expect(
     within(items[3]!).getByRole("button", { name: "Cancel reply: first" }),
   ).toBeInTheDocument();
-  // Every chip carries an icon next to the word.
-  for (const item of items) {
-    expect(item.querySelector(".pill svg")).not.toBeNull();
-  }
 });
 
 test("cancelling a pending reply marks it cancelled and puts focus on its row", async () => {
@@ -240,7 +246,7 @@ test("cancelling a pending reply marks it cancelled and puts focus on its row", 
   const state = { messages: [pending] };
   const { fetchMock } = serve({
     state,
-    overrides: {
+    routes: {
       "POST /api/sessions/s1/messages/m1/cancel": () => {
         state.messages = [{ ...pending, status: "cancelled" }];
         return json(200, state.messages[0]);
@@ -254,7 +260,7 @@ test("cancelling a pending reply marks it cancelled and puts focus on its row", 
     await screen.findByRole("button", { name: "Cancel reply: Use the staging database." }),
   );
 
-  const item = within(await screen.findByRole("list", { name: "Replies sent" })).getByRole(
+  const item = within(await screen.findByRole("list", { name: /^Replies sent/ })).getByRole(
     "listitem",
   );
   await waitFor(() => expect(within(item).getByText("cancelled")).toBeInTheDocument());
@@ -266,7 +272,7 @@ test("cancelling a pending reply marks it cancelled and puts focus on its row", 
 test("a cancel that fails shows why and the button can be used again", async () => {
   serve({
     messages: [sessionMessage()],
-    overrides: {
+    routes: {
       "POST /api/sessions/s1/messages/m1/cancel": () => json(500, { detail: "database is down" }),
     },
   });
@@ -284,7 +290,7 @@ test("cancelling a reply that was delivered meanwhile shows it as delivered", as
   const state = { messages: [pending] };
   serve({
     state,
-    overrides: {
+    routes: {
       "POST /api/sessions/s1/messages/m1/cancel": () => {
         state.messages = [{ ...pending, status: "delivered", delivered_at: "2026-11-21T12:09:00Z" }];
         return json(409, { detail: "The reply was already delivered." });
@@ -303,7 +309,7 @@ test("cancelling a reply that was delivered meanwhile shows it as delivered", as
 test("a session_message frame re-reads the list", async () => {
   const { state } = serve();
   renderWithProviders("/sessions/s1");
-  await screen.findByText("No replies sent to this session yet.");
+  await screen.findByText("No replies yet");
 
   state.messages = [sessionMessage({ text: "sent from another tab" })];
   act(() => FakeEventSource.latest().emit("session_message", { session_id: "s1", message_id: "m1" }));
@@ -351,9 +357,9 @@ describe("while a reply is pending", () => {
 });
 
 test.each([
-  ["working", /end of the session's current turn/],
-  ["idle", /not working now.*next time it reports/],
-  ["waiting", /cannot answer a permission prompt.*terminal/],
+  ["working", /end of the current turn or with the next prompt/],
+  ["idle", /not working now.*next prompt/],
+  ["waiting", /waits for permission.*terminal.*next turn/],
 ] as const)("the hint for a %s session says when the reply arrives", async (status, words) => {
   serve({ status });
   renderWithProviders("/sessions/s1");
@@ -365,10 +371,22 @@ test.each([
     .map((id) => document.getElementById(id)?.textContent ?? "")
     .join(" ");
   expect(description).toMatch(words);
-  expect(description).toMatch(/about an hour/);
+  expect(description).toMatch(/an hour/);
   // Never blocks sending.
   await userEvent.type(field, "hello");
   expect(sendButton()).toBeEnabled();
+});
+
+test("when the server says replies are off, the box is disabled and the reason is next to it", async () => {
+  serve({ detail: { can_reply: false, reply_blocked: "tool_unsupported", tool: "codex" } });
+  renderWithProviders("/sessions/s1");
+
+  const field = await box();
+  expect(field).toBeDisabled();
+  expect(sendButton()).toBeDisabled();
+  const reason = "Beacon cannot send text to a codex session.";
+  expect(screen.getByRole("region", { name: "Reply" })).toHaveTextContent(reason);
+  expect(field.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)?.textContent).join(" ")).toContain(reason);
 });
 
 test("a reply is shown as plain text, never as markup", async () => {
@@ -395,17 +413,17 @@ test("a long reply is cut until Show more is pressed", async () => {
 });
 
 test("a list that cannot be read says so, and sending is still possible", async () => {
-  serve({ overrides: { "GET /api/sessions/s1/messages": () => json(500, { detail: "database is down" }) } });
+  serve({ routes: { "GET /api/sessions/s1/messages": () => json(500, { detail: "database is down" }) } });
   renderWithProviders("/sessions/s1");
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("database is down");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the replies");
   expect(await box()).toBeEnabled();
 });
 
 describe("on the task page", () => {
   function taskRoutes(overrides: Parameters<typeof routeFetch>[0] = {}) {
     return serve({
-      overrides: {
+      routes: {
         "GET /api/tasks/t1/assignments": () => json(200, [lease({ outcome: null })]),
         ...overrides,
       },
@@ -418,7 +436,7 @@ describe("on the task page", () => {
     });
     renderWithProviders("/tasks/t1");
 
-    expect(await screen.findByRole("heading", { name: "Reply to this session" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Reply" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Your reply" })).toBeInTheDocument();
     for (const link of screen.getAllByRole("link", { name: "s1" })) {
       expect(link).toHaveAttribute("href", "/sessions/s1");
@@ -446,7 +464,7 @@ describe("on the task page", () => {
     renderWithProviders("/tasks/t1");
     const user = userEvent.setup();
 
-    expect(await screen.findByRole("heading", { name: "Reply to this session" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Reply" })).toBeInTheDocument();
     expect(screen.getByText(/session of the latest attempt/)).toBeInTheDocument();
     await user.type(screen.getByRole("textbox", { name: "Your reply" }), "please add tests");
     await user.click(screen.getByRole("button", { name: "Send reply" }));
@@ -461,6 +479,47 @@ describe("on the task page", () => {
     renderWithProviders("/tasks/t1");
 
     expect(await screen.findByRole("heading", { name: "Brief" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Reply to this session" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Reply" })).not.toBeInTheDocument();
+  });
+});
+
+describe("on a phone", () => {
+  beforeEach(() => stubViewport(true));
+
+  test("Reply on the callout opens a sheet with the box and one Send; a sent reply closes it", async () => {
+    const { fetchMock } = serve({ status: "waiting" });
+    renderWithProviders("/sessions/s1");
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Reply" }));
+    const sheet = await screen.findByRole("dialog", { name: /^Reply to / });
+    await user.type(within(sheet).getByRole("textbox", { name: "Your reply" }), "Not against staging yet.");
+    await user.click(within(sheet).getByRole("button", { name: "Send reply" }));
+
+    await waitFor(() => expect(posts(fetchMock, "/api/sessions/s1/messages")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // The reply is in the list that stays behind the sheet.
+    expect(await screen.findByText("Not against staging yet.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reply" })).toHaveFocus();
+  });
+
+  test("a working session has no callout: the Replies card carries the Reply button", async () => {
+    serve({ status: "working" });
+    renderWithProviders("/sessions/s1");
+
+    const section = await screen.findByRole("region", { name: "Replies sent" });
+    expect(within(section).getByRole("button", { name: "Reply" })).toBeInTheDocument();
+  });
+
+  test("when replies are off the Reply button is unavailable, stays focusable and its description is the reason", async () => {
+    serve({ status: "waiting", detail: { can_reply: false, reply_blocked: "directives_off" } });
+    renderWithProviders("/sessions/s1");
+
+    const reply = await screen.findByRole("button", { name: "Reply" });
+    expect(reply).toHaveAttribute("aria-disabled", "true");
+    expect(reply).not.toBeDisabled();
+    expect(reply).toHaveAccessibleDescription("Replies to sessions are switched off in this Beacon.");
+    await userEvent.click(reply);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

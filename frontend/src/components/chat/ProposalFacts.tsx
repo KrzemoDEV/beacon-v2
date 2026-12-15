@@ -1,93 +1,174 @@
+import type { ReactNode } from "react";
+import { Link } from "react-router";
 import type { Proposal } from "../../api/chat";
-import { shortId } from "../../chat";
+import { shortId, shortTime } from "../../chat";
 import { useSessions } from "../../queries";
 import { useTask } from "../../tasks";
-import { StatusPill } from "../StatusPill";
-import { TaskStatusChip } from "../TaskStatusChip";
-import { LockIcon } from "../icons";
-import { SessionTextBadge } from "./ToolCallRow";
+import { useIsMobile } from "../../useIsMobile";
+import { FactList, FactRow, StatusPill, Tag, taskTone } from "../ui";
+import { SessionTextMark } from "./SessionTextMark";
 
-// Payload fields shown in their own row (TASK, SESSION) rather than as raw ones.
-const SHOWN_AS_ROWS: readonly string[] = ["task_id", "create_proposal_id", "title", "session_id"];
-
-const POLICY_HINT: Record<string, string> = {
-  confirm: "Waits for your Approve or Reject.",
-  auto: "Runs by itself, unless the turn read session text.",
-  deny: "Refused at once.",
-};
+// Payload fields shown in a row of their own (or folded into "Where") rather than as raw ones.
+const OWN_ROW: readonly string[] = [
+  "task_id",
+  "create_proposal_id",
+  "title",
+  "session_id",
+  "tool_name",
+  "project",
+  "machine",
+  "priority",
+  "brief",
+  "text",
+  "prompt",
+];
 
 /**
- * What a proposal would touch: the task and the session it names, looked up
- * so you read titles and machines rather than ids, the policy it runs
- * under, and every other payload field as plain text.
+ * A `FactRow`. On a phone the row has no room for three columns (label, value, action): the action
+ * joins the value, which wraps, instead of squeezing the value to a few pixels.
+ */
+function Fact({
+  action,
+  value,
+  ...rest
+}: {
+  label: string;
+  value: ReactNode;
+  mono?: boolean;
+  action?: ReactNode;
+}) {
+  const mobile = useIsMobile();
+  if (!mobile || !action) return <FactRow {...rest} value={value} action={action} />;
+  return (
+    <FactRow
+      {...rest}
+      value={
+        <span className="chat-fact-inline">
+          {value}
+          {action}
+        </span>
+      }
+    />
+  );
+}
+
+const str = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+
+/**
+ * What a proposal would touch, as facts: the task and the session it names (looked up, so you
+ * read titles and machines rather than ids), the tool, the text it would send, and the policy it
+ * runs under. Once it has run, what came of it.
  *
- * The payload is written by the model, so every value is rendered as text
- * (React escapes it) and an id that matches nothing is shown as it is.
+ * The payload is written by the model, so every value is rendered as text (React escapes it) and
+ * an id that matches nothing is shown as it is.
  */
 export function ProposalFacts({ proposal }: { proposal: Proposal }) {
-  const { payload } = proposal;
-  const taskId = typeof payload.task_id === "string" ? payload.task_id : null;
-  const newTitle = typeof payload.title === "string" ? payload.title : null;
-  const sessionId = typeof payload.session_id === "string" ? payload.session_id : null;
-  const fromProposal = typeof payload.create_proposal_id === "string";
+  const mobile = useIsMobile();
+  const { payload, action } = proposal;
+  const taskId = str(payload.task_id);
+  const newTitle = str(payload.title);
+  const sessionId = str(payload.session_id);
+  const tool = str(payload.tool_name);
+  const fromProposal = str(payload.create_proposal_id);
+  // create_task names where the task goes; start_session names the machine and project as facts.
+  const where =
+    action === "create_task"
+      ? [str(payload.project), str(payload.machine), payload.priority === undefined ? null : `priority P${String(payload.priority)}`]
+          .filter(Boolean)
+          .join(" · ")
+      : "";
+  const own = (key: string, label: string) => {
+    const value = str(payload[key]);
+    return value && <Fact label={label} value={value} />;
+  };
   const rest = Object.entries(payload).filter(
-    ([key, value]) => !SHOWN_AS_ROWS.includes(key) && value !== null && value !== "",
+    ([key, value]) => !OWN_ROW.includes(key) && value !== null && value !== "",
   );
+  const result = resultLine(proposal);
 
   return (
-    <dl className="facts proposal-facts">
+    <FactList className="chat-facts" labelWidth={mobile ? 76 : undefined}>
       {(taskId || newTitle || fromProposal) && (
-        <div>
-          <dt>Task</dt>
-          <dd>
-            {taskId ? (
-              <TaskFact taskId={taskId} />
-            ) : newTitle ? (
-              <>
-                {newTitle} <span className="hint">new task</span>
-              </>
-            ) : (
-              "the task the create_task proposal above makes"
-            )}
-          </dd>
-        </div>
+        <Fact
+          label="Task"
+          value={taskId ? <TaskFact taskId={taskId} /> : newTitle ?? "the task the create_task proposal above makes"}
+          action={!taskId && newTitle ? <Tag>new task</Tag> : undefined}
+        />
       )}
-      {sessionId && (
-        <div>
-          <dt>Session</dt>
-          <dd>
-            <SessionFact sessionId={sessionId} />
-          </dd>
-        </div>
-      )}
-      <div>
-        <dt>Policy</dt>
-        <dd>
-          <span className="chip proposal-policy" title={POLICY_HINT[proposal.policy]}>
-            <LockIcon />
-            {proposal.policy}
-          </span>
-          {proposal.read_untrusted && (
-            <SessionTextBadge
-              title={
-                "This turn read text reported by sessions. Such text can try to steer the " +
-                "model, so nothing it proposes runs without your click, whatever the policy."
-              }
-            >
-              this turn read session text
-            </SessionTextBadge>
-          )}
-        </dd>
-      </div>
+      {sessionId && <SessionFact sessionId={sessionId} />}
+      {tool && <Fact label="Tool" value={tool} mono />}
+      {where && <Fact label="Where" value={where} />}
+      {action !== "create_task" && own("project", "Project")}
+      {action !== "create_task" && own("machine", "Machine")}
+      {own("text", "Message")}
+      {own("prompt", "Prompt")}
+      {own("brief", "Brief")}
       {rest.map(([key, value]) => (
-        <div key={key}>
-          <dt>{key.replace(/_/g, " ")}</dt>
-          {/* Plain text: React escapes it, so a payload cannot inject markup. */}
-          <dd>{typeof value === "string" ? value : JSON.stringify(value)}</dd>
-        </div>
+        <Fact
+          key={key}
+          label={key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ")}
+          value={typeof value === "string" ? value : JSON.stringify(value)}
+        />
       ))}
-    </dl>
+      {result && (
+        <Fact
+          label="Result"
+          value={result.text}
+          action={
+            result.taskId ? (
+              <Link to={`/tasks/${encodeURIComponent(result.taskId)}`} className="chat-fact-link">
+                Open task
+              </Link>
+            ) : undefined
+          }
+        />
+      )}
+      <Fact
+        label="Policy"
+        value={
+          <>
+            {proposal.policy}
+            {proposal.read_untrusted && (
+              <SessionTextMark
+                label="turn read session text"
+                title={
+                  "This turn read text reported by sessions. Such text can try to steer the " +
+                  "model, so nothing it proposes runs without your click, whatever the policy."
+                }
+              />
+            )}
+          </>
+        }
+        // The policy is what you would change while a card waits; on a decided one it is only a fact.
+        action={
+          proposal.status === "pending" ? (
+            <Link to="/settings/actions" className="chat-fact-link">
+              Settings → Actions
+            </Link>
+          ) : undefined
+        }
+      />
+    </FactList>
   );
+}
+
+/** What an executed proposal did, in a line; the task it made or moved is linked. */
+function resultLine(proposal: Proposal): { text: string; taskId?: string } | null {
+  const result = proposal.result;
+  if (proposal.status !== "executed" || result === null) return null;
+  const taskId = str(result.task_id);
+  const status = str(result.status);
+  if (taskId && proposal.action === "create_task") {
+    return { text: `${taskId} created${status ? `, ${status}` : ""}`, taskId };
+  }
+  if (taskId && proposal.action === "assign_task") return { text: `${taskId} assigned`, taskId };
+  const tool = str(result.tool);
+  const until = str(result.expires_at);
+  if (tool && until) return { text: `${tool} allowed until ${shortTime(until)}` };
+  if (proposal.action === "ack_session") return { text: "acknowledged" };
+  const machine = str(result.machine);
+  if (machine) return { text: `sent to ${machine}` };
+  return null;
 }
 
 function TaskFact({ taskId }: { taskId: string }) {
@@ -95,7 +176,7 @@ function TaskFact({ taskId }: { taskId: string }) {
   if (!task) return <span title={taskId}>{shortId(taskId)}</span>;
   return (
     <>
-      {task.title} <TaskStatusChip status={task.status} />
+      {task.title} <StatusPill tone={taskTone(task.status)} label={task.status} />
     </>
   );
 }
@@ -103,11 +184,17 @@ function TaskFact({ taskId }: { taskId: string }) {
 function SessionFact({ sessionId }: { sessionId: string }) {
   const session = useSessions().data?.find((s) => s.session_id === sessionId);
   const id = <span title={sessionId}>{shortId(sessionId)}</span>;
-  if (!session) return id;
+  if (!session) return <Fact label="Session" value={id} mono />;
   return (
-    <>
-      {id} · {session.machine}
-      {session.project && ` · ${session.project}`} <StatusPill status={session.status} />
-    </>
+    <Fact
+      label="Session"
+      value={
+        <>
+          {id} · {session.machine}
+          {session.project && ` · ${session.project}`}
+        </>
+      }
+      action={<StatusPill tone={session.status} />}
+    />
   );
 }

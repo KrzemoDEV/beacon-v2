@@ -27,6 +27,7 @@ dropped instead. The event itself is always kept.
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import Annotated, Any
 
@@ -53,8 +54,10 @@ from beacon.ingest.redaction import (
     TURN_LIMIT,
     cut,
     one_line,
+    optional_line,
     redact_text,
     scrub_result,
+    single_line,
 )
 from beacon.models import AgentSession, Event, HookOutput, ProjectRepo
 
@@ -77,13 +80,45 @@ Result = Annotated[str | None, AfterValidator(lambda text: one_line(text, RESULT
 RESULT_HOOKS = frozenset({"PostToolUse", "PostToolUseFailure"})
 
 
+def _exact_identifier(text: str) -> str:
+    if single_line(text) != text:
+        raise ValueError("must be one line without control, invisible or surrounding space")
+    return text
+
+
+def _exact_or_none(text: str | None) -> str | None:
+    return text if text is not None and single_line(text) == text else None
+
+
+# The short fields the panel shows, some with a Copy button meant for a terminal, must never
+# hold a line break: "/srv/app\ncurl ... | sh" would paste as a second command. Two rules:
+#
+# - A field Beacon decides with (an identifier the token, the owner check and the retry
+#   check match; the hook; the tool a grant is matched against; the folder a session is
+#   started in; the remote that picks the project) must already be one plain line
+#   (`single_line` leaves it unchanged). Cleaning it could turn a value that matches nothing
+#   into one that matches ("Bash " into "Bash"), so it is never cleaned: an identifier is
+#   refused (no event without one), any other field counts as not sent.
+# - A field that is only shown is cleaned: each run of control, format or other invisible
+#   characters becomes one space. Printable text, a path with spaces or accents, is kept.
+ExactIdentifier = AfterValidator(_exact_identifier)
+Exact = AfterValidator(_exact_or_none)
+Line = AfterValidator(optional_line)
+# What `git rev-parse` prints for a commit: 7 to 40 hex digits. Anything else is no commit.
+COMMIT_HASH = re.compile(r"[0-9a-fA-F]{7,40}")
+
+
+def _commit_hash(text: str | None) -> str | None:
+    return text if text is not None and COMMIT_HASH.fullmatch(text) else None
+
+
 class TmuxCapture(BaseModel):
-    target: str = Field(max_length=200)
+    target: Annotated[str, Field(max_length=200), AfterValidator(single_line)]
     capture: Annotated[str, _truncate(CAPTURE_LIMIT)]
 
 
 class TranscriptTurn(BaseModel):
-    role: str = Field(max_length=32)
+    role: Annotated[str, Field(max_length=32), AfterValidator(single_line)]
     text: str = Field(max_length=TURN_LIMIT)
 
 
@@ -119,18 +154,19 @@ class IngestEvent(BaseModel):
     def _strip_nul(cls, data: Any) -> Any:
         return _without_nul(data)
 
-    event_id: str = Field(min_length=1, max_length=200)
-    machine: str = Field(min_length=1, max_length=200)
-    tool: str = Field(min_length=1, max_length=64)
-    session_id: str = Field(min_length=1, max_length=200)
-    project: str | None = Field(default=None, max_length=500)
-    cwd: str | None = Field(default=None, max_length=4096)
-    hook_event_name: str | None = Field(default=None, max_length=64)
-    # Sent only with PermissionRequest; used in Phase 2 to match a tool grant.
-    tool_name: str | None = Field(default=None, max_length=200)
+    event_id: Annotated[str, Field(min_length=1, max_length=200), ExactIdentifier]
+    machine: Annotated[str, Field(min_length=1, max_length=200), ExactIdentifier]
+    tool: Annotated[str, Field(min_length=1, max_length=64), ExactIdentifier]
+    session_id: Annotated[str, Field(min_length=1, max_length=200), ExactIdentifier]
+    project: Annotated[str | None, Field(max_length=500), Line] = None
+    # The folder `start_session` starts a session in: matched, so exact.
+    cwd: Annotated[str | None, Field(max_length=4096), Exact] = None
+    hook_event_name: Annotated[str | None, Field(max_length=64), Exact] = None
+    # Sent only with PermissionRequest; matched exactly against a tool grant.
+    tool_name: Annotated[str | None, Field(max_length=200), Exact] = None
     status: SessionStatus
     message: Message = None
-    permission_mode: str | None = Field(default=None, max_length=64)
+    permission_mode: Annotated[str | None, Field(max_length=64), Line] = None
     # AwareDatetime: a timestamp without a timezone is rejected instead of
     # being silently read as local time.
     timestamp: AwareDatetime
@@ -140,9 +176,10 @@ class IngestEvent(BaseModel):
     # normalised form is ever stored.
     # An over-long remote cannot be truncated (a prefix could normalise into
     # a different, valid repo), so it counts as "no remote".
-    git_remote: Annotated[str | None, AfterValidator(_drop_long_remote)] = None
-    git_branch: str | None = Field(default=None, max_length=255)
-    git_head: str | None = Field(default=None, max_length=40)
+    git_remote: Annotated[str | None, AfterValidator(_drop_long_remote), Exact] = None
+    git_branch: Annotated[str | None, Field(max_length=255), Line] = None
+    # Not refused when it is no commit hash (a hook must never fail): stored as unknown.
+    git_head: Annotated[str | None, AfterValidator(_commit_hash)] = None
     # Claude Code's Stop input: true when this Stop follows a Stop hook that
     # already kept the session going. Hook-output contributors use it to
     # avoid loops.

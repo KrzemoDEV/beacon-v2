@@ -53,14 +53,16 @@ function renderLayout() {
   );
 }
 
-test("a page's action shows in the page header, before the connection badge", async () => {
+test("a page's action shows in the page header, after the connection badge and before Log out", async () => {
   renderLayout();
   const top = screen.getByRole("banner");
   const action = await within(top).findByRole("button", { name: "New task" });
   const title = within(top).getByRole("heading", { level: 1, name: "Tasks" });
   const live = within(top).getByText("Connecting");
   expect(title.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(action.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const logOut = within(top).getByRole("button", { name: "Log out" });
+  expect(live.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(action.compareDocumentPosition(logOut) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // Not in the page's own markup.
   expect(within(screen.getByRole("main")).queryByRole("button", { name: "New task" })).toBeNull();
 });

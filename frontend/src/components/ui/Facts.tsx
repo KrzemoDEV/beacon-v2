@@ -1,13 +1,21 @@
-import type { HTMLAttributes, ReactNode } from "react";
+import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
 import { Lamp } from "./Lamp";
 import { cx } from "./tones";
 
 /**
  * The list a run of `FactRow` / `FactStack` sits in: a description list, so a screen
- * reader pairs each label with its value.
+ * reader pairs each label with its value. `labelWidth` (pixels) is the width of the label
+ * column of its rows (96 for a `FactRow`, 110 for a `FactStack layout="row"`): a narrow card
+ * asks for less so its values keep their room.
  */
-export function FactList({ className, ...rest }: HTMLAttributes<HTMLDListElement>) {
-  return <dl {...rest} className={cx("ui-facts", className)} />;
+export function FactList({
+  className,
+  style,
+  labelWidth,
+  ...rest
+}: HTMLAttributes<HTMLDListElement> & { labelWidth?: number }) {
+  const widthStyle = labelWidth === undefined ? undefined : ({ "--ui-facts-label": `${labelWidth}px` } as CSSProperties);
+  return <dl {...rest} style={widthStyle ? { ...widthStyle, ...style } : style} className={cx("ui-facts", className)} />;
 }
 
 type FactProps = {
@@ -31,7 +39,7 @@ export function FactRow({ label, value, mono = false, action }: FactProps) {
 }
 
 /**
- * A fact for the KB and settings cards. `layout="row"`: a fixed 110 px label column, the
+ * A fact for the KB and settings cards. `layout="row"`: a fixed 110 px label column (the list's `labelWidth`), the
  * value, the action at the right (desktop). `layout="stack"`: the label with the action on
  * one line and the value below, wrapping anywhere (a phone, long paths).
  *
