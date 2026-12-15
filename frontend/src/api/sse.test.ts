@@ -81,5 +81,5 @@ test("postSse throws the API's detail for an error status", async () => {
   const run = async () => {
     for await (const _ of postSse("/x", {})) void _;
   };
-  await expect(run()).rejects.toEqual(new ApiError(409, "busy"));
+  await expect(run()).rejects.toEqual(new ApiError(409, "busy", { method: "POST", path: "/x" }));
 });

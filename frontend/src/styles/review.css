@@ -52,8 +52,8 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--fg);
-  border-color: var(--line-strong);
+  color: var(--color-ink);
+  border-color: var(--color-ink-faint);
 }
 .review-kind::before {
   content: "";
@@ -64,7 +64,7 @@
 .review-id {
   margin-left: auto;
   font-size: 0.8125rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 
 .review-title {
@@ -76,7 +76,7 @@
   font-weight: 650;
 }
 .review-key {
-  color: var(--muted);
+  color: var(--color-ink-muted);
   font-weight: 600;
 }
 
@@ -97,8 +97,8 @@
   margin: 0;
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
-  background: var(--surface-2);
-  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  border-radius: var(--radius-md);
 }
 
 /* Footer: the reason field grows; Preview sits at the far right. */
@@ -132,7 +132,7 @@
 .review-aside h3 {
   padding: 0.85rem 1rem;
   font-size: 1rem;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--color-line);
 }
 .review-steps {
   display: grid;
@@ -147,14 +147,14 @@
   padding: 0.85rem 1rem;
   font-size: 0.875rem;
   line-height: 1.45;
-  border-top: 1px solid var(--line-soft);
+  border-top: 1px solid var(--color-line);
 }
 .review-steps li:first-child {
   border-top: 0;
 }
 .review-steps .icon {
   margin-top: 0.15rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 
 /* --- Code review of a task's pull request (views/ReviewView) ---------------- */
@@ -177,7 +177,7 @@
   flex-wrap: wrap;
   gap: 0.25rem 1rem;
   margin: 0;
-  color: var(--muted);
+  color: var(--color-ink-muted);
   font-size: 0.8125rem;
 }
 .cr-facts dt {
@@ -243,22 +243,22 @@
   text-align: left;
   padding: 0.45rem 0.5rem;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: none;
 }
 .cr-files .cr-file > * {
   max-width: 100%;
 }
 .cr-files .cr-file:hover {
-  background: var(--surface-2);
+  background: var(--color-raised);
 }
 .cr-files .cr-file.active {
-  background: var(--surface-3);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--color-overlay);
+  box-shadow: inset 3px 0 0 var(--color-accent);
 }
 .cr-dir {
   font-size: 0.6875rem;
-  color: var(--faint);
+  color: var(--color-ink-faint);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -273,26 +273,26 @@
   align-items: center;
   gap: 0.4rem;
   font-size: 0.75rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 /* Counts carry a sign as well as a colour. */
 .cr-plus {
-  color: var(--ok);
+  color: var(--color-done);
 }
 .cr-minus {
-  color: var(--bad);
+  color: var(--color-error);
 }
 .cr-count {
   padding: 0 0.4rem;
   border-radius: var(--radius-pill);
-  background: var(--surface-3);
-  color: var(--fg);
+  background: var(--color-overlay);
+  color: var(--color-ink);
   font-weight: 600;
   font-size: 0.6875rem;
 }
 .cr-count-model {
-  color: var(--working);
-  background: rgb(110 164 237 / 0.14);
+  color: var(--color-working);
+  background: color-mix(in srgb, var(--color-working) 14%, transparent);
 }
 
 /* Middle: the file, its diff and the comments under their lines. */
@@ -311,8 +311,8 @@
   align-items: center;
   gap: 0.6rem;
   padding: 0.6rem 0.9rem;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--line);
+  background: var(--color-raised);
+  border-bottom: 1px solid var(--color-line);
 }
 .cr-pane-head h3 {
   margin: 0;
@@ -326,11 +326,11 @@
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.35rem 0.9rem;
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--color-line);
 }
 .cr-pane-tools .hint {
   margin: 0;
-  color: var(--faint);
+  color: var(--color-ink-faint);
 }
 .cr-diff-wrap {
   overflow-x: auto;
@@ -338,7 +338,7 @@
 .cr-diff {
   border-collapse: collapse;
   width: 100%;
-  font-family: var(--mono);
+  font-family: var(--font-mono);
   font-size: 0.8125rem;
   line-height: 1.55;
 }
@@ -348,7 +348,7 @@
   border: 0;
 }
 .cr-no {
-  color: var(--faint);
+  color: var(--color-ink-faint);
   text-align: right;
   user-select: none;
   width: 3rem;
@@ -382,25 +382,25 @@
   background: none;
 }
 tr.cr-add {
-  background: rgb(114 213 185 / 0.09);
+  background: color-mix(in srgb, var(--color-done) 9%, transparent);
 }
 tr.cr-del {
-  background: rgb(242 114 136 / 0.09);
+  background: color-mix(in srgb, var(--color-error) 9%, transparent);
 }
 tr.cr-hunk {
-  background: rgb(110 164 237 / 0.07);
-  color: var(--working);
+  background: color-mix(in srgb, var(--color-working) 7%, transparent);
+  color: var(--color-working);
 }
 tr.cr-note {
-  color: var(--faint);
+  color: var(--color-ink-faint);
 }
 /* A line with comments under it. On the first cell: WebKit draws no shadow on a row. */
 tr.cr-hot > td:first-child {
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 var(--color-accent);
 }
 .cr-inline td {
-  font-family: var(--sans);
-  background: var(--bg);
+  font-family: var(--font-sans);
+  background: var(--color-ground);
   padding: 0.5rem 0.75rem 0.6rem 4.5rem;
 }
 .cr-box {
@@ -414,16 +414,16 @@ tr.cr-hot > td:first-child {
   display: grid;
   gap: 0.3rem;
   padding: 0.55rem 0.7rem;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-left: 3px solid var(--color-ink-faint);
+  border-radius: var(--radius-md);
 }
 .cr-comment + .cr-comment {
   margin-top: 0.5rem;
 }
 .cr-comment-model {
-  border-left-color: var(--working);
+  border-left-color: var(--color-working);
 }
 .cr-labels {
   display: inline-flex;
@@ -435,8 +435,8 @@ tr.cr-hot > td:first-child {
   font-size: 0.75rem;
 }
 .chip.cr-by-model {
-  color: var(--working);
-  border-color: rgb(110 164 237 / 0.45);
+  color: var(--color-working);
+  border-color: color-mix(in srgb, var(--color-working) 45%, transparent);
 }
 .cr-body {
   white-space: pre-wrap;
@@ -447,11 +447,11 @@ tr.cr-hot > td:first-child {
 .cr-quote {
   margin: 0;
   padding: 0.25rem 0.5rem;
-  border-left: 2px solid var(--line-strong);
+  border-left: 2px solid var(--color-ink-faint);
   border-radius: 0 4px 4px 0;
-  background: var(--bg);
-  color: var(--muted);
-  font-family: var(--mono);
+  background: var(--color-ground);
+  color: var(--color-ink-muted);
+  font-family: var(--font-mono);
   font-size: 0.75rem;
 }
 
@@ -473,7 +473,7 @@ tr.cr-hot > td:first-child {
 }
 .cr-run-line {
   margin: 0;
-  color: var(--faint);
+  color: var(--color-ink-faint);
 }
 .cr-stats {
   display: grid;
@@ -485,9 +485,9 @@ tr.cr-hot > td:first-child {
   display: flex;
   flex-direction: column-reverse; /* the number above its label */
   padding: 0.4rem 0.5rem;
-  background: var(--bg);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-sm);
+  background: var(--color-ground);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
 }
 .cr-stats dd {
   margin: 0;
@@ -496,12 +496,12 @@ tr.cr-hot > td:first-child {
 }
 .cr-stats dt {
   font-size: 0.6875rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .cr-more summary,
 .cr-earlier summary {
   cursor: pointer;
-  color: var(--working);
+  color: var(--color-working);
   font-size: 0.8125rem;
 }
 .cr-more[open],
@@ -523,7 +523,7 @@ tr.cr-hot > td:first-child {
 }
 .cr-place {
   margin: 0 0 0.25rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
   overflow-wrap: anywhere;
 }
 
@@ -541,16 +541,16 @@ tr.cr-hot > td:first-child {
   justify-self: start;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-control);
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 .cr-verdict label {
   padding: 0.3rem 0.7rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--muted);
-  border-left: 1px solid var(--line);
+  color: var(--color-ink-muted);
+  border-left: 1px solid var(--color-line);
   cursor: pointer;
 }
 .cr-verdict label:first-of-type {
@@ -563,20 +563,20 @@ tr.cr-hot > td:first-child {
   pointer-events: none;
 }
 .cr-verdict label:has(input:checked) {
-  background: var(--surface-3);
-  color: var(--fg);
+  background: var(--color-overlay);
+  color: var(--color-ink);
 }
 .cr-verdict label:has(input:focus-visible) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--color-accent);
   outline-offset: -2px;
 }
 .cr-verdict .cr-verdict-request_changes:has(input:checked) {
-  background: rgb(242 114 136 / 0.16);
-  color: var(--error);
+  background: color-mix(in srgb, var(--color-error) 16%, transparent);
+  color: var(--color-error);
 }
 .cr-verdict .cr-verdict-approve:has(input:checked) {
-  background: rgb(114 213 185 / 0.16);
-  color: var(--done);
+  background: color-mix(in srgb, var(--color-done) 16%, transparent);
+  color: var(--color-done);
 }
 .cr-submit > .btn-primary {
   justify-self: stretch;

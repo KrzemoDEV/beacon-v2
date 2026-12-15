@@ -1,24 +1,10 @@
 import type { SessionStatus } from "../api/client";
-import { CheckIcon, DotIcon, PauseIcon, RingIcon, XIcon } from "./icons";
+import { StatusPill as Pill } from "./ui";
 
-// One icon per status, so the pill reads without its colour: a filled dot
-// for working, a hollow ring for idle, pause for waiting, x for error and a
-// check for done.
-const ICONS = {
-  working: DotIcon,
-  idle: RingIcon,
-  waiting: PauseIcon,
-  error: XIcon,
-  done: CheckIcon,
-} satisfies Record<SessionStatus, unknown>;
-
-/** A session's status: a rounded pill with an icon and the status word. */
+/**
+ * A session's status as a lamp plus its word. The session statuses are tones of the
+ * `ui` pill under the same names; a task status goes through `taskTone` instead.
+ */
 export function StatusPill({ status }: { status: SessionStatus }) {
-  const Icon = ICONS[status];
-  return (
-    <span className={`pill pill-${status}`}>
-      <Icon />
-      {status}
-    </span>
-  );
+  return <Pill tone={status} />;
 }

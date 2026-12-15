@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { useIsMobile } from "../useIsMobile";
 import { CheckIcon, CopyIcon } from "./icons";
+import { Button } from "./ui/Button";
 
 /** How long the "Copied" note stays after a copy. */
 const COPIED_MS = 2_000;
@@ -29,6 +31,8 @@ export function CopyButton({
   text?: string;
 }) {
   const [state, setState] = useState<CopyState>("idle");
+  // A quiet button of its own size; on a phone it is the 44 px target.
+  const size = useIsMobile() ? "lg" : "sm";
 
   // "Copied" is a moment, not a state of the page: the timer takes it away.
   useEffect(() => {
@@ -50,11 +54,10 @@ export function CopyButton({
 
   return (
     <span className="copy">
-      <button type="button" className="btn-ghost btn-sm btn-copy" onClick={() => void copy()}>
-        <CopyIcon />
+      <Button variant="ghost" size={size} icon={<CopyIcon />} onClick={() => void copy()}>
         {text}
         <span className="visually-hidden"> {what}</span>
-      </button>
+      </Button>
       {/* Always in the page, so the screen reader announces the text when it appears. */}
       <span role="status" className="copy-note">
         {state === "copied" && (

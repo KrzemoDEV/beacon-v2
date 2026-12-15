@@ -1,4 +1,4 @@
-import { ApiError } from "./client";
+import { apiErrorFrom } from "./client";
 
 /** One Server-Sent Event: its `event:` name and its parsed `data:`. */
 export type SseEvent = { event: string; data: unknown };
@@ -80,16 +80,7 @@ export async function* postSse(
     body: JSON.stringify(body),
     signal,
   });
-  if (!response.ok) {
-    let detail = `HTTP ${response.status}`;
-    try {
-      const parsed = (await response.json()) as { detail?: unknown };
-      if (typeof parsed.detail === "string") detail = parsed.detail;
-    } catch {
-      // not JSON: keep the status line
-    }
-    throw new ApiError(response.status, detail);
-  }
+  if (!response.ok) throw await apiErrorFrom(response, "POST", path);
   if (!response.body) return;
   yield* readSse(response.body);
 }

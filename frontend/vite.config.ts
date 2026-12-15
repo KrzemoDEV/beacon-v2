@@ -12,6 +12,9 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    // Vitest replaces a stylesheet by an empty one unless told otherwise; tokens.test.ts reads
+    // the real text of every .css file.
+    css: { include: [/\.css\?raw$/] },
     setupFiles: ["./src/test/setup.ts"],
   },
 });

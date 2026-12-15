@@ -59,7 +59,7 @@ test("shows grants with a countdown, and revokes one", async () => {
   expect(grant).toHaveTextContent(/5:0\d left/);
   expect(grant).toHaveTextContent("made at assign");
   // The session's own status sits beside the task's, as a separate badge.
-  expect(await screen.findByText("waiting")).toHaveClass("pill-waiting");
+  expect(await screen.findByText("waiting")).toHaveAttribute("data-tone", "waiting");
   expect(screen.getByTitle("task status")).toHaveTextContent("in progress");
 
   await userEvent.click(within(grant).getByRole("button", { name: "Revoke Bash" }));
@@ -445,4 +445,15 @@ test("the task's ID and the ID of the session holding it copy to the clipboard",
   const lease = screen.getByRole("heading", { name: "Held by a session" }).closest(".panel") as HTMLElement;
   await user.click(within(lease).getByRole("button", { name: "Copy session ID" }));
   expect(await navigator.clipboard.readText()).toBe("s1");
+});
+
+test("the acceptance criteria are never drawn as met because the text says [x]", async () => {
+  routeFetch({
+    "GET /api/tasks/t1": () => json(200, task({ acceptance: "- [x] tests pass\n- [ ] docs say how" })),
+    "GET /api/tasks/t1/assignments": () => json(200, []),
+  });
+  renderWithProviders("/tasks/t1");
+
+  expect(await screen.findByRole("checkbox", { name: "tests pass" })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "docs say how" })).not.toBeChecked();
 });

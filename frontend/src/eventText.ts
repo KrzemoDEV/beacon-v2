@@ -450,11 +450,20 @@ export type Inline =
   | { kind: "code"; text: string }
   | { kind: "bold"; children: Inline[] };
 
+/**
+ * A task-list item's place in the text: its number (1, 2, ... over the whole text), its box, and
+ * `raw`, the item's text as written, without the box and the whitespace around it. `raw` is what
+ * the backend's `criteria.parse` calls `text`; it is the only form to hash or compare with it.
+ */
+export type TaskItem = { n: number; checked: boolean; raw: string };
+
 export type Block =
   | { kind: "paragraph"; inlines: Inline[] }
   // Only with `parseMarkdown(text, { headings: true })`; otherwise a heading is a bold paragraph.
   | { kind: "heading"; level: number; inlines: Inline[] }
-  | { kind: "list"; ordered: boolean; items: Inline[][] }
+  // `tasks` is there only when an item is a task-list item (`- [ ] text`); it lines up
+  // with `items` and is null for an item that is not one.
+  | { kind: "list"; ordered: boolean; items: Inline[][]; tasks?: (TaskItem | null)[] }
   | { kind: "table"; header: Inline[][]; rows: Inline[][][] }
   | { kind: "pre"; text: string };
 
@@ -492,7 +501,26 @@ export function parseInline(line: string, allowBold = true): Inline[] {
 
 const FENCE = /^```/;
 const HEADING = /^(#{1,6})\s+(.*)$/;
-const LIST_ITEM = /^([-*+]|\d+[.)])\s+(.*)$/;
+// The task-list rule must number items exactly as the backend's `domain/criteria.py` does, which
+// is Python's `re` on `str`. Its `\s` and `strip()` are not JavaScript's: Python counts \x1c-\x1f
+// and \x85 as whitespace and does not count the BOM (\ufeff); Python's `\d` is any decimal digit.
+// So the classes are written out here instead of trusting `\s`, `\d` and `trim()`.
+const PY_SPACE = "\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const PY_STRIP = new RegExp(`^[${PY_SPACE}]+|[${PY_SPACE}]+$`, "gu");
+
+/** `str.strip()` as Python does it. */
+function pyStrip(text: string): string {
+  return text.replace(PY_STRIP, "");
+}
+
+const LIST_ITEM = new RegExp(`^([-*+]|\\p{Nd}+[.)])[${PY_SPACE}]+(.*)$`, "u");
+// What follows a list marker in a task-list item: a box, whitespace, then some text. An item
+// with no text is a plain item, not a task.
+const TASK_ITEM = new RegExp(`^\\[([ xX])\\][${PY_SPACE}]+([^${PY_SPACE}].*)$`, "u");
+// Where a line ends: the separators of Python's `str.splitlines`, which the backend splits on
+// (the control characters are the point: they are those separators).
+// eslint-disable-next-line no-control-regex -- \x1c-\x1e are line separators for Python's splitlines
+const SOURCE_LINE_END = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/;
 const RULE = /^(?:-{3,}|\*{3,}|_{3,})$/;
 
 function splitRow(line: string): string[] {
@@ -527,11 +555,16 @@ function rowInlines(cells: string[]): Inline[] {
  * A heading is a bold paragraph, which suits a message squeezed into a list
  * row. A page that shows the text as a document asks for `headings: true` and
  * gets heading blocks that keep their level.
+ *
+ * A list item that starts with a box (`- [ ] text`, `1. [x] text`) is a task-list
+ * item: the list block's `tasks` numbers it, whatever the indent and the marker,
+ * outside code fences, and `taskItems` reads them back as the acceptance criteria.
  */
 export function parseMarkdown(source: string, { headings = false } = {}): Block[] {
-  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  const lines = source.split(SOURCE_LINE_END);
   const blocks: Block[] = [];
   let paragraph: string[] = [];
+  let tasksSeen = 0;
 
   const flushParagraph = () => {
     if (paragraph.length === 0) return;
@@ -549,7 +582,7 @@ export function parseMarkdown(source: string, { headings = false } = {}): Block[
 
   let i = 0;
   while (i < lines.length) {
-    const line = lines[i].trim();
+    const line = pyStrip(lines[i]);
 
     if (line === "" || RULE.test(line)) {
       flushParagraph();
@@ -559,7 +592,7 @@ export function parseMarkdown(source: string, { headings = false } = {}): Block[
       const code: string[] = [];
       i += 1;
       // An unclosed fence runs to the end: the server's cut often lands inside one.
-      while (i < lines.length && !FENCE.test(lines[i].trim())) {
+      while (i < lines.length && !FENCE.test(pyStrip(lines[i]))) {
         code.push(lines[i].trimEnd());
         i += 1;
       }
@@ -583,8 +616,8 @@ export function parseMarkdown(source: string, { headings = false } = {}): Block[
     } else if (line.startsWith("|")) {
       flushParagraph();
       const rows: string[][] = [];
-      while (i < lines.length && lines[i].trim().startsWith("|")) {
-        rows.push(splitRow(lines[i].trim()));
+      while (i < lines.length && pyStrip(lines[i]).startsWith("|")) {
+        rows.push(splitRow(pyStrip(lines[i])));
         i += 1;
       }
       blocks.push(tableBlock(rows));
@@ -592,11 +625,25 @@ export function parseMarkdown(source: string, { headings = false } = {}): Block[
       flushParagraph();
       const ordered = /^\d/.test(line);
       const items: Inline[][] = [];
-      while (i < lines.length && LIST_ITEM.test(lines[i].trim())) {
-        items.push(parseInline(LIST_ITEM.exec(lines[i].trim())![2]));
+      const tasks: (TaskItem | null)[] = [];
+      while (i < lines.length && LIST_ITEM.test(pyStrip(lines[i]))) {
+        const content = LIST_ITEM.exec(pyStrip(lines[i]))![2];
+        const task = TASK_ITEM.exec(content);
+        if (task) {
+          tasksSeen += 1;
+          tasks.push({ n: tasksSeen, checked: task[1] !== " ", raw: task[2] });
+          items.push(parseInline(task[2]));
+        } else {
+          tasks.push(null);
+          items.push(parseInline(content));
+        }
         i += 1;
       }
-      blocks.push({ kind: "list", ordered, items });
+      blocks.push(
+        tasks.some((task) => task !== null)
+          ? { kind: "list", ordered, items, tasks }
+          : { kind: "list", ordered, items },
+      );
     } else {
       paragraph.push(line);
       i += 1;
@@ -632,6 +679,25 @@ function tableBlock(rows: string[][]): Block {
 
 function inlineText(inlines: Inline[]): string {
   return inlines.map((i) => (i.kind === "bold" ? inlineText(i.children) : i.text)).join("");
+}
+
+/**
+ * One task-list item of a text. `text` is its words with the markup taken out, for showing or
+ * searching; it is NOT the criterion's text on the server: never feed it to a `text_sha` or compare
+ * it with one. `raw` (from `TaskItem`) is the server's text.
+ */
+export type TaskListItem = TaskItem & { text: string };
+
+/** The task-list items of `blocks` in order: a task's acceptance criteria. */
+export function taskItems(blocks: Block[]): TaskListItem[] {
+  const found: TaskListItem[] = [];
+  for (const block of blocks) {
+    if (block.kind !== "list" || !block.tasks) continue;
+    block.tasks.forEach((task, i) => {
+      if (task) found.push({ ...task, text: inlineText(block.items[i]) });
+    });
+  }
+  return found;
 }
 
 /** The blocks as plain lines: no `**`, backticks or pipes; a table row is `cell · cell`. */

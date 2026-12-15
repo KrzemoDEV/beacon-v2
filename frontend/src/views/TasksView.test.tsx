@@ -91,7 +91,7 @@ test("a held task shows its lease, its session apart from the task status, and i
   const card = await screen.findByRole("article", { name: "Being worked on" });
   // Two separate signals: the task is blocked while its session is waiting.
   expect(within(card).getByTitle("task status")).toHaveTextContent("blocked");
-  expect(await within(card).findByText("waiting")).toHaveClass("pill-waiting");
+  expect(await within(card).findByText("waiting")).toHaveAttribute("data-tone", "waiting");
   expect(await within(card).findByText("billing-api")).toBeInTheDocument();
   expect(within(card).getByText("priority")).toHaveTextContent("priority 2");
   expect(within(card).getByText("attempt")).toHaveTextContent("attempt 1/3");

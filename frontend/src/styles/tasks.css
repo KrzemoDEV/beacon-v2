@@ -20,9 +20,9 @@
   box-sizing: border-box;
   height: calc(100vh - var(--topbar-height) - 1px - 3.25rem);
   min-height: 26rem;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 /* The project filter above the board takes a fixed height off the lanes. */
@@ -42,7 +42,7 @@
   min-height: 0;
 }
 .lane + .lane {
-  border-left: 1px solid var(--line);
+  border-left: 1px solid var(--color-line);
 }
 .lane-header {
   display: flex;
@@ -50,8 +50,8 @@
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.9rem 1.1rem;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--line);
+  background: var(--color-raised);
+  border-bottom: 1px solid var(--color-line);
 }
 .lane-header h3 {
   display: flex;
@@ -65,26 +65,26 @@
 }
 /* The square before the lane's name: the lane's status colour, decoration only. */
 .lane-mark {
-  --tone: var(--queued);
+  --tone: var(--color-idle);
   width: 0.65rem;
   height: 0.65rem;
   border-radius: 2px;
   background: var(--tone);
 }
 .lane-in-progress .lane-mark {
-  --tone: var(--in-progress);
+  --tone: var(--color-working);
 }
 .lane-review .lane-mark {
-  --tone: var(--review);
+  --tone: var(--color-review);
 }
 .lane-closed .lane-mark {
-  --tone: var(--done);
+  --tone: var(--color-done);
 }
 .lane-count {
   font-size: 1.75rem;
   font-weight: 700;
   line-height: 1;
-  color: var(--fg);
+  color: var(--color-ink);
 }
 .lane-body {
   flex: 1;
@@ -103,7 +103,7 @@
   gap: 0.55rem;
   justify-items: start;
   padding: 1rem 1.1rem;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--color-line);
 }
 .task-card > * {
   max-width: 100%;
@@ -112,7 +112,7 @@
   overflow-wrap: anywhere;
 }
 .task-card .card-meta strong {
-  color: var(--fg);
+  color: var(--color-ink);
 }
 .task-card p {
   margin: 0;
@@ -122,7 +122,7 @@
   align-items: center;
   gap: 0.4rem;
   font-size: 0.8125rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 
 /* The lease: when the session's hold runs out if it stays quiet. */
@@ -132,9 +132,9 @@
   gap: 0.5rem;
   width: 100%;
   padding: 0.7rem 0.85rem;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
 }
 .lease-head {
   display: flex;
@@ -142,17 +142,17 @@
   justify-content: space-between;
   gap: 0.5rem;
   font-size: 0.8125rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .lease-head strong {
-  color: var(--fg);
+  color: var(--color-ink);
 }
 .lease .meter {
   margin: 0;
-  background: var(--line-strong);
+  background: var(--color-ink-faint);
 }
 .lease .meter > span {
-  background: var(--muted);
+  background: var(--color-ink-muted);
 }
 .lease-session {
   display: flex;
@@ -163,11 +163,11 @@
 }
 .lease-session .mono {
   text-decoration: underline;
-  text-decoration-color: var(--line-strong);
+  text-decoration-color: var(--color-ink-faint);
   text-underline-offset: 3px;
 }
 .lease-machine {
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .lease-tools {
   display: flex;
@@ -206,7 +206,7 @@
     max-height: 32rem;
   }
   .lane:nth-child(n + 3) {
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--color-line);
   }
   .lane:nth-child(3) {
     border-left: 0;
@@ -218,7 +218,7 @@
   }
   .lane + .lane {
     border-left: 0;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--color-line);
   }
 }
 
@@ -237,7 +237,7 @@
   display: grid;
   gap: 0.25rem;
   font-size: 0.8125rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .task-form textarea {
   font-family: inherit;
@@ -276,9 +276,9 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 0.65rem;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
   font-size: 0.8125rem;
 }
 .session-picks .hint {
@@ -307,11 +307,11 @@
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 .task-back {
   font-size: 0.8125rem;
-  color: var(--muted);
+  color: var(--color-ink-muted);
 }
 
 /*
@@ -324,7 +324,7 @@
   max-width: none; /* the whole window: the texts keep their own reading width */
 }
 .task-detail .panel {
-  --tone: var(--muted);
+  --tone: var(--color-ink-muted);
   border-top: 3px solid var(--tone);
 }
 .task-detail .panel > h2,
@@ -346,50 +346,50 @@
 
 /* The head (shared .hero): the card takes the colour of the task's status. */
 .task-hero {
-  --tone: var(--queued);
+  --tone: var(--color-idle);
 }
 .task-hero.hero-assigned {
-  --tone: var(--assigned);
+  --tone: var(--color-working);
 }
 .task-hero.hero-in_progress {
-  --tone: var(--in-progress);
+  --tone: var(--color-working);
 }
 .task-hero.hero-blocked {
-  --tone: var(--blocked);
+  --tone: var(--color-waiting);
 }
 .task-hero.hero-review {
   --tone: var(
-    --accent
-  ); /* --review is the text colour: too plain for a whole card */
+    --color-accent
+  ); /* --color-review is the text colour: too plain for a whole card */
 }
 .task-hero.hero-done {
-  --tone: var(--done);
+  --tone: var(--color-done);
 }
 .task-hero.hero-failed {
-  --tone: var(--failed);
+  --tone: var(--color-error);
 }
 .task-hero.hero-cancelled {
-  --tone: var(--cancelled);
+  --tone: var(--color-idle);
 }
 
 /* The facts (shared .tiles): a colour per tile. */
 .task-stats .stat-project {
-  --tone: var(--accent);
+  --tone: var(--color-accent);
 }
 .task-stats .stat-machine {
-  --tone: var(--working);
+  --tone: var(--color-working);
 }
 .task-stats .stat-priority {
-  --tone: var(--waiting);
+  --tone: var(--color-waiting);
 }
 .task-stats .stat-attempts {
-  --tone: var(--done);
+  --tone: var(--color-done);
 }
 .task-stats .stat-spent {
-  --tone: var(--error);
+  --tone: var(--color-error);
 }
 .task-stats .stat-depends {
-  --tone: var(--violet);
+  --tone: var(--color-tasks);
 }
 
 /* Texts on the left, controls on the right; one column below 80rem. */
@@ -418,19 +418,19 @@
   align-items: start;
 }
 .task-detail .task-brief {
-  --tone: var(--working);
+  --tone: var(--color-working);
 }
 .task-detail .task-result {
-  --tone: var(--violet);
+  --tone: var(--color-tasks);
 }
 /* Acceptance criteria: a green box inside the brief's card. */
 .task-acceptance {
-  --tone: var(--done);
+  --tone: var(--color-done);
   margin-top: 1rem;
   padding: 0.75rem 0.9rem;
-  background: color-mix(in srgb, var(--tone) 7%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--line));
-  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--tone) 7%, var(--color-surface));
+  border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--color-line));
+  border-radius: var(--radius-md);
 }
 .task-acceptance > h2 {
   margin: 0 0 0.5rem;
@@ -440,23 +440,23 @@
   text-transform: uppercase;
 }
 .task-detail .task-move {
-  --tone: var(--accent);
+  --tone: var(--color-accent);
 }
 .task-detail .task-branch {
-  --tone: var(--waiting);
+  --tone: var(--color-waiting);
 }
 .task-detail .task-lease {
-  --tone: var(--in-progress);
+  --tone: var(--color-working);
 }
 .task-detail .task-grants {
-  --tone: var(--done);
+  --tone: var(--color-done);
 }
 .task-detail .task-attempts {
-  --tone: var(--violet);
+  --tone: var(--color-tasks);
 }
 /* The reply card is the sessions' own card; here it gets a colour like its neighbours. */
 .task-detail .reply-card {
-  border-top: 3px solid var(--accent);
+  border-top: 3px solid var(--color-accent);
 }
 .task-side .facts dd {
   min-width: 0;
@@ -488,9 +488,9 @@
   gap: 0.2rem 0.6rem;
   align-items: center;
   padding: 0.5rem 0.65rem;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
 }
 .attempt-list .mono {
   overflow: hidden;
@@ -502,28 +502,28 @@
   font-size: 0.8125rem;
 }
 .attempt-chip {
-  --tone: var(--muted);
+  --tone: var(--color-ink-muted);
   color: var(--tone);
   border-color: color-mix(in srgb, var(--tone) 55%, transparent);
   background: color-mix(in srgb, var(--tone) 12%, transparent);
 }
 .attempt-live {
-  --tone: var(--in-progress);
+  --tone: var(--color-working);
 }
 .attempt-review {
-  --tone: var(--accent);
+  --tone: var(--color-accent);
 }
 .attempt-done {
-  --tone: var(--done);
+  --tone: var(--color-done);
 }
 .attempt-failed {
-  --tone: var(--failed);
+  --tone: var(--color-error);
 }
 .attempt-released,
 .attempt-lease_expired,
 .attempt-session_ended,
 .attempt-undelivered {
-  --tone: var(--waiting);
+  --tone: var(--color-waiting);
 }
 .grant-list {
   display: grid;
@@ -538,9 +538,9 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.4rem 0.65rem;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
 }
 .task-page .panel .empty {
   margin: 0 0 0.75rem;

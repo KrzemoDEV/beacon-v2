@@ -23,6 +23,11 @@ import {
   useTaskAssignments,
 } from "../tasks";
 
+// The server stores whether a criterion is met apart from the text (a session's tick, the
+// owner's check): the box written in the text says nothing. Until the Tasks package shows those
+// ticks, every criterion is drawn unchecked rather than by what the text happens to say.
+const NO_CRITERIA_MET: ReadonlySet<number> = new Set();
+
 /**
  * The reply card for the task's session: the one that holds it, or, once the
  * work is reported (review, done, failed), the session of the latest attempt,
@@ -105,7 +110,7 @@ function Detail({ task }: { task: TaskDetail }) {
               {task.acceptance && (
                 <div className="task-acceptance">
                   <h2>Acceptance criteria</h2>
-                  <MarkdownText text={task.acceptance} />
+                  <MarkdownText text={task.acceptance} ticked={NO_CRITERIA_MET} />
                 </div>
               )}
             </div>

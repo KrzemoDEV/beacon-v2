@@ -33,43 +33,146 @@ export type ConsultIn = components["schemas"]["ConsultIn"];
 export type ConsultOut = components["schemas"]["ConsultOut"];
 export type Health = components["schemas"]["HealthResponse"];
 
+/** How long a request may take before the panel gives up on it. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+
+/** What an `ApiError` knows besides the status and the message. */
+type ApiErrorDetails = {
+  /** The server's machine-readable reason (`{"detail": ..., "code": ...}`), when it sent one. */
+  code?: string | null;
+  /** Seconds to wait before trying again, from the `Retry-After` header. */
+  retryAfter?: number | null;
+  method?: string;
+  path?: string;
+  statusText?: string;
+};
+
+/**
+ * A request that failed: the server answered with an error status (`status` is
+ * that status) or did not answer in time (`status` 0, `code` "timeout").
+ * `message` is the server's `detail`, which is meant to be shown as it is.
+ */
 export class ApiError extends Error {
+  readonly code: string | null;
+  readonly retryAfter: number | null;
+  readonly method: string;
+  readonly path: string;
+  readonly statusText: string;
+
   constructor(
     readonly status: number,
     message: string,
+    { code = null, retryAfter = null, method = "", path = "", statusText = "" }: ApiErrorDetails = {},
   ) {
     super(message);
+    this.code = code;
+    this.retryAfter = retryAfter;
+    this.method = method;
+    this.path = path;
+    this.statusText = statusText;
   }
 }
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await send(path, init);
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+/** The `ApiError` for a response that is not ok: FastAPI's `detail`, the status line as a fallback. */
+export async function apiErrorFrom(response: Response, method: string, path: string): Promise<ApiError> {
+  let detail = `HTTP ${response.status}`;
+  let code: string | null = null;
+  try {
+    const body = (await response.json()) as { detail?: unknown; code?: unknown };
+    if (typeof body.detail === "string") detail = body.detail;
+    if (typeof body.code === "string") code = body.code;
+  } catch {
+    // not JSON: keep the status line
+  }
+  // Seconds only: the HTTP-date form of the header is not something the server sends.
+  const wait = response.headers.get("Retry-After");
+  const retryAfter = wait !== null && /^\d+$/.test(wait.trim()) ? Number(wait) : null;
+  return new ApiError(response.status, detail, {
+    code,
+    retryAfter,
+    method,
+    path,
+    statusText: response.statusText,
+  });
+}
+
+/** What `request` takes besides a `fetch` init: how long to wait for this one call. */
+export type RequestOptions = RequestInit & { timeoutMs?: number };
+
+export async function request<T>(path: string, init?: RequestOptions): Promise<T> {
+  return call(path, init, async (response) => {
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  });
 }
 
 /** The response as text, for the plain-text endpoints (the ledger digest). */
-export async function requestText(path: string, init?: RequestInit): Promise<string> {
-  return (await send(path, init)).text();
+export async function requestText(path: string, init?: RequestOptions): Promise<string> {
+  return call(path, init, (response) => response.text());
 }
 
-async function send(path: string, init?: RequestInit): Promise<Response> {
-  const response = await fetch(path, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  });
-  if (!response.ok) {
-    // FastAPI puts the reason in `detail`; fall back to the status line.
-    let detail = `HTTP ${response.status}`;
-    try {
-      const body = (await response.json()) as { detail?: unknown };
-      if (typeof body.detail === "string") detail = body.detail;
-    } catch {
-      // not JSON: keep the status line
-    }
-    throw new ApiError(response.status, detail);
+/**
+ * An abort signal that fires after `ms` (reason: a `TimeoutError`) or when `outer`, the
+ * caller's own signal (a cancelled query), does. `clear` stops the timer once the call is over.
+ * Written out instead of `AbortSignal.timeout` + `AbortSignal.any`, which older iOS lacks.
+ */
+function timeoutSignal(ms: number, outer?: AbortSignal | null): { signal: AbortSignal; clear: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException("The request timed out.", "TimeoutError")), ms);
+  if (outer?.aborted) controller.abort(outer.reason);
+  else outer?.addEventListener("abort", () => controller.abort(outer.reason), { once: true });
+  return { signal: controller.signal, clear: () => clearTimeout(timer) };
+}
+
+/**
+ * The one place a request is made: the timeout covers the wait for the answer *and* the
+ * reading of its body, and every outcome that is not a success is an `ApiError`, except
+ * the caller's own abort and a network failure (a `TypeError` from `fetch`).
+ */
+async function call<T>(
+  path: string,
+  { timeoutMs = REQUEST_TIMEOUT_MS, ...init }: RequestOptions = {},
+  read: (response: Response) => Promise<T>,
+): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const guard = timeoutSignal(timeoutMs, init.signal);
+  try {
+    const response = await fetch(path, {
+      ...init,
+      signal: guard.signal,
+      headers: { "Content-Type": "application/json", ...init.headers },
+    });
+    if (!response.ok) throw await apiErrorFrom(response, method, path);
+    return await read(response);
+  } catch (error) {
+    // A timeout is the one abort the caller did not ask for: say so in words.
+    if (error instanceof DOMException && error.name === "TimeoutError") throw timeoutError(method, path);
+    throw error;
+  } finally {
+    guard.clear();
   }
-  return response;
+}
+
+/**
+ * A change (POST, PATCH, ...) may have been applied although its answer never came: the
+ * message says so, so nobody submits it twice on a guess. A read can simply be repeated.
+ */
+function timeoutError(method: string, path: string): ApiError {
+  const message =
+    method === "GET" || method === "HEAD"
+      ? "The server did not answer in time. Check the connection and try again."
+      : "The server did not answer in time. The change may have gone through: check before trying again.";
+  return new ApiError(0, message, { code: "timeout", method, path });
+}
+
+/**
+ * Whether TanStack Query tries a failed read again (it never retries a write): a network
+ * failure or a timeout, twice at most. An answer with an error status is the server's
+ * decision, and asking again does not change it.
+ */
+export function retryRead(failureCount: number, error: unknown): boolean {
+  const transient = !(error instanceof ApiError) || error.status === 0;
+  return transient && failureCount < 2;
 }
 
 export const api = {

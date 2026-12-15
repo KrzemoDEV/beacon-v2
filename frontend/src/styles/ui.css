@@ -1,0 +1,1327 @@
+/*
+ * The primitives of components/ui/ ("dark signal"). One section per component.
+ *
+ * Conventions (also in components/ui/README.md):
+ *   - every class starts with `ui-`, so a primitive never collides with the older
+ *     shared vocabulary of styles.css (.btn, .pill, .card, ...);
+ *   - a variant is a `data-*` attribute on the root (data-variant, data-size,
+ *     data-tone), set by the component from its props;
+ *   - colour comes from the canonical tokens only; a tinted background is derived
+ *     with color-mix, never a new token;
+ *   - a component that takes a hue carries class `ui-hue` and `data-tone`: the next
+ *     block turns the tone into `--hue` once, for all of them.
+ */
+
+/* --- Hue ------------------------------------------------------------------- */
+.ui-hue {
+  --hue: var(--color-ink-muted);
+}
+.ui-hue[data-tone="working"] {
+  --hue: var(--color-working);
+}
+.ui-hue[data-tone="waiting"] {
+  --hue: var(--color-waiting);
+}
+.ui-hue[data-tone="error"] {
+  --hue: var(--color-error);
+}
+.ui-hue[data-tone="done"] {
+  --hue: var(--color-done);
+}
+.ui-hue[data-tone="idle"],
+.ui-hue[data-tone="stale"] {
+  --hue: var(--color-idle);
+}
+.ui-hue[data-tone="review"] {
+  --hue: var(--color-review);
+}
+.ui-hue[data-tone="accent"] {
+  --hue: var(--color-accent);
+}
+.ui-hue[data-tone="neutral"] {
+  --hue: var(--color-ink-muted);
+}
+.ui-hue[data-tone="sessions"] {
+  --hue: var(--color-sessions);
+}
+.ui-hue[data-tone="tasks"] {
+  --hue: var(--color-tasks);
+}
+.ui-hue[data-tone="machines"] {
+  --hue: var(--color-machines);
+}
+.ui-hue[data-tone="projects"] {
+  --hue: var(--color-projects);
+}
+.ui-hue[data-tone="chat"] {
+  --hue: var(--color-chat);
+}
+
+/* --- Button ---------------------------------------------------------------- */
+.ui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-md);
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+/* Every state sets its own background: styles.css has hover rules for a bare button, and
+   no legacy rule may restyle a primitive. */
+.ui-button[data-variant="primary"]:hover {
+  background: var(--color-accent);
+  filter: brightness(1.06);
+}
+.ui-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.ui-button:disabled,
+.ui-button[aria-disabled="true"],
+.ui-button:disabled:hover,
+.ui-button[aria-disabled="true"]:hover {
+  opacity: 0.5;
+  cursor: not-allowed;
+  filter: none;
+}
+.ui-button[aria-busy="true"] {
+  cursor: progress;
+}
+.ui-button-icon {
+  display: inline-grid;
+  place-items: center;
+}
+.ui-button[data-variant="secondary"] {
+  background: transparent;
+  color: var(--color-ink);
+  box-shadow: inset 0 0 0 1px var(--color-control);
+}
+.ui-button[data-variant="secondary"]:hover {
+  background: var(--color-raised);
+  filter: none;
+}
+.ui-button[data-variant="ghost"] {
+  background: transparent;
+  color: var(--color-ink-muted);
+}
+.ui-button[data-variant="ghost"]:hover {
+  background: var(--color-raised);
+  color: var(--color-ink);
+  filter: none;
+}
+.ui-button[data-variant="danger"] {
+  background: transparent;
+  color: var(--color-error);
+}
+.ui-button[data-variant="danger"]:hover {
+  background: color-mix(in srgb, var(--color-error) 10%, transparent);
+  filter: none;
+}
+.ui-button[data-variant="destructive"] {
+  background: color-mix(in srgb, var(--color-error) 12%, transparent);
+  color: var(--color-error);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-error) 45%, transparent);
+}
+.ui-button[data-variant="destructive"]:hover {
+  background: color-mix(in srgb, var(--color-error) 14%, transparent);
+  filter: none;
+}
+.ui-button[data-variant="destructive"]:focus-visible {
+  outline-color: var(--color-error);
+}
+.ui-button[data-size="sm"] {
+  height: 30px;
+  padding: 0 10px;
+  font-size: var(--text-xs);
+}
+.ui-button[data-size="lg"] {
+  height: 44px;
+  padding: 0 18px;
+  font-size: var(--text-md);
+}
+.ui-button[data-icon-only] {
+  padding: 0;
+  width: 36px;
+}
+.ui-button[data-icon-only][data-size="sm"] {
+  width: 30px;
+}
+.ui-button[data-icon-only][data-size="lg"] {
+  width: 44px;
+}
+/* The spinner of a loading button: a ring with one open quarter. */
+.ui-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  animation: ui-spin 0.8s linear infinite;
+}
+@keyframes ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- Lamp, StatusPill ------------------------------------------------------ */
+.ui-lamp {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--hue);
+}
+/* A lamp with a halo is the one in a pill or beside a status word. */
+.ui-lamp[data-halo] {
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hue) 22%, transparent);
+}
+/* Hollow: nothing is running (stale, off). */
+.ui-lamp[data-hollow] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--hue);
+}
+/* The 3 px bar on the left of a list row. */
+.ui-lamp[data-shape="bar"] {
+  width: 3px;
+  height: auto;
+  align-self: stretch;
+  border-radius: 2px;
+}
+.ui-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px 0 8px;
+  border-radius: var(--radius-pill);
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue) 30%, transparent);
+}
+.ui-pill[data-tone="stale"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue) 40%, transparent);
+}
+
+/* --- Icon chip -------------------------------------------------------------- */
+.ui-iconchip {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 15%, transparent);
+}
+.ui-iconchip[data-size="sm"] {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.ui-iconchip[data-size="lg"] {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+/* --- Callout --------------------------------------------------------------- */
+.ui-callout {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 16px 18px 16px 20px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--hue) 9%, var(--color-surface));
+}
+/* The bar on the left is the hue; the title says the same in words. */
+.ui-callout::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 16px;
+  bottom: 16px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--hue);
+}
+.ui-callout-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ui-callout-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 18%, transparent);
+}
+.ui-callout-title {
+  font: 700 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--hue);
+}
+.ui-callout-body {
+  margin: 0;
+  font: 600 var(--text-md) / 1.45 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.ui-callout-extra {
+  font: 400 var(--text-sm) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.ui-callout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* --- Card, SectionHeader ---------------------------------------------------- */
+.ui-card {
+  min-width: 0;
+  padding: 20px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.ui-card[data-flush] {
+  padding: 0;
+}
+.ui-section-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 20px;
+}
+.ui-section-header-text {
+  min-width: 0;
+}
+.ui-section-header-title {
+  margin: 0;
+  font: 650 var(--text-lg) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+}
+.ui-section-header-caption {
+  margin: 3px 0 0;
+  font: 400 var(--text-sm) / 1.35 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.ui-section-header-end {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+/* A big count in the section's hue (the "2" of "Needs you"). */
+.ui-section-header-count {
+  font: 650 28px / 1 var(--font-sans);
+  color: var(--hue);
+  font-variant-numeric: tabular-nums;
+}
+.ui-section-header[data-size="sm"] {
+  padding: 0;
+}
+.ui-section-header[data-size="sm"] .ui-iconchip {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+/* --- KpiTile ---------------------------------------------------------------- */
+.ui-kpi {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  min-width: 0;
+  padding: 16px 18px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.ui-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ui-kpi-label {
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.ui-kpi-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 15%, transparent);
+}
+.ui-kpi-value {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ui-kpi-number {
+  font: 650 var(--text-2xl) / 1 var(--font-sans);
+  letter-spacing: -0.02em;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+.ui-kpi-unit {
+  font: 500 var(--text-sm) / 1 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.ui-kpi-meta {
+  min-width: 0;
+  font: 500 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+
+/* --- SegmentedTabs (a filter) and its tab ------------------------------------ */
+.ui-segmented {
+  display: inline-flex;
+  gap: 2px;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--color-raised);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ui-segmented[data-fill] {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  width: 100%;
+}
+.ui-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--color-ink-muted);
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ui-tab:hover {
+  background: transparent;
+  color: var(--color-ink);
+}
+.ui-tab:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+.ui-tab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--hue);
+}
+.ui-tab[data-tone="neutral"] .ui-tab-dot {
+  display: none;
+}
+.ui-tab-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font: 600 var(--text-xs) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-muted);
+  background: var(--color-raised);
+}
+/* The selected segment: a lighter tone and a 1 px edge in the control colour, so the choice
+   does not rest on tone alone (3:1 on the track). */
+.ui-tab[aria-checked="true"],
+.ui-tab[aria-checked="true"]:hover {
+  background: var(--color-overlay);
+  color: var(--color-ink);
+  box-shadow:
+    inset 0 0 0 1px var(--color-control),
+    0 2px 8px rgb(0 0 0 / 0.25);
+}
+/* The count is in ink: a status hue on this tone is under 4.5:1 for some hues. The dot and the
+   tint behind the count carry the hue. */
+.ui-tab[aria-checked="true"] .ui-tab-count {
+  color: var(--color-ink);
+  background: color-mix(in srgb, var(--hue) 18%, transparent);
+}
+.ui-segmented[data-fill] .ui-tab {
+  width: 100%;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 6px;
+}
+.ui-segmented[data-fill] .ui-tab-count,
+.ui-segmented[data-fill] .ui-tab[aria-checked="true"] .ui-tab-count {
+  min-width: 0;
+  padding: 0 1px;
+  background: none;
+}
+/* On a phone a tab is a 44 px target. */
+@media (max-width: 860px) {
+  .ui-segmented[data-fill] .ui-tab {
+    height: 44px;
+  }
+}
+
+/* --- UnderlineTabs (page tabs) ------------------------------------------------ */
+.ui-underline-tabs {
+  display: block;
+  min-width: 0;
+}
+.ui-underline-track {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+  box-shadow: inset 0 -1px 0 var(--color-line);
+}
+.ui-underline-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 42px;
+  padding: 0 12px;
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  color: var(--color-ink-muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.ui-underline-link:hover {
+  color: var(--color-ink);
+}
+.ui-underline-link:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+.ui-underline-link[aria-current="page"] {
+  color: var(--color-ink);
+}
+.ui-underline-link[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--color-accent);
+}
+.ui-underline-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font: 600 var(--text-xs) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-muted);
+  background: var(--color-raised);
+}
+/* A count that needs you is in the signal colour. */
+.ui-underline-link[data-tone="accent"] .ui-underline-count {
+  color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+}
+/* The phone's strip is full-bleed and scrolls sideways. */
+.ui-underline-tabs[data-phone] {
+  margin: 0 -16px;
+}
+/* The right edge fades to say "more"; the padding there is as wide as the fade, so the last
+   tab, scrolled to the end, is clear of it. */
+.ui-underline-tabs[data-phone] .ui-underline-track {
+  max-width: none;
+  padding: 0 32px 0 8px;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent);
+}
+.ui-underline-tabs[data-phone] .ui-underline-link {
+  height: 44px;
+  padding: 0 14px;
+}
+
+/* --- FilterChip --------------------------------------------------------------- */
+.ui-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  color: var(--color-ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ui-chip:hover {
+  background: var(--color-overlay);
+}
+.ui-chip:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.ui-chip-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--hue);
+}
+.ui-chip[data-tone="neutral"] .ui-chip-swatch {
+  display: none;
+}
+.ui-chip-count {
+  font: 500 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.ui-chip[aria-checked="true"] {
+  background: var(--color-overlay);
+  box-shadow: inset 0 0 0 1.5px var(--hue);
+}
+.ui-chip[data-size="lg"] {
+  height: 44px;
+  padding: 0 14px;
+  font-size: var(--text-base);
+}
+
+/* --- Tag -------------------------------------------------------------------- */
+.ui-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  color: var(--color-ink);
+  background: var(--color-raised);
+  white-space: nowrap;
+}
+.ui-tag-icon {
+  display: inline-grid;
+  color: var(--hue);
+}
+.ui-tag[data-mono] {
+  font-family: var(--font-mono);
+}
+.ui-tag:not([data-tone="neutral"]) {
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 12%, transparent);
+}
+
+/* --- Facts: FactList > FactRow | FactStack ------------------------------------ */
+.ui-facts {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.ui-fact {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  grid-template-areas: "label value action";
+  align-items: center;
+  column-gap: 12px;
+  min-height: 34px;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+}
+.ui-fact + .ui-fact {
+  border-top: 1px solid var(--color-line);
+}
+.ui-fact-label {
+  grid-area: label;
+  margin: 0;
+  color: var(--color-ink-muted);
+}
+.ui-fact-value {
+  grid-area: value;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  min-width: 0;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.ui-fact-action {
+  grid-area: action;
+  justify-self: end;
+  display: flex;
+  gap: 6px;
+  margin: 0;
+}
+.ui-fact[data-mono] .ui-fact-value {
+  font: 500 12.5px / 1.4 var(--font-mono);
+}
+/* The stack layout: label with its action on one line, the value below (a phone, long paths). */
+.ui-fact[data-layout="stack"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "label action"
+    "value value";
+  row-gap: 4px;
+  padding: 8px 0;
+}
+.ui-fact[data-layout="stack"] .ui-fact-label {
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+}
+.ui-fact[data-layout="stack"] .ui-fact-value {
+  font-size: var(--text-md);
+  line-height: 1.45;
+}
+.ui-fact[data-layout="stack"][data-mono] .ui-fact-value {
+  font: 500 13px / 1.45 var(--font-mono);
+  word-break: break-all;
+}
+/* On and off are a lamp and the word the caller wrote: green and solid, grey and hollow. */
+.ui-fact[data-state="on"] .ui-fact-value {
+  color: var(--color-done);
+  font-weight: 600;
+}
+.ui-fact[data-state="off"] .ui-fact-value {
+  color: var(--color-ink-muted);
+}
+/* FactStack's row layout: a fixed 110 px label column that lines up from card to card. */
+.ui-fact[data-layout="row"] {
+  grid-template-columns: 110px minmax(0, 1fr) auto;
+  min-height: 40px;
+  padding: 6px 0;
+}
+.ui-fact[data-layout="row"] .ui-fact-value {
+  font-size: var(--text-base);
+}
+.ui-fact[data-layout="row"][data-mono] .ui-fact-value {
+  font-size: 12.5px;
+}
+
+/* --- Legend, LegendRow -------------------------------------------------------- */
+.ui-legend {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ui-legend-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 18px;
+  font: 400 var(--text-sm) / 1.2 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.ui-legend-row .ui-lamp {
+  width: 8px;
+  height: 8px;
+}
+.ui-legend-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-legend-count {
+  min-width: 2ch;
+  font: 650 12.5px / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+  text-align: right;
+}
+
+/* --- StackedBar ---------------------------------------------------------------- */
+.ui-stacked-bar {
+  display: flex;
+  gap: 3px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.ui-stacked-bar > span {
+  display: block;
+  height: 100%;
+  min-width: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--hue);
+}
+/* No data: a quiet empty track. */
+.ui-stacked-bar[data-empty] {
+  background: var(--color-raised);
+}
+
+/* --- DonutStat ------------------------------------------------------------------ */
+.ui-donut {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.ui-donut-ring {
+  position: relative;
+  flex: none;
+  width: 88px;
+  height: 88px;
+}
+.ui-donut-ring svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ui-donut-track {
+  fill: none;
+  stroke: var(--color-raised);
+  stroke-width: 10;
+}
+.ui-donut-arc {
+  fill: none;
+  stroke: var(--hue);
+  stroke-width: 10;
+}
+.ui-donut-centre {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+}
+.ui-donut-value {
+  font: 650 22px / 1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+}
+.ui-donut-caption {
+  font: 500 11px / 1 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.ui-donut-legend {
+  flex: 1;
+  min-width: 0;
+}
+.ui-donut[data-size="sm"] {
+  gap: 12px;
+}
+.ui-donut[data-size="sm"] .ui-donut-ring {
+  width: 72px;
+  height: 72px;
+}
+.ui-donut[data-size="sm"] .ui-donut-value {
+  font-size: var(--text-lg);
+}
+
+/* --- DetailHeader, MetaItem ------------------------------------------------------ */
+.ui-detail-header {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 18px 20px 18px 22px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.ui-detail-header::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 18px;
+  bottom: 18px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--hue);
+}
+.ui-detail-header-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.ui-detail-header-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ui-detail-header-title {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  font: 700 var(--text-xl) / 1.15 var(--font-sans);
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.ui-detail-header-separator {
+  color: var(--color-ink-faint);
+  font-weight: 400;
+}
+.ui-detail-header-subtitle {
+  color: var(--color-ink-muted);
+  font-weight: 600;
+}
+.ui-detail-header-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  min-width: 0;
+}
+.ui-detail-header-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+}
+.ui-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: 500 var(--text-sm) / 1.2 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.ui-meta-item-icon {
+  display: inline-grid;
+  flex: none;
+  color: var(--color-ink-faint);
+}
+.ui-meta-item-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink);
+}
+.ui-meta-item[data-mono] .ui-meta-item-value {
+  font: 500 12.5px / 1.2 var(--font-mono);
+}
+@media (max-width: 860px) {
+  .ui-detail-header {
+    flex-direction: column;
+  }
+  .ui-detail-header-title {
+    font-size: 24px;
+  }
+  .ui-detail-header-actions {
+    flex-wrap: wrap;
+  }
+}
+
+/* --- BackLink ---------------------------------------------------------------------- */
+.ui-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 10px 0 4px;
+  border-radius: var(--radius-md);
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  color: var(--color-ink-muted);
+  text-decoration: none;
+}
+.ui-back-link:hover {
+  color: var(--color-ink);
+  background: var(--color-raised);
+}
+@media (max-width: 860px) {
+  .ui-back-link {
+    height: 44px;
+  }
+}
+
+/* --- EmptyState ---------------------------------------------------------------------- */
+.ui-empty {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 40px 24px;
+  text-align: center;
+}
+.ui-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  color: var(--hue);
+  background: color-mix(in srgb, var(--hue) 14%, transparent);
+}
+.ui-empty-text {
+  display: grid;
+  gap: 6px;
+  max-width: 460px;
+}
+.ui-empty-title {
+  margin: 0;
+  font: 650 var(--text-md) / 1.3 var(--font-sans);
+  color: var(--color-ink);
+}
+.ui-empty-body {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.ui-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+/* The small one: a single row inside a section. */
+.ui-empty[data-size="sm"] {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  justify-items: start;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--color-raised);
+  text-align: left;
+}
+.ui-empty[data-size="sm"] .ui-empty-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+.ui-empty[data-size="sm"] .ui-empty-text {
+  gap: 2px;
+  max-width: none;
+}
+.ui-empty[data-size="sm"] .ui-empty-title {
+  font-size: var(--text-base);
+}
+.ui-empty[data-size="sm"] .ui-empty-actions {
+  justify-content: flex-end;
+}
+@media (max-width: 860px) {
+  .ui-empty[data-size="sm"] {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .ui-empty[data-size="sm"] .ui-empty-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+
+/* --- Skeleton -------------------------------------------------------------------------- */
+/* Placeholders in the shape of what is coming. The pulse is slow and stops with reduced motion. */
+@keyframes ui-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+.ui-skeleton-group {
+  display: grid;
+  gap: 4px;
+}
+.ui-skeleton-group[data-kind="card"] {
+  gap: 10px;
+}
+.ui-skeleton {
+  --bone: var(--color-raised);
+  display: grid;
+  grid-template-columns: 3px minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 2.6fr) 64px;
+  align-items: center;
+  gap: 20px;
+  min-height: 64px;
+  padding: 12px 16px 12px 10px;
+  border-radius: 12px;
+}
+.ui-skeleton-lamp {
+  align-self: stretch;
+  border-radius: 2px;
+  background: var(--color-overlay);
+}
+.ui-skeleton-column {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.ui-skeleton-bone {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--bone);
+  animation: ui-pulse 1.6s ease-in-out infinite;
+}
+.ui-skeleton-bone[data-thin] {
+  height: 9px;
+}
+.ui-skeleton-chip {
+  display: block;
+  width: 64px;
+  height: 26px;
+  border-radius: var(--radius-md);
+  background: var(--bone);
+}
+.ui-skeleton[data-kind="row"] .ui-skeleton-bone[data-w="a1"] {
+  width: 70%;
+}
+.ui-skeleton[data-kind="row"] .ui-skeleton-bone[data-w="a2"] {
+  width: 50%;
+}
+.ui-skeleton[data-kind="row"] .ui-skeleton-bone[data-w="b1"] {
+  width: 60%;
+}
+.ui-skeleton[data-kind="row"] .ui-skeleton-bone[data-w="b2"] {
+  width: 45%;
+}
+.ui-skeleton[data-kind="row"] .ui-skeleton-bone[data-w="c1"] {
+  width: 80%;
+}
+.ui-skeleton[data-kind="row"] .ui-skeleton-bone[data-w="c2"] {
+  width: 50%;
+}
+.ui-skeleton[data-kind="card"] {
+  grid-template-columns: 3px minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px 16px 14px 10px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.ui-skeleton[data-kind="card"] .ui-skeleton-lamp {
+  grid-row: 1 / 4;
+}
+.ui-skeleton[data-kind="card"] .ui-skeleton-column {
+  grid-column: 2;
+}
+.ui-skeleton[data-kind="card"] .ui-skeleton-chip {
+  display: none;
+}
+.ui-skeleton[data-kind="card"] .ui-skeleton-bone[data-w="a1"] {
+  width: 28%;
+  height: 20px;
+  border-radius: 99px;
+}
+.ui-skeleton[data-kind="card"] .ui-skeleton-bone[data-w="a2"] {
+  width: 55%;
+}
+.ui-skeleton[data-kind="card"] .ui-skeleton-bone[data-w="b1"] {
+  width: 90%;
+}
+.ui-skeleton[data-kind="card"] .ui-skeleton-bone[data-w="b2"] {
+  width: 60%;
+}
+.ui-skeleton[data-kind="card"] .ui-skeleton-bone[data-w="c1"] {
+  width: 80%;
+}
+.ui-skeleton[data-kind="card"] .ui-skeleton-bone[data-w="c2"] {
+  width: 50%;
+}
+.ui-skeleton[data-kind="tile"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-height: 150px;
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  align-content: start;
+}
+.ui-skeleton[data-kind="tile"] .ui-skeleton-lamp,
+.ui-skeleton[data-kind="tile"] .ui-skeleton-chip,
+.ui-skeleton[data-kind="tile"] .ui-skeleton-column[data-part="c"] {
+  display: none;
+}
+.ui-skeleton[data-kind="tile"] .ui-skeleton-bone[data-w="a1"] {
+  width: 45%;
+  height: 10px;
+}
+.ui-skeleton[data-kind="tile"] .ui-skeleton-bone[data-w="a2"] {
+  width: 30%;
+  height: 28px;
+  border-radius: 8px;
+  margin-top: 6px;
+}
+.ui-skeleton[data-kind="tile"] .ui-skeleton-bone[data-w="b1"] {
+  width: 90%;
+  height: 6px;
+}
+.ui-skeleton[data-kind="tile"] .ui-skeleton-bone[data-w="b2"] {
+  width: 60%;
+}
+@media (max-width: 860px) {
+  .ui-skeleton[data-kind="row"] {
+    grid-template-columns: 3px minmax(0, 1fr);
+    gap: 14px;
+  }
+  .ui-skeleton[data-kind="row"] .ui-skeleton-column[data-part="b"],
+  .ui-skeleton[data-kind="row"] .ui-skeleton-chip {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-skeleton-bone {
+    animation: none;
+  }
+  .ui-spinner {
+    animation: none;
+  }
+}
+
+/* --- CopyField ----------------------------------------------------------------------------- */
+.ui-copy-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+.ui-copy-field-label {
+  font: 600 var(--text-sm) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+}
+.ui-copy-field-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-ground);
+}
+/* A value to copy exactly: it wraps at any character so it never widens a phone. */
+.ui-copy-field-value {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 500 13px / 1.45 var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.ui-copy-field-hint {
+  font: 400 12.5px / 1.45 var(--font-sans);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.ui-copy-field[data-hint-style="code"] .ui-copy-field-hint {
+  font: 500 var(--text-xs) / 1.5 var(--font-mono);
+}
+
+/* --- Switch ------------------------------------------------------------------------------------ */
+.ui-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 500 var(--text-sm) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.ui-switch:hover {
+  background: none;
+}
+.ui-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ui-switch:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+}
+.ui-switch-track {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 99px;
+  background: var(--color-overlay);
+  box-shadow: inset 0 0 0 1px var(--color-control);
+}
+.ui-switch-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--color-ink-muted);
+}
+/* The word beside the track: the state never rests on colour alone. */
+.ui-switch-state {
+  min-width: 22px;
+  font: 650 var(--text-xs) / 1 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.ui-switch[aria-checked="true"] .ui-switch-track {
+  background: var(--color-done);
+  box-shadow: none;
+}
+.ui-switch[aria-checked="true"] .ui-switch-knob {
+  left: 17px;
+  background: var(--color-ground);
+}
+.ui-switch[aria-checked="true"] .ui-switch-state {
+  color: var(--color-done);
+}
+.ui-switch[data-size="lg"] {
+  min-height: 44px;
+  font-size: var(--text-md);
+}
+.ui-switch[data-size="lg"] .ui-switch-track {
+  width: 44px;
+  height: 26px;
+}
+.ui-switch[data-size="lg"] .ui-switch-knob {
+  width: 20px;
+  height: 20px;
+}
+.ui-switch[data-size="lg"][aria-checked="true"] .ui-switch-knob {
+  left: 21px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ui-switch-track,
+  .ui-switch-knob {
+    transition:
+      background-color 0.12s,
+      left 0.12s;
+  }
+}

@@ -1,0 +1,35 @@
+import { useId } from "react";
+import { CopyButton } from "../CopyButton";
+
+/**
+ * A value someone has to copy exactly (an environment variable, a command, an error to
+ * report): the label, the value in mono on the ground tone, wrapping at any character so
+ * it never widens a phone, an optional hint (`hintStyle="code"` for a command), and the
+ * Copy button. The button is named after the label ("Copy Panel password hash"); "Copied"
+ * is announced politely and goes away on its own (`CopyButton`).
+ */
+export function CopyField({
+  label,
+  value,
+  hint,
+  hintStyle = "text",
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  hintStyle?: "text" | "code";
+}) {
+  const labelId = useId();
+  return (
+    <div className="ui-copy-field" role="group" aria-labelledby={labelId} data-hint-style={hintStyle}>
+      <span id={labelId} className="ui-copy-field-label">
+        {label}
+      </span>
+      <div className="ui-copy-field-box">
+        <code className="ui-copy-field-value">{value}</code>
+        <CopyButton value={value} what={label} />
+      </div>
+      {hint && <span className="ui-copy-field-hint">{hint}</span>}
+    </div>
+  );
+}

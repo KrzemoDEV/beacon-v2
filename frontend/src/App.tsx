@@ -2,7 +2,7 @@ import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@ta
 import { useCallback, useEffect, useState } from "react";
 import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import { api, ApiError } from "./api/client";
+import { api, ApiError, retryRead } from "./api/client";
 import { panelRoutes } from "./routes";
 import { LoginView } from "./views/LoginView";
 import "./styles.css";
@@ -22,8 +22,8 @@ export function App() {
       queryCache: new QueryCache({ onError }),
       mutationCache: new MutationCache({ onError }),
       defaultOptions: {
-        // Retrying a 4xx never helps; network blips and 5xx get two more tries.
-        queries: { retry: (count, err) => !(err instanceof ApiError) && count < 2 },
+        // Reads retry a network blip or a timeout; an error answer is final (see retryRead).
+        queries: { retry: retryRead },
       },
     });
   });

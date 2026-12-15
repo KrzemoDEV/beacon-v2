@@ -9,6 +9,7 @@ import {
   parseMarkdown,
   plainLines,
   shortenPath,
+  taskItems,
 } from "./eventText";
 
 const CWD = "/home/user/project";
@@ -714,4 +715,144 @@ test("a call waiting on its permission prompt is running, one that was denied is
     ev("pre", "PreToolUse", "Bash: make"),
   ]);
   expect(denied.find((s) => s.event_id === "pre")?.state).toBe("done");
+});
+
+// --- task lists --------------------------------------------------------------------------------------
+// The rule is the backend's (domain/criteria.py). These cases are ported from
+// backend/tests/test_criteria.py so the panel and the server number a task's
+// acceptance criteria the same way.
+
+/** The criteria as the panel reads them: [n, text], the text as the backend's `criteria.parse` has it. */
+function criteria(acceptance: string): [number, string][] {
+  return taskItems(parseMarkdown(acceptance)).map((item) => [item.n, item.raw]);
+}
+
+test("task-list items are the criteria numbered in order", () => {
+  const acceptance =
+    "Done when:\n" +
+    "- [ ] tests pass\n" +
+    "* [x] the README says how\n" +
+    "+ [X]   trailing spaces go   \n" +
+    "1. [ ] ordered items count\n" +
+    "2) [ ] both ordered markers\n" +
+    "- a plain item is not a criterion\n" +
+    "- [ ]\n" +
+    "-[ ] no space after the marker is not one either\n";
+  expect(criteria(acceptance)).toEqual([
+    [1, "tests pass"],
+    [2, "the README says how"],
+    [3, "trailing spaces go"],
+    [4, "ordered items count"],
+    [5, "both ordered markers"],
+  ]);
+});
+
+test("the box in the text says whether the item is ticked", () => {
+  const items = taskItems(parseMarkdown("- [ ] a\n- [x] b\n- [X] c"));
+  expect(items.map((item) => item.checked)).toEqual([false, true, true]);
+});
+
+test("nested task items count at any indent", () => {
+  const acceptance = "- [ ] parent\n  - [ ] child\n\t\t- [x] grandchild\r\n    1. [ ] ordered child";
+  expect(criteria(acceptance).map(([, text]) => text)).toEqual([
+    "parent",
+    "child",
+    "grandchild",
+    "ordered child",
+  ]);
+});
+
+test("task items in a code fence are not criteria", () => {
+  const acceptance =
+    "- [ ] before\n" +
+    "```markdown\n" +
+    "- [ ] an example, not a criterion\n" +
+    "```\n" +
+    "- [ ] after\n" +
+    "  ```\n" +
+    "- [ ] inside an unclosed fence\n";
+  expect(criteria(acceptance).map(([, text]) => text)).toEqual(["before", "after"]);
+});
+
+test("no task items means no criteria", () => {
+  expect(criteria("")).toEqual([]);
+  expect(criteria("The tests pass and the docs say how.")).toEqual([]);
+  expect(criteria("- one\n- two")).toEqual([]);
+});
+
+test("a text with criteria between other lines numbers the same ones the backend does", () => {
+  const acceptance =
+    "Done when:\n" +
+    "- [ ] tests pass\n" +
+    "  * [x]  nested, two spaces kept\n" +
+    "```\n" +
+    "- [ ] in a fence: untouched\n" +
+    "```\n" +
+    "- [ ]\n" +
+    "10. [ ] ordered";
+  expect(criteria(acceptance)).toEqual([
+    [1, "tests pass"],
+    [2, "nested, two spaces kept"],
+    [3, "ordered"],
+  ]);
+});
+
+test("every line break the backend's splitlines knows ends a task item's line", () => {
+  expect(criteria("- [ ] a\u2028- [ ] b\u0085- [ ] c\f- [ ] d\r- [ ] e").map(([, text]) => text)).toEqual([
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+  ]);
+});
+
+test("a task item keeps its inline markdown, a plain item next to it stays plain", () => {
+  const [list] = parseMarkdown("- [ ] run `make` **now**\n- plain");
+  expect(list).toEqual({
+    kind: "list",
+    ordered: false,
+    items: [
+      [
+        { kind: "text", text: "run " },
+        { kind: "code", text: "make" },
+        { kind: "text", text: " " },
+        { kind: "bold", children: [{ kind: "text", text: "now" }] },
+      ],
+      [{ kind: "text", text: "plain" }],
+    ],
+    tasks: [{ n: 1, checked: false, raw: "run `make` **now**" }, null],
+  });
+});
+
+test("a list with no task item has no task data at all", () => {
+  expect(parseMarkdown("- a\n- b")[0]).not.toHaveProperty("tasks");
+});
+
+// Python's `\s`, `strip()` and `\d` are not JavaScript's. Each case below is one the backend's
+// criteria.parse answers as written here (checked against it when the case was added).
+
+test("a BOM is not whitespace: a line that starts with one is not a task item", () => {
+  expect(criteria("\ufeff- [ ] a\n- [ ] b")).toEqual([[1, "b"]]);
+});
+
+test("\\x1f and the no-break space are whitespace, as in Python", () => {
+  expect(criteria("\x1f- [ ] a\n-\xa0[ ]\xa0b\n- [ ] c\x1f")).toEqual([
+    [1, "a"],
+    [2, "b"],
+    [3, "c"],
+  ]);
+});
+
+test("any decimal digit makes an ordered marker, as in Python", () => {
+  expect(criteria("\u0661. [ ] arabic-indic\n\uff11) [ ] fullwidth")).toEqual([
+    [1, "arabic-indic"],
+    [2, "fullwidth"],
+  ]);
+});
+
+test("the item's raw text keeps its markup; its plain text does not", () => {
+  const [item] = taskItems(parseMarkdown("- [ ] run `make` **now**"));
+  expect(item.raw).toBe("run `make` **now**");
+  expect(item.text).toBe("run make now");
 });

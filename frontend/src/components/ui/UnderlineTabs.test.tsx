@@ -1,0 +1,49 @@
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { UnderlineTabs, type UnderlineItem } from "./UnderlineTabs";
+
+const ITEMS: UnderlineItem[] = [
+  { key: "overview", to: "/projects/beacon", label: "Overview" },
+  { key: "ledger", to: "/projects/beacon/ledger", label: "Ledger" },
+  { key: "review", to: "/projects/beacon/review", label: "Review", count: 2, tone: "accent" },
+  { key: "digest", to: "/projects/beacon/digest", label: "Digest", count: 0 },
+];
+
+function renderTabs(current: string, phone = false) {
+  return render(
+    <MemoryRouter>
+      <UnderlineTabs label="Project sections" items={ITEMS} current={current} phone={phone} />
+    </MemoryRouter>,
+  );
+}
+
+test("the tabs are links in a named nav, and the open one is the current page", () => {
+  renderTabs("ledger");
+
+  const nav = screen.getByRole("navigation", { name: "Project sections" });
+  expect(nav).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Ledger" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("link", { name: "Ledger" })).toHaveAttribute("href", "/projects/beacon/ledger");
+  expect(screen.getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
+});
+
+test("a count is shown beside its label only when there is something to count", () => {
+  renderTabs("overview");
+
+  expect(screen.getByRole("link", { name: "Review 2" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Digest" })).toBeInTheDocument();
+});
+
+test("on a phone the open tab is scrolled into view", () => {
+  const scrollIntoView = vi.fn();
+  Element.prototype.scrollIntoView = scrollIntoView;
+  try {
+    renderTabs("review", true);
+
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+    expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole("link", { name: "Review 2" }));
+  } finally {
+    // jsdom has no scrollIntoView: put it back as it was.
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  }
+});

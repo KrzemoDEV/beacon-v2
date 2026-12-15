@@ -23,9 +23,15 @@ function Inlines({ inlines }: { inlines: Inline[] }) {
   );
 }
 
+// What a page may do with task-list items (`- [ ] text`): `ticked` says which are met
+// (the text's own boxes decide when it is not given: on the server a criterion's state
+// is stored apart from the text); `onToggle` makes the boxes clickable. Without it
+// they are read-only.
+type TaskProps = { onToggle?: (n: number) => void; ticked?: ReadonlySet<number> };
+
 // `tail` is what ends the text (the cut mark): inside the last paragraph or
 // list item, so it follows the words on the same line.
-function BlockView({ block, tail }: { block: Block; tail?: ReactNode }) {
+function BlockView({ block, tail, onToggle, ticked }: { block: Block; tail?: ReactNode } & TaskProps) {
   switch (block.kind) {
     case "heading": {
       // The page's own headings sit above: a card's title is an h2, so the
@@ -46,12 +52,34 @@ function BlockView({ block, tail }: { block: Block; tail?: ReactNode }) {
         </p>
       );
     case "list": {
-      const items = block.items.map((item, i) => (
-        <li key={i}>
-          <Inlines inlines={item} />
-          {i === block.items.length - 1 && tail}
-        </li>
-      ));
+      const items = block.items.map((item, i) => {
+        const task = block.tasks?.[i];
+        const end = i === block.items.length - 1 && tail;
+        if (!task) {
+          return (
+            <li key={i}>
+              <Inlines inlines={item} />
+              {end}
+            </li>
+          );
+        }
+        return (
+          <li key={i} className="md-task">
+            <label>
+              <input
+                type="checkbox"
+                checked={ticked ? ticked.has(task.n) : task.checked}
+                disabled={!onToggle}
+                onChange={() => onToggle?.(task.n)}
+              />
+              <span>
+                <Inlines inlines={item} />
+                {end}
+              </span>
+            </label>
+          </li>
+        );
+      });
       return block.ordered ? <ol>{items}</ol> : <ul>{items}</ul>;
     }
     case "table":
@@ -91,15 +119,21 @@ function BlockView({ block, tail }: { block: Block; tail?: ReactNode }) {
   }
 }
 
-/** The blocks `parseMarkdown` found: paragraphs, bold, code, lists and small real tables. */
-export function Markdown({ blocks, tail }: { blocks: Block[]; tail?: ReactNode }) {
+/** The blocks `parseMarkdown` found: paragraphs, bold, code, lists (task lists as checkboxes) and small real tables. */
+export function Markdown({ blocks, tail, onToggle, ticked }: { blocks: Block[]; tail?: ReactNode } & TaskProps) {
   const last = blocks.length - 1;
   // A table has no line to end on, so the tail follows it as a line of its own.
   const tailAfter = blocks[last]?.kind === "table" ? tail : null;
   return (
     <div className="md">
       {blocks.map((block, i) => (
-        <BlockView key={i} block={block} tail={i === last && block.kind !== "table" ? tail : undefined} />
+        <BlockView
+          key={i}
+          block={block}
+          tail={i === last && block.kind !== "table" ? tail : undefined}
+          onToggle={onToggle}
+          ticked={ticked}
+        />
       ))}
       {tailAfter && <p>{tailAfter}</p>}
     </div>
@@ -134,9 +168,10 @@ export function RawText({ text }: { text: string }) {
  * Untrusted text written by a session or a human (a task's result, brief),
  * shown as formatted Markdown with the original one click away. A long text
  * is clamped until "Show more". The text is read by the same small parser as
- * a session's messages, so nothing in it becomes markup or a link.
+ * a session's messages, so nothing in it becomes markup or a link. `ticked` is
+ * passed on to `Markdown`: which task-list items are met.
  */
-export function MarkdownText({ text }: { text: string }) {
+export function MarkdownText({ text, ticked }: { text: string; ticked?: ReadonlySet<number> }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const blocks = useMemo(() => parseMarkdown(text, { headings: true }), [text]);
@@ -145,7 +180,7 @@ export function MarkdownText({ text }: { text: string }) {
   return (
     <div className="md-text">
       <div id={id} className={clamped && !open ? "prose prose-clamped" : "prose"}>
-        <Markdown blocks={blocks} />
+        <Markdown blocks={blocks} ticked={ticked} />
       </div>
       {clamped && (
         <ShowMoreButton
