@@ -15,10 +15,10 @@ export function ShowMoreButton({
   label: string;
   openLabel: string;
 }) {
-  // A quiet button, and the 44 px target on a phone.
+  // A text link, and the 44 px target on a phone.
   const size = useIsMobile() ? "lg" : "sm";
   return (
-    <Button variant="ghost" size={size} aria-expanded={open} aria-controls={controls} onClick={onToggle}>
+    <Button variant="link" size={size} aria-expanded={open} aria-controls={controls} onClick={onToggle}>
       {open ? openLabel : label}
     </Button>
   );

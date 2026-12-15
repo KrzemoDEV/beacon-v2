@@ -1,0 +1,434 @@
+/*
+ * The review queue (/review, and a project's Review tab): the "Waiting for you" card with its
+ * proposal cards, the side column and the phone's fold-out. Imported into the `views` layer by
+ * src/styles.css. The primitives are styled in ui.css; this file only lays them out. Every class
+ * starts with `rq-`. A phone is `max-width: 860px`, the same number as useIsMobile.
+ */
+
+.rq-page {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.rq-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  align-items: start;
+  gap: 20px;
+}
+.rq-section:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.rq-section-body {
+  display: grid;
+  gap: 12px;
+  padding: 0 12px 12px;
+  min-width: 0;
+}
+.rq-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 0 20px 14px;
+}
+.rq-once {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rq-empty {
+  border-radius: var(--radius-lg);
+  padding: 24px 12px;
+}
+.rq-error {
+  margin: 0;
+  font: 500 var(--text-sm) / 1.5 var(--font-sans);
+  color: var(--color-error);
+}
+
+/* --- A proposal card ---------------------------------------------------------------------- */
+.rq-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rq-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-areas:
+    "head head"
+    "body facts"
+    "actions actions"
+    "error error";
+  gap: 14px 24px;
+  min-width: 0;
+  padding: 16px 18px 16px 22px;
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+/* The signal bar on the left: this one waits for you. */
+.rq-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--color-accent);
+}
+.rq-card:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.rq-head {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.rq-subject {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  margin: 0;
+}
+.rq-subject-name,
+.rq-seq {
+  font: 400 12.5px / 1.4 var(--font-mono);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.rq-body {
+  grid-area: body;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+.rq-title {
+  margin: 0;
+  max-width: 40ch;
+  font: 650 19px / 1.3 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.rq-kicker {
+  margin: 0 0 6px;
+  font: 600 var(--text-xs) / 1.2 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.rq-why-body {
+  max-width: 72ch;
+  font: 400 var(--text-base) / 1.6 var(--font-sans);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.rq-why-body .md > * + * {
+  margin-top: 8px;
+}
+.rq-why-body .md p,
+.rq-why-body .md ul,
+.rq-why-body .md ol {
+  margin: 0;
+}
+.rq-why-body .md ul,
+.rq-why-body .md ol {
+  padding-left: 20px;
+}
+/* Three lines, the last one fading out. A block child (a list, a second paragraph) is cut too,
+   which -webkit-line-clamp would not do. */
+.rq-why-body[data-cut] {
+  max-height: 4.8em;
+  overflow: hidden;
+}
+.rq-why-body[data-fade] {
+  -webkit-mask-image: linear-gradient(to bottom, var(--color-ink) calc(100% - 1.6em), transparent);
+  mask-image: linear-gradient(to bottom, var(--color-ink) calc(100% - 1.6em), transparent);
+}
+.rq-nothing {
+  margin: 0;
+  font: 400 var(--text-base) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rq-quarantine {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-waiting) 12%, transparent);
+  font: 400 var(--text-sm) / 1.5 var(--font-sans);
+  color: var(--color-ink);
+}
+.rq-inline-link {
+  color: var(--color-accent);
+}
+
+.rq-facts {
+  grid-area: facts;
+  align-self: start;
+  padding: 6px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+.rq-facts a {
+  color: inherit;
+  text-decoration: none;
+}
+.rq-facts a:hover {
+  text-decoration: underline;
+}
+.rq-confidence {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.rq-adr-ref {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.rq-actions {
+  grid-area: actions;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-line);
+}
+.rq-reason {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.rq-card > [role="alert"] {
+  grid-area: error;
+}
+
+/* --- ADR preview (the popover or sheet) --------------------------------------------------- */
+.rq-adr {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.rq-adr .rq-kicker {
+  margin: 0;
+}
+.rq-adr-path {
+  margin: 0;
+  font: 500 12.5px / 1.4 var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.rq-adr-note {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rq-adr-note code {
+  font: 500 12.5px / 1.4 var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.rq-adr-page {
+  max-height: 46vh;
+  overflow: auto;
+  position: relative; /* hidden text of a descendant must not reach the page */
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-ground);
+  font: 400 var(--text-sm) / 1.55 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.rq-adr-page .md > * + * {
+  margin-top: 8px;
+}
+.rq-adr-page .md h3,
+.rq-adr-page .md h4,
+.rq-adr-page .md h5,
+.rq-adr-page .md h6,
+.rq-adr-page .md p,
+.rq-adr-page .md ul,
+.rq-adr-page .md ol {
+  margin: 0;
+  font-size: inherit;
+}
+.rq-adr-page .md h3,
+.rq-adr-page .md h4 {
+  font-weight: 650;
+}
+.rq-preview-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.rq-preview-actions > [data-block] {
+  flex: 1;
+}
+
+/* --- The side column ---------------------------------------------------------------------- */
+.rq-aside {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.rq-aside-body {
+  padding: 2px 20px 20px;
+}
+.rq-steps {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 400 var(--text-sm) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rq-step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 12px;
+}
+.rq-step b {
+  font-weight: 650;
+  color: var(--color-ink);
+}
+.rq-step-icon {
+  display: inline-flex;
+  padding-top: 2px;
+  color: var(--color-ink-muted);
+}
+.rq-who {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.6 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rq-who code {
+  font: 500 12.5px / 1.4 var(--font-mono);
+  color: var(--color-ink);
+}
+
+/* --- A phone: one column ---------------------------------------------------------------- */
+.rq-intro {
+  margin: 0;
+  font: 400 var(--text-md) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rq-intro b {
+  color: var(--color-ink);
+}
+.rq-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rq-fold {
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.rq-fold-summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 12px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+.rq-fold-summary::-webkit-details-marker {
+  display: none;
+}
+.rq-fold-chevron {
+  display: inline-flex;
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--color-ink-muted);
+}
+.rq-fold[open] .rq-fold-chevron {
+  transform: rotate(180deg);
+}
+.rq-fold-text {
+  display: grid;
+  gap: 2px;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rq-fold-text b {
+  font: 650 var(--text-md) / 1.3 var(--font-sans);
+  color: var(--color-ink);
+}
+.rq-fold > .rq-steps {
+  padding: 4px 16px 16px;
+}
+.rq-phone-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.rq-phone-body:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 860px) {
+  .rq-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "head"
+      "body"
+      "facts"
+      "actions"
+      "error";
+    gap: 12px;
+    padding: 14px 14px 14px 18px;
+  }
+  .rq-title {
+    max-width: none;
+    font-size: 20px;
+  }
+  .rq-why-body {
+    font-size: var(--text-md);
+  }
+  .rq-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+    gap: 10px;
+  }
+  .rq-reason,
+  .rq-add-reason {
+    grid-column: 1 / -1;
+  }
+  /* A quiet row in the card's left edge, as drawn (a button is centred by default). */
+  .rq-add-reason {
+    justify-self: start;
+  }
+  /* Reject beside Accept: Reject is first in the row, as drawn. */
+  .rq-actions > [data-variant="danger"] {
+    order: 1;
+  }
+  .rq-actions > [data-variant="primary"] {
+    order: 2;
+  }
+  .rq-actions > .rq-preview {
+    order: 3;
+    grid-column: 1 / -1;
+  }
+  .rq-adr-page {
+    max-height: none;
+  }
+}

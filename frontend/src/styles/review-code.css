@@ -1,0 +1,1012 @@
+/*
+ * Code review of a task's pull request (/tasks/:taskId/review): the verdict band's findings, the
+ * comment cards, the diff, the side cards and the verdict bar. Imported into the `views` layer by
+ * src/styles.css. The primitives (Callout, Card, DetailHeader, StatusPill, Button, tabs, ...) are
+ * styled in ui.css; this file only lays them out and draws the parts that belong to this page.
+ * Every class starts with `rc-`. A phone is `max-width: 860px`, the same number as useIsMobile.
+ *
+ * Code and diffs are text that never wraps: each block scrolls sideways inside its own box (a
+ * focusable region), and nothing here may widen the page.
+ */
+
+.rc-page {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.rc-page:focus {
+  outline: none;
+}
+.rc-page > * {
+  min-width: 0;
+}
+
+.rc-mono {
+  font-family: var(--font-mono);
+}
+.rc-quiet {
+  color: var(--color-ink-muted);
+  font-weight: 400;
+}
+.rc-hint {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rc-error {
+  margin: 0;
+  font: 500 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-error);
+  overflow-wrap: anywhere;
+}
+.rc-plus {
+  color: var(--color-done);
+}
+.rc-minus {
+  color: var(--color-error);
+}
+.rc-grow {
+  flex: 1;
+}
+.rc-nowrap {
+  white-space: nowrap;
+}
+.rc-kicker {
+  margin: 0;
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.rc-count {
+  margin-left: 8px;
+  font: 500 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+
+/* Inline code in the model's and the owner's text: the page's chip, a little smaller than the prose. */
+.rc-page :where(.rc-body, .rc-finding-body, .rc-criterion, .rc-summary, .rc-lead) code {
+  font-size: 0.88em;
+}
+
+/* --- The verdict band ---------------------------------------------------------------------- */
+.rc-lead {
+  margin: 0;
+  font-weight: 650;
+}
+.rc-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin: 0;
+}
+.rc-stats b {
+  color: var(--color-ink);
+  font-weight: 700;
+}
+.rc-note {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-waiting) 12%, transparent);
+  color: var(--color-ink);
+}
+.rc-skipped {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-waiting) 12%, transparent);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.rc-skipped > .icon {
+  margin-top: 0.2em;
+  color: var(--color-waiting);
+}
+.rc-more > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font: 600 var(--text-base) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.rc-more > summary::-webkit-details-marker {
+  display: none;
+}
+.rc-more[open] > summary .icon {
+  transform: rotate(180deg);
+}
+.rc-summary {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+  font: 400 var(--text-base) / 1.6 var(--font-sans);
+  color: var(--color-ink);
+}
+.rc-summary .rc-lead {
+  font-size: var(--text-md);
+}
+.rc-run-again {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.rc-findings {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.rc-finding {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-ground) 50%, transparent);
+  font-weight: 400;
+}
+.rc-num {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--color-raised);
+  font: 700 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink);
+}
+.rc-finding-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.rc-finding-place {
+  font: 400 var(--text-xs) / 1.3 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.rc-finding-body {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 var(--text-base) / 1.45 var(--font-sans);
+  color: var(--color-ink);
+}
+
+/* The run's steps as a bar of segments: one per file, one for the whole pull request. */
+.rc-progress {
+  display: grid;
+  gap: 8px;
+  font-weight: 400;
+}
+.rc-progress-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font: 400 var(--text-sm) / 1.3 var(--font-sans);
+}
+.rc-progress-line strong {
+  font-weight: 700;
+  color: var(--color-ink);
+}
+.rc-progress-line .rc-mono {
+  color: var(--color-ink-muted);
+  font-size: var(--text-xs);
+}
+.rc-steps {
+  --rc-step: var(--color-working);
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.rc-steps > span {
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-ink) 14%, transparent);
+}
+.rc-steps > [data-state="done"] {
+  background: var(--rc-step);
+}
+.rc-steps > [data-state="now"] {
+  background: color-mix(in srgb, var(--rc-step) 50%, transparent);
+}
+.rc-run-progress {
+  --rc-step: var(--color-done);
+  display: grid;
+  gap: 8px;
+}
+.rc-run-progress .rc-steps {
+  --rc-step: var(--color-done);
+}
+.rc-progress-path {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 400 var(--text-xs) / 1.4 var(--font-mono);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+/* --- Tabs and columns ------------------------------------------------------------------------ */
+.rc-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  min-width: 0;
+}
+.rc-tabs > .ui-underline-tabs {
+  flex: none;
+}
+.rc-tabs-hint {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rc-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  align-items: start;
+}
+.rc-main {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.rc-side {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  .rc-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- Comments -------------------------------------------------------------------------------- */
+.rc-comments {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  align-content: start;
+}
+.rc-comments:focus {
+  outline: none;
+}
+/* The filter is as wide as its segments on a desktop (a grid would stretch it); on a phone it fills. */
+.rc-comments > .ui-segmented:not([data-fill]) {
+  justify-self: start;
+}
+.rc-group {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.rc-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.rc-path {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.rc-dir {
+  color: var(--color-ink-muted);
+}
+.rc-name {
+  color: var(--color-ink);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.rc-fresh {
+  flex: none;
+  font: 500 var(--text-xs) / 1 var(--font-sans);
+  color: var(--color-working);
+}
+.rc-cards {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.rc-older {
+  display: grid;
+  gap: 12px;
+}
+.rc-older > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  font: 600 var(--text-base) / 1.2 var(--font-sans);
+  cursor: pointer;
+}
+.rc-older[open] > summary {
+  margin-bottom: 4px;
+}
+
+.rc-comment {
+  --edge: var(--color-ink-muted);
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 18px 10px;
+  border-left: 3px solid var(--edge);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.rc-comment:focus {
+  outline: none;
+}
+.rc-comment:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.rc-comment[data-by="model"] {
+  --edge: var(--color-review);
+}
+.rc-comment[data-kind="outdated"] {
+  --edge: var(--color-waiting);
+}
+.rc-comment[data-kind="submitted"] {
+  --edge: var(--color-done);
+}
+.rc-comment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.rc-meta {
+  font: 400 var(--text-sm) / 1.3 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rc-place {
+  margin-left: auto;
+  min-width: 0;
+  font: 400 var(--text-sm) / 1.3 var(--font-mono);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.rc-body {
+  min-width: 0;
+  font: 400 var(--text-md) / 1.55 var(--font-sans);
+  color: var(--color-ink);
+}
+.rc-body .md {
+  gap: 8px;
+}
+.rc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.rc-comment-actions {
+  margin-left: -8px;
+}
+.rc-edit,
+.rc-composer,
+.rc-ask,
+.rc-sheet {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.rc-ask-note {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+
+/* --- Code: the quoted lines and the diff ------------------------------------------------------ */
+.rc-snippet {
+  margin: 0 -18px;
+  overflow-x: auto;
+  background: var(--color-ground);
+}
+.rc-snippet:focus-visible,
+.rc-diff:focus-visible {
+  outline-offset: -2px;
+}
+.rc-snippet table,
+.rc-diff table {
+  border-collapse: collapse;
+  min-width: 100%;
+  width: max-content;
+}
+.rc-snippet tr[data-kind="add"],
+.rc-diff tr[data-kind="add"] {
+  background: color-mix(in srgb, var(--color-done) 13%, transparent);
+}
+.rc-snippet tr[data-kind="del"],
+.rc-diff tr[data-kind="del"] {
+  background: color-mix(in srgb, var(--color-error) 13%, transparent);
+}
+.rc-snippet tr[data-target] > td:first-child {
+  box-shadow: inset 3px 0 0 var(--edge);
+}
+:where(.rc-snippet, .rc-diff) td {
+  padding: 0;
+  font: 400 13px / 1.6 var(--font-mono);
+  vertical-align: top;
+}
+.rc-no {
+  min-width: 36px;
+  padding: 0 8px;
+  text-align: right;
+  color: var(--color-ink-muted);
+  user-select: none;
+}
+.rc-sign {
+  width: 18px;
+  text-align: center;
+  color: var(--color-ink-muted);
+  user-select: none;
+}
+tr[data-kind="add"] > .rc-sign {
+  color: var(--color-done);
+}
+tr[data-kind="del"] > .rc-sign {
+  color: var(--color-error);
+}
+.rc-code {
+  padding-right: 16px;
+  white-space: pre;
+  color: var(--color-ink);
+}
+.rc-code code,
+.rc-snippet pre code {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+.rc-snippet pre {
+  margin: 0;
+  padding: 8px 18px;
+  font: 400 13px / 1.6 var(--font-mono);
+  color: var(--color-ink);
+}
+.rc-code .rc-sign {
+  display: inline-block;
+  width: 2ch;
+  text-align: left;
+}
+tr[data-kind="add"] .rc-code .rc-sign {
+  color: var(--color-done);
+}
+tr[data-kind="del"] .rc-code .rc-sign {
+  color: var(--color-error);
+}
+
+.rc-diff {
+  position: relative;
+  /* The comments under a line are as wide as this box, not as the widest line. */
+  container-type: inline-size;
+  overflow-x: auto;
+  background: var(--color-ground);
+}
+.rc-diff tr[data-kind="hunk"] {
+  background: color-mix(in srgb, var(--color-working) 11%, transparent);
+  color: var(--color-ink-muted);
+}
+.rc-diff tr[data-kind="hunk"] .rc-code,
+.rc-diff tr[data-kind="note"] .rc-code {
+  padding-left: 12px;
+  color: var(--color-ink-muted);
+}
+.rc-diff tr[data-by] > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-ink);
+}
+.rc-diff tr[data-by="model"] > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-review);
+}
+.rc-diff tr[data-target] > td {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+}
+.rc-act {
+  width: 28px;
+  text-align: center;
+}
+/* The desktop gutter's "+" is a small icon Button; it shows on the hovered or focused line. */
+.rc-add {
+  margin: 1px 0;
+  opacity: 0;
+}
+.rc-line:hover .rc-add,
+.rc-add:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .rc-add {
+    opacity: 1;
+  }
+}
+.rc-inline > td {
+  padding: 0;
+}
+.rc-inline-box {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  display: grid;
+  gap: 10px;
+  width: 100cqw;
+  padding: 10px 16px 12px 96px;
+  white-space: normal;
+}
+.rc-inline-box .rc-comment {
+  background: var(--color-surface);
+  font-family: var(--font-sans);
+}
+.rc-composer {
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+}
+.rc-legend {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-line);
+  font: 400 var(--text-xs) / 1.3 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rc-legend > span::before {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 14px;
+  margin-right: 8px;
+  vertical-align: middle;
+  background: var(--color-ink);
+}
+.rc-legend > [data-by="model"]::before {
+  background: var(--color-review);
+}
+
+/* --- Files changed --------------------------------------------------------------------------- */
+.rc-files {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.rc-files > .rc-quiet {
+  grid-column: 1 / -1;
+}
+.rc-filelist {
+  display: grid;
+  gap: 10px;
+  padding: 16px 12px;
+}
+.rc-filelist > .rc-kicker {
+  padding: 0 8px;
+}
+.rc-filelist ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rc-file,
+.rc-filepick {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.rc-file:hover {
+  background: var(--color-raised);
+}
+.rc-file[aria-current="true"] {
+  background: var(--color-raised);
+  border-left-color: var(--color-ink);
+}
+.rc-file-path {
+  display: grid;
+  min-width: 0;
+  font: 400 var(--text-xs) / 1.35 var(--font-mono);
+}
+.rc-file-path .rc-dir {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.rc-file-path .rc-name {
+  display: block;
+  font-size: var(--text-sm);
+}
+.rc-file-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font: 500 var(--text-xs) / 1.3 var(--font-sans);
+  min-width: 0;
+}
+.rc-stat {
+  font-family: var(--font-mono);
+}
+.rc-count-chip {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-ink) 12%, transparent);
+  font: 600 var(--text-xs) / 1.3 var(--font-sans);
+  color: var(--color-ink);
+}
+.rc-count-chip[data-by="model"] {
+  background: color-mix(in srgb, var(--color-review) 22%, transparent);
+  color: var(--color-review);
+}
+.rc-pane {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.rc-pane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 14px 18px;
+}
+.rc-pane-title {
+  min-width: 0;
+  margin: 0;
+  font: 400 var(--text-base) / 1.3 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.rc-pane > .rc-hint {
+  padding: 0 18px 12px;
+}
+.rc-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rc-nodiff {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  padding: 8px 18px 22px;
+}
+.rc-nodiff-text {
+  margin: 0;
+  max-width: 62ch;
+  font: 400 var(--text-md) / 1.55 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rc-nodiff-text strong {
+  color: var(--color-ink);
+}
+
+/* --- Side cards ------------------------------------------------------------------------------ */
+.rc-card {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 20px;
+}
+.rc-card > :not(.ui-section-header) {
+  margin-inline: 20px;
+  min-width: 0;
+}
+.rc-card > p {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.rc-criteria,
+.rc-rows,
+.rc-sidefiles {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.rc-sidefiles {
+  gap: 14px;
+}
+.rc-criterion label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  font: 400 var(--text-base) / 1.45 var(--font-sans);
+  cursor: pointer;
+}
+.rc-check {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--color-done);
+}
+.rc-session-tick {
+  font-size: var(--text-xs);
+}
+.rc-sidefile {
+  display: grid;
+  gap: 2px;
+  color: inherit;
+  text-decoration: none;
+}
+.rc-sidefile:hover .rc-name {
+  text-decoration: underline;
+}
+.rc-row {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  min-width: 0;
+}
+.rc-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  font: 500 var(--text-sm) / 1.3 var(--font-sans);
+}
+.rc-row-head > time {
+  margin-left: auto;
+  font-size: var(--text-xs);
+}
+.rc-row-text {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.rc-pre {
+  white-space: pre-wrap;
+}
+.rc-row-foot {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+}
+.rc-row-foot a {
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
+/* --- The verdict bar ------------------------------------------------------------------------- */
+.rc-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow:
+    0 -10px 24px color-mix(in srgb, var(--color-ground) 80%, transparent),
+    inset 0 0 0 1px var(--color-line);
+}
+.rc-bar-field {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.rc-bar-hint {
+  flex: 0 1 300px;
+  min-width: 0;
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rc-bar-merged {
+  flex-wrap: nowrap;
+}
+.rc-bar-merged:focus {
+  outline: none;
+}
+.rc-bar-merged .rc-bar-hint {
+  flex: 1;
+  font-size: var(--text-base);
+}
+.rc-bar-merged .rc-bar-hint strong {
+  color: var(--color-ink);
+}
+.rc-bar-error {
+  flex: 1 0 100%;
+}
+.rc-bar-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font: 700 var(--text-md) / 1.2 var(--font-sans);
+  cursor: pointer;
+}
+
+/* --- Phone ----------------------------------------------------------------------------------- */
+@media (max-width: 860px) {
+  .rc-page {
+    gap: 16px;
+  }
+  .rc-columns,
+  .rc-files {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .rc-main {
+    gap: 16px;
+  }
+  .rc-finding {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    padding: 6px 0 6px 12px;
+    align-items: start;
+  }
+  .rc-finding > .rc-num {
+    margin-top: 4px;
+  }
+  .rc-finding > .ui-button {
+    align-self: center;
+  }
+  .rc-finding-body {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  .rc-comment {
+    padding: 12px 14px 6px;
+  }
+  .rc-snippet {
+    margin: 0 -14px;
+  }
+  .rc-snippet pre {
+    padding-inline: 14px;
+  }
+  .rc-comment-actions {
+    margin-left: -10px;
+  }
+  .rc-body {
+    font-size: var(--text-md);
+  }
+  .rc-pane-head {
+    padding: 12px 14px;
+  }
+  .rc-inline-box {
+    padding: 8px 8px 10px 8px;
+  }
+  /* A phone's gutter is the line number, one button over the whole cell. */
+  .rc-number-button {
+    display: block;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: right;
+    cursor: pointer;
+  }
+  .rc-no {
+    min-width: 28px;
+  }
+  .rc-filepick {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    background: var(--color-raised);
+    border-left-color: var(--color-ink);
+    min-height: 44px;
+  }
+  .rc-filepick > .rc-file-path,
+  .rc-filepick > .rc-file-meta {
+    grid-column: 1;
+  }
+  .rc-filepick > .icon {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .rc-filepick-card {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+  }
+  .rc-pager {
+    justify-content: space-between;
+    width: 100%;
+  }
+  .rc-pane {
+    padding: 0;
+  }
+  .rc-pane-foot {
+    padding: 14px;
+  }
+  .rc-nodiff {
+    padding: 14px 14px 18px;
+  }
+  .rc-file {
+    min-height: 44px;
+  }
+  .rc-card > :not(.ui-section-header) {
+    margin-inline: 16px;
+  }
+  /* The bar sits above the tab bar (72 px and the safe area) and goes down with it: the tab bar slides
+     away on a scroll down, and the bar takes the screen's edge. */
+  .rc-bar {
+    bottom: calc(72px + env(safe-area-inset-bottom));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 12px;
+    margin-inline: -16px;
+    padding: 6px 16px 10px;
+    border-radius: 0;
+    background: var(--color-rail);
+    box-shadow: 0 -1px 0 var(--color-line);
+  }
+  .shell-mobile:has(.app-tabbar[data-state="hidden"]) .rc-bar {
+    bottom: env(safe-area-inset-bottom);
+  }
+  .rc-bar-hint {
+    grid-column: 1 / -1;
+    flex: none;
+    font-size: var(--text-xs);
+  }
+  .rc-bar-merged {
+    display: flex;
+    flex-wrap: wrap;
+    padding-block: 10px;
+  }
+  .rc-bar-merged .rc-bar-hint {
+    flex: 1 1 200px;
+    font-size: var(--text-sm);
+  }
+}

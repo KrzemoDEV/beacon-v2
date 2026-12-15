@@ -13,6 +13,7 @@ export type EnrollmentCreated = components["schemas"]["EnrollmentCreated"];
 export type EnrollmentStatus = components["schemas"]["EnrollmentStatus"];
 export type Project = components["schemas"]["ProjectOut"];
 export type UnassignedRepo = components["schemas"]["UnassignedRepo"];
+export type ProjectCreate = components["schemas"]["ProjectCreate"];
 export type TaskSummary = components["schemas"]["TaskSummary"];
 export type TaskDetail = components["schemas"]["TaskDetail"];
 export type TaskStatus = components["schemas"]["TaskStatus"];
@@ -27,6 +28,9 @@ export type ReviewComment = components["schemas"]["CommentOut"];
 export type CodeReview = components["schemas"]["ReviewOut"];
 export type ReviewRun = components["schemas"]["RunOut"];
 export type ReviewEvent = components["schemas"]["ReviewEvent"];
+export type ReviewActivity = components["schemas"]["ActivityOut"];
+export type Criterion = components["schemas"]["CriterionOut"];
+export type CriterionCheck = components["schemas"]["CriterionCheck"];
 export type CommentSide = components["schemas"]["CommentSide"];
 export type DraftIn = components["schemas"]["DraftIn"];
 export type SubmitIn = components["schemas"]["SubmitIn"];
@@ -105,11 +109,6 @@ export async function request<T>(path: string, init?: RequestOptions): Promise<T
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   });
-}
-
-/** The response as text, for the plain-text endpoints (the ledger digest). */
-export async function requestText(path: string, init?: RequestOptions): Promise<string> {
-  return call(path, init, (response) => response.text());
 }
 
 /**
@@ -233,16 +232,13 @@ export const api = {
     }),
   projects: () => request<Project[]>("/api/projects"),
   project: (slug: string) => request<Project>(`/api/projects/${encodeURIComponent(slug)}`),
-  createProject: (body: { slug: string; name: string; kb_path?: string }) =>
+  createProject: (body: ProjectCreate) =>
     request<Project>("/api/projects", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   // Only the fields present change; `kb_path: null` clears the path.
-  updateProject: (
-    slug: string,
-    body: { name?: string; kb_path?: string | null; review_guidelines?: string | null },
-  ) =>
+  updateProject: (slug: string, body: components["schemas"]["ProjectPatch"]) =>
     request<Project>(`/api/projects/${encodeURIComponent(slug)}`, {
       method: "PATCH",
       body: JSON.stringify(body),
@@ -307,6 +303,15 @@ export const api = {
     ),
   // The pull request's files and diff are read from GitHub on every call.
   review: (taskId: string) => request<ReviewPage>(`/api/tasks/${encodeURIComponent(taskId)}/review`),
+  // Comments, reviews and runs from Beacon's own database only (no GitHub call): cheap to poll.
+  reviewActivity: (taskId: string) =>
+    request<ReviewActivity>(`/api/tasks/${encodeURIComponent(taskId)}/review/activity`),
+  // The owner checks (or unchecks) acceptance criterion `n`; 409 `criteria_changed` when its text moved on.
+  checkCriterion: (taskId: string, n: number, body: CriterionCheck) =>
+    request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/criteria/${n}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   addComment: (taskId: string, body: DraftIn) =>
     request<ReviewComment>(`/api/tasks/${encodeURIComponent(taskId)}/review/comments`, {
       method: "POST",

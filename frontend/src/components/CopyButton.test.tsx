@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, vi } from "vitest";
+import { stubViewport } from "../test/viewport";
 import { CopyButton, IdLine } from "./CopyButton";
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -56,4 +58,33 @@ test("a page without the Clipboard API (plain http) falls back the same way", as
   await user.click(screen.getByRole("button", { name: "Copy session ID" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent(ID);
+});
+
+test("an icon-only copy button is named by its words, copies, and still announces Copied", async () => {
+  const user = userEvent.setup();
+  render(<CopyButton iconOnly value="billing-api" text="Copy" what="slug" />);
+  const button = screen.getByRole("button", { name: "Copy slug" });
+
+  await user.click(button);
+
+  expect(await navigator.clipboard.readText()).toBe("billing-api");
+  expect(button).toHaveTextContent("");
+  expect(screen.getByRole("status")).toHaveTextContent("Copied");
+});
+
+test("an icon-only copy button is the 44 px target on a phone", () => {
+  stubViewport(true);
+  render(<CopyButton iconOnly value="billing-api" what="slug" />);
+
+  expect(screen.getByRole("button", { name: "Copy slug" })).toHaveAttribute("data-size", "lg");
+});
+
+test("a refused clipboard still shows the value to copy by hand beside an icon-only button", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new DOMException("denied", "NotAllowedError"));
+  render(<CopyButton iconOnly value="billing-api" what="slug" />);
+
+  await user.click(screen.getByRole("button", { name: "Copy slug" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Copy it by hand: billing-api");
 });

@@ -2,13 +2,17 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import {
   CLOSED_VISIBLE,
-  closedLabel,
   closedSummary,
   columnOf,
   groupByLane,
+  laneTotals,
   leaseFraction,
   openTaskCount,
+  priorityHint,
+  priorityLevel,
   shortId,
+  statusCounts,
+  taskRef,
   useNow,
   waitingOn,
 } from "./tasks";
@@ -28,9 +32,9 @@ const ALL_STATUSES: TaskStatus[] = [
 
 test.each([
   ["queued", "queued"],
-  ["assigned", "in progress"],
-  ["in_progress", "in progress"],
-  ["blocked", "in progress"],
+  ["assigned", "active"],
+  ["in_progress", "active"],
+  ["blocked", "active"],
   ["review", "review"],
   ["done", "closed"],
   ["failed", "closed"],
@@ -50,14 +54,14 @@ test("grouping keeps the server's order and loses no task", () => {
   expect(CLOSED_VISIBLE).toBeGreaterThan(0);
 });
 
-test("the closed summary counts each outcome and leaves out zeros", () => {
-  const closed = [
-    task({ status: "done" }),
-    task({ status: "done" }),
-    task({ status: "cancelled" }),
-  ];
-  expect(closedSummary(closed)).toBe("2 done · 1 cancelled");
-  expect(closedSummary([])).toBe("");
+test("a blocked task comes first in the Active lane, the server's order kept otherwise", () => {
+  const lanes = groupByLane([
+    task({ task_id: "w1", status: "in_progress" }),
+    task({ task_id: "b1", status: "blocked" }),
+    task({ task_id: "a1", status: "assigned" }),
+    task({ task_id: "b2", status: "blocked" }),
+  ]);
+  expect(lanes.active.map((t) => t.task_id)).toEqual(["b1", "b2", "w1", "a1"]);
 });
 
 test("a task waits only for a dependency that is not done", () => {
@@ -103,11 +107,47 @@ test("a long session id is shortened and a short one is kept", () => {
   expect(shortId("s1")).toBe("s1");
 });
 
-test("closed tasks say how long ago, with yesterday spelled out", () => {
-  const now = Date.parse("2026-11-21T12:00:00Z");
-  expect(closedLabel("2026-11-21T10:00:00Z", now)).toBe("Closed 2 h ago");
-  expect(closedLabel("2026-11-20T10:00:00Z", now)).toBe("Closed yesterday");
-  expect(closedLabel("2026-11-18T12:00:00Z", now)).toBe("Closed 3 d ago");
+test("a long task id is shortened to a handful of characters and a short one is kept", () => {
+  expect(taskRef("4f1c9d2a0b7a2e55")).toBe("t-4f1c9d");
+  expect(taskRef("t-1042")).toBe("t-1042");
+});
+
+test.each([
+  [-1000, 0],
+  [0, 0],
+  [2, 2],
+  [3, 3],
+  [7, 3],
+  [1000, 3],
+] as const)("priority %i is shown as P%i", (priority, level) => {
+  expect(priorityLevel(priority)).toBe(level);
+});
+
+test("a priority says how it sorts against the others", () => {
+  expect(priorityHint(1)).toBe("P1 · soon: picked before P0, after P2 and P3");
+  expect(priorityHint(0)).toBe("P0 · normal: picked after P1, P2 and P3");
+  expect(priorityHint(3)).toBe("P3 · urgent: picked before P0, P1 and P2");
+});
+
+describe("the server's counts", () => {
+  const by = { queued: 2, assigned: 1, in_progress: 2, blocked: 1, review: 1, done: 7, failed: 1, cancelled: 2 };
+  const counts = { by_status: by, by_project: [{ project_id: "p1", by_status: { ...by, queued: 1 } }] };
+
+  test("a lane counts every status it holds, whatever the list loaded", () => {
+    expect(laneTotals(by)).toEqual({ queued: 2, active: 4, review: 1, closed: 10 });
+  });
+
+  test("one project's counts, none for a project without tasks, all of them without a filter", () => {
+    expect(statusCounts(counts, "p1").queued).toBe(1);
+    expect(statusCounts(counts, "nobody").queued).toBe(0);
+    expect(statusCounts(counts, undefined)).toBe(by);
+  });
+
+  test("the older closed work says how it ended, less what the lane already shows", () => {
+    const shown = [task({ status: "done" }), task({ status: "failed" }), task({ status: "done" })];
+    expect(closedSummary(by, shown)).toBe("5 done · 2 cancelled");
+    expect(closedSummary({ done: 0, failed: 0, cancelled: 0 })).toBe("");
+  });
 });
 
 describe("useNow", () => {

@@ -20,7 +20,8 @@ type Props = {
   title: string;
   /** Muted words at the end of a Popover's heading line. Not shown in a sheet. */
   hint?: string;
-  footer?: ReactNode;
+  /** The footer's buttons. Given as a function it receives the same api as `children`: its `close` ends the overlay (and returns the focus), so no open state needs to be kept just for it. */
+  footer?: ReactNode | ((api: ResponsiveOverlayApi) => ReactNode);
   children: (api: ResponsiveOverlayApi) => ReactNode;
   /**
    * What the trigger opens. `dialog` (default): the overlay is a dialog named by `title`.
@@ -60,7 +61,9 @@ export function ResponsiveOverlay({
   const overlay = useOverlayTrigger({ open, onOpenChange, haspopup, openOnArrowDown });
   const { close } = overlay;
   const dialog = haspopup === "dialog";
-  const body = children({ close: () => close("action"), panelId: overlay.panelId, sheet: mobile });
+  const api: ResponsiveOverlayApi = { close: () => close("action"), panelId: overlay.panelId, sheet: mobile };
+  const body = children(api);
+  const foot = typeof footer === "function" ? footer(api) : footer;
 
   return (
     <>
@@ -71,7 +74,7 @@ export function ResponsiveOverlay({
             open
             onClose={() => close("action")}
             title={title}
-            footer={footer}
+            footer={foot}
             id={dialog ? overlay.panelId : undefined}
           >
             {body}
@@ -84,7 +87,7 @@ export function ResponsiveOverlay({
             role={dialog ? "dialog" : "none"}
             title={dialog ? title : undefined}
             hint={dialog ? hint : undefined}
-            footer={footer}
+            footer={foot}
             placement={placement}
             align={align}
             width={width}

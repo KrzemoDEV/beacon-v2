@@ -1,385 +1,283 @@
-import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
-import { CopyButton } from "../../components/CopyButton";
-import { PlusIcon } from "../../components/icons";
+import { useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router";
+import type { LedgerEntryIn } from "../../api/ledger";
+import { ListIcon, LockIcon, PlusIcon } from "../../components/icons";
+import { AddEntryModal } from "../../components/project/AddEntryModal";
+import type { LedgerLookup } from "../../components/project/EntryLinks";
+import { LedgerEntryCard } from "../../components/project/LedgerEntryCard";
 import {
-  DECIDABLE,
-  type LedgerEntry,
-  type LedgerEntryIn,
-  WRITABLE_TYPES,
-  ledgerApi,
-  newUlid,
-} from "../../api/ledger";
-import {
-  authorLabel,
-  bodyText,
-  useLedgerCurrent,
-  useLedgerEntries,
-  useLedgerSearch,
-  useRefreshLedger,
-  verdictsByProposal,
-} from "../../ledger";
-import { ago } from "../../sessions";
+  STATUS_CHOICES,
+  TYPE_TABS,
+  TYPE_TAB_VALUES,
+  type StatusChoice,
+  type TypeTab,
+  isDecidedProposal,
+  missingTargets,
+  statusOptions,
+  tabCount,
+  typesOf,
+} from "../../components/project/ledgerView";
+import { PageError } from "../../components/shell/PageError";
+import { Button, Card, EmptyState, SearchField, Select, SegmentedTabs, Skeleton } from "../../components/ui";
+import { useLedgerCounts, useLedgerCurrent, useLedgerEntries, useLedgerSearch, useLedgerTargets } from "../../ledger";
+import { useIsMobile } from "../../useIsMobile";
 
-// The filters offered above the list: label -> the API's `types` value.
-const FILTERS: [string, string][] = [
-  ["All", ""],
-  ["Decisions", "decision,convention"],
-  ["Questions", "question,answer"],
-  ["Findings", "finding"],
-  ["Handoffs", "handoff"],
-  ["Status", "status"],
-  ["Checkpoints", "checkpoint"],
-];
+/** The value of a URL parameter when it is one of `allowed`; a stale or edited link falls back. */
+function choice<T extends string>(raw: string | null, allowed: readonly T[], fallback: T): T {
+  return allowed.find((value) => value === raw) ?? fallback;
+}
+
+const INITIAL_TYPE: Record<TypeTab, LedgerEntryIn["type"]> = {
+  all: "finding",
+  decisions: "decision",
+  questions: "question",
+  findings: "finding",
+  handoffs: "handoff",
+  status: "status",
+  checkpoints: "finding",
+};
 
 /**
- * The project's ledger, newest first. Entries are agent-written text: they
- * are rendered as text only (React escapes it), never as HTML or links.
+ * The project's ledger, newest first, a page at a time. The type tabs, the status and the search
+ * live in the address (`?tab=ledger&type=decisions&status=needs_you&q=pool`), so a link opens the
+ * same view and Back leaves it as it was. The counts on the tabs and in the status list are over
+ * the whole ledger, from the server, not over what is loaded. Entries are agent-written text:
+ * rendered as text only, never as markup or links.
  */
 export function LedgerTab({ slug, archived }: { slug: string; archived: boolean }) {
-  const [types, setTypes] = useState("");
-  const [typed, setTyped] = useState("");
-  const [search, setSearch] = useState("");
-  const [showDecided, setShowDecided] = useState(false);
-  const listed = useLedgerEntries(slug, { types });
-  const found = useLedgerSearch(slug, search);
-  const query = search ? found : listed;
-  const entries = query.data ?? [];
-  // A proposal stays `proposed` in the log forever (nothing is edited); it is
-  // open only while the compacted view still lists it as a subject's pending one.
-  const open = new Set(
-    (useLedgerCurrent(slug).data ?? []).flatMap((item) => (item.pending ? [item.pending.id] : [])),
+  const phone = useIsMobile();
+  const [params, setParams] = useSearchParams();
+  const tab = choice(params.get("type"), TYPE_TAB_VALUES, "all");
+  const status = choice<StatusChoice>(params.get("status"), STATUS_CHOICES, "any");
+  const q = (params.get("q") ?? "").trim();
+  const showDecided = params.get("decided") === "1";
+  const [typed, setTyped] = useState(q);
+  const [adding, setAdding] = useState(false);
+
+  /** Filtering is not navigation: it replaces the history entry. `null` removes a parameter. */
+  function change(updates: Record<string, string | null>) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(updates)) {
+      if (value === null) next.delete(key);
+      else next.set(key, value);
+    }
+    setParams(next, { replace: true });
+  }
+
+  const counts = useLedgerCounts(slug);
+  const listed = useLedgerEntries(slug, { types: typesOf(tab) || undefined, status: status === "any" ? undefined : status });
+  const found = useLedgerSearch(slug, q);
+  const current = useLedgerCurrent(slug);
+
+  const loaded = q ? (found.data ?? []) : (listed.data?.pages.flat() ?? []);
+  const targets = useLedgerTargets(slug, missingTargets(loaded));
+  const lookup: LedgerLookup = {
+    byId: new Map([...(targets.data ?? []), ...loaded].map((entry) => [entry.id, entry])),
+    bySeq: new Map([...(targets.data ?? []), ...loaded].map((entry) => [entry.seq, entry])),
+    // The proposal stays `proposed` in the log forever (nothing is edited): it needs you only while
+    // the compacted view lists it as its subject's pending one.
+    pending: new Set((current.data ?? []).flatMap((item) => (item.pending ? [item.pending.id] : []))),
+    current: new Map((current.data ?? []).map((item) => [item.subject, item])),
+  };
+
+  // Accepting a proposal appends an accepted copy, so the log holds the same text twice: the verdict
+  // is the entry that counts and the decided proposal is left out unless asked for.
+  const decidedCount = counts.data ? tabCount(counts.data, tab, "decided") : 0;
+  const hideDecided = !q && status === "any" && !showDecided;
+  const shown = hideDecided ? loaded.filter((entry) => !isDecidedProposal(entry)) : loaded;
+  const decidedSeqs = loaded.filter(isDecidedProposal).map((entry) => entry.seq);
+
+  const query = q ? found : listed;
+  const filtered = tab !== "all" || status !== "any";
+  const nothingAtAll = !filtered && !q && (counts.data ? counts.data.total === 0 : listed.data?.pages[0]?.length === 0);
+
+  function search(event: FormEvent) {
+    event.preventDefault();
+    change({ q: typed.trim() || null });
+  }
+
+  const addButton = (
+    <Button variant={nothingAtAll ? "primary" : "secondary"} size={phone ? "lg" : "md"} icon={<PlusIcon />} aria-label="Add entry" onClick={() => setAdding(true)}>
+      {phone && !nothingAtAll ? "Add" : "Add entry"}
+    </Button>
   );
-  // Accepting a proposal appends an accepted copy of it, so the log holds the same
-  // text twice. The verdict is the row that counts; the proposal it came from is
-  // hidden unless asked for, and points at its verdict when shown.
-  const verdicts = verdictsByProposal(entries);
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  const decidedCount = entries.filter((entry) => verdicts.has(entry.id)).length;
-  const shown = showDecided ? entries : entries.filter((entry) => !verdicts.has(entry.id));
+
+  if (nothingAtAll) {
+    return (
+      <>
+        <Card>
+          <EmptyState
+            tone="projects"
+            icon={<ListIcon />}
+            title="No entries yet"
+            actions={archived ? undefined : addButton}
+          >
+            Agents write here with <code>beacon-log</code> or the <code>ledger_append</code> MCP tool: findings, questions, handoffs
+            and proposed decisions.{archived ? "" : " Record a decision yourself with Add entry."}
+          </EmptyState>
+        </Card>
+        {adding && <AddEntryModal slug={slug} initialType={INITIAL_TYPE[tab]} recent={loaded} onClose={() => setAdding(false)} />}
+      </>
+    );
+  }
+
+  const tabs = (
+    <SegmentedTabs
+      label="Entry type"
+      fill={false}
+      value={tab}
+      onChange={(value) => change({ type: value === "all" ? null : value })}
+      items={TYPE_TABS.map((t) => ({
+        value: t.value,
+        label: t.label,
+        count: counts.data ? tabCount(counts.data, t.value, "all") : undefined,
+      }))}
+    />
+  );
+  const statusSelect = (
+    <Select
+      label="Status"
+      value={status}
+      block={phone}
+      onChange={(value) => change({ status: value === "any" ? null : value })}
+      options={statusOptions(counts.data, tab)}
+      footer="Totals over the whole ledger, for the type tab above"
+    />
+  );
+  const decidedToggle =
+    status === "any" && !q && decidedCount > 0 ? (
+      <label className="proj-check">
+        <input type="checkbox" checked={showDecided} onChange={(e) => change({ decided: e.target.checked ? "1" : null })} />
+        {phone ? (
+          <span>
+            Decided<span className="visually-hidden"> proposals</span> ({decidedCount})
+          </span>
+        ) : (
+          <span>
+            Show the {decidedCount} decided {decidedCount === 1 ? "proposal" : "proposals"}
+            {decidedSeqs.length === decidedCount && decidedCount <= 3 && ` (${decidedSeqs.map((n) => `#${n}`).join(", ")})`}
+          </span>
+        )}
+      </label>
+    ) : null;
+  const searchBox = (
+    <form role="search" className="proj-search" onSubmit={search}>
+      <SearchField
+        label="Search the ledger"
+        value={typed}
+        maxLength={200}
+        shortcut="/"
+        onChange={(value) => {
+          setTyped(value);
+          if (value === "" && q) change({ q: null });
+        }}
+      />
+    </form>
+  );
 
   return (
-    <>
-      {!archived && <AppendForm slug={slug} />}
-      <div className="card">
-        <div className="card-header">
-          <h2 className="card-title">Ledger</h2>
-          <span className="spacer" />
-          <label className="inline-field">
-            Show{" "}
-            <select
-              value={types}
-              disabled={search !== ""}
-              onChange={(e) => setTypes(e.target.value)}
-            >
-              {FILTERS.map(([label, value]) => (
-                <option key={label} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <form
-            className="row-form"
-            role="search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setSearch(typed.trim());
-            }}
-          >
-            <input
-              aria-label="Search the ledger"
-              placeholder="Search"
-              value={typed}
-              maxLength={200}
-              onChange={(e) => setTyped(e.target.value)}
-            />
-            {search && (
-              <button
-                type="button"
-                className="btn-ghost"
+    <div className="proj-ledger">
+      {q ? (
+        <div className="proj-toolbar">
+          {searchBox}
+          {!archived && addButton}
+        </div>
+      ) : phone ? (
+        <>
+          <div className="proj-toolbar">
+            {searchBox}
+            {!archived && addButton}
+          </div>
+          <div className="proj-scroll-x">{tabs}</div>
+          <div className="proj-toolbar" data-row="status">
+            {statusSelect}
+            {decidedToggle}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="proj-toolbar" data-row="tabs">
+            {tabs}
+            {decidedToggle}
+          </div>
+          <div className="proj-toolbar">
+            {statusSelect}
+            {searchBox}
+            <span className="proj-toolbar-end">{!archived && addButton}</span>
+          </div>
+        </>
+      )}
+
+      {q && !found.isPending && (
+        <p className="proj-muted" role="status">
+          {found.data?.length ?? 0} {found.data?.length === 1 ? "match" : "matches"} for “{q}” ·{" "}
+          <Button variant="ghost" size={phone ? "lg" : "sm"} onClick={() => { setTyped(""); change({ q: null }); }}>
+            Clear search
+          </Button>
+        </p>
+      )}
+
+      {counts.error && (
+        <PageError title="Could not load the counts" tone="waiting" error={counts.error} onRetry={() => void counts.refetch()}>
+          The list below is not affected.
+        </PageError>
+      )}
+      {current.error && (
+        <PageError title="Could not read which proposals wait" tone="waiting" error={current.error} onRetry={() => void current.refetch()}>
+          Accept and Reject are unavailable until it loads. The entries below are not affected.
+        </PageError>
+      )}
+      {query.error && (
+        <PageError title="Could not load the ledger" error={query.error} onRetry={() => void query.refetch()}>
+          {loaded.length > 0 ? "What is shown is from the last time it loaded." : undefined}
+        </PageError>
+      )}
+      {query.isPending && query.fetchStatus !== "idle" && <Skeleton kind="card" count={4} label="Loading the ledger" />}
+
+      {!query.isPending && !query.error && shown.length === 0 && (
+        <Card>
+          <EmptyState
+            size="sm"
+            live
+            title={q ? `Nothing matches “${q}”` : "No entries match these filters"}
+            actions={
+              <Button
+                size={phone ? "lg" : "sm"}
                 onClick={() => {
                   setTyped("");
-                  setSearch("");
+                  change({ type: null, status: null, q: null, decided: null });
                 }}
               >
-                Clear
-              </button>
-            )}
-          </form>
-        </div>
-        {query.error && <p role="alert">{query.error.message}</p>}
-        {query.isPending && query.fetchStatus !== "idle" ? (
-          <p className="empty">Loading…</p>
-        ) : entries.length === 0 ? (
-          <p className="empty">
-            {search
-              ? "Nothing matches."
-              : "No entries yet. Agents write with beacon-log or the ledger_append MCP tool."}
-          </p>
-        ) : (
-          <>
-            {decidedCount > 0 && (
-              <label className="inline-field ledger-decided-toggle">
-                <input
-                  type="checkbox"
-                  checked={showDecided}
-                  onChange={(e) => setShowDecided(e.target.checked)}
-                />
-                Show the {decidedCount} decided {decidedCount === 1 ? "proposal" : "proposals"}
-              </label>
-            )}
-            <ul className="ledger-list entry-list">
-              {shown.map((entry) => (
-                <EntryRow
-                  key={entry.id}
-                  slug={slug}
-                  entry={entry}
-                  open={open.has(entry.id)}
-                  verdict={verdicts.get(entry.id)}
-                  origin={entry.derived_from.map((id) => byId.get(id)).find(Boolean)}
-                />
-              ))}
-            </ul>
-          </>
-        )}
-      </div>
-    </>
-  );
-}
-
-/** The row's tone: what its left edge says at a glance. */
-function tone(entry: LedgerEntry, pending: boolean, verdict: LedgerEntry | undefined): string {
-  if (entry.retracted || entry.quarantined) return "stale";
-  if (pending) return "is-pending";
-  if (verdict) return "is-decided";
-  if (entry.status === "accepted") return "is-accepted";
-  if (entry.status === "rejected") return "is-rejected";
-  return "";
-}
-
-function EntryRow({
-  slug,
-  entry,
-  open,
-  verdict,
-  origin,
-}: {
-  slug: string;
-  entry: LedgerEntry;
-  open: boolean;
-  /** The entry that accepted or rejected this proposal, when it is in the list. */
-  verdict?: LedgerEntry;
-  /** The proposal this verdict decided, when it is in the list. */
-  origin?: LedgerEntry;
-}) {
-  const refresh = useRefreshLedger();
-  const [retracting, setRetracting] = useState(false);
-  const [reason, setReason] = useState("");
-  const act = useMutation({
-    mutationFn: (action: "accept" | "reject" | "retract") =>
-      action === "retract"
-        ? ledgerApi.retract(slug, entry.id, reason.trim())
-        : ledgerApi[action](slug, entry.id),
-    onSuccess: () => {
-      setRetracting(false);
-      return refresh();
-    },
-  });
-  const body = bodyText(entry);
-  const hidden = entry.retracted || entry.quarantined;
-  const pending = open && DECIDABLE.has(entry.type) && entry.status === "proposed" && !hidden;
-  const canRetract = !hidden && entry.type !== "retraction" && entry.type !== "checkpoint";
-  const fromProposal = entry.derived_from.length > 0 && DECIDABLE.has(entry.type);
-
-  return (
-    <li id={`ledger-${entry.seq}`} className={`card ledger-entry ${tone(entry, pending, verdict)}`}>
-      <div className="ledger-entry-head">
-        <span className="chip chip-ledger">{entry.type}</span>
-        {entry.status && (
-          <span className={`chip ledger-status ledger-status-${entry.status}`}>{entry.status}</span>
-        )}
-        {pending && <span className="chip ledger-status ledger-status-waiting">needs you</span>}
-        {entry.subject && <span className="mono ledger-subject">{entry.subject}</span>}
-        <span className="spacer" />
-        <span className="meta mono" title={entry.id}>
-          #{entry.seq}
-        </span>
-        {/* The ULID, not the number: what an agent passes as `answers`, `supersedes` or `refs`. */}
-        <CopyButton value={entry.id} text="Copy ID" what={`of #${entry.seq}`} />
-      </div>
-      <p className="ledger-summary">{entry.summary}</p>
-      {verdict && (
-        <p className="ledger-link">
-          {verdict.status === "accepted" ? "Accepted" : "Rejected"} by {authorLabel(verdict)} as{" "}
-          <a href={`#ledger-${verdict.seq}`}>#{verdict.seq}</a>, {ago(verdict.provenance.time)} ago
-        </p>
-      )}
-      {fromProposal && (
-        <p className="ledger-link">
-          {origin
-            ? `From #${origin.seq}, proposed by ${authorLabel(origin)} ${ago(origin.provenance.time)} ago`
-            : "From an earlier proposal"}
-        </p>
-      )}
-      <div className="card-meta">
-        {authorLabel(entry)}
-        {entry.provenance.model && ` · ${entry.provenance.model}`} ·{" "}
-        <time dateTime={entry.provenance.time} title={entry.provenance.time}>
-          {ago(entry.provenance.time)} ago
-        </time>
-        {entry.confidence && ` · confidence ${entry.confidence}`}
-        {entry.visibility !== "shared" && <span className="chip chip-stale">{entry.visibility}</span>}
-        {entry.retracted && <span className="chip chip-stale">retracted</span>}
-        {entry.quarantined && <span className="chip chip-quarantined">quarantined</span>}
-      </div>
-      {body && (
-        <details>
-          <summary>Details</summary>
-          <pre className="text">{body}</pre>
-        </details>
-      )}
-      <div className="actions">
-        {pending && (
-          <>
-            <button
-              type="button"
-              className="btn-primary btn-sm"
-              disabled={act.isPending}
-              onClick={() => act.mutate("accept")}
-            >
-              Accept
-            </button>
-            <button
-              type="button"
-              className="btn-danger btn-sm"
-              disabled={act.isPending}
-              onClick={() => act.mutate("reject")}
-            >
-              Reject
-            </button>
-          </>
-        )}
-        {canRetract && !retracting && (
-          <button type="button" className="btn-ghost btn-sm" onClick={() => setRetracting(true)}>
-            Retract
-          </button>
-        )}
-      </div>
-      {retracting && (
-        <form
-          className="row-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            act.mutate("retract");
-          }}
-        >
-          <input
-            aria-label={`Why retract #${entry.seq}`}
-            placeholder="Why (kept in the ledger)"
-            value={reason}
-            maxLength={500}
-            onChange={(e) => setReason(e.target.value)}
-          />
-          <button type="submit" className="btn-danger btn-sm confirm" disabled={act.isPending}>
-            Retract #{entry.seq}
-          </button>
-          <button type="button" className="btn-ghost btn-sm" onClick={() => setRetracting(false)}>
-            Cancel
-          </button>
-        </form>
-      )}
-      {act.error && <p role="alert">{act.error.message}</p>}
-    </li>
-  );
-}
-
-function AppendForm({ slug }: { slug: string }) {
-  const refresh = useRefreshLedger();
-  const [type, setType] = useState<LedgerEntryIn["type"]>("finding");
-  const [subject, setSubject] = useState("");
-  const [summary, setSummary] = useState("");
-  const [accepted, setAccepted] = useState(true);
-  const decidable = DECIDABLE.has(type);
-  const add = useMutation({
-    mutationFn: () =>
-      ledgerApi.append(slug, {
-        id: newUlid(),
-        type,
-        summary: summary.trim(),
-        subject: decidable ? subject.trim() : null,
-        // A human's decision may be recorded as accepted at once; an
-        // agent's never is (the server forces it to proposed).
-        status: decidable ? (accepted ? "accepted" : "proposed") : null,
-        visibility: "shared",
-      }),
-    onSuccess: () => {
-      setSummary("");
-      setSubject("");
-      return refresh();
-    },
-  });
-
-  return (
-    <details className="disclosure">
-      <summary>
-        <PlusIcon />
-        Add an entry
-      </summary>
-      <form
-        className="form-grid"
-        onSubmit={(event) => {
-          event.preventDefault();
-          add.mutate();
-        }}
-      >
-        <label>
-          Type
-          <select
-            value={type}
-            onChange={(e) => setType(e.target.value as LedgerEntryIn["type"])}
+                {q ? "Clear search" : "Show everything"}
+              </Button>
+            }
           >
-            {WRITABLE_TYPES.map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
-        </label>
-        {decidable && (
-          <label>
-            Subject
-            <input
-              value={subject}
-              placeholder="db/pool"
-              maxLength={200}
-              required
-              onChange={(e) => setSubject(e.target.value)}
-            />
-          </label>
-        )}
-        <label>
-          Summary
-          <input
-            value={summary}
-            maxLength={200}
-            required
-            onChange={(e) => setSummary(e.target.value)}
-          />
-        </label>
-        {decidable && (
-          <label>
-            <input
-              type="checkbox"
-              checked={accepted}
-              onChange={(e) => setAccepted(e.target.checked)}
-            />{" "}
-            Accepted
-          </label>
-        )}
-        <button type="submit" className="btn-primary" disabled={add.isPending}>
-          Append
-        </button>
-      </form>
-      {add.error && <p role="alert">{add.error.message}</p>}
-    </details>
+            {q ? "The search reads summaries and texts, best match first." : "Change the type or the status to see more of the ledger."}
+          </EmptyState>
+        </Card>
+      )}
+
+      {shown.length > 0 && (
+        <ul className="proj-ledger-list" aria-label="Ledger entries, newest first">
+          {shown.map((entry) => (
+            <LedgerEntryCard key={entry.id} slug={slug} entry={entry} lookup={lookup} writable={!archived} />
+          ))}
+        </ul>
+      )}
+
+      {!q && listed.hasNextPage && (
+        <div className="proj-more">
+          <Button size={phone ? "lg" : "md"} block={phone} loading={listed.isFetchingNextPage} onClick={() => void listed.fetchNextPage()}>
+            Show older entries
+          </Button>
+        </div>
+      )}
+
+      <p className="proj-note">
+        <LockIcon />
+        Append-only: nothing here is edited. A wrong entry is retracted, which appends a retraction.
+      </p>
+      {adding && <AddEntryModal slug={slug} initialType={INITIAL_TYPE[tab]} recent={loaded} onClose={() => setAdding(false)} />}
+    </div>
   );
 }

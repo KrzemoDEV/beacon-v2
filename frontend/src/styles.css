@@ -21,16 +21,13 @@
  *               .card-footer   full-width strip at the bottom (the actions)
  *               .card-title    the card's title text; .card-meta  muted line under it
  *               .panel         older name for a plain bordered surface (forms, dialogs)
- *   Chips       .chip          square-ish label: .chip-project (folder + name),
- *               .chip-tool (tool name, mono), .task-chip (TaskStatusChip: coloured
- *               square + uppercase status), .chip-stale, .chip-quarantined, .chip-ledger
- *   Badge       .badge         small count next to a heading (the review queue's)
+ *   Chips       .chip          square-ish label: .chip-project (folder + name), .chip-stale
  *   Text        .kicker        small uppercase label (NOTICE, FINISHED, LEASE, column heads)
  *               .meta / .hint  muted secondary text; .mono  monospace
  *               .link-accent   yellow link (a task title linked from a card)
  *   Shell       the sidebar, page header, phone bars and gate screens are in styles/shell.css
  *   Forms       input, select, textarea are styled bare; .row-form  a row of labelled
- *               fields; .field-error  the message under a field
+ *               fields
  *   Tables      a bare <table> inside .table-wrap; th is a kicker-style header row
  *   Markdown    .md (formatted untrusted text), .prose-clamped (cut a long one),
  *               .raw-text (the "Show raw text" disclosure), .md-text (a whole one on a page)
@@ -38,8 +35,7 @@
  *               .banner  a bordered alert box
  *   Layout      .bar (a row: title, .spacer, actions), .actions (a row of buttons),
  *               .facts (a dt/dd grid)
- *   Page head   .hero  the head card of one task or session, tinted by its --tone;
- *               .tiles  a <dl> of fact tiles, each <div> coloured by its own --tone
+ *   Page head   .tiles  a <dl> of fact tiles, each <div> coloured by its own --tone
  *               (decoration: every tile names itself in words)
  *   Copy        .copy  CopyButton: the button, its "Copied" note, the fallback;
  *               .id-line  IdLine: label, the ID (.copy-value, selects whole), the button
@@ -67,11 +63,14 @@
 @import "./styles/sessions.css" layer(views);
 @import "./styles/tasks.css" layer(views);
 @import "./styles/chat.css" layer(views);
-@import "./styles/review.css" layer(views);
+@import "./styles/review-code.css" layer(views);
 @import "./styles/machines.css" layer(views);
+@import "./styles/projects.css" layer(views);
+@import "./styles/project.css" layer(views);
+@import "./styles/review-queue.css" layer(views);
 @import "./styles/settings.css" layer(views);
 @import "./styles/audit.css" layer(views);
-@import "./styles/other.css" layer(views);
+@import "./styles/project-knowledge.css" layer(views);
 @import "./styles/mobile.css" layer(views);
 
 @layer shared {
@@ -380,93 +379,9 @@
   .chip-project .icon {
     color: var(--color-ink-muted);
   }
-  .chip-tool {
-    font-family: var(--font-mono);
-  }
   .chip-stale {
     color: var(--color-ink-muted);
     background: transparent;
-  }
-  .chip-remove {
-    padding: 0 0.2rem;
-    color: inherit;
-    background: none;
-    border: none;
-  }
-  .chip-ledger {
-    color: var(--color-working);
-  }
-  .chip-quarantined {
-    color: var(--color-error);
-    border-color: color-mix(in srgb, var(--color-error) 55%, transparent);
-  }
-  /* KB link: page and ADR request states (with the state word in the chip). */
-  .chip-kb-ok,
-  .chip-kb-created {
-    color: var(--color-done);
-  }
-  .chip-kb-conflict,
-  .chip-kb-error,
-  .chip-kb-failed {
-    color: var(--color-error);
-  }
-  .chip-kb-detached,
-  .chip-kb-frozen,
-  .chip-kb-pending {
-    color: var(--color-ink-muted);
-  }
-  /* Task status (TaskStatusChip): a coloured square and the status in capitals,
-     so it never reads as a session's rounded status pill. */
-  .task-chip {
-    --tone: var(--color-idle);
-    font-size: 0.6875rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-  .task-chip::before {
-    content: "";
-    width: 0.55rem;
-    height: 0.55rem;
-    border-radius: 1px;
-    background: var(--tone);
-  }
-  .task-assigned {
-    --tone: var(--color-working);
-  }
-  .task-in_progress {
-    --tone: var(--color-working);
-  }
-  .task-blocked {
-    --tone: var(--color-waiting);
-  }
-  .task-review {
-    --tone: var(--color-review);
-    border-color: var(--color-review);
-  }
-  .task-done {
-    --tone: var(--color-done);
-  }
-  .task-failed {
-    --tone: var(--color-error);
-  }
-  .task-cancelled {
-    --tone: var(--color-idle);
-  }
-
-  /* --- Badge (a small count) ------------------------------------------------- */
-  .badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 1.5rem;
-    height: 1.5rem;
-    padding: 0 0.35rem;
-    font-size: 0.75rem;
-    font-weight: 700;
-    color: var(--color-ink);
-    border: 1.5px solid var(--color-ink-faint);
-    border-radius: var(--radius-pill);
   }
 
   /* --- Text ------------------------------------------------------------------ */
@@ -658,11 +573,6 @@
     font-size: 0.8125rem;
     color: var(--color-ink-muted);
   }
-  .field-error {
-    flex-basis: 100%;
-    margin: 0;
-    color: var(--color-error);
-  }
   .field-note {
     flex-basis: 100%;
     margin: 0;
@@ -738,56 +648,6 @@
   }
   .facts dd {
     margin: 0;
-  }
-  /* In-page tabs (a project's Sessions / Ledger / KB): a row of .tab buttons in a nav. */
-  nav:has(> .tab) {
-    display: flex;
-    gap: 0.25rem;
-  }
-  .tab {
-    color: var(--color-ink-muted);
-    background: none;
-    border: 1px solid transparent;
-  }
-  .tab.active {
-    color: var(--color-ink);
-    background: var(--color-raised);
-  }
-  /* A list of cards (ledger entries on the Review page and a project's Ledger tab). */
-  .ledger-list {
-    display: grid;
-    gap: 0.5rem;
-    padding: 0;
-    list-style: none;
-  }
-  .ledger-list .card.stale {
-    opacity: 0.6;
-  }
-
-  /* --- Page head: one task's or one session's ----------------------------------
-     The view sets --tone (the status colour) on the .hero; tiles set their own. */
-  .hero {
-    --tone: var(--color-ink-muted);
-    display: grid;
-    gap: 1rem;
-    padding: 1.1rem 1.25rem 1.25rem;
-    background: linear-gradient(
-      120deg,
-      color-mix(in srgb, var(--tone) 12%, var(--color-surface)),
-      var(--color-surface) 55%
-    );
-    border: 1px solid var(--color-line);
-    border-top: 3px solid var(--tone);
-    border-radius: var(--radius-lg);
-  }
-  .hero .bar {
-    margin-top: 0;
-  }
-  .hero .bar h2 {
-    margin: 0;
-    font-size: 1.375rem;
-    line-height: 1.3;
-    overflow-wrap: anywhere;
   }
   .tiles {
     display: grid;

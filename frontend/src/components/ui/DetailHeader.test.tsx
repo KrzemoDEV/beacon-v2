@@ -2,10 +2,14 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, MemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
+import { afterEach, vi } from "vitest";
+import { stubViewport } from "../../test/viewport";
 import { BackLink } from "./BackLink";
 import { Button } from "./Button";
 import { DetailHeader, MetaItem } from "./DetailHeader";
 import { StatusPill } from "./StatusPill";
+
+afterEach(() => vi.unstubAllGlobals());
 
 test("the header's title is the page heading, with the subtitle after it", () => {
   render(
@@ -85,4 +89,17 @@ test("a back link that replaces takes the page's own history entry, so Back does
 
   expect(router.state.location.pathname).toBe("/list");
   expect(router.state.historyAction).toBe("REPLACE");
+});
+
+test("actionsBelow puts the actions in a row under the header on a phone, and at its side on a desktop", () => {
+  const header = <DetailHeader tone="working" title="Billing API" actionsBelow actions={<Button>Edit details</Button>} />;
+  stubViewport(true);
+  const phone = render(header);
+  const edit = screen.getByRole("button", { name: "Edit details" });
+  expect(phone.container.querySelector("header")?.contains(edit)).toBe(false);
+  phone.unmount();
+
+  stubViewport(false);
+  const desktop = render(header);
+  expect(desktop.container.querySelector("header")?.contains(screen.getByRole("button", { name: "Edit details" }))).toBe(true);
 });

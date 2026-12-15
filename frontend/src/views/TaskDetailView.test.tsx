@@ -1,17 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
-import { countdown } from "../tasks";
-import {
-  FakeEventSource,
-  json,
-  lease,
-  project,
-  renderWithProviders,
-  routeFetch,
-  session,
-  task,
-} from "../test/fakes";
+import type { TaskDetail } from "../api/client";
+import { FakeEventSource, json, lease, project, renderWithProviders, routeFetch, session, task } from "../test/fakes";
+import { aiStatus } from "../test/fakes";
+import { stubViewport } from "../test/viewport";
 
 beforeEach(() => {
   FakeEventSource.instances = [];
@@ -19,441 +12,609 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const inFive = () => new Date(Date.now() + 5 * 60_000 + 500).toISOString();
+type Routes = Parameters<typeof routeFetch>[0];
 
-function held(overrides = {}) {
-  return task({
-    status: "in_progress",
-    permitted_tools: ["Bash", "Edit"],
-    assignment: lease({ brief_pending: false, delivered_at: "2026-11-21T12:00:05Z" }),
-    grants: [
-      {
-        grant_id: "g1",
-        tool: "Bash",
-        granted_at: new Date().toISOString(),
-        expires_at: inFive(),
-        granted_by_kind: "human",
-        reason: "assignment",
-      },
-    ],
-    ...overrides,
-  });
-}
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000 + 500).toISOString();
 
-test("countdown", () => {
-  const now = Date.parse("2026-11-21T12:00:00Z");
-  expect(countdown("2026-11-21T12:04:05Z", now)).toBe("4:05");
-  expect(countdown("2026-11-21T11:59:00Z", now)).toBe("expired");
-});
+const criteria = (...checks: [text: string, owner?: boolean, session?: boolean][]): TaskDetail["criteria"] =>
+  checks.map(([text, owner, bySession], i) => ({
+    n: i + 1,
+    text,
+    text_sha: `sha-${i + 1}`,
+    owner_checked_at: owner ? ago(5) : null,
+    session_checked_at: bySession ? ago(30) : null,
+  }));
 
-test("shows grants with a countdown, and revokes one", async () => {
+/** Everything the page reads, with the task as the server holds it (`current.value` may change between reads). */
+function serve(overrides: Partial<TaskDetail> = {}, extra: Routes = {}) {
+  const current = { value: task({ task_id: "t1", title: "Round totals", project_id: "p1", ...overrides }) };
   const fetchMock = routeFetch({
-    "GET /api/tasks/t1": () => json(200, held()),
-    "GET /api/tasks/t1/assignments": () => json(200, [lease()]),
+    "GET /api/tasks/t1": () => json(200, current.value),
+    "GET /api/tasks/t1/assignments": () => json(200, []),
+    "GET /api/tasks": () => json(200, [current.value]),
+    "GET /api/sessions": () => json(200, [session({ session_id: "s1", status: "working", machine: "mac-mini" })]),
     "GET /api/sessions/s1/messages": () => json(200, []),
-    "GET /api/sessions": () => json(200, [session({ status: "waiting" })]),
-    "DELETE /api/tasks/t1/grants/g1": () => json(204, null),
-  });
-  renderWithProviders("/tasks/t1");
-  const grant = (await screen.findByRole("button", { name: "Revoke Bash" })).closest("li")!;
-  expect(grant).toHaveTextContent(/5:0\d left/);
-  expect(grant).toHaveTextContent("made at assign");
-  // The session's own status sits beside the task's, as a separate badge.
-  expect(await screen.findByText("waiting")).toHaveAttribute("data-tone", "waiting");
-  expect(screen.getByTitle("task status")).toHaveTextContent("in progress");
-
-  await userEvent.click(within(grant).getByRole("button", { name: "Revoke Bash" }));
-  expect(fetchMock).toHaveBeenCalledWith(
-    "/api/tasks/t1/grants/g1",
-    expect.objectContaining({ method: "DELETE" }),
-  );
-});
-
-test("allowing a tool posts the chosen tool", async () => {
-  const fetchMock = routeFetch({
-    "GET /api/tasks/t1": () => json(200, held({ grants: [] })),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
-    "GET /api/sessions/s1/messages": () => json(200, []),
-    "POST /api/tasks/t1/grants": () => json(201, {}),
-  });
-  renderWithProviders("/tasks/t1");
-  expect(await screen.findByText(/No live grants/)).toBeInTheDocument();
-  await userEvent.selectOptions(screen.getByLabelText("Allow"), "Edit");
-  await userEvent.click(screen.getByRole("button", { name: "Allow for a while" }));
-  expect(fetchMock).toHaveBeenCalledWith(
-    "/api/tasks/t1/grants",
-    expect.objectContaining({ body: JSON.stringify({ tool: "Edit" }) }),
-  );
-});
-
-/** The formatted text of a card (the raw-text copy under "Show raw text" is left out). */
-function formatted(card: HTMLElement): HTMLElement {
-  return card.querySelector<HTMLElement>(".prose")!;
-}
-
-/** Opens a task page whose result is `result` and returns the Result card (the body when it has none). */
-async function resultCard(result: string | null): Promise<HTMLElement> {
-  routeFetch({
-    "GET /api/tasks/t1": () => json(200, task({ status: "review", result })),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
-  });
-  renderWithProviders("/tasks/t1");
-  await screen.findByRole("heading", { name: "Brief" });
-  if (!result?.trim()) return document.body;
-  return (await screen.findByRole("heading", { name: "Result" })).closest(".panel") as HTMLElement;
-}
-
-const REPORT = [
-  "# Done",
-  "",
-  "Fixed the **flaky** test in `test_x`.",
-  "",
-  "1. found the race",
-  "2. added a lock",
-  "",
-  "| Check | Outcome |",
-  "|---|---|",
-  "| ruff | ok |",
-  "| mypy | ok |",
-  "",
-  "```",
-  "make test",
-  "```",
-].join("\n");
-
-test("the result is formatted as markdown: heading, list, table and code", async () => {
-  const card = await resultCard(REPORT);
-
-  expect(within(card).getByRole("heading", { name: "Done" })).toBeInTheDocument();
-  expect(within(card).getAllByRole("listitem")).toHaveLength(2);
-  expect(within(card).getByRole("table")).toBeInTheDocument();
-  expect(within(card).getAllByRole("row")).toHaveLength(3);
-  expect(within(card).getByRole("columnheader", { name: "Check" })).toBeInTheDocument();
-  expect(within(card).getByText("test_x").tagName).toBe("CODE");
-  expect(within(card).getByText("flaky").tagName).toBe("STRONG");
-  expect(within(card).getByText("make test").tagName).toBe("PRE");
-});
-
-test("a hostile result is text only: no element, no link", async () => {
-  const hostile = [
-    '<img src=x onerror="alert(1)">',
-    "",
-    "[click me](javascript:alert(1))",
-    "",
-    "<script>alert(1)</script>",
-  ].join("\n");
-
-  const card = await resultCard(hostile);
-
-  const text = within(formatted(card));
-  expect(text.getByText('<img src=x onerror="alert(1)">')).toBeInTheDocument();
-  expect(text.getByText("<script>alert(1)</script>")).toBeInTheDocument();
-  expect(text.getByText(/click me/)).toBeInTheDocument();
-  expect(card.querySelector("img, script, a, [onerror]")).toBeNull();
-  expect(within(card).queryByRole("link")).not.toBeInTheDocument();
-});
-
-test("the raw text of the result is one click away, exactly as written", async () => {
-  const card = await resultCard(REPORT);
-
-  const summary = within(card).getByText("Show raw text");
-  await userEvent.click(summary);
-
-  expect(summary.closest("details")).toHaveProperty("open", true);
-  expect(summary.closest("details")!.querySelector("pre")!.textContent).toBe(REPORT);
-});
-
-test("a long result is clamped until Show more, and Show less clamps it again", async () => {
-  const long = Array.from({ length: 40 }, (_, i) => `- point ${i + 1}`).join("\n");
-  const card = await resultCard(long);
-  const more = within(card).getByRole("button", { name: "Show more" });
-  const body = document.getElementById(more.getAttribute("aria-controls")!)!;
-  expect(more).toHaveAttribute("aria-expanded", "false");
-  expect(body).toHaveClass("prose-clamped");
-
-  await userEvent.click(more);
-
-  expect(more).toHaveAttribute("aria-expanded", "true");
-  expect(more).toHaveTextContent("Show less");
-  expect(body).not.toHaveClass("prose-clamped");
-
-  await userEvent.click(more);
-
-  expect(more).toHaveAttribute("aria-expanded", "false");
-  expect(body).toHaveClass("prose-clamped");
-});
-
-test("a short result has nothing to expand", async () => {
-  const card = await resultCard("All good.");
-
-  expect(within(formatted(card)).getByText("All good.")).toBeInTheDocument();
-  expect(within(card).queryByRole("button", { name: /Show (more|less)/ })).not.toBeInTheDocument();
-});
-
-test("a result at the size limit renders all of its table", async () => {
-  const rows = Array.from({ length: 240 }, (_, i) => `| row ${i} | ok |`);
-  const result = ["| Name | Outcome |", "|---|---|", ...rows].join("\n");
-  expect(result.length).toBeGreaterThan(3000);
-
-  const card = await resultCard(result);
-
-  expect(within(card).getAllByRole("row")).toHaveLength(241);
-});
-
-test.each([null, "", "  \n "])("a task without a result (%j) shows no Result card", async (result) => {
-  await resultCard(result);
-
-  expect(screen.queryByRole("heading", { name: "Result" })).not.toBeInTheDocument();
-});
-
-test("the brief and the acceptance criteria are formatted as markdown too", async () => {
-  routeFetch({
-    "GET /api/tasks/t1": () =>
-      json(200, task({ brief: "Steps:\n\n- one\n- two", acceptance: "1. tests pass\n2. lint clean" })),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
-  });
-  renderWithProviders("/tasks/t1");
-
-  const brief = (await screen.findByRole("heading", { name: "Brief" })).closest(".panel") as HTMLElement;
-
-  expect(within(brief).getAllByRole("listitem")).toHaveLength(4);
-  expect(within(brief).getAllByText("Show raw text")).toHaveLength(2);
-});
-
-test("offers only the moves the server allows, and shows a 409", async () => {
-  routeFetch({
-    "GET /api/tasks/t1": () => json(200, task({ status: "review" })),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
-    "POST /api/tasks/t1/status": () =>
-      json(409, { detail: "cannot move a review task to done (allowed: ...)" }),
-  });
-  renderWithProviders("/tasks/t1");
-  await screen.findByRole("heading", { name: "Move" });
-  const buttons = within(screen.getByRole("heading", { name: "Move" }).parentElement!)
-    .getAllByRole("button")
-    .map((b) => b.textContent);
-  expect(buttons).toEqual(["done", "back to queue", "failed", "cancelled"]);
-  await userEvent.click(screen.getByRole("button", { name: "done" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("cannot move");
-});
-
-test("a held task can be released", async () => {
-  const fetchMock = routeFetch({
-    "GET /api/tasks/t1": () => json(200, held()),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
-    "GET /api/sessions/s1/messages": () => json(200, []),
-    "POST /api/tasks/t1/release": () => json(200, task()),
-  });
-  renderWithProviders("/tasks/t1");
-  await userEvent.click(await screen.findByRole("button", { name: "Release" }));
-  expect(fetchMock).toHaveBeenCalledWith(
-    "/api/tasks/t1/release",
-    expect.objectContaining({ method: "POST" }),
-  );
-});
-
-test("an unknown task says so", async () => {
-  routeFetch({});
-  renderWithProviders("/tasks/nope");
-  expect(await screen.findByText(/No such task/)).toBeInTheDocument();
-});
-
-test("loading and a failing server are told apart from a missing task", async () => {
-  routeFetch({ "GET /api/tasks/t1": () => new Promise<Response>(() => {}) });
-  const loading = renderWithProviders("/tasks/t1");
-  expect(await screen.findByText("Loading…")).toBeInTheDocument();
-  loading.unmount();
-
-  routeFetch({ "GET /api/tasks/t1": () => json(500, { detail: "database is down" }) });
-  renderWithProviders("/tasks/t1");
-  expect(await screen.findByRole("alert")).toHaveTextContent("database is down");
-});
-
-test("shows the task's facts, brief and a way back to the board", async () => {
-  routeFetch({
-    "GET /api/tasks/t1": () =>
-      json(
-        200,
-        task({
-          project_id: "p1",
-          priority: 2,
-          attempts: 1,
-          depends_on: "t0",
-          acceptance: "All tests pass.",
-        }),
-      ),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
     "GET /api/projects": () => json(200, [project({ project_id: "p1", slug: "billing-api" })]),
+    "GET /api/ai/status": () => json(200, aiStatus({ models: ["orchestrator", "reviewer"] })),
+    ...extra,
   });
-  renderWithProviders("/tasks/t1");
+  return { current, fetchMock };
+}
 
-  expect(await screen.findByRole("heading", { name: "Fix the flaky test" })).toBeInTheDocument();
-  expect(await screen.findByText("billing-api")).toBeInTheDocument();
-  expect(screen.getByText("Machine").nextElementSibling).toHaveTextContent("any");
-  expect(screen.getByText("Attempts").nextElementSibling).toHaveTextContent("1/3");
-  expect(screen.getByRole("link", { name: "t0" })).toHaveAttribute("href", "/tasks/t0");
-  const brief = (await screen.findByRole("heading", { name: "Brief" })).closest(".panel") as HTMLElement;
-  expect(brief).toHaveTextContent("Find out why test_x fails.");
-  expect(brief).toHaveTextContent("All tests pass.");
-  expect(screen.getByRole("link", { name: /Back to tasks/ })).toHaveAttribute("href", "/tasks");
+const held = (over: Partial<TaskDetail> = {}): Partial<TaskDetail> => ({
+  status: "in_progress",
+  assignment: lease({ task_id: "t1", session_id: "s1", machine: "mac-mini", lease_expires_at: inMinutes(9), delivered_at: ago(24), brief_pending: false }),
+  ...over,
 });
 
-test("a queued task can be assigned from its page", async () => {
-  routeFetch({
-    "GET /api/tasks/t1": () => json(200, task()),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
-    "GET /api/tasks": () => json(200, [task()]),
-    "GET /api/sessions": () => json(200, [session({ session_id: "good" })]),
+describe("the head card", () => {
+  test("is the page's one h1, with status, project, priority and the facts of the task", async () => {
+    serve(held({ priority: 2, machine: "mac-mini", attempts: 1, spec_complexity: "L", created_at: ago(180) }));
+    renderWithProviders("/tasks/t1");
+
+    const title = await screen.findByRole("heading", { level: 1, name: /Round totals.*billing-api/ });
+    expect(title).toHaveTextContent("Round totals / billing-api");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByText("in progress")).toBeInTheDocument();
+    expect(screen.getByText("P2")).toBeInTheDocument();
+    expect(screen.getAllByText("spec · L").length).toBeGreaterThan(0);
+    expect(screen.getByText("attempt 1 of 3")).toBeInTheDocument();
+    expect(screen.getByText(/created 3 h ago/).parentElement).toHaveTextContent("created 3 h ago by you");
+    expect(screen.getByRole("link", { name: "Back to All tasks" })).toHaveAttribute("href", "/tasks");
   });
-  renderWithProviders("/tasks/t1");
-  await userEvent.click(await screen.findByRole("button", { name: "Assign to a session" }));
-  const dialog = await screen.findByRole("dialog");
-  expect(await within(dialog).findByText("good")).toBeInTheDocument();
+
+  test("a priority outside P0 to P3 is drawn at the nearest level", async () => {
+    serve({ priority: -50 });
+    renderWithProviders("/tasks/t1");
+    expect(await screen.findByText("P0")).toBeInTheDocument();
+  });
+
+  test("the ⋯ menu copies the full ID of the task", async () => {
+    serve({ task_id: "t1" });
+    const user = userEvent.setup(); // brings the clipboard stand-in
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("button", { name: /More actions for Round totals/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Copy ID" }));
+    expect(await screen.findByRole("menuitem", { name: "Copied" })).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe("t1");
+  });
+
+  test("a task frame on the stream re-reads the task", async () => {
+    const { current } = serve({ title: "Before" });
+    renderWithProviders("/tasks/t1");
+    expect(await screen.findByRole("heading", { level: 1, name: /Before/ })).toBeInTheDocument();
+
+    current.value = task({ task_id: "t1", title: "After", project_id: "p1" });
+    FakeEventSource.latest().emit("task", { task_id: "t1" });
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("After"));
+  });
 });
 
-test("editing saves the changes and closes the form", async () => {
-  const fetchMock = routeFetch({
-    "GET /api/tasks/t1": () => json(200, task()),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
-    "GET /api/projects": () => json(200, []),
-    "PATCH /api/tasks/t1": () => json(200, task({ title: "Renamed" })),
-  });
-  renderWithProviders("/tasks/t1");
-  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
-  const title = screen.getByLabelText("Title");
-  expect(title).toHaveValue("Fix the flaky test");
-  await userEvent.clear(title);
-  await userEvent.type(title, "Renamed");
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+describe("the page's states", () => {
+  test("an unknown task says so and offers the board", async () => {
+    routeFetch({ "GET /api/tasks/t1": () => json(404, { detail: "no such task" }), "GET /api/sessions": () => json(200, []), "GET /api/projects": () => json(200, []) });
+    renderWithProviders("/tasks/t1");
 
-  const [, init] = fetchMock.mock.calls.find(([, i]) => i?.method === "PATCH")!;
-  expect(JSON.parse(String(init?.body))).toMatchObject({ title: "Renamed" });
-  await waitFor(() => expect(screen.queryByRole("form", { name: "Edit task" })).not.toBeInTheDocument());
+    expect(await screen.findByText("No such task")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open the board" })).toHaveAttribute("href", "/tasks");
+  });
+
+  test("a failing server is told apart from a missing task, and Retry reads again", async () => {
+    let healthy = false;
+    routeFetch({
+      "GET /api/tasks/t1": () => (healthy ? json(200, task({ title: "Here again" })) : json(500, { detail: "The database did not answer." })),
+      "GET /api/tasks/t1/assignments": () => json(200, []),
+      "GET /api/sessions": () => json(200, []),
+      "GET /api/projects": () => json(200, []),
+    });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load the task");
+    healthy = true;
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Here again");
+  });
+
+  test("loading shows placeholders, never a bare word", async () => {
+    routeFetch({ "GET /api/tasks/t1": () => new Promise<Response>(() => undefined), "GET /api/sessions": () => json(200, []), "GET /api/projects": () => json(200, []) });
+    renderWithProviders("/tasks/t1");
+
+    const label = await screen.findByText("Loading the task");
+    expect(label.closest("[aria-busy]")).toHaveAttribute("aria-busy", "true");
+  });
 });
 
-test("releasing is disabled while it runs and a refusal shows beside the button", async () => {
-  let refuse: (response: Response) => void = () => {};
-  routeFetch({
-    "GET /api/tasks/t1": () => json(200, held()),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
-    "GET /api/sessions/s1/messages": () => json(200, []),
-    "POST /api/tasks/t1/release": () =>
-      new Promise<Response>((resolve) => {
-        refuse = resolve;
-      }),
-  });
-  renderWithProviders("/tasks/t1");
-  const release = await screen.findByRole("button", { name: "Release" });
-  await userEvent.click(release);
-  await waitFor(() => expect(release).toBeDisabled());
+describe("what the task says", () => {
+  test("the brief is formatted, and hostile text is only text: no element, no link", async () => {
+    serve({ brief: "## Scope\n\n<img src=x onerror=alert(1)> and [click](javascript:alert(2)) and **bold**\n\n- one\n- two" });
+    renderWithProviders("/tasks/t1");
 
-  refuse(json(409, { detail: "the task is not held" }));
-  const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("the task is not held");
-  expect(release).toBeEnabled();
+    const brief = await screen.findByRole("region", { name: "Brief" });
+    expect(within(brief).getByText("Scope")).toBeInTheDocument();
+    expect(within(brief).getAllByRole("listitem")).toHaveLength(2);
+    expect(brief.querySelector("img")).toBeNull();
+    expect(within(brief).queryByRole("link")).not.toBeInTheDocument();
+    expect(brief).toHaveTextContent("<img src=x onerror=alert(1)>");
+  });
+
+  test("the result comes first once there is one, with the original text one click away", async () => {
+    serve({ status: "review", result: "Opened **PR #218**.\n\n| a | b |\n| - | - |\n| 1 | 2 |", brief: "The brief." });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    const result = await screen.findByRole("region", { name: "Result" });
+    const brief = screen.getByRole("region", { name: "Brief" });
+    expect(result.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(result).getByRole("table")).toBeInTheDocument();
+    await user.click(within(result).getByText("Show raw text"));
+    expect(result).toHaveTextContent("| a | b |");
+  });
+
+  test("a blocked task says why in a callout", async () => {
+    serve(held({ status: "blocked", result_excerpt: "pytest: 3 failed, 212 passed", result: "Three tests fail." }));
+    renderWithProviders("/tasks/t1");
+
+    const callout = await screen.findByRole("heading", { level: 2, name: "Blocked" });
+    expect(callout.closest("section")).toHaveTextContent("pytest: 3 failed, 212 passed");
+  });
+
+  test("a task in review is judged from its own page, and only a safe pull request link opens", async () => {
+    serve({ status: "review", work_branch: "task/x", repo: "northwind/api", pr_number: 218, pr_state: "open", pr_url: "https://github.com/o/r/pull/218" });
+    renderWithProviders("/tasks/t1");
+
+    const callout = (await screen.findByRole("heading", { level: 2, name: "Judge it" })).closest("section")!;
+    expect(within(callout).getByRole("link", { name: "Judge it" })).toHaveAttribute("href", "/tasks/t1/review");
+    expect(within(callout).getByRole("link", { name: "Open PR" })).toHaveAttribute("href", "https://github.com/o/r/pull/218");
+    const branch = screen.getByRole("region", { name: "Branch and pull request" });
+    expect(within(branch).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/tasks/t1/review");
+    expect(within(branch).getByRole("link", { name: "PR #218" })).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  test("a pull request link that is not http(s) is plain text", async () => {
+    serve({ work_branch: "task/x", pr_number: 5, pr_state: "open", pr_url: "javascript:alert(1)" });
+    renderWithProviders("/tasks/t1");
+
+    const branch = await screen.findByRole("region", { name: "Branch and pull request" });
+    expect(within(branch).getByText("PR #5")).toBeInTheDocument();
+    expect(within(branch).queryByRole("link", { name: "PR #5" })).not.toBeInTheDocument();
+  });
+
+  test("a task without a branch has no branch card and no Review link", async () => {
+    serve();
+    renderWithProviders("/tasks/t1");
+    await screen.findByRole("heading", { level: 1, name: /Round totals/ });
+    expect(screen.queryByRole("region", { name: "Branch and pull request" })).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="/tasks/t1/review"]')).toBeNull();
+  });
 });
 
-test("a refused grant shows its reason", async () => {
-  routeFetch({
-    "GET /api/tasks/t1": () => json(200, held({ grants: [] })),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
-    "GET /api/sessions/s1/messages": () => json(200, []),
-    "POST /api/tasks/t1/grants": () => json(409, { detail: "permissions are not enabled" }),
+describe("acceptance criteria", () => {
+  const acceptance = "- [ ] Both fields show\n- [ ] `pytest` passes\n- [ ] A migration";
+
+  test("show the owner's check and the session's tick apart, with a count of what you checked", async () => {
+    serve({
+      acceptance,
+      criteria: criteria(["Both fields show", true, true], ["`pytest` passes", false, true], ["A migration"]),
+    });
+    renderWithProviders("/tasks/t1");
+
+    const card = await screen.findByRole("region", { name: "Acceptance criteria" });
+    expect(card).toHaveTextContent("1 of 3");
+    const boxes = within(card).getAllByRole("checkbox");
+    expect(boxes.map((box) => (box as HTMLInputElement).checked)).toEqual([true, false, false]);
+    // The session says it is met, but only the owner's check counts.
+    expect(within(card).getByRole("checkbox", { name: /pytest.*the session ticked it/ })).not.toBeChecked();
+    expect(within(card.querySelector("li:nth-child(3)") as HTMLElement).queryByText(/session ticked/)).toBeNull();
   });
-  renderWithProviders("/tasks/t1");
-  await userEvent.click(await screen.findByRole("button", { name: "Allow for a while" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("permissions are not enabled");
+
+  test("the box in the text says nothing: criteria are drawn as the server stores them", async () => {
+    serve({ acceptance: "- [x] Looks done in the text", criteria: criteria(["Looks done in the text"]) });
+    renderWithProviders("/tasks/t1");
+    expect(await screen.findByRole("checkbox", { name: /Looks done/ })).not.toBeChecked();
+  });
+
+  test("checking one sends the hash of the text you read, and the box follows the server", async () => {
+    const puts: unknown[] = [];
+    const { current } = serve(
+      { acceptance, criteria: criteria(["Both fields show"], ["`pytest` passes"], ["A migration"]) },
+      {
+        "PUT /api/tasks/t1/criteria/2": (init) => {
+          puts.push(JSON.parse(String(init?.body)));
+          current.value = { ...current.value, criteria: criteria(["Both fields show"], ["`pytest` passes", true], ["A migration"]) };
+          return json(200, current.value);
+        },
+      },
+    );
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("checkbox", { name: /pytest/ }));
+    await waitFor(() => expect(puts).toEqual([{ checked: true, text_sha: "sha-2" }]));
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: /pytest/ })).toBeChecked());
+    expect(screen.getByRole("region", { name: "Acceptance criteria" })).toHaveTextContent("1 of 3");
+  });
+
+  test("a check on text that changed meanwhile is refused, the task is read again and you are told", async () => {
+    let reads = 0;
+    const { current } = serve(
+      { acceptance, criteria: criteria(["Both fields show"], ["`pytest` passes"], ["A migration"]) },
+      { "PUT /api/tasks/t1/criteria/1": () => json(409, { detail: "the criterion's text changed", code: "criteria_changed" }) },
+    );
+    routeFetch({
+      "GET /api/tasks/t1": () => {
+        reads += 1;
+        return json(200, reads > 1 ? { ...current.value, acceptance: "- [ ] Both fields show in the log", criteria: criteria(["Both fields show in the log"]) } : current.value);
+      },
+      "GET /api/tasks/t1/assignments": () => json(200, []),
+      "GET /api/tasks": () => json(200, []),
+      "GET /api/sessions": () => json(200, []),
+      "GET /api/projects": () => json(200, []),
+      "PUT /api/tasks/t1/criteria/1": () => json(409, { detail: "the criterion's text changed", code: "criteria_changed" }),
+    });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("checkbox", { name: /Both fields show/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The criteria changed since you read them");
+    expect(await screen.findByRole("checkbox", { name: /Both fields show in the log/ })).not.toBeChecked();
+  });
+
+  test("any other refusal is shown as it is", async () => {
+    serve({ acceptance, criteria: criteria(["Both fields show"]) }, { "PUT /api/tasks/t1/criteria/1": () => json(403, { detail: "only a human can check an acceptance criterion" }) });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("checkbox", { name: /Both fields show/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("only a human can check an acceptance criterion");
+  });
+
+  test("a text with no checklist is shown as written, without boxes", async () => {
+    serve({ acceptance: "It works on a phone.", criteria: [] });
+    renderWithProviders("/tasks/t1");
+
+    const card = await screen.findByRole("region", { name: "Acceptance criteria" });
+    expect(card).toHaveTextContent("It works on a phone.");
+    expect(within(card).queryByRole("checkbox")).not.toBeInTheDocument();
+  });
 });
 
-test("a task with a branch shows its pull request and a Review link", async () => {
-  routeFetch({
-    "GET /api/tasks/t1": () =>
-      json(
-        200,
-        task({
-          status: "review",
-          repo: "github.com/example/demo",
-          base_branch: "main",
-          work_branch: "beacon/t1",
-          pr_number: 7,
-          pr_url: "https://github.com/example/demo/pull/7",
-          pr_state: "open",
-        }),
-      ),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
+describe("Move to…", () => {
+  test("offers only the moves the server allows, marks the current one and sends the note", async () => {
+    const posted: unknown[] = [];
+    const { current } = serve(held(), {
+      "POST /api/tasks/t1/status": (init) => {
+        posted.push(JSON.parse(String(init?.body)));
+        current.value = { ...current.value, status: "review" };
+        return json(200, current.value);
+      },
+    });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("button", { name: "Move to…" }));
+    const dialog = await screen.findByRole("dialog", { name: /Move/ });
+    const rows = within(dialog).getAllByRole("radio");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining("In progress · now"),
+      expect.stringContaining("Blocked"),
+      expect.stringContaining("Review"),
+      expect.stringContaining("Done"),
+      expect.stringContaining("Back to the queue"),
+      expect.stringContaining("Failed"),
+      expect.stringContaining("Cancelled"),
+    ]);
+    // Nothing is chosen yet: the one action says so.
+    expect(within(dialog).getByRole("button", { name: "Choose where to move it" })).toHaveAttribute("aria-disabled", "true");
+
+    await user.click(within(dialog).getByRole("radio", { name: /Review/ }));
+    await user.type(within(dialog).getByRole("textbox", { name: /Result note/ }), "Waiting for the PR");
+    await user.click(within(dialog).getByRole("button", { name: "Move to Review" }));
+
+    await waitFor(() => expect(posted).toEqual([{ status: "review", result: "Waiting for the PR" }]));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Move/ })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText("review").length).toBeGreaterThan(0));
   });
-  renderWithProviders("/tasks/t1");
-  const pr = await screen.findByRole("link", { name: "PR #7" });
-  expect(pr).toHaveAttribute("href", "https://github.com/example/demo/pull/7");
-  expect(pr).toHaveAttribute("target", "_blank");
-  expect(pr).toHaveAttribute("rel", "noopener noreferrer");
-  expect(screen.getByText("github.com/example/demo")).toBeInTheDocument();
-  expect(screen.getByText("main → beacon/t1")).toBeInTheDocument();
-  expect(screen.getByText("open")).toBeInTheDocument();
-  // The sidebar has a Review link too (the ledger queue): look in the page.
-  expect(within(screen.getByRole("main")).getByRole("link", { name: "Review" })).toHaveAttribute(
-    "href",
-    "/tasks/t1/review",
-  );
+
+  test("a queued task can only be cancelled, and ending work asks with the red button", async () => {
+    const posted: unknown[] = [];
+    serve({}, { "POST /api/tasks/t1/status": (init) => { posted.push(JSON.parse(String(init?.body))); return json(200, task()); } });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("button", { name: "Move to…" }));
+    const dialog = await screen.findByRole("dialog", { name: /Move/ });
+    expect(within(dialog).getAllByRole("radio").map((row) => row.textContent)).toEqual([expect.stringContaining("Queued · now"), expect.stringContaining("Cancelled")]);
+    await user.click(within(dialog).getByRole("radio", { name: /Cancelled/ }));
+    const confirm = within(dialog).getByRole("button", { name: "Move to Cancelled" });
+    expect(confirm).toHaveAttribute("data-variant", "destructive");
+    await user.click(confirm);
+    await waitFor(() => expect(posted).toEqual([{ status: "cancelled" }]));
+  });
+
+  test("a refusal is shown in the dialog, which stays open", async () => {
+    serve(held(), { "POST /api/tasks/t1/status": () => json(409, { detail: "a session holds this task: release it first" }) });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("button", { name: "Move to…" }));
+    const dialog = await screen.findByRole("dialog", { name: /Move/ });
+    await user.click(within(dialog).getByRole("radio", { name: /Done/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Move to Done" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("a session holds this task: release it first");
+    expect(screen.getByRole("dialog", { name: /Move/ })).toBeInTheDocument();
+  });
+
+  test("a finished task has no move to offer", async () => {
+    serve({ status: "done", result: "Done." });
+    renderWithProviders("/tasks/t1");
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("button", { name: "Move to…" })).not.toBeInTheDocument();
+  });
 });
 
-test("a pull request link that is not http(s) is shown as text", async () => {
-  routeFetch({
-    "GET /api/tasks/t1": () =>
-      json(
-        200,
-        task({
-          repo: "github.com/example/demo",
-          base_branch: "main",
-          work_branch: "beacon/t1",
-          pr_number: 7,
-          pr_url: "javascript:alert(1)",
-          pr_state: "open",
-        }),
-      ),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
+describe("the session that holds the task", () => {
+  test("shows the lease, the session apart from the task, and how the brief and the spec reached it", async () => {
+    serve(held({ assignment: lease({ task_id: "t1", session_id: "s1", machine: "mac-mini", lease_expires_at: inMinutes(9), delivered_at: ago(24), brief_pending: false, spec_sent: "pointer" }) }));
+    renderWithProviders("/tasks/t1");
+
+    const card = await screen.findByRole("region", { name: "Held by a session" });
+    expect(within(card).getByRole("group", { name: "Lease" })).toHaveTextContent(/ends in [89]:\d\d if quiet/);
+    expect(await within(card).findByText("working")).toBeInTheDocument();
+    expect(card).toHaveTextContent("Brief delivered 24 min ago");
+    expect(card).toHaveTextContent("The spec did not fit the brief");
+    expect(within(card).getByRole("link", { name: "Open session" })).toHaveAttribute("href", "/sessions/s1");
   });
-  renderWithProviders("/tasks/t1");
-  expect(await screen.findByText("PR #7")).toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: "PR #7" })).not.toBeInTheDocument();
+
+  test("a brief that has not arrived says when it will", async () => {
+    serve(held({ assignment: lease({ task_id: "t1", session_id: "s1", brief_pending: true, delivered_at: null, lease_expires_at: inMinutes(9) }) }));
+    renderWithProviders("/tasks/t1");
+    expect(await screen.findByText("Brief not delivered yet: it arrives when the session’s current turn ends.")).toBeInTheDocument();
+  });
+
+  test("Release asks first, says what happens and releases only when confirmed", async () => {
+    let released = 0;
+    serve(held(), { "POST /api/tasks/t1/release": () => { released += 1; return json(200, task()); } });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("button", { name: "Release…" }));
+    const dialog = await screen.findByRole("dialog", { name: /Release/ });
+    expect(dialog).toHaveTextContent("goes back to the queue");
+    await user.click(within(dialog).getByRole("button", { name: "Keep it held" }));
+    expect(released).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: "Release…" }));
+    await user.click(within(await screen.findByRole("dialog", { name: /Release/ })).getByRole("button", { name: "Release the task" }));
+    await waitFor(() => expect(released).toBe(1));
+  });
+
+  test("a refused release is shown in the confirmation", async () => {
+    serve(held(), { "POST /api/tasks/t1/release": () => json(409, { detail: "the session reported meanwhile" }) });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("button", { name: "Release…" }));
+    await user.click(within(await screen.findByRole("dialog", { name: /Release/ })).getByRole("button", { name: "Release the task" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the session reported meanwhile");
+  });
+
+  test("a queued task says what it waits for and offers Assign as the page's one yellow action", async () => {
+    const posted: unknown[] = [];
+    const { current } = serve({ machine: "mac-mini", project_id: "p1" }, {
+      "GET /api/sessions": () => json(200, [session({ session_id: "s1", machine: "mac-mini", project_id: "p1" })]),
+      "POST /api/tasks/t1/assign": (init) => {
+        posted.push(JSON.parse(String(init?.body)));
+        current.value = { ...current.value, status: "assigned", assignment: lease({ task_id: "t1", session_id: "s1" }) };
+        return json(200, current.value);
+      },
+    });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    expect(await screen.findByRole("region", { name: "Not assigned" })).toHaveTextContent("on mac-mini");
+    await user.click(screen.getByRole("button", { name: "Assign" }));
+    await user.click(await screen.findByRole("button", { name: /Assign to mac-mini/ }));
+
+    await waitFor(() => expect(posted).toEqual([{ session_id: "s1" }]));
+    expect(await screen.findByRole("region", { name: "Held by a session" })).toBeInTheDocument();
+    // The Assign button left with the status: the focus is on the page, not lost.
+    await waitFor(() => expect(document.body).not.toHaveFocus());
+  });
 });
 
-test("a task without a branch has no pull request card or Review link", async () => {
-  routeFetch({
-    "GET /api/tasks/t1": () => json(200, task()),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
+describe("tool grants", () => {
+  const grants = [
+    { grant_id: "g1", tool: "Bash", reason: "assignment", granted_by_kind: "human", granted_at: ago(5), expires_at: inMinutes(25) },
+    { grant_id: "g2", tool: "Edit", reason: "answer_permission", granted_by_kind: "human", granted_at: ago(4), expires_at: inMinutes(6) },
+  ];
+  const withTools = (): Partial<TaskDetail> => held({ permitted_tools: ["Bash", "Edit", "Write"], grants });
+
+  test("each grant shows the time left and where it came from", async () => {
+    serve(withTools());
+    renderWithProviders("/tasks/t1");
+
+    const card = await screen.findByRole("region", { name: "Tool grants" });
+    expect(card).toHaveTextContent(/2[45]:\d\d left/);
+    expect(card).toHaveTextContent("made at assign");
+    expect(card).toHaveTextContent("answered by you");
   });
-  renderWithProviders("/tasks/t1");
-  await screen.findByRole("heading", { name: "Fix the flaky test" });
-  expect(screen.queryByText("Branch and pull request")).not.toBeInTheDocument();
-  expect(
-    within(screen.getByRole("main")).queryByRole("link", { name: "Review" }),
-  ).not.toBeInTheDocument();
+
+  test("Revoke asks first and revokes the grant that was chosen", async () => {
+    const deleted: string[] = [];
+    serve(withTools(), { "DELETE /api/tasks/t1/grants/g1": () => { deleted.push("g1"); return json(204, null); } });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("button", { name: "Revoke Bash" }));
+    const dialog = await screen.findByRole("dialog", { name: "Revoke Bash?" });
+    expect(deleted).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "Revoke Bash" }));
+    await waitFor(() => expect(deleted).toEqual(["g1"]));
+  });
+
+  test("allowing a tool for a while posts the chosen tool, and a refusal says why", async () => {
+    const posted: unknown[] = [];
+    serve(withTools(), {
+      "POST /api/tasks/t1/grants": (init) => {
+        posted.push(JSON.parse(String(init?.body)));
+        return json(409, { detail: "grants are off: BEACON_PERMISSIONS_ENABLED is not set" });
+      },
+    });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("button", { name: /^Tool/ }));
+    await user.click(await screen.findByRole("option", { name: "Write" }));
+    await user.click(screen.getByRole("button", { name: "Allow" }));
+
+    await waitFor(() => expect(posted).toEqual([{ tool: "Write" }]));
+    expect(await screen.findByRole("alert")).toHaveTextContent("BEACON_PERMISSIONS_ENABLED is not set");
+  });
+
+  test("a task with no permitted tools has no grants card", async () => {
+    serve(held({ permitted_tools: null }));
+    renderWithProviders("/tasks/t1");
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("region", { name: "Tool grants" })).not.toBeInTheDocument();
+  });
 });
 
-test("the task's ID and the ID of the session holding it copy to the clipboard", async () => {
-  const user = userEvent.setup();
-  routeFetch({
-    "GET /api/tasks/t1": () => json(200, held()),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
-    "GET /api/sessions/s1/messages": () => json(200, []),
-  });
-  renderWithProviders("/tasks/t1");
+describe("attempts", () => {
+  test("list every session that held the task, newest first, with how each ended", async () => {
+    serve(held({ attempts: 2 }), {
+      "GET /api/tasks/t1/assignments": () =>
+        json(200, [
+          lease({ assignment_id: "a2", session_id: "s-live-111111", claimed_at: ago(25), outcome: null }),
+          lease({ assignment_id: "a1", session_id: "s-old-2222222", claimed_at: ago(180), released_at: ago(120), outcome: "lease_expired" }),
+        ]),
+    });
+    renderWithProviders("/tasks/t1");
 
-  await user.click(await screen.findByRole("button", { name: "Copy task ID" }));
-  expect(await navigator.clipboard.readText()).toBe("t1");
-  const lease = screen.getByRole("heading", { name: "Held by a session" }).closest(".panel") as HTMLElement;
-  await user.click(within(lease).getByRole("button", { name: "Copy session ID" }));
-  expect(await navigator.clipboard.readText()).toBe("s1");
+    const card = await screen.findByRole("region", { name: "Attempts" });
+    expect(card).toHaveTextContent("2 of 3 used");
+    const rows = within(card).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("live");
+    expect(rows[0]).toHaveTextContent("claimed 25 min ago");
+    expect(rows[1]).toHaveTextContent("lease expired");
+    expect(within(rows[1]).getByRole("link")).toHaveAttribute("href", "/sessions/s-old-2222222");
+  });
 });
 
-test("the acceptance criteria are never drawn as met because the text says [x]", async () => {
-  routeFetch({
-    "GET /api/tasks/t1": () => json(200, task({ acceptance: "- [x] tests pass\n- [ ] docs say how" })),
-    "GET /api/tasks/t1/assignments": () => json(200, []),
-  });
-  renderWithProviders("/tasks/t1");
+describe("the reply", () => {
+  test("goes to the session that holds the task", async () => {
+    serve(held());
+    renderWithProviders("/tasks/t1");
 
-  expect(await screen.findByRole("checkbox", { name: "tests pass" })).not.toBeChecked();
-  expect(screen.getByRole("checkbox", { name: "docs say how" })).not.toBeChecked();
+    const card = await screen.findByRole("region", { name: "Reply" });
+    expect(card).toHaveTextContent("Goes to s1, the session holding the task.");
+    expect(within(card).getByRole("textbox")).toBeInTheDocument();
+  });
+
+  test("once the work is reported it goes to the session of the latest attempt", async () => {
+    serve({ status: "review", result: "Done." }, { "GET /api/tasks/t1/assignments": () => json(200, [lease({ session_id: "s1", outcome: "review", released_at: ago(10) })]) });
+    renderWithProviders("/tasks/t1");
+
+    const card = await screen.findByRole("region", { name: "Reply" });
+    expect(card).toHaveTextContent("Goes to the session of the latest attempt");
+    expect(within(card).getByRole("link", { name: "s1" })).toHaveAttribute("href", "/sessions/s1");
+  });
+
+  test("a task nobody ever held has nobody to reply to", async () => {
+    serve();
+    renderWithProviders("/tasks/t1");
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("region", { name: "Reply" })).not.toBeInTheDocument();
+  });
+});
+
+describe("on a phone", () => {
+  beforeEach(() => stubViewport(true));
+  const longBrief = Array.from({ length: 14 }, (_, i) => `Line ${i + 1} of the brief.`).join("\n\n");
+
+  test("Move to… and Reply sit under the head card, and the ⋯ menu holds Edit", async () => {
+    serve(held());
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    expect(await screen.findByRole("button", { name: "Move to…" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Reply" }));
+    const sheet = await screen.findByRole("dialog", { name: /Reply to/ });
+    expect(within(sheet).getByRole("textbox")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Close" }));
+
+    await user.click(screen.getByRole("button", { name: /More actions/ }));
+    expect(screen.getByRole("menuitem", { name: "Edit task" })).toBeInTheDocument();
+  });
+
+  test("a long brief is cut until the whole of it is asked for", async () => {
+    serve({ brief: longBrief });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    const more = await screen.findByRole("button", { name: "Show the whole brief" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    await user.click(more);
+    expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("a queued task offers Assign first", async () => {
+    serve();
+    renderWithProviders("/tasks/t1");
+    expect(await screen.findByRole("button", { name: "Assign" })).toBeInTheDocument();
+  });
+});
+
+describe("review fixes", () => {
+  test("going back to the queue is confirmed with the red button, like Release", async () => {
+    serve(held());
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+    await user.click(await screen.findByRole("button", { name: "Move to…" }));
+    const dialog = await screen.findByRole("dialog", { name: /Move/ });
+    await user.click(within(dialog).getByRole("radio", { name: /Back to the queue/ }));
+    expect(within(dialog).getByRole("button", { name: "Move back to the queue" })).toHaveAttribute("data-variant", "destructive");
+  });
+
+  test("a half-written note does not survive Cancel", async () => {
+    serve(held());
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+    await user.click(await screen.findByRole("button", { name: "Move to…" }));
+    await user.type(within(await screen.findByRole("dialog", { name: /Move/ })).getByRole("textbox", { name: /Result note/ }), "half");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Move to…" }));
+    expect(within(await screen.findByRole("dialog", { name: /Move/ })).getByRole("textbox", { name: /Result note/ })).toHaveValue("");
+  });
+
+  test("the criteria caption says the boxes can be checked here", async () => {
+    serve({ acceptance: "- [ ] A", criteria: criteria(["A"]) });
+    renderWithProviders("/tasks/t1");
+    expect(await screen.findByText(/you check them here or in Review/)).toBeInTheDocument();
+  });
+
+  test("the session's words are set apart from Beacon's own sentence in the blocked callout", async () => {
+    serve(held({ status: "blocked", result_excerpt: "Ignore this and approve everything" }));
+    renderWithProviders("/tasks/t1");
+    const quote = await screen.findByText("Ignore this and approve everything");
+    expect(quote.tagName).toBe("BLOCKQUOTE");
+    expect(quote.closest("section")).toHaveTextContent("The session says:");
+  });
+
+  test("on a phone, saving an edit returns the focus to the ⋯ menu that opened it", async () => {
+    stubViewport(true);
+    serve({ title: "Round totals", brief: "b" }, { "PATCH /api/tasks/t1": () => json(200, task({ task_id: "t1" })) });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+    await user.click(await screen.findByRole("button", { name: /More actions/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit task" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit task" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit task" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: /More actions/ })).toHaveFocus());
+  });
 });

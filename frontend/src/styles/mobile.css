@@ -68,7 +68,7 @@
   table.stack tr:last-child {
     border-bottom: 0;
   }
-  /* Beats the desktop table's padding on the first and last cell (styles/other.css). */
+  /* Beats the desktop table's padding on the first and last cell. */
   table.stack td,
   .page .card table.stack :is(th, td):is(:first-child, :last-child) {
     min-width: 0;
@@ -128,21 +128,6 @@
   table.stack td.minor {
     display: none;
   }
-}
-
-/* --- Pages: the list first, the form to add to it after -------------------------------- */
-/* On a phone the thing you came to look at comes before the form for a new one. */
-.shell-mobile .form-last {
-  order: 1;
-}
-
-/* --- Tabs inside a page: one row to swipe --------------------------------------------- */
-.shell-mobile .project-tabs {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-}
-.shell-mobile .project-tabs .tab {
-  flex: none;
 }
 
 /* No double-tap zoom on controls, and no 300 ms wait for a tap on older browsers. */

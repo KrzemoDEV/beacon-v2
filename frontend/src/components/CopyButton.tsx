@@ -23,6 +23,10 @@ type CopyState = "idle" | "copied" | "failed";
  * container on a phone) for the one thing a page asks you to copy; the default is
  * the quiet small ghost button that sits beside a value.
  *
+ * `iconOnly` draws just the copy icon (a check for two seconds after a copy), for a value in a
+ * dense row (the slug of a project); the name is still "Copy" + `what` and the 44 px target on a phone
+ * is kept. "Copied" is then said to a screen reader only.
+ *
  * The Clipboard API exists only on https or localhost, and a browser may
  * refuse it: then the button says so and shows the value, selected with one
  * click, to copy by hand.
@@ -32,11 +36,13 @@ export function CopyButton({
   what,
   text = "Copy",
   prominent = false,
+  iconOnly = false,
 }: {
   value: string;
   what?: string;
   text?: string;
   prominent?: boolean;
+  iconOnly?: boolean;
 }) {
   const [state, setState] = useState<CopyState>("idle");
   // A quiet button is small; on a phone every one is the 44 px target.
@@ -63,24 +69,38 @@ export function CopyButton({
 
   return (
     <span className="copy">
-      <Button
-        variant={prominent ? "primary" : "ghost"}
-        size={size}
-        block={prominent && phone}
-        icon={<CopyIcon />}
-        onClick={() => void copy()}
-      >
-        {text}
-        {what && <span className="visually-hidden"> {what}</span>}
-      </Button>
+      {iconOnly ? (
+        <Button
+          variant="ghost"
+          size={size}
+          iconOnly
+          aria-label={what ? `${text} ${what}` : text}
+          icon={state === "copied" ? <CheckIcon /> : <CopyIcon />}
+          onClick={() => void copy()}
+        />
+      ) : (
+        <Button
+          variant={prominent ? "primary" : "ghost"}
+          size={size}
+          block={prominent && phone}
+          icon={<CopyIcon />}
+          onClick={() => void copy()}
+        >
+          {text}
+          {what && <span className="visually-hidden"> {what}</span>}
+        </Button>
+      )}
       {/* Always in the page, so the screen reader announces the text when it appears. */}
-      <span role="status" className="copy-note">
-        {state === "copied" && (
-          <>
-            <CheckIcon />
-            Copied
-          </>
-        )}
+      <span role="status" className={iconOnly ? "visually-hidden" : "copy-note"}>
+        {state === "copied" &&
+          (iconOnly ? (
+            "Copied"
+          ) : (
+            <>
+              <CheckIcon />
+              Copied
+            </>
+          ))}
       </span>
       {state === "failed" && (
         <span role="alert" className="copy-failed">

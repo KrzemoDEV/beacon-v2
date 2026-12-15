@@ -48,13 +48,6 @@ export interface MemoryFilters {
   since: Since;
 }
 
-export const NO_FILTERS: MemoryFilters = {
-  kinds: [],
-  skipped: null,
-  embedded: null,
-  since: "any",
-};
-
 const SINCE_MS: Record<Exclude<Since, "any">, number> = {
   day: 24 * 60 * 60 * 1000,
   week: 7 * 24 * 60 * 60 * 1000,

@@ -90,14 +90,3 @@ export const kbApi = {
       method: "POST",
     }),
 };
-
-/**
- * A link into the KB's web UI for a page, when its address is configured
- * (BEACON_KB_BROWSE_URL); otherwise null and the panel shows the path.
- * Each path segment is encoded on its own so the slashes stay slashes.
- */
-export function kbLink(browseUrl: string | null, path: string): string | null {
-  if (!browseUrl) return null;
-  const encoded = path.split("/").map(encodeURIComponent).join("/");
-  return `${browseUrl.replace(/\/+$/, "")}/${encoded}`;
-}

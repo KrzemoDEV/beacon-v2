@@ -1,0 +1,1034 @@
+/*
+ * A project (/projects/:slug): the page shell, the Overview, the Ledger and Current tabs and their
+ * windows (Edit details, Add entry). Imported into the `views` layer by src/styles.css. The
+ * primitives (Button, DetailHeader, UnderlineTabs, StatusPill, ...) are styled in ui.css; this file
+ * only lays them out and draws the parts that belong to this page. Every class starts with `proj-`.
+ * A phone is `max-width: 860px`, the same number as useIsMobile.
+ */
+
+.proj-page {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.proj-overview,
+.proj-ledger {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.proj-ledger {
+  gap: 12px;
+}
+
+
+.proj-error {
+  margin: 8px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--color-error);
+}
+.proj-muted {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+.proj-hint {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+.proj-kicker {
+  margin: 0 0 8px;
+  font: 600 var(--text-xs) / 1.2 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.proj-count-mono {
+  font: 500 var(--text-sm) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.proj-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 4px 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+.proj-note .icon {
+  flex: none;
+}
+
+/* --- Sections of the Overview ------------------------------------------------------------ */
+/* The header sits flush in its card (it has its own padding); the content gets this one. */
+.proj-section-body {
+  padding: 0 20px 20px;
+}
+.proj-section-body[data-bleed] {
+  padding: 0;
+}
+.proj-sessions .proj-section-body {
+  padding: 0 8px 8px;
+}
+.proj-ov-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 20px;
+  align-items: start;
+}
+.proj-ov-side {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* Details: the review guidelines as a sunken block under the facts. */
+.proj-guidelines {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--color-raised);
+}
+.proj-guidelines-text {
+  font-size: var(--text-base);
+  line-height: 1.55;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.proj-guidelines-text :is(p, ul, ol) {
+  margin: 0;
+}
+/* A global reset removes list markers: draw them again, so a list reads as one. */
+.proj-guidelines-text :is(ul, ol),
+.proj-guidelines-text ul,
+.proj-le-cut ul {
+  list-style: disc;
+}
+.proj-guidelines-text ol,
+.proj-le-cut ol {
+  list-style: decimal;
+}
+/* Collapsed (a phone): the first paragraph or the first item of the first list. */
+.proj-guidelines-text[data-cut] .md > :not(:first-child),
+.proj-guidelines-text[data-cut] .md > :first-child > li:not(:first-child) {
+  display: none;
+}
+
+/* Repositories */
+.proj-repo-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.proj-repo {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+.proj-repo:last-child {
+  border-bottom: 0;
+}
+.proj-repo-icon {
+  color: var(--color-ink-muted);
+  display: inline-flex;
+}
+.proj-repo-name {
+  font: 600 var(--text-sm) / 1.35 var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.proj-repo-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+/* The ledger at a glance */
+.proj-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.proj-tile {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--color-raised);
+}
+.proj-tile-value {
+  font: 650 22px / 1.1 var(--font-sans);
+  color: var(--color-ink);
+}
+.proj-tile[data-accent] .proj-tile-value {
+  color: var(--color-accent);
+}
+.proj-tile-label {
+  font-size: var(--text-sm);
+  line-height: 1.3;
+  color: var(--color-ink-muted);
+}
+.proj-more-link {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-height: 36px;
+  margin-top: 8px;
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  color: var(--color-ink-muted);
+  text-decoration: none;
+}
+.proj-more-link:hover {
+  color: var(--color-ink);
+}
+
+/* Recent sessions: a row each on a desktop, a card each on a phone. */
+.proj-sess-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.proj-sess {
+  --hue: var(--color-idle);
+  position: relative;
+  display: grid;
+  grid-template-columns: 150px 190px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 16px;
+  padding: 12px 14px 12px 18px;
+  border-radius: 10px;
+}
+.proj-sess::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--hue);
+}
+.proj-sess[data-tone="working"] {
+  --hue: var(--color-working);
+}
+.proj-sess[data-tone="waiting"] {
+  --hue: var(--color-waiting);
+}
+.proj-sess[data-tone="error"] {
+  --hue: var(--color-error);
+}
+.proj-sess[data-tone="done"] {
+  --hue: var(--color-done);
+}
+.proj-sess-state {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+.proj-sess-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.proj-sess-time .icon {
+  display: none;
+}
+.proj-sess-machine {
+  font: 650 var(--text-base) / 1.4 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.proj-sess-project {
+  display: none;
+  color: var(--color-ink-muted);
+}
+.proj-sess-what {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 14px;
+  min-width: 0;
+}
+.proj-sess-what > :not(.proj-sess-kind, .proj-sess-text) {
+  grid-column: 2;
+  justify-self: start;
+  box-sizing: border-box; /* the task chip pads itself: 100% must include it */
+  max-width: 100%;
+}
+.proj-sess-kind {
+  font: 650 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hue);
+}
+.proj-sess-text {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: 1.45;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.proj-sess-text[data-mono] {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.proj-sess-open {
+  align-self: center;
+  padding: 6px 4px;
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  color: var(--color-ink-muted);
+  text-decoration: none;
+}
+.proj-sess-open:hover {
+  color: var(--color-ink);
+}
+.proj-sess:hover {
+  background: var(--color-raised);
+}
+
+/* Danger zone */
+.proj-danger-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--color-line);
+}
+.proj-danger-row p {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-ink-muted);
+}
+.proj-danger-row b {
+  color: var(--color-ink);
+}
+.proj-danger-row code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--color-raised);
+  font: 500 12px / 1 var(--font-mono);
+  color: var(--color-ink);
+}
+.proj-danger-confirm {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+.proj-danger-confirm .ui-field {
+  width: 260px;
+}
+.proj-danger .proj-error {
+  margin: 0;
+  padding: 0 20px 16px;
+}
+
+/* --- Confirmations (a popover on a desktop, a sheet on a phone) ---------------------------- */
+.proj-confirm {
+  display: grid;
+  gap: 12px;
+}
+.proj-confirm p {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-ink-muted);
+}
+.proj-confirm code {
+  font: 500 12px / 1.4 var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.proj-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.proj-menu-note {
+  margin: 4px 12px 8px;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+/* --- Ledger ---------------------------------------------------------------------------- */
+.proj-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.proj-toolbar[data-row="tabs"] {
+  justify-content: space-between;
+}
+.proj-toolbar-end {
+  margin-left: auto;
+}
+/* The search form is a wrapper only: its field is the toolbar's own item. */
+.proj-search {
+  display: contents;
+}
+.proj-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+  cursor: pointer;
+}
+.proj-check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+/* A strip that scrolls sideways instead of wrapping (the type tabs on a phone). */
+.proj-scroll-x {
+  overflow-x: auto;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+.proj-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+.proj-scroll-x > * {
+  width: max-content;
+}
+.proj-more {
+  display: flex;
+  justify-content: center;
+}
+
+.proj-ledger-list,
+.proj-cs-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.proj-cs-list {
+  gap: 10px;
+}
+
+/* An entry: the Doop LedgerEntryCard. The left edge carries the state. */
+.proj-le {
+  --hue: transparent;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 14px 12px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.proj-le::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 16px;
+  bottom: 16px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--hue);
+}
+.proj-le[data-state="none"]::before {
+  display: none;
+}
+.proj-le[data-state="needs"] {
+  --hue: var(--color-accent);
+}
+.proj-le[data-state="accepted"] {
+  --hue: var(--color-done);
+}
+.proj-le[data-state="rejected"] {
+  --hue: var(--color-error);
+}
+.proj-le[data-state="quarantined"] {
+  --hue: var(--color-waiting);
+}
+.proj-le[data-state="retracted"] {
+  --hue: var(--color-idle);
+}
+.proj-le[data-state="retracted"]::before {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--color-idle);
+}
+.proj-le-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.proj-le-type,
+.proj-le-status,
+.proj-le-vis {
+  display: inline-flex;
+  align-items: center;
+}
+.proj-le-subject {
+  font: 600 12.5px / 1.2 var(--font-mono);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.proj-le-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.proj-le-seq {
+  font: 600 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.proj-le-summary {
+  margin: 0;
+  font: 600 var(--text-md) / 1.4 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.proj-le[data-state="retracted"] .proj-le-summary {
+  color: var(--color-ink-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--color-ink-faint);
+}
+.proj-le[data-state="quarantined"] .proj-le-summary {
+  color: var(--color-ink-muted);
+}
+.proj-le-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+.proj-le-links b {
+  font: 600 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink);
+}
+.proj-le-links em {
+  font-style: normal;
+  color: var(--color-ink);
+}
+.proj-le-body {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-raised);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+/* Collapsed: the first block only, cut to two lines (a clamp on the wrapper would not see its blocks). */
+.proj-le-cut:not([data-open]) .md > :not(:first-child) {
+  display: none;
+}
+.proj-le-cut:not([data-open]) .md > :first-child {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.proj-le-cut :is(p, ul, ol, h3, h4, h5, h6, pre) {
+  margin: 0;
+}
+.proj-le-cut :is(ul, ol) {
+  padding-left: 20px;
+}
+.proj-le-cut code {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--color-overlay);
+  font: 500 12px / 1 var(--font-mono);
+}
+.proj-le-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.proj-le-prov {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+.proj-le-actions {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.proj-le-error {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-error);
+}
+
+/* --- Current ---------------------------------------------------------------------------- */
+.proj-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.proj-cs {
+  position: relative;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 22px;
+  min-width: 0;
+  padding: 14px 18px 14px 20px;
+  border-radius: 12px;
+  background: var(--color-raised);
+}
+.proj-cs::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--color-done);
+}
+.proj-cs[data-state="pending"]::before {
+  background: var(--color-accent);
+}
+.proj-cs-subject,
+.proj-cs-col {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.proj-cs-subject {
+  gap: 6px;
+}
+.proj-cs-name {
+  font: 650 13.5px / 1.3 var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.proj-cs-kb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 12px / 1.3 var(--font-mono);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.proj-cs-kb .icon {
+  flex: none;
+}
+.proj-cs-kicker {
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.proj-cs-text {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: 1.45;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.proj-cs-seq {
+  margin-right: 6px;
+  font: 600 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.proj-cs-meta {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--color-ink-muted);
+}
+.proj-cs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.proj-cs-flag {
+  display: inline-flex;
+  margin-top: 4px;
+}
+.proj-cs-error {
+  grid-column: 1 / -1;
+}
+.proj-cs-settled {
+  margin: 0;
+  padding-top: 19px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--color-ink-muted);
+}
+
+/* --- Edit details and Add entry (the windows) ------------------------------------------- */
+.proj-form {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.proj-field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.proj-kb-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.proj-check-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-done) 12%, transparent);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.proj-check-result[data-ok="false"] {
+  background: color-mix(in srgb, var(--color-error) 12%, transparent);
+}
+.proj-check-result .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--color-done);
+}
+.proj-check-result code {
+  font: 500 12px / 1.4 var(--font-mono);
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--color-raised);
+}
+.proj-aside-card {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.proj-aside-title {
+  margin: 0;
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.proj-aside-field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.proj-aside-label {
+  font: 600 var(--text-sm) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+}
+.proj-ref-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.proj-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px 0 10px;
+  border-radius: 8px;
+  background: var(--color-raised);
+  font: 600 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink);
+}
+.proj-ref-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-ink-muted);
+  cursor: pointer;
+}
+.proj-ref-remove:hover {
+  color: var(--color-ink);
+}
+.proj-ref-remove:focus-visible {
+  outline: 2px solid var(--color-accent);
+}
+.proj-refs-picker {
+  display: grid;
+  gap: 10px;
+}
+.proj-pick-list {
+  display: grid;
+  gap: 2px;
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+.proj-pick-row {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.proj-pick-row:hover,
+.proj-pick-row:focus-visible {
+  background: var(--color-raised);
+  outline: none;
+}
+.proj-pick-label {
+  font: 600 var(--text-xs) / 1.3 var(--font-mono);
+}
+.proj-pick-text {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--color-ink-muted);
+}
+
+/* --- Phone ------------------------------------------------------------------------------ */
+@media (max-width: 860px) {
+  .proj-section-phone {
+    display: grid;
+    gap: 12px;
+  }
+  .proj-section-body {
+    padding: 0 16px 16px;
+  }
+  .proj-sessions .proj-section-body {
+    padding: 0;
+  }
+  .proj-section-body[data-bleed] {
+    padding: 0;
+  }
+  .proj-danger-row {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 16px;
+  }
+  .proj-danger-confirm {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .proj-danger-confirm .ui-field {
+    width: 100%;
+  }
+  .proj-danger .proj-error {
+    padding: 0 16px 16px;
+  }
+  .proj-repo {
+    padding: 4px 0;
+  }
+  .proj-confirm-actions > * {
+    flex: 1;
+  }
+  .proj-check {
+    min-height: 44px;
+  }
+  .proj-ref-remove {
+    width: 44px;
+    height: 44px;
+  }
+  .proj-toolbar {
+    flex-wrap: nowrap;
+  }
+  .proj-toolbar[data-row="status"] {
+    justify-content: space-between;
+  }
+  .proj-check {
+    flex: none;
+    white-space: nowrap;
+  }
+  .proj-toolbar[data-row="status"] > :first-child {
+    flex: 1 1 auto;
+  }
+  .proj-scroll-x {
+    margin-inline: -16px;
+    padding-inline: 16px;
+    max-width: none;
+  }
+
+  /* A session is a card; the whole card opens it. */
+  .proj-sess-list {
+    gap: 12px;
+  }
+  .proj-sess {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 14px 16px 14px 18px;
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+  }
+  .proj-sess::before {
+    top: 16px;
+    bottom: 16px;
+  }
+  .proj-sess:hover {
+    background: var(--color-surface);
+  }
+  .proj-sess-state {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .proj-sess-time .icon {
+    display: inline;
+  }
+  .proj-ago-word {
+    display: none;
+  }
+  .proj-sess-project {
+    display: inline;
+  }
+  .proj-sess-machine {
+    font-size: var(--text-md);
+  }
+  .proj-sess-where {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .proj-sess-what {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .proj-sess-what > :not(.proj-sess-kind, .proj-sess-text) {
+    grid-column: 1;
+  }
+  .proj-sess-text {
+    font-size: var(--text-md);
+  }
+  .proj-sess-open {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-lg);
+    color: transparent;
+    font-size: 0;
+  }
+  .proj-sess-open:focus-visible {
+    outline: 2px solid var(--color-accent);
+  }
+
+  /* An entry on a phone: type, status, #seq and ⋯ on one line, the subject under them. */
+  .proj-le {
+    gap: 9px;
+    padding: 14px 14px 14px 18px;
+  }
+  .proj-le-top {
+    row-gap: 8px;
+  }
+  .proj-le-end {
+    display: contents;
+  }
+  .proj-le-type {
+    order: 1;
+  }
+  .proj-le-status {
+    order: 2;
+  }
+  .proj-le-seq {
+    order: 3;
+    margin-left: auto;
+  }
+  .proj-le-end > :last-child {
+    order: 4;
+    margin: -12px -10px -12px 0;
+  }
+  .proj-le-top::after {
+    content: "";
+    order: 5;
+    flex-basis: 100%;
+    height: 0;
+  }
+  .proj-le-subject {
+    order: 6;
+  }
+  .proj-le-vis {
+    order: 7;
+  }
+  .proj-le-top:not(:has(.proj-le-subject)):not(:has(.proj-le-vis))::after {
+    display: none;
+  }
+  .proj-le-actions {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    width: 100%;
+    margin-left: 0;
+    gap: 10px;
+  }
+
+  /* Current: a card per subject, the proposal under what is in force. */
+  .proj-cs {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 14px 16px 16px 18px;
+    background: var(--color-surface);
+  }
+  .proj-cs-next {
+    padding-top: 12px;
+    border-top: 1px solid var(--color-line);
+  }
+  .proj-cs-settled {
+    display: none;
+  }
+  .proj-cs-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .proj-kb-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

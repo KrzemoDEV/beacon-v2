@@ -13,6 +13,9 @@
  */
 
 /* --- Hue ------------------------------------------------------------------- */
+/* A view's own element that takes a hue (a row's bar, a type word) gets class `ui-hue` and
+   `data-tone="<a Tone of components/ui/tones.ts>"` from its component and reads `var(--hue)`: it
+   never declares `--hue` itself, so a hue is changed in one place. */
 .ui-hue {
   --hue: var(--color-ink-muted);
 }
@@ -128,6 +131,28 @@
   color: var(--color-ink);
   filter: none;
 }
+/* A text link: signal colour, no box, an underline when it is the pointer's or the focus's. It sizes
+   to its text (24 px at least); `lg` is the 44 px target of a phone. */
+.ui-button[data-variant="link"] {
+  height: auto;
+  min-height: 24px;
+  padding: 0 2px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-accent);
+  font-weight: 600;
+}
+.ui-button[data-variant="link"][data-size="lg"] {
+  min-height: 44px;
+  padding: 0 4px;
+}
+.ui-button[data-variant="link"]:hover,
+.ui-button[data-variant="link"]:focus-visible {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  filter: none;
+}
 .ui-button[data-variant="danger"] {
   background: transparent;
   color: var(--color-error);
@@ -152,6 +177,24 @@
   height: 30px;
   padding: 0 10px;
   font-size: var(--text-xs);
+}
+.ui-button[data-size="xs"] {
+  position: relative;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: var(--text-xs);
+}
+.ui-button[data-icon-only][data-size="xs"] {
+  width: 24px;
+}
+/* On a phone the 24 px button keeps a 44 px hit area around it. */
+@media (max-width: 860px) {
+  .ui-button[data-size="xs"]::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
 }
 .ui-button[data-size="lg"] {
   height: 44px;
@@ -335,6 +378,41 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+/* Compact: one row, the title, the body cut to a line, the quiet extra and the actions. */
+.ui-callout[data-compact] {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px 10px 20px;
+}
+.ui-callout[data-compact]::before {
+  top: 10px;
+  bottom: 10px;
+}
+.ui-callout[data-compact] .ui-callout-icon {
+  display: none;
+}
+.ui-callout[data-compact] .ui-callout-body {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 var(--text-base) / 1.4 var(--font-sans);
+}
+.ui-callout[data-compact] .ui-callout-extra {
+  font: 500 var(--text-xs) / 1 var(--font-mono);
+  white-space: nowrap;
+}
+/* Phone: the body takes its own line under the title and the actions. */
+@media (max-width: 860px) {
+  .ui-callout[data-compact] {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .ui-callout[data-compact] .ui-callout-body {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    white-space: normal;
+  }
 }
 
 /* --- Card, SectionHeader ---------------------------------------------------- */
@@ -688,6 +766,26 @@
   flex: none;
   color: var(--hue);
 }
+.ui-tag-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--hue);
+}
+/* The type tag of the design: small capitals, tracked, tinted in the family's hue (neutral: raised). */
+.ui-tag[data-caps] {
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px 0 7px;
+  color: var(--hue);
+  font: 650 11px / 1 var(--font-sans);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.ui-tag[data-caps]:not([data-tone="neutral"]) {
+  background: color-mix(in srgb, var(--hue) 13%, transparent);
+}
 .ui-tag-text {
   min-width: 0;
   overflow: hidden;
@@ -729,9 +827,7 @@
 }
 .ui-fact-value {
   grid-area: value;
-  display: flex;
-  align-items: center;
-  gap: 7px;
+  display: block;
   margin: 0;
   min-width: 0;
   color: var(--color-ink);
@@ -770,6 +866,12 @@
   word-break: break-all;
 }
 /* On and off are a lamp and the word the caller wrote: green and solid, grey and hollow. */
+/* A value with a state is a lamp beside the word. */
+.ui-fact[data-state] .ui-fact-value {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
 .ui-fact[data-state="on"] .ui-fact-value {
   color: var(--color-done);
   font-weight: 600;
@@ -997,6 +1099,14 @@
     max-width: 50%;
     margin: -8px -10px 0 0;
   }
+}
+
+/* `actionsBelow` on a phone: the actions are a row under the card, the first edge to edge. */
+.ui-detail-actions-below {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
 }
 
 /* --- BackLink ---------------------------------------------------------------------- */
@@ -1960,6 +2070,10 @@
   color: var(--color-ink-muted);
   font: 500 11px / 1 var(--font-mono);
 }
+.ui-search[data-block] {
+  flex: 1 1 0;
+  width: auto;
+}
 .ui-search[data-size="phone"] {
   width: 100%;
   height: 44px;
@@ -1995,6 +2109,13 @@
 }
 .ui-select:hover {
   background: var(--color-overlay);
+}
+.ui-select:disabled,
+.ui-select:disabled:hover {
+  background: var(--color-raised);
+  box-shadow: inset 0 0 0 1px var(--color-line);
+  color: var(--color-ink-faint);
+  cursor: not-allowed;
 }
 .ui-select:focus-visible {
   outline: 2px solid var(--color-accent);
@@ -2209,6 +2330,9 @@
   box-shadow: inset 0 0 0 1px var(--color-control);
   color: var(--color-ink);
   font: 400 var(--text-base) / 1.5 var(--font-sans);
+}
+.ui-field-input[data-multiline] {
+  resize: vertical;
 }
 .ui-field-input::placeholder,
 .ui-title-input-field::placeholder {

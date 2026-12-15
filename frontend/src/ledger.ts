@@ -1,11 +1,14 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { DECIDABLE, type LedgerEntry, type TailParams, ledgerApi } from "./api/ledger";
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { LEDGER_PAGE, type LedgerEntry, type TailParams, ledgerApi } from "./api/ledger";
 
 // Everything under ["ledger"]: a `ledger` frame from the stream (ids only)
 // invalidates the lot and whatever is on screen is re-read.
 export const ledgerKey = ["ledger"] as const;
 export const ledgerEntriesKey = (slug: string, params: TailParams) =>
   ["ledger", slug, "entries", params] as const;
+export const ledgerCountsKey = (slug: string) => ["ledger", slug, "counts"] as const;
+export const ledgerTargetsKey = (slug: string, ids: readonly string[]) =>
+  ["ledger", slug, "targets", ids] as const;
 export const ledgerSearchKey = (slug: string, q: string) => ["ledger", slug, "search", q] as const;
 export const ledgerCurrentKey = (slug: string) => ["ledger", slug, "current"] as const;
 export const ledgerDigestKey = (slug: string, budget: number) =>
@@ -14,10 +17,40 @@ export const reviewKey = ["ledger", "review"] as const;
 export const ledgerHealthKey = ["ledger", "health"] as const;
 export const quarantinesKey = ["ledger", "quarantine"] as const;
 
-export function useLedgerEntries(slug: string, params: TailParams) {
-  return useQuery({
+/**
+ * The ledger newest first, a page at a time: `fetchNextPage` loads the entries older than the last
+ * one loaded (`before_seq`), so a new entry never shifts what is already on screen.
+ */
+export function useLedgerEntries(slug: string, params: Omit<TailParams, "before_seq" | "limit">) {
+  return useInfiniteQuery({
     queryKey: ledgerEntriesKey(slug, params),
-    queryFn: () => ledgerApi.entries(slug, params),
+    queryFn: ({ pageParam }) => ledgerApi.entries(slug, { ...params, before_seq: pageParam }),
+    initialPageParam: undefined as number | undefined,
+    // A full page may have an older one; the entries are newest first, so the last is the oldest.
+    getNextPageParam: (last) => (last.length < LEDGER_PAGE ? undefined : last[last.length - 1]?.seq),
+  });
+}
+
+/** The questions nobody has answered yet: what an answer can answer. */
+export function useUnansweredQuestions(slug: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["ledger", slug, "unanswered"] as const,
+    queryFn: () => ledgerApi.entries(slug, { types: "question", unanswered: true }),
+    enabled,
+  });
+}
+
+/** The counts of every type x status over the whole ledger (the type tabs and the status select). */
+export function useLedgerCounts(slug: string) {
+  return useQuery({ queryKey: ledgerCountsKey(slug), queryFn: () => ledgerApi.counts(slug) });
+}
+
+/** The entries an entry links to (what it supersedes, answers or was made from), read by id. */
+export function useLedgerTargets(slug: string, ids: readonly string[]) {
+  return useQuery({
+    queryKey: ledgerTargetsKey(slug, ids),
+    queryFn: () => ledgerApi.entries(slug, { ids, limit: ids.length }),
+    enabled: ids.length > 0,
   });
 }
 
@@ -36,7 +69,9 @@ export function useLedgerCurrent(slug: string) {
 export function useDigestPreview(slug: string, budget: number) {
   return useQuery({
     queryKey: ledgerDigestKey(slug, budget),
-    queryFn: () => ledgerApi.digest(slug, budget),
+    queryFn: () => ledgerApi.digestPreview(slug, budget),
+    // Choosing another budget keeps the digest on screen until the new one is read.
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -62,22 +97,6 @@ export function useRefreshLedger() {
       queryClient.invalidateQueries({ queryKey: ledgerKey }),
       queryClient.invalidateQueries({ queryKey: ["audit"] }),
     ]);
-}
-
-/**
- * The verdict on each decided proposal, by the proposal's id. Accepting or
- * rejecting appends a copy of the proposal with the new status (the ledger is
- * append-only), and that copy names the proposal in `derived_from`. Only
- * verdicts among `entries` are found.
- */
-export function verdictsByProposal(entries: LedgerEntry[]): Map<string, LedgerEntry> {
-  const verdicts = new Map<string, LedgerEntry>();
-  for (const entry of entries) {
-    if (!DECIDABLE.has(entry.type)) continue;
-    if (entry.status !== "accepted" && entry.status !== "rejected") continue;
-    for (const id of entry.derived_from) verdicts.set(id, entry);
-  }
-  return verdicts;
 }
 
 /** Who wrote it, as the panel shows it: "human", or "agent on mac-mini (codex)". */

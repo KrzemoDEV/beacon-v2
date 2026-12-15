@@ -32,6 +32,7 @@ export { StatusPill } from "./StatusPill";
 export { StepItem } from "./StepItem";
 export { Switch } from "./Switch";
 export { Tag } from "./Tag";
+export { TextArea } from "./TextArea";
 export { TextField } from "./TextField";
 export { TitleInput } from "./TitleInput";
 export type { OverlayTriggerProps } from "./overlay/useOverlayTrigger";

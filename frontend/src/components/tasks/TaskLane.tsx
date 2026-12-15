@@ -1,47 +1,53 @@
-import type { ReactNode } from "react";
-import type { Column } from "../../tasks";
+import { useId, type ReactNode, type Ref } from "react";
+import type { StatusTone } from "../ui";
+import { Lamp, formatCount } from "../ui";
 
 /**
- * One lane of the board: a header (name, what it means, how many) over a
- * body that scrolls on its own. `footer` sits at the end of the body.
+ * One lane of the board: a header (a lamp and the name in the lane's hue, what it means, how many
+ * there are in all) over a quiet track that holds the cards. `count` is the server's true total,
+ * which may be more than the cards loaded. The lane is a place the focus can return to when the
+ * button that had it leaves with its card.
  */
 export function TaskLane({
-  lane,
   title,
   subtitle,
+  tone,
   count,
   empty,
+  isEmpty,
   children,
   footer,
+  ref,
 }: {
-  lane: Column;
   title: string;
   subtitle: string;
+  tone: StatusTone;
   count: number;
   empty: string;
+  /** No card is on view (the lane may still have tasks the list did not load). */
+  isEmpty: boolean;
   children: ReactNode;
   footer?: ReactNode;
+  ref?: Ref<HTMLElement>;
 }) {
-  // "in progress" -> "in-progress": a class name and an id cannot hold a space.
-  const slug = lane.replace(" ", "-");
-  const headingId = `lane-${slug}`;
+  const headingId = useId();
   return (
-    <section className={`lane lane-${slug}`} aria-labelledby={headingId}>
-      <header className="lane-header">
-        <div>
-          <h3 id={headingId} className="kicker">
-            <span className="lane-mark" aria-hidden="true" />
+    <section ref={ref} className="tk-lane" data-tone={tone} aria-labelledby={headingId} data-focus-home tabIndex={-1}>
+      <header className="tk-lane-head">
+        <div className="tk-lane-text">
+          <h2 id={headingId} className="tk-lane-name">
+            <Lamp tone={tone} halo />
             {title}
-          </h3>
-          <p className="meta">{subtitle}</p>
+          </h2>
+          <p className="tk-lane-sub">{subtitle}</p>
         </div>
-        <span className="lane-count">
-          {count}
+        <span className="tk-lane-count">
+          {formatCount(count)}
           <span className="visually-hidden"> {count === 1 ? "task" : "tasks"}</span>
         </span>
       </header>
-      <div className="lane-body">
-        {count === 0 ? <p className="empty">{empty}</p> : children}
+      <div className="tk-lane-body">
+        {isEmpty ? <p className="tk-lane-empty">{empty}</p> : children}
         {footer}
       </div>
     </section>

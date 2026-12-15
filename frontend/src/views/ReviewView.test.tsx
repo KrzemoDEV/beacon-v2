@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
-import type { CodeReview, ReviewComment, ReviewPage, ReviewRun } from "../api/client";
+import type { CodeReview, Criterion, ReviewComment, ReviewPage, ReviewRun } from "../api/client";
+import { stubViewport } from "../test/viewport";
 import { FakeEventSource, json, renderWithProviders, routeFetch, task } from "../test/fakes";
 
 beforeEach(() => {
@@ -11,12 +12,13 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const PATCH = "@@ -1,3 +1,4 @@\n line one\n-old two\n+new two\n+new three\n line four";
+const HEAD = "abcdef1234567";
 
 function comment(overrides: Partial<ReviewComment> = {}): ReviewComment {
   return {
     comment_id: "c1",
     pr_number: 7,
-    commit_sha: "abcdef1234567",
+    commit_sha: HEAD,
     path: "src/app.py",
     line: 2,
     side: "RIGHT",
@@ -34,48 +36,25 @@ function comment(overrides: Partial<ReviewComment> = {}): ReviewComment {
   };
 }
 
-function page(overrides: Partial<ReviewPage> = {}): ReviewPage {
+function run(overrides: Partial<ReviewRun> = {}): ReviewRun {
   return {
-    task_id: "t1",
-    repo: "github.com/example/demo",
-    base_branch: "main",
-    work_branch: "beacon/t1",
-    pr: {
-      number: 7,
-      url: "https://github.com/example/demo/pull/7",
-      state: "open",
-      head_sha: "abcdef1234567",
-      merged_at: null,
-    },
-    files: [
-      {
-        path: "src/app.py",
-        previous_path: null,
-        status: "modified",
-        additions: 2,
-        deletions: 1,
-        patch: PATCH,
-        no_patch: null,
-        // Line 1 and old line 3 are unchanged: GitHub would refuse them here.
-        commentable: { LEFT: [2], RIGHT: [2, 3] },
-      },
-      {
-        path: "logo.png",
-        previous_path: null,
-        status: "added",
-        additions: 0,
-        deletions: 0,
-        patch: null,
-        no_patch: null,
-        commentable: { LEFT: [], RIGHT: [] },
-      },
-    ],
-    files_cut: false,
-    comments: [],
-    reviews: [],
-    runs: [],
-    consult_session_id: "s9",
-    model_review: { available: false, reason: null },
+    run_id: "run-1",
+    pr_number: 7,
+    commit_sha: HEAD,
+    model: "reviewer",
+    status: "done",
+    summary: "Not ready to merge: the tenant is not checked.\n\nThe tests do not cover it.",
+    error: null,
+    comment_count: 1,
+    repeat_count: 0,
+    unverified_count: 0,
+    units_total: 3,
+    units_done: 3,
+    skipped: [],
+    verdict: "changes",
+    created_at: "2026-11-21T12:00:00Z",
+    started_at: "2026-11-21T12:00:00Z",
+    finished_at: "2026-11-21T12:05:00Z",
     ...overrides,
   };
 }
@@ -84,7 +63,7 @@ function reviewRecord(overrides: Partial<CodeReview> = {}): CodeReview {
   return {
     review_id: "r1",
     pr_number: 7,
-    commit_sha: "abcdef1234567",
+    commit_sha: HEAD,
     event: "COMMENT",
     body: null,
     state: "submitted",
@@ -97,359 +76,875 @@ function reviewRecord(overrides: Partial<CodeReview> = {}): CodeReview {
   };
 }
 
-function bodyOf(fetchMock: ReturnType<typeof routeFetch>, method: string, url: string): unknown {
-  const call = fetchMock.mock.calls.find(([u, init]) => u === url && init?.method === method);
-  return call && JSON.parse(String(call[1]?.body));
-}
-
-function open(routes: Record<string, () => Response> = {}, current: ReviewPage = page()) {
-  const fetchMock = routeFetch({
-    "GET /api/tasks/t1": () => json(200, task({ title: "Fix the flaky test" })),
-    "GET /api/tasks/t1/review": () => json(200, current),
-    ...routes,
-  });
-  renderWithProviders("/tasks/t1/review");
-  return fetchMock;
-}
-
-test("shows the header, the files and the selected file's diff as text", async () => {
-  open();
-  expect(await screen.findByRole("link", { name: /Fix the flaky test/ })).toHaveAttribute(
-    "href",
-    "/tasks/t1",
-  );
-  const pr = screen.getByRole("link", { name: "PR #7" });
-  expect(pr).toHaveAttribute("href", "https://github.com/example/demo/pull/7");
-  expect(pr).toHaveAttribute("target", "_blank");
-  expect(pr).toHaveAttribute("rel", "noopener noreferrer");
-  expect(screen.getByText("abcdef1")).toBeInTheDocument();
-
-  const files = within(screen.getByRole("navigation", { name: "Changed files" }));
-  expect(files.getByText("+2")).toBeInTheDocument();
-  expect(files.getByText("−1")).toBeInTheDocument();
-  expect(screen.getByText("new two")).toBeInTheDocument();
-  expect(screen.getByText("old two")).toBeInTheDocument();
-});
-
-test("a file without a patch says to open GitHub", async () => {
-  open();
-  await userEvent.click(await screen.findByRole("button", { name: /logo\.png/ }));
-  expect(screen.getByText(/diff too large or binary/i)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "open on GitHub" })).toHaveAttribute(
-    "href",
-    "https://github.com/example/demo/pull/7/files",
-  );
-});
-
-test("only commentable lines get a comment button; saving posts the draft", async () => {
-  const fetchMock = open({
-    "POST /api/tasks/t1/review/comments": () => json(201, comment({ body: "Rename this" })),
-  });
-  await screen.findByText("new two");
-  expect(screen.queryByRole("button", { name: "Comment on line 1" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Comment on old line 3" })).not.toBeInTheDocument();
-
-  await userEvent.click(screen.getByRole("button", { name: "Comment on line 2" }));
-  const form = screen.getByRole("form", { name: "Draft comment on line 2" });
-  await userEvent.type(within(form).getByLabelText("Your comment"), "Rename this");
-  await userEvent.click(within(form).getByRole("button", { name: "Save draft" }));
-
-  await waitFor(() =>
-    expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/comments")).toEqual({
-      path: "src/app.py",
-      line: 2,
-      side: "RIGHT",
-      body: "Rename this",
-    }),
-  );
-  // The page is read again after the write.
-  await waitFor(() =>
-    expect(fetchMock.mock.calls.filter(([u]) => u === "/api/tasks/t1/review").length).toBeGreaterThan(1),
-  );
-});
-
-test("a removed line is commented on the LEFT side", async () => {
-  const fetchMock = open({
-    "POST /api/tasks/t1/review/comments": () => json(201, comment({ side: "LEFT" })),
-  });
-  await userEvent.click(await screen.findByRole("button", { name: "Comment on old line 2" }));
-  await userEvent.type(screen.getByLabelText("Your comment"), "Why remove it?");
-  await userEvent.click(screen.getByRole("button", { name: "Save draft" }));
-  await waitFor(() =>
-    expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/comments")).toMatchObject({
-      line: 2,
-      side: "LEFT",
-    }),
-  );
-});
-
-test("drafts sit under their line, counted per file; model drafts show their quote, outdated ones wait aside", async () => {
-  open(
-    {},
-    page({
-      comments: [
-        comment({ comment_id: "c1", body: "Human note" }),
-        comment({
-          comment_id: "c2",
-          line: 3,
-          body: "Model note",
-          author_kind: "reviewer_model",
-          run_id: "run1",
-          evidence: "new three",
-        }),
-        comment({ comment_id: "c3", line: 3, body: "Stale note", outdated: true }),
-        comment({ comment_id: "c4", line: 3, body: "Sent note", state: "submitted", review_id: "r1" }),
-      ],
-    }),
-  );
-  const diff = within(await screen.findByRole("region", { name: "Changes in src/app.py" }));
-  expect(diff.getByText("Human note")).toBeInTheDocument();
-  expect(diff.getByText("Model note")).toBeInTheDocument();
-  expect(diff.getByText("Sent note")).toBeInTheDocument();
-  // The model's quote, and who wrote what, in words.
-  expect(diff.getByText("Quoted code:").closest("p")).toHaveTextContent("Quoted code: new three");
-  expect(diff.getAllByText("review model")).toHaveLength(1);
-  // On an older commit: not under today's line, listed apart.
-  expect(diff.queryByText("Stale note")).not.toBeInTheDocument();
-  const files = within(screen.getByRole("navigation", { name: "Changed files" }));
-  expect(files.getByText("1 model")).toBeInTheDocument();
-  expect(files.getByText("1 yours")).toBeInTheDocument();
-
-  const form = within(screen.getByRole("form", { name: "Submit review" }));
-  expect(form.getByText(/go with it \(1 model, 1 yours\) · 1 outdated stays behind/)).toBeInTheDocument();
-  await userEvent.click(form.getByText("Outdated drafts (1)"));
-  expect(form.getByText("Stale note")).toBeVisible();
-  expect(form.getByText(/outdated: on an older commit/)).toBeInTheDocument();
-});
-
-test("a draft can be edited and discarded", async () => {
-  const fetchMock = open(
-    {
-      "PATCH /api/tasks/t1/review/comments/c1": () => json(200, comment({ body: "Better" })),
-      "DELETE /api/tasks/t1/review/comments/c1": () => json(204, null),
-    },
-    page({ comments: [comment()] }),
-  );
-  await userEvent.click(await screen.findByRole("button", { name: "Edit draft on src/app.py, line 2" }));
-  const box = screen.getByLabelText(/Edit comment on/);
-  await userEvent.clear(box);
-  await userEvent.type(box, "Better");
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() =>
-    expect(bodyOf(fetchMock, "PATCH", "/api/tasks/t1/review/comments/c1")).toEqual({ body: "Better" }),
-  );
-
-  await userEvent.click(await screen.findByRole("button", { name: "Discard draft on src/app.py, line 2" }));
-  await waitFor(() =>
-    expect(
-      fetchMock.mock.calls.some(
-        ([u, i]) => u === "/api/tasks/t1/review/comments/c1" && i?.method === "DELETE",
-      ),
-    ).toBe(true),
-  );
-});
-
-test("submit posts the event and body; an empty COMMENT cannot be sent", async () => {
-  const fetchMock = open({
-    "POST /api/tasks/t1/review/submit": () => json(200, reviewRecord({ event: "REQUEST_CHANGES" })),
-  });
-  const submit = await screen.findByRole("button", { name: "Submit review" });
-  expect(submit).toBeDisabled();
-
-  await userEvent.click(screen.getByRole("radio", { name: "Request changes" }));
-  await userEvent.type(screen.getByLabelText("Review body"), "Please fix");
-  expect(submit).toBeEnabled();
-  await userEvent.click(submit);
-  await waitFor(() =>
-    expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/submit")).toEqual({
-      event: "REQUEST_CHANGES",
-      body: "Please fix",
-    }),
-  );
-});
-
-test("an approval may be empty", async () => {
-  open();
-  await userEvent.click(await screen.findByRole("radio", { name: "Approve" }));
-  expect(screen.getByRole("button", { name: "Submit review" })).toBeEnabled();
-});
-
-test("drafts alone are enough for a COMMENT review", async () => {
-  open({}, page({ comments: [comment()] }));
-  expect(await screen.findByRole("button", { name: "Submit review" })).toBeEnabled();
-});
-
-test("submit is disabled while a review is pending, and past reviews link to GitHub", async () => {
-  open(
-    {},
-    page({
-      comments: [comment()],
-      reviews: [
-        reviewRecord({ review_id: "r2", state: "pending", github_url: null, github_review_id: null }),
-        reviewRecord(),
-      ],
-    }),
-  );
-  expect(await screen.findByRole("button", { name: "Submit review" })).toBeDisabled();
-  expect(screen.getByText(/being submitted/)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "open on GitHub" })).toHaveAttribute(
-    "href",
-    "https://github.com/example/demo/pull/7#pullrequestreview-1",
-  );
-});
-
-test("a failed submit shows the reason and keeps the form", async () => {
-  open(
-    { "POST /api/tasks/t1/review/submit": () => json(502, { detail: "GitHub refused the review" }) },
-    page({ comments: [comment()] }),
-  );
-  await userEvent.click(await screen.findByRole("button", { name: "Submit review" }));
-  expect(await screen.findByText("GitHub refused the review")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Submit review" })).toBeEnabled();
-});
-
-test("no pull request yet is shown as a message", async () => {
-  open({ "GET /api/tasks/t1/review": () => json(409, { detail: "no pull request yet" }) });
-  expect(await screen.findByRole("alert")).toHaveTextContent("no pull request yet");
-  expect(screen.getByRole("link", { name: /Fix the flaky test/ })).toBeInTheDocument();
-});
-
-test("a GitHub failure is shown, not thrown", async () => {
-  open({ "GET /api/tasks/t1/review": () => json(502, { detail: "GitHub is unreachable" }) });
-  expect(await screen.findByRole("alert")).toHaveTextContent("GitHub is unreachable");
-});
-
-test("asking the agent posts the question and links the session", async () => {
-  const fetchMock = open({
-    "POST /api/tasks/t1/review/consult": () => json(201, { session_id: "s9", message_id: "m1" }),
-  });
-  await userEvent.click(await screen.findByRole("button", { name: "Ask the agent about line 3" }));
-  const dialog = screen.getByRole("dialog", { name: "Ask the agent about line 3" });
-  await userEvent.type(within(dialog).getByLabelText("Question"), "Why two lines?");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Send question" }));
-
-  expect(await within(dialog).findByRole("link", { name: "s9" })).toHaveAttribute("href", "/sessions/s9");
-  expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/consult")).toEqual({
-    path: "src/app.py",
-    line: 3,
-    question: "Why two lines?",
-  });
-});
-
-test("asking about a whole file sends no line", async () => {
-  const fetchMock = open({
-    "POST /api/tasks/t1/review/consult": () => json(201, { session_id: "s9", message_id: "m1" }),
-  });
-  await userEvent.click(await screen.findByRole("button", { name: "Ask the agent about this file" }));
-  await userEvent.type(screen.getByLabelText("Question"), "Is this file needed?");
-  await userEvent.click(screen.getByRole("button", { name: "Send question" }));
-  await waitFor(() =>
-    expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/consult")).toEqual({
-      path: "src/app.py",
-      line: null,
-      question: "Is this file needed?",
-    }),
-  );
-});
-
-function run(overrides: Partial<ReviewRun> = {}): ReviewRun {
+function page(overrides: Partial<ReviewPage> = {}): ReviewPage {
   return {
-    run_id: "run1",
-    pr_number: 7,
-    commit_sha: "abcdef1234567",
-    model: "deepseek",
-    status: "done",
-    summary: "<b>Looks fine</b>",
-    error: null,
-    comment_count: 2,
-    created_at: "2026-11-21T12:00:00Z",
-    started_at: null,
-    finished_at: null,
-    units_total: 3,
-    units_done: 3,
-    unverified_count: 0,
-    repeat_count: 0,
-    skipped: [],
-    verdict: null,
+    task_id: "t1",
+    repo: "github.com/example/demo",
+    base_branch: "main",
+    work_branch: "beacon/t1",
+    pr: { number: 7, url: "https://github.com/example/demo/pull/7", state: "open", head_sha: HEAD, merged_at: null },
+    files: [
+      {
+        path: "src/app.py",
+        previous_path: null,
+        status: "modified",
+        additions: 2,
+        deletions: 1,
+        patch: PATCH,
+        no_patch: null,
+        // Line 1 and old line 3 are unchanged: GitHub would refuse a comment on them.
+        commentable: { LEFT: [2], RIGHT: [2, 3] },
+      },
+      {
+        path: "logo.png",
+        previous_path: null,
+        status: "added",
+        additions: 0,
+        deletions: 0,
+        patch: null,
+        no_patch: "binary",
+        commentable: { LEFT: [], RIGHT: [] },
+      },
+    ],
+    files_cut: false,
+    comments: [],
+    reviews: [],
+    runs: [],
+    consult_session_id: "s9",
+    model_review: { available: true, reason: null },
     ...overrides,
   };
 }
 
-test("the latest run shows its summary as text; the button is disabled when the model is off", async () => {
-  open(
-    { "POST /api/tasks/t1/review/model-run": () => json(409, { detail: "the review model is not configured" }) },
-    page({ runs: [run()] }),
-  );
-  expect(await screen.findByText("<b>Looks fine</b>")).toBeInTheDocument();
-  expect(screen.getByText("deepseek")).toBeInTheDocument();
+function criterion(overrides: Partial<Criterion> = {}): Criterion {
+  return { n: 1, text: "Exports respect the filters", text_sha: "sha1", session_checked_at: null, owner_checked_at: null, ...overrides };
+}
 
-  const button = screen.getByRole("button", { name: "Run model review" });
-  await userEvent.click(button);
-  expect(await screen.findByText(/the review model is not configured/)).toBeInTheDocument();
-  expect(button).toBeDisabled();
-});
+type Calls = ReturnType<typeof routeFetch>;
 
-test("a finished run counts what it drafted and left out; its reasons unfold; earlier runs fold away", async () => {
-  open(
-    {},
-    page({
-      runs: [
-        run({
-          summary: "Do not merge yet.\n\nThe commit is gone.\n\nNot reviewed: logo.png.",
-          comment_count: 5,
-          repeat_count: 1,
-          unverified_count: 2,
-          finished_at: "2026-11-21T12:09:00Z",
-        }),
-        run({ run_id: "run0", status: "failed", error: "the review model did not answer" }),
-      ],
-    }),
-  );
-  const model = within(await screen.findByRole("region", { name: "Model review" }));
-  const stat = (label: string) => model.getByText(label).closest("div");
-  expect(stat("drafted")).toHaveTextContent("5");
-  expect(stat("repeats dropped")).toHaveTextContent("1");
-  expect(stat("without proof")).toHaveTextContent("2");
-  expect(model.getByText(/took 9 min/)).toBeInTheDocument();
-  expect(model.getByText("Do not merge yet.")).toBeVisible();
-  expect(model.getByText("The commit is gone.")).not.toBeVisible();
-  await userEvent.click(model.getByText("Whole summary"));
-  expect(model.getByText("The commit is gone.")).toBeVisible();
-  expect(model.getByText("Not reviewed: logo.png.")).toBeVisible();
+function bodyOf(fetchMock: Calls, method: string, url: string): unknown {
+  const call = fetchMock.mock.calls.find(([u, init]) => u === url && (init?.method ?? "GET") === method);
+  return call && JSON.parse(String(call[1]?.body));
+}
 
-  await userEvent.click(model.getByText("Earlier runs (1)"));
-  expect(model.getByText("the review model did not answer")).toBeVisible();
-});
+const sent = (fetchMock: Calls, method: string, url: string) =>
+  fetchMock.mock.calls.some(([u, init]) => u === url && (init?.method ?? "GET") === method);
 
-test("a running model review shows which file it reads", async () => {
-  const running = run({
-    run_id: "run2",
-    model: "review",
-    status: "running",
-    summary: null,
-    comment_count: 1,
-    started_at: "2026-11-21T12:00:00Z",
-    units_total: 4,
-    units_done: 1,
+function open(
+  routes: Record<string, () => Response> = {},
+  current: ReviewPage = page(),
+  path = "/tasks/t1/review",
+  taskOverrides = {},
+) {
+  const fetchMock = routeFetch({
+    "GET /api/tasks/t1": () => json(200, task({ title: "Fix the flaky test", ...taskOverrides })),
+    "GET /api/tasks/t1/review": () => json(200, current),
+    ...routes,
   });
-  open({}, page({ runs: [running] }));
-  expect(await screen.findByText(/Reading file 2 of 3/)).toBeInTheDocument();
-  expect(screen.getByText(/1 of 4 steps done/)).toBeInTheDocument();
-  // One review at a time: the button waits for this one.
-  expect(screen.getByRole("button", { name: "Run model review" })).toBeDisabled();
+  const view = renderWithProviders(path);
+  return { fetchMock, ...view };
+}
+
+describe("the head card", () => {
+  test("names the task, the repository, the pull request and the branch facts", async () => {
+    open({}, page(), "/tasks/t1/review", { status: "review", machine: "build-box" });
+    expect(await screen.findByRole("heading", { level: 1, name: /Fix the flaky test\s+demo/ })).toBeInTheDocument();
+    expect(screen.getByText("PR #7 · open")).toBeInTheDocument();
+    expect(screen.getByText("main ← beacon/t1")).toBeInTheDocument();
+    expect(screen.getByText("head abcdef1")).toBeInTheDocument();
+    expect(screen.getByText("build-box · s9")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to Fix the flaky test" })).toHaveAttribute("href", "/tasks/t1");
+  });
+
+  test("opens the pull request on GitHub only through a safe link", async () => {
+    open({}, page({ pr: { number: 7, url: "javascript:alert(1)", state: "open", head_sha: HEAD, merged_at: null } }));
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("link", { name: "Open on GitHub" })).not.toBeInTheDocument();
+  });
+
+  test("a phone names the way back by the task's id", async () => {
+    stubViewport(true);
+    open();
+    expect(await screen.findByRole("link", { name: "Back to Task t1" })).toBeInTheDocument();
+  });
 });
 
-test("the last step of a running review is the summary of the whole pull request", async () => {
-  const running = run({
-    run_id: "run3",
-    model: "review",
-    status: "running",
-    summary: null,
-    comment_count: 4,
-    started_at: "2026-11-21T12:00:00Z",
-    units_total: 4,
-    units_done: 3,
+describe("loading and refusals", () => {
+  test("shows a loading state until the page arrives", async () => {
+    open({ "GET /api/tasks/t1/review": () => new Promise<Response>(() => undefined) as unknown as Response });
+    expect(await screen.findByText("Loading the pull request")).toBeInTheDocument();
   });
-  open({}, page({ runs: [running] }));
-  expect(await screen.findByText(/Writing the summary of the whole pull request/)).toBeInTheDocument();
+
+  test("no pull request yet is an idle callout with the way back to the task", async () => {
+    open({
+      "GET /api/tasks/t1/review": () =>
+        json(409, { detail: "this task has no pull request yet: it appears once its branch is pushed", code: "no_pull_request" }),
+    });
+    expect(await screen.findByRole("heading", { name: "No pull request yet" })).toBeInTheDocument();
+    expect(screen.getByText(/appears once its branch is pushed/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open the task" })).toHaveAttribute("href", "/tasks/t1");
+  });
+
+  test("GitHub being off is named by its code", async () => {
+    open({ "GET /api/tasks/t1/review": () => json(409, { detail: "GitHub is off", code: "github_off" }) });
+    expect(await screen.findByRole("heading", { name: "GitHub is off" })).toBeInTheDocument();
+  });
+
+  test("a GitHub failure is an error with Retry, not a thrown page", async () => {
+    let calls = 0;
+    open({
+      "GET /api/tasks/t1/review": () => {
+        calls += 1;
+        return calls === 1 ? json(502, { detail: "GitHub did not answer" }) : json(200, page());
+      },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the review");
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
+  });
+});
+
+describe("the model's run", () => {
+  test("a finished run shows its verdict in words, its numbered findings and how the run went", async () => {
+    open(
+      {},
+      page({
+        runs: [run({ comment_count: 2, repeat_count: 1, unverified_count: 3 })],
+        comments: [
+          comment({ comment_id: "m2", line: 3, author_kind: "reviewer_model", run_id: "run-1", body: "Second thing. More words." }),
+          comment({ comment_id: "m1", line: 2, author_kind: "reviewer_model", run_id: "run-1", body: "First thing. More words." }),
+          comment({ comment_id: "mine", line: 2, body: "Mine, not a finding." }),
+        ],
+      }),
+    );
+    expect(await screen.findByRole("heading", { name: "Review model · would not merge" })).toBeInTheDocument();
+    expect(screen.getByText("Not ready to merge: the tenant is not checked.")).toBeInTheDocument();
+    const findings = within(screen.getByRole("list", { name: "Findings" })).getAllByRole("listitem");
+    expect(findings).toHaveLength(2);
+    expect(findings[0]).toHaveTextContent("app.py · line 2First thing.");
+    expect(findings[1]).toHaveTextContent("app.py · line 3Second thing.");
+    expect(screen.getByText("reviewer")).toBeInTheDocument();
+    expect(screen.getByText(/repeat dropped/)).toHaveTextContent("1 repeat dropped");
+    expect(screen.getByText(/dropped without proof/)).toBeInTheDocument();
+  });
+
+  test("a finding leads to its comment and puts the focus on it", async () => {
+    open(
+      {},
+      page({
+        runs: [run()],
+        comments: [comment({ comment_id: "m1", author_kind: "reviewer_model", run_id: "run-1", body: "First thing. More." })],
+      }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Go to comment 1 on app.py · line 2" }));
+    await waitFor(() =>
+      expect(screen.getByRole("article", { name: "review model comment on src/app.py, line 2" })).toHaveFocus(),
+    );
+  });
+
+  test("a finding whose comment a filter hides shows it again", async () => {
+    open(
+      {},
+      page({
+        runs: [run()],
+        comments: [
+          comment({ comment_id: "m1", author_kind: "reviewer_model", run_id: "run-1", body: "First thing. More." }),
+          comment({ comment_id: "mine", line: 3, body: "Mine." }),
+        ],
+      }),
+      "/tasks/t1/review?show=yours",
+    );
+    expect(await screen.findByRole("article", { name: /you comment/ })).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: /review model comment/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Go to comment 1/ }));
+    await waitFor(() => expect(screen.getByRole("article", { name: /review model comment/ })).toHaveFocus());
+  });
+
+  test("a running review shows which file it reads and cannot be started again", async () => {
+    const { fetchMock } = open(
+      { "GET /api/tasks/t1/review/activity": () => json(200, { comments: [], reviews: [], runs: [run({ status: "running", summary: null, verdict: null, units_done: 1, units_total: 4, current_path: "src/app.py", finished_at: null })] }) },
+      page({
+        runs: [run({ status: "running", summary: null, verdict: null, units_done: 1, units_total: 4, current_path: "src/app.py", finished_at: null })],
+      }),
+    );
+    expect(await screen.findByRole("heading", { name: "Review model · running" })).toBeInTheDocument();
+    expect(screen.getByText("Reading file 2 of 3")).toBeInTheDocument();
+    expect(screen.getByText("src/app.py", { selector: "bdi" })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Steps of the review" })).toHaveAttribute("aria-valuenow", "1");
+    const again = screen.getByRole("button", { name: "Run again" });
+    expect(again).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(again);
+    expect(sent(fetchMock, "POST", "/api/tasks/t1/review/model-run")).toBe(false);
+  });
+
+  test("the last step of a running review is the summary of the whole pull request", async () => {
+    open({}, page({ runs: [run({ status: "running", summary: null, verdict: null, units_done: 2, units_total: 3, finished_at: null })] }));
+    expect(await screen.findByText("Writing the summary of the whole pull request")).toBeInTheDocument();
+  });
+
+  test("a queued run says it waits for the worker", async () => {
+    open({}, page({ runs: [run({ status: "queued", summary: null, verdict: null, units_total: null, units_done: 0, started_at: null, finished_at: null })] }));
+    expect(await screen.findByRole("heading", { name: "Review model · queued" })).toBeInTheDocument();
+    expect(screen.getByText("Waiting for the worker to pick the review up.")).toBeInTheDocument();
+  });
+
+  test("a failed run shows its error and offers another", async () => {
+    const { fetchMock } = open(
+      { "POST /api/tasks/t1/review/model-run": () => json(201, run({ status: "queued" })) },
+      page({ runs: [run({ status: "failed", summary: null, verdict: null, error: "The model did not answer within 120 s." })] }),
+    );
+    expect(await screen.findByRole("heading", { name: "Review model · run failed" })).toBeInTheDocument();
+    expect(screen.getAllByText("The model did not answer within 120 s.").length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole("button", { name: "Run again" }));
+    await waitFor(() => expect(sent(fetchMock, "POST", "/api/tasks/t1/review/model-run")).toBe(true));
+  });
+
+  test("a finished run on an older commit is superseded and says which commit it read", async () => {
+    open({}, page({ runs: [run({ commit_sha: "1111111aaaa" })] }));
+    expect(await screen.findByText(/This review read 1111111; the pull request is at abcdef1 now/)).toBeInTheDocument();
+    expect(screen.getByText("superseded")).toBeInTheDocument();
+  });
+
+  test("a run that read a file the model skips names the file and why", async () => {
+    open(
+      {},
+      page({ runs: [run({ skipped: [{ path: "logo.png", reason: "no_diff" }] })] }),
+    );
+    await userEvent.click(await screen.findByText("Whole summary"));
+    expect(screen.getByText("Not reviewed:")).toBeInTheDocument();
+    expect(screen.getByText("(binary)")).toBeInTheDocument();
+    expect(screen.getByText("The tests do not cover it.")).toBeInTheDocument();
+  });
+
+  test("with no run the band says no model has read it and starts one", async () => {
+    const { fetchMock } = open({ "POST /api/tasks/t1/review/model-run": () => json(201, run({ status: "queued" })) });
+    expect(await screen.findByText("No model has read this pull request.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Run model review" }));
+    await waitFor(() => expect(sent(fetchMock, "POST", "/api/tasks/t1/review/model-run")).toBe(true));
+  });
+
+  test("a model that is not set up says why, before a click", async () => {
+    open({}, page({ model_review: { available: false, reason: "the review model is off" } }));
+    expect(await screen.findByText("Not available: the review model is off")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run model review" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("a refused start (409) says why and keeps the button unavailable", async () => {
+    open({ "POST /api/tasks/t1/review/model-run": () => json(409, { detail: "the pull request is merged", code: "pull_request_merged" }) });
+    await userEvent.click(await screen.findByRole("button", { name: "Run model review" }));
+    expect(await screen.findByText("Not available: the pull request is merged")).toBeInTheDocument();
+  });
+
+  test("a start that lost a race (run_open) is not shown as an error", async () => {
+    open({ "POST /api/tasks/t1/review/model-run": () => json(409, { detail: "a model review is already running", code: "run_open" }) });
+    await userEvent.click(await screen.findByRole("button", { name: "Run model review" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Run model review" })).not.toHaveAttribute("aria-busy"));
+    expect(screen.queryByText(/Not available/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("another failure of the start is shown where the button is", async () => {
+    open({ "POST /api/tasks/t1/review/model-run": () => json(500, { detail: "The worker is down" }) });
+    await userEvent.click(await screen.findByRole("button", { name: "Run model review" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The worker is down");
+  });
+});
+
+describe("the comments", () => {
+  const model = comment({
+    comment_id: "m1",
+    author_kind: "reviewer_model",
+    run_id: "run-1",
+    body: "Use a **constant** here, see [the guide](https://evil.example/x) and `FOO`.",
+    evidence: "new two <img src=x onerror=alert(1)>",
+  });
+
+  test("each comment names its author as a word, shows its code verbatim and never builds a link from its text", async () => {
+    open(
+      {},
+      page({
+        runs: [run()],
+        reviews: [reviewRecord({ review_id: "r1", event: "REQUEST_CHANGES" })],
+        comments: [
+          model,
+          comment({ comment_id: "mine", line: 3, body: "Mine." }),
+          comment({ comment_id: "old", line: 3, body: "Old one.", outdated: true, commit_sha: "9999999zzz" }),
+          comment({ comment_id: "sent", line: 3, body: "Sent one.", state: "submitted", review_id: "r1" }),
+        ],
+      }),
+    );
+    const article = await screen.findByRole("article", { name: "review model comment on src/app.py, line 2" });
+    expect(within(article).getByText("review model")).toBeInTheDocument();
+    // The quote is text, not an element.
+    expect(within(article).getByText(/new two <img src=x onerror=alert\(1\)>/)).toBeInTheDocument();
+    expect(article.querySelector("img")).toBeNull();
+    // A markdown link keeps its words and loses its target.
+    expect(within(article).getByText(/the guide/)).toBeInTheDocument();
+    expect(article.querySelector("a")).toBeNull();
+    expect(within(article).getByText("constant").tagName).toBe("STRONG");
+
+    expect(screen.getAllByRole("article", { name: "you comment on src/app.py, line 3" })).toHaveLength(3);
+    expect(screen.getByText("you · outdated")).toBeInTheDocument();
+    expect(screen.getAllByText(/never sent/).length).toBeGreaterThan(0);
+    expect(screen.getByText("you · submitted")).toBeInTheDocument();
+    expect(screen.getByText(/in request changes/)).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Open on GitHub" }).some((a) => a.getAttribute("href")?.includes("pullrequestreview-1"))).toBe(true);
+  });
+
+  test("the code a comment points at is the diff's lines, and scrolls inside a box the keyboard reaches", async () => {
+    open({}, page({ comments: [comment({ line: 3 })] }));
+    const box = await screen.findByRole("region", { name: "Code at src/app.py, line 3" });
+    expect(box).toHaveAttribute("tabindex", "0");
+    expect(within(box).getByText("new two")).toBeInTheDocument();
+    expect(within(box).getByText("new three")).toBeInTheDocument();
+  });
+
+  test("an empty pull request says so and leads to the files", async () => {
+    open();
+    expect(await screen.findByText("No comments on this pull request.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open files changed" }));
+    expect(await screen.findByRole("region", { name: "Diff of src/app.py" })).toBeInTheDocument();
+  });
+
+  test("the filter lives in the address and keeps only what it names", async () => {
+    const { router } = open(
+      {},
+      page({ comments: [model, comment({ comment_id: "mine", line: 3, body: "Mine." })] }),
+    );
+    await screen.findByRole("article", { name: /review model comment/ });
+    await userEvent.click(screen.getByRole("radio", { name: /^Yours/ }));
+    expect(router.state.location.search).toBe("?show=yours");
+    expect(screen.queryByRole("article", { name: /review model comment/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("article", { name: /you comment/ })).toBeInTheDocument();
+  });
+
+  test("a filter nothing matches says so and shows everything again", async () => {
+    open({}, page({ comments: [model] }), "/tasks/t1/review?show=outdated");
+    expect(await screen.findByText("No outdated comments.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(await screen.findByRole("article", { name: /review model comment/ })).toBeInTheDocument();
+  });
+
+  test("a phone starts on the drafts and keeps the older comments behind one line", async () => {
+    stubViewport(true);
+    open({}, page({ comments: [model, comment({ comment_id: "sent", line: 3, body: "Sent one.", state: "submitted" })] }));
+    expect(await screen.findByRole("radio", { name: /^Drafts/ })).toBeChecked();
+    expect(screen.getByRole("article", { name: /review model comment/ })).toBeInTheDocument();
+    expect(screen.queryByText("Sent one.")).toBeInTheDocument();
+    expect(screen.getByText("Submitted and outdated")).toBeInTheDocument();
+  });
+
+  test("a draft is edited in place and the page is read again", async () => {
+    const edited = comment({ body: "Better words." });
+    let current = [comment()];
+    const { fetchMock } = open({
+      "GET /api/tasks/t1/review": () => json(200, page({ comments: current })),
+      "PATCH /api/tasks/t1/review/comments/c1": () => {
+        current = [edited];
+        return json(200, edited);
+      },
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Edit draft on src/app.py, line 2" }));
+    const field = screen.getByRole("textbox", { name: "Edit comment on src/app.py, line 2" });
+    expect(field).toHaveFocus();
+    await userEvent.clear(field);
+    await userEvent.type(field, "Better words.");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Better words.")).toBeInTheDocument();
+    expect(bodyOf(fetchMock, "PATCH", "/api/tasks/t1/review/comments/c1")).toEqual({ body: "Better words." });
+    // The form is gone: the focus is back on the button that opened it.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Edit draft on src/app.py, line 2" })).toHaveFocus());
+  });
+
+  test("a discarded draft goes and the focus rests on the list", async () => {
+    let current = [comment()];
+    const { fetchMock } = open({
+      "GET /api/tasks/t1/review": () => json(200, page({ comments: current })),
+      "DELETE /api/tasks/t1/review/comments/c1": () => {
+        current = [];
+        return json(204, null);
+      },
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Discard draft on src/app.py, line 2" }));
+    await waitFor(() => expect(sent(fetchMock, "DELETE", "/api/tasks/t1/review/comments/c1")).toBe(true));
+    expect(await screen.findByText("No comments on this pull request.")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Comments" })).toHaveFocus();
+  });
+
+  test("a failed discard shows the reason and keeps the draft", async () => {
+    open({ "DELETE /api/tasks/t1/review/comments/c1": () => json(404, { detail: "no such comment" }) }, page({ comments: [comment()] }));
+    await userEvent.click(await screen.findByRole("button", { name: "Discard draft on src/app.py, line 2" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("no such comment");
+    expect(screen.getByText("Why not a constant?")).toBeInTheDocument();
+  });
+});
+
+describe("Files changed", () => {
+  const files = "/tasks/t1/review?tab=files";
+
+  test("shows the diff as text with both numbers, and only the lines GitHub accepts get a comment button", async () => {
+    open({}, page(), files);
+    const diff = await screen.findByRole("region", { name: "Diff of src/app.py" });
+    expect(within(diff).getByText("new two")).toBeInTheDocument();
+    expect(within(diff).getByText("old two")).toBeInTheDocument();
+    expect(within(diff).getByRole("button", { name: "Comment on line 2" })).toBeInTheDocument();
+    expect(within(diff).getByRole("button", { name: "Comment on old line 2" })).toBeInTheDocument();
+    // Line 1 is unchanged and GitHub would refuse a comment there.
+    expect(within(diff).queryByRole("button", { name: "Comment on line 1" })).not.toBeInTheDocument();
+    expect(diff).toHaveAttribute("tabindex", "0");
+  });
+
+  test("saving a draft posts the line and the side and puts the focus back on the line's button", async () => {
+    let current: ReviewComment[] = [];
+    const saved = comment({ comment_id: "new", body: "Name this." });
+    const { fetchMock } = open(
+      {
+        "GET /api/tasks/t1/review": () => json(200, page({ comments: current })),
+        "POST /api/tasks/t1/review/comments": () => {
+          current = [saved];
+          return json(201, saved);
+        },
+      },
+      page(),
+      files,
+    );
+    const diff = await screen.findByRole("region", { name: "Diff of src/app.py" });
+    await userEvent.click(within(diff).getByRole("button", { name: "Comment on line 2" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Your comment on line 2" }), "Name this.");
+    await userEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByText("Name this.")).toBeInTheDocument();
+    expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/comments")).toEqual({
+      path: "src/app.py",
+      line: 2,
+      side: "RIGHT",
+      body: "Name this.",
+    });
+    await waitFor(() => expect(within(diff).getByRole("button", { name: "Comment on line 2" })).toHaveFocus());
+  });
+
+  test("a removed line is commented on the LEFT side", async () => {
+    const { fetchMock } = open({ "POST /api/tasks/t1/review/comments": () => json(201, comment()) }, page(), files);
+    await userEvent.click(await screen.findByRole("button", { name: "Comment on old line 2" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Your comment on old line 2" }), "Why remove it?");
+    await userEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/comments")).toMatchObject({ line: 2, side: "LEFT" }));
+  });
+
+  test("a draft is not saved empty, and a refusal is shown with the text kept", async () => {
+    open({ "POST /api/tasks/t1/review/comments": () => json(422, { detail: "GitHub refuses this line" }) }, page(), files);
+    await userEvent.click(await screen.findByRole("button", { name: "Comment on line 2" }));
+    expect(screen.getByRole("button", { name: "Save draft" })).toHaveAttribute("aria-disabled", "true");
+    await userEvent.type(screen.getByRole("textbox", { name: "Your comment on line 2" }), "Hmm");
+    await userEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("GitHub refuses this line");
+    expect(screen.getByRole("textbox", { name: "Your comment on line 2" })).toHaveValue("Hmm");
+  });
+
+  test("comments sit under their lines; the list counts the model's and yours per file", async () => {
+    open(
+      {},
+      page({ comments: [comment({ line: 3, body: "Mine." }), comment({ comment_id: "m", line: 3, author_kind: "reviewer_model", run_id: "r", body: "Theirs." })] }),
+      files,
+    );
+    const diff = await screen.findByRole("region", { name: "Diff of src/app.py" });
+    expect(within(diff).getByText("Mine.")).toBeInTheDocument();
+    expect(within(diff).getByText("Theirs.")).toBeInTheDocument();
+    const list = within(screen.getByRole("navigation", { name: "Changed files" }));
+    expect(list.getByText("1 model")).toBeInTheDocument();
+    expect(list.getByText("1 yours")).toBeInTheDocument();
+  });
+
+  test("a file without a patch says why and links to the files on GitHub", async () => {
+    open({}, page(), `${files}&file=logo.png`);
+    expect(await screen.findByText("Binary file.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /Diff of/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Changes in logo.png" })).getByRole("link", { name: "Open on GitHub" })).toHaveAttribute(
+      "href",
+      "https://github.com/example/demo/pull/7/files",
+    );
+  });
+
+  test("a diff too large for GitHub says so", async () => {
+    const big = page();
+    big.files[1] = { ...big.files[1], no_patch: "too_large", additions: 5000 };
+    open({}, big, `${files}&file=logo.png`);
+    expect(await screen.findByText("Diff too large.")).toBeInTheDocument();
+  });
+
+  test("choosing another file keeps the page in the address; Next goes on", async () => {
+    const { router } = open({}, page(), files);
+    await userEvent.click(await screen.findByRole("button", { name: /logo\.png/ }));
+    expect(router.state.location.search).toBe("?tab=files&file=logo.png");
+    expect(screen.getByRole("button", { name: "Next file" })).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(screen.getByRole("button", { name: "Previous file" }));
+    expect(await screen.findByRole("region", { name: "Diff of src/app.py" })).toBeInTheDocument();
+  });
+
+  test("a phone chooses the file in a sheet", async () => {
+    stubViewport(true);
+    open({}, page(), files);
+    await userEvent.click(await screen.findByRole("button", { name: /Change file/ }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Changed files" })).getByRole("button", { name: /logo\.png/ }));
+    expect(await screen.findByText("Binary file.")).toBeInTheDocument();
+  });
+
+  test("the one-line band opens on demand", async () => {
+    open({}, page({ runs: [run()], comments: [comment({ author_kind: "reviewer_model", run_id: "run-1", body: "First. More." })] }), files);
+    expect(await screen.findByText("1 finding")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Findings" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show findings" }));
+    expect(screen.getByRole("list", { name: "Findings" })).toBeInTheDocument();
+  });
+
+  test("a pull request with more files than are listed says to read the rest on GitHub", async () => {
+    open({}, page({ files_cut: true }), files);
+    expect(await screen.findByText(/more files than are listed here/)).toBeInTheDocument();
+  });
+});
+
+describe("Model summary", () => {
+  test("opens the band: the whole summary, the run's facts and its history", async () => {
+    open(
+      {},
+      page({
+        runs: [run({ run_id: "run-2" }), run({ run_id: "run-1", status: "failed", summary: null, verdict: null, error: "No answer." })],
+      }),
+      "/tasks/t1/review?tab=summary",
+    );
+    expect(await screen.findByRole("heading", { name: "What the review model found" })).toBeInTheDocument();
+    expect(screen.getByText("The tests do not cover it.")).toBeInTheDocument();
+    const facts = within(screen.getByRole("region", { name: "Run facts" }));
+    expect(facts.getByText("reviewer")).toBeInTheDocument();
+    expect(facts.getByText("abcdef1 (head)")).toBeInTheDocument();
+    const runs = within(screen.getByRole("region", { name: "Model runs" }));
+    expect(runs.getByText("run-2")).toBeInTheDocument();
+    expect(runs.getByText("No answer.")).toBeInTheDocument();
+  });
+});
+
+describe("the verdict", () => {
+  const form = () => within(screen.getByRole("form", { name: "Your verdict" }));
+
+  test("submit posts the event and the body, and clears the body", async () => {
+    const { fetchMock } = open({ "POST /api/tasks/t1/review/submit": () => json(201, reviewRecord()) }, page({ comments: [comment()] }));
+    await screen.findByRole("form", { name: "Your verdict" });
+    await userEvent.click(form().getByRole("radio", { name: "Request changes" }));
+    await userEvent.type(form().getByRole("textbox", { name: "Review body" }), "Please fix.");
+    await userEvent.click(form().getByRole("button", { name: "Submit review" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/submit")).toEqual({ event: "REQUEST_CHANGES", body: "Please fix." }));
+    await waitFor(() => expect(form().getByRole("textbox", { name: "Review body" })).toHaveValue(""));
+  });
+
+  test("the bar says how many drafts go with it, by author, and what stays behind", async () => {
+    open(
+      {},
+      page({
+        comments: [
+          comment(),
+          comment({ comment_id: "m", line: 3, author_kind: "reviewer_model", run_id: "r" }),
+          comment({ comment_id: "old", outdated: true, commit_sha: "9999999zzz" }),
+        ],
+      }),
+    );
+    expect(await screen.findByText("2 drafts go with it (1 model, 1 yours) · 1 outdated stays behind")).toBeInTheDocument();
+  });
+
+  test("a comment with nothing to say cannot be sent; an approval may be empty", async () => {
+    const { fetchMock } = open({ "POST /api/tasks/t1/review/submit": () => json(201, reviewRecord({ event: "APPROVE" })) });
+    await screen.findByRole("form", { name: "Your verdict" });
+    const submit = form().getByRole("button", { name: "Submit review" });
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    expect(submit).toHaveAccessibleDescription(/Write a line or draft a comment first/);
+    await userEvent.click(submit);
+    expect(sent(fetchMock, "POST", "/api/tasks/t1/review/submit")).toBe(false);
+    await userEvent.click(form().getByRole("radio", { name: "Approve" }));
+    await userEvent.click(form().getByRole("button", { name: "Submit review" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/submit")).toEqual({ event: "APPROVE", body: null }));
+  });
+
+  test("drafts alone are enough for a comment review", async () => {
+    const { fetchMock } = open({ "POST /api/tasks/t1/review/submit": () => json(201, reviewRecord()) }, page({ comments: [comment()] }));
+    await screen.findByRole("form", { name: "Your verdict" });
+    await userEvent.click(form().getByRole("button", { name: "Submit review" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/submit")).toEqual({ event: "COMMENT", body: null }));
+  });
+
+  test("a review GitHub has not confirmed blocks a second one, and past reviews link to GitHub", async () => {
+    open(
+      {},
+      page({
+        comments: [comment()],
+        reviews: [reviewRecord({ review_id: "r2", state: "pending", github_url: null }), reviewRecord({ body: "Close, but fix the 202." })],
+      }),
+    );
+    await screen.findByRole("form", { name: "Your verdict" });
+    expect(form().getByRole("button", { name: "Submit review" })).toHaveAttribute("aria-disabled", "true");
+    expect(form().getByText("A review is being submitted to GitHub…")).toBeInTheDocument();
+    const past = within(screen.getByRole("region", { name: "Past reviews" }));
+    expect(past.getByText("Close, but fix the 202.")).toBeInTheDocument();
+    expect(past.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", expect.stringContaining("pullrequestreview-1"));
+  });
+
+  test("a refused submit shows the reason and keeps the form", async () => {
+    open({ "POST /api/tasks/t1/review/submit": () => json(502, { detail: "GitHub refused the review" }) }, page({ comments: [comment()] }));
+    await screen.findByRole("form", { name: "Your verdict" });
+    await userEvent.type(form().getByRole("textbox", { name: "Review body" }), "Words");
+    await userEvent.click(form().getByRole("button", { name: "Submit review" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("GitHub refused the review");
+    expect(form().getByRole("textbox", { name: "Review body" })).toHaveValue("Words");
+  });
+
+  test("a pull request that was merged meanwhile (409) replaces the bar with the merged note", async () => {
+    let merged = false;
+    open(
+      {
+        "GET /api/tasks/t1/review": () =>
+          json(200, page({ comments: [comment()], pr: { number: 7, url: "https://github.com/example/demo/pull/7", state: merged ? "merged" : "open", head_sha: HEAD, merged_at: merged ? "2026-11-21T12:00:00Z" : null } })),
+        "POST /api/tasks/t1/review/submit": () => {
+          merged = true;
+          return json(409, { detail: "the pull request is merged", code: "pull_request_merged" });
+        },
+      },
+    );
+    await screen.findByRole("form", { name: "Your verdict" });
+    await userEvent.click(form().getByRole("button", { name: "Submit review" }));
+    expect(await screen.findByRole("group", { name: "Merged" })).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Your verdict" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a merged pull request has no Submit, only a note that says what the last review was", async () => {
+    open(
+      {},
+      page({
+        pr: { number: 7, url: "https://github.com/example/demo/pull/7", state: "merged", head_sha: HEAD, merged_at: "2026-11-21T12:00:00Z" },
+        reviews: [reviewRecord({ event: "APPROVE" })],
+      }),
+    );
+    const note = await screen.findByRole("group", { name: "Merged" });
+    expect(note).toHaveTextContent("You approved it; a new review would not change the merge.");
+    expect(screen.queryByRole("button", { name: /Submit/ })).not.toBeInTheDocument();
+    expect(within(note).getByRole("link", { name: "Open on GitHub" })).toBeInTheDocument();
+  });
+
+  test("a phone's bar opens a sheet where the verdict is chosen and sent", async () => {
+    stubViewport(true);
+    const { fetchMock } = open({ "POST /api/tasks/t1/review/submit": () => json(201, reviewRecord()) }, page({ comments: [comment()] }));
+    const bar = await screen.findByRole("group", { name: "Your verdict" });
+    expect(within(bar).getByText("1 draft goes with it")).toBeInTheDocument();
+    await userEvent.click(within(bar).getByRole("button", { name: "Submit" }));
+    const sheet = screen.getByRole("dialog", { name: "Your verdict" });
+    await userEvent.click(within(sheet).getByRole("radio", { name: /Request changes/ }));
+    await userEvent.type(within(sheet).getByRole("textbox", { name: "Review body" }), "Fix it.");
+    expect(fetchMock.mock.calls.some(([u]) => u === "/api/tasks/t1/review/submit")).toBe(false);
+    await userEvent.click(within(sheet).getByRole("button", { name: "Submit review to GitHub" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/submit")).toEqual({ event: "REQUEST_CHANGES", body: "Fix it." }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Your verdict" })).not.toBeInTheDocument());
+  });
+});
+
+describe("acceptance criteria", () => {
+  const criteriaTask = (criteria: Criterion[]) => ({ criteria, criteria_total: criteria.length });
+
+  test("the owner ticks a criterion against its text, and the count follows", async () => {
+    const first = criterion();
+    const ticked = criterion({ owner_checked_at: "2026-11-21T12:00:00Z" });
+    let current = [first];
+    const { fetchMock } = open(
+      {
+        "GET /api/tasks/t1": () => json(200, task({ title: "Fix the flaky test", ...criteriaTask(current) })),
+        "PUT /api/tasks/t1/criteria/1": () => {
+          current = [ticked];
+          return json(200, task({ title: "Fix the flaky test", ...criteriaTask(current) }));
+        },
+      },
+    );
+    const card = within(await screen.findByRole("region", { name: "Acceptance criteria" }));
+    expect(card.getByText("0 of 1")).toBeInTheDocument();
+    await userEvent.click(card.getByRole("checkbox", { name: /Exports respect the filters/ }));
+    await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/tasks/t1/criteria/1")).toEqual({ checked: true, text_sha: "sha1" }));
+    expect(await card.findByText("1 of 1")).toBeInTheDocument();
+  });
+
+  test("a criterion whose text changed is refused and the list is read again", async () => {
+    let calls = 0;
+    open({
+      "GET /api/tasks/t1": () => {
+        calls += 1;
+        return json(200, task({ title: "Fix the flaky test", ...criteriaTask([criterion({ text: calls > 1 ? "A new text" : "Exports respect the filters", text_sha: calls > 1 ? "sha2" : "sha1" })]) }));
+      },
+      "PUT /api/tasks/t1/criteria/1": () => json(409, { detail: "the criterion changed", code: "criteria_changed" }),
+    });
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Exports respect the filters/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("A criterion changed since you opened this page");
+    expect(await screen.findByRole("checkbox", { name: /A new text/ })).not.toBeChecked();
+  });
+
+  test("a criterion the session ticked says so, and only the owner's check counts", async () => {
+    open({ "GET /api/tasks/t1": () => json(200, task({ title: "Fix the flaky test", ...criteriaTask([criterion({ session_checked_at: "2026-11-21T11:00:00Z" })]) })) });
+    expect(await screen.findByText(/The session says it is met/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Exports respect the filters/ })).not.toBeChecked();
+  });
+
+  test("a phone has them in their own tab", async () => {
+    stubViewport(true);
+    open({ "GET /api/tasks/t1": () => json(200, task({ title: "Fix the flaky test", ...criteriaTask([criterion({ owner_checked_at: "2026-11-21T12:00:00Z" })]) })) });
+    await userEvent.click(await screen.findByRole("link", { name: "Criteria 1/1" }));
+    expect(await screen.findByRole("checkbox", { name: /Exports respect the filters/ })).toBeChecked();
+  });
+});
+
+describe("asking the agent", () => {
+  test("asks about a line and says where the question went", async () => {
+    const { fetchMock } = open(
+      { "POST /api/tasks/t1/review/consult": () => json(201, { session_id: "s9", message_id: "m1" }) },
+      page({ comments: [comment({ line: 3 })] }),
+      "/tasks/t1/review?tab=files",
+    );
+    const diff = await screen.findByRole("region", { name: "Diff of src/app.py" });
+    await userEvent.click(within(diff).getByRole("button", { name: "Ask the agent" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Question" }), "Why here?");
+    await userEvent.click(screen.getByRole("button", { name: "Send question" }));
+    expect(await screen.findByRole("link", { name: "s9" })).toHaveAttribute("href", "/sessions/s9");
+    expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/consult")).toEqual({ path: "src/app.py", line: 3, question: "Why here?" });
+  });
+
+  test("asking about a whole file sends no line", async () => {
+    const { fetchMock } = open(
+      { "POST /api/tasks/t1/review/consult": () => json(201, { session_id: "s9", message_id: "m1" }) },
+      page(),
+      "/tasks/t1/review?tab=files",
+    );
+    const pane = within(await screen.findByRole("region", { name: "Changes in src/app.py" }));
+    await userEvent.click(pane.getByRole("button", { name: "Ask the agent" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Question" }), "What is this file for?");
+    await userEvent.click(screen.getByRole("button", { name: "Send question" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/consult")).toEqual({ path: "src/app.py", line: null, question: "What is this file for?" }));
+  });
+
+  test("a refusal of the question is shown and the question kept", async () => {
+    open(
+      { "POST /api/tasks/t1/review/consult": () => json(409, { detail: "no session has held this task yet" }) },
+      page(),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Ask the agent" }));
+    await userEvent.click(screen.getByRole("dialog", { name: "Ask the agent" }).querySelector("textarea")!);
+    await userEvent.type(screen.getByRole("textbox", { name: "Question" }), "Hello?");
+    await userEvent.click(screen.getByRole("button", { name: "Send question" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("no session has held this task yet");
+    expect(screen.getByRole("textbox", { name: "Question" })).toHaveValue("Hello?");
+  });
+
+  test("with no session to ask the button says so instead of opening", async () => {
+    open({}, page({ consult_session_id: null }));
+    const ask = await screen.findByRole("button", { name: "Ask the agent" });
+    expect(ask).toHaveAttribute("aria-disabled", "true");
+    expect(ask).toHaveAccessibleDescription("No session has held this task yet: there is nobody to ask.");
+  });
+});
+
+describe("fixes of the wave B review", () => {
+  const second = () => {
+    const two = page();
+    two.files = [two.files[0], { ...two.files[0], path: "src/other.py" }];
+    return two;
+  };
+
+  test("switching file drops a comment being written, so it is never saved to the other file", async () => {
+    open({}, second(), "/tasks/t1/review?tab=files");
+    await userEvent.click(await screen.findByRole("button", { name: "Comment on line 2" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Your comment on line 2" }), "Half written");
+    await userEvent.click(screen.getByRole("button", { name: "Next file" }));
+    expect(await screen.findByRole("region", { name: "Diff of src/other.py" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /Your comment/ })).not.toBeInTheDocument();
+  });
+
+  test("on a phone a finding of a submitted comment opens the older comments and focuses it", async () => {
+    stubViewport(true);
+    const { router } = open(
+      {},
+      page({
+        runs: [run()],
+        reviews: [reviewRecord()],
+        comments: [
+          comment({ comment_id: "m1", author_kind: "reviewer_model", run_id: "run-1", state: "submitted", review_id: "r1", body: "Sent. More." }),
+          comment({ comment_id: "mine", line: 3, body: "A draft." }),
+        ],
+      }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Go to comment 1 on app.py · line 2" }));
+    // The older comments sit behind a closed line on the drafts list: the filter that shows them is chosen.
+    await waitFor(() => expect(router.state.location.search).toContain("show=older"));
+    await waitFor(() => expect(screen.getByRole("article", { name: /review model comment/ })).toHaveFocus());
+  });
+
+  test("a criterion box stays focusable while it saves", async () => {
+    open({
+      "GET /api/tasks/t1": () => json(200, task({ title: "Fix", criteria: [criterion()], criteria_total: 1 })),
+      "PUT /api/tasks/t1/criteria/1": () => new Promise<Response>(() => undefined) as unknown as Response,
+    });
+    const box = await screen.findByRole("checkbox", { name: /Exports respect the filters/ });
+    await userEvent.click(box);
+    await waitFor(() => expect(box).toHaveAttribute("aria-disabled", "true"));
+    expect(box).not.toBeDisabled();
+  });
+
+  test("the one-line band of a run on an older commit says so", async () => {
+    open({}, page({ runs: [run({ commit_sha: "1111111aaaa" })] }), "/tasks/t1/review?tab=files");
+    expect(await screen.findByRole("heading", { name: /would not merge · on an older commit/ })).toBeInTheDocument();
+  });
+
+  test("a bidi control in a path is written out and the path is isolated", async () => {
+    const evil = page({ comments: [comment({ path: "src/invoice\u202Etxt.exe" })] });
+    evil.files = [{ ...evil.files[0], path: "src/invoice\u202Etxt.exe" }];
+    open({}, evil, "/tasks/t1/review?tab=files");
+    await screen.findByRole("region", { name: /Diff of/ });
+    expect(screen.getAllByText(/invoice\\u202etxt\.exe/).length).toBeGreaterThan(0);
+    expect(document.body.innerHTML).not.toContain("\u202E");
+    expect(document.querySelector("bdi")).not.toBeNull();
+  });
+
+  test("a diff line holding a bidi control is written out and carries a visible warning", async () => {
+    const evil = page();
+    evil.files[0] = { ...evil.files[0], patch: "@@ -1,1 +1,2 @@\n line one\n+if (admin\u202E) {" };
+    open({}, evil, "/tasks/t1/review?tab=files");
+    const diff = await screen.findByRole("region", { name: "Diff of src/app.py" });
+    expect(within(diff).getByText("bidirectional control characters")).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain("\u202E");
+  });
+
+  test("a refusal of a start gives way to what the page says once it is read again", async () => {
+    let refused = false;
+    open({
+      "GET /api/tasks/t1/review": () =>
+        json(200, page({ model_review: refused ? { available: false, reason: "Merged now." } : { available: true, reason: null } })),
+      "POST /api/tasks/t1/review/model-run": () => {
+        refused = true;
+        return json(409, { detail: "refused for another reason", code: "review_model_off" });
+      },
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Run model review" }));
+    expect(await screen.findByText("Not available: Merged now.")).toBeInTheDocument();
+    expect(screen.queryByText("Not available: refused for another reason")).not.toBeInTheDocument();
+  });
+
+  test("the poll re-reads the page once when the run ends, not on every tick", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let pageReads = 0;
+      const busy = page({ runs: [run({ status: "running", summary: null, verdict: null, finished_at: null, units_done: 1 })] });
+      open({
+        "GET /api/tasks/t1/review": () => {
+          pageReads += 1;
+          return json(200, busy);
+        },
+        "GET /api/tasks/t1/review/activity": () => json(200, { comments: [], reviews: [], runs: [run()] }),
+      });
+      await screen.findByRole("heading", { name: /Review model/ });
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(pageReads).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

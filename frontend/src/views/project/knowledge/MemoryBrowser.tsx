@@ -1,18 +1,14 @@
-import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Link } from "react-router";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { MemoryExclusion, MemoryKind } from "../../../api/kb";
-import {
-  NO_FILTERS,
-  useKnowledgeInventory,
-  useMemory,
-  useMemoryChunk,
-  useMemorySearch,
-  type MemoryFilters,
-  type Since,
-} from "../../../kb";
-import { ago } from "../../../sessions";
-import { ExplorerLayout, useExplorerParams, useListNav } from "./Explorer";
-import { EXCLUSIONS, KIND_LABELS, MEMORY_KINDS, sourceLink, splitChunk } from "./memory";
+import { ChunkRow } from "../../../components/knowledge/ChunkRow";
+import { exclusionLabel, splitChunk } from "../../../components/knowledge/memory";
+import { PageError, usePageTitle } from "../../../components/shell";
+import { BackLink, Button, EmptyState, SearchField, Skeleton, Tag, formatCount } from "../../../components/ui";
+import { useMemory, useMemorySearch } from "../../../kb";
+import { useIsMobile } from "../../../useIsMobile";
+import { ChunkPanel } from "./ChunkPanel";
+import { ExplorerShell, isFiltered, useExplorerParams, useListNav, type Browse } from "./Explorer";
+import { MemoryFilterBar } from "./MemoryFilterBar";
 
 // The server's bound for a query (MAX_QUERY in backend/src/beacon/api/knowledge.py).
 const MAX_QUERY = 500;
@@ -35,28 +31,99 @@ interface Row {
   excluded?: MemoryExclusion[];
 }
 
-// Any filter narrows the list (the empty sentence and "Clear filters" depend on it).
-function isFiltered(filters: MemoryFilters): boolean {
+/**
+ * The search box of the memory: Enter (or Search) asks the server, like the chat does; the words are
+ * kept in the address, so a link opens the same hits and Back restores them. Clear empties the box
+ * and its button goes with the search, so the focus goes to the box.
+ */
+function SearchForm({ initial, onSearch, onClear }: { initial: string; onSearch: (q: string) => void; onClear: () => void }) {
+  const [draft, setDraft] = useState(initial);
+  // The address changed (Back, a link): the box shows what it now holds. Adjusting state while
+  // rendering is React's way to follow a prop without an effect.
+  const [seen, setSeen] = useState(initial);
+  if (seen !== initial) {
+    setSeen(initial);
+    setDraft(initial);
+  }
+  const input = useRef<HTMLInputElement>(null);
+  const phone = useIsMobile();
+  const size = phone ? "lg" : "md";
   return (
-    filters.kinds.length > 0 ||
-    filters.skipped !== null ||
-    filters.embedded !== null ||
-    filters.since !== "any"
+    <form
+      role="search"
+      aria-label="Search the memory"
+      className="pk-search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const q = draft.trim();
+        if (q !== "") onSearch(q);
+      }}
+    >
+      <SearchField
+        ref={input}
+        label="Search like the chat does"
+        placeholder="Search like the chat does"
+        value={draft}
+        maxLength={MAX_QUERY}
+        shortcut={phone ? undefined : "/"}
+        block
+        onChange={setDraft}
+      />
+      {!phone && (
+        <Button type="submit" size={size} disabled={draft.trim() === ""}>
+          Search
+        </Button>
+      )}
+      {initial !== "" && (
+        <Button
+          variant="ghost"
+          size={size}
+          onClick={() => {
+            setDraft("");
+            input.current?.focus();
+            onClear();
+          }}
+        >
+          Clear
+        </Button>
+      )}
+    </form>
+  );
+}
+
+/** The tags under a row: visibility, "waiting for the worker", and why search skips it. */
+function rowTags(row: Row): ReactNode {
+  const skipped = row.excluded && row.excluded.length > 0;
+  if (!skipped && row.embedded !== false && !row.visibility) return null;
+  return (
+    <>
+      {row.visibility && <Tag>{row.visibility}</Tag>}
+      {row.embedded === false && <Tag tone="waiting">waiting for the worker</Tag>}
+      {skipped && <Tag tone="error">{exclusionLabel(row.excluded ?? [])}</Tag>}
+    </>
   );
 }
 
 /**
- * The project's retrieval memory: filters, the chunks (or what a search finds),
- * and the picked chunk in full. Filters other than the kind narrow the list;
- * the search, like the chat's, takes the kind only.
+ * The project's retrieval memory: search, filters (kind chips, state chips, a time range), the
+ * chunks (or what a search finds) and the picked chunk in full, side by side on a desktop and as a
+ * page of its own on a phone. Search, filters and the open chunk are all in the address. Filters
+ * other than the kind narrow the list; a search, like the chat's, takes the kind only.
  */
-export function MemoryBrowser({ slug, nav }: { slug: string; nav: ReactNode }) {
-  const { item, setItem } = useExplorerParams();
-  const [filters, setFilters] = useState<MemoryFilters>(NO_FILTERS);
-  const queryId = useId();
-  const [draft, setDraft] = useState("");
-  // The query that was searched for; null shows the newest-first list.
-  const [searched, setSearched] = useState<string | null>(null);
+export function MemoryBrowser({
+  slug,
+  name,
+  preview,
+  counts,
+}: {
+  slug: string;
+  name: string;
+  preview: ReactNode;
+  counts: Partial<Record<Browse, number>>;
+}) {
+  const phone = useIsMobile();
+  const { item, query, filters, setItem, setQuery, setFilters, clearFilters, setBrowse, listSearch } = useExplorerParams();
+  const searched = query;
   const list = useMemory(slug, filters, searched === null);
   const search = useMemorySearch(slug, searched, filters.kinds);
 
@@ -78,392 +145,170 @@ export function MemoryBrowser({ slug, nav }: { slug: string; nav: ReactNode }) {
           at: hit.source_at,
           score: hit.score,
         }));
-  const ids = rows.map((row) => String(row.id));
-  const listNav = useListNav(ids, item, setItem);
-  const selected = item !== null && /^\d+$/.test(item) ? Number(item) : null;
+  const picked = item !== null && /^\d+$/.test(item) ? Number(item) : null;
+  // A desktop shows the newest chunk beside the list until another is picked; a phone shows the
+  // list until one is.
+  const selected = picked ?? (phone ? null : (rows[0]?.id ?? null));
+  const listNav = useListNav(
+    rows.map((row) => String(row.id)),
+    selected === null ? null : String(selected),
+    setItem,
+  );
+  // A phone shows the chunk as a page: its title is the top bar's.
+  usePageTitle(phone && selected !== null ? `Chunk #${selected}` : null);
+
+  // After older chunks load, the focus goes to the first of them: "Load older" may be gone by then.
+  const [focusItem, setFocusItem] = useState<number | null>(null);
+  useEffect(() => {
+    if (focusItem === null) return;
+    listNav.list.current?.querySelector<HTMLButtonElement>(`[data-item="${focusItem}"]`)?.focus();
+    setFocusItem(null);
+  }, [focusItem, listNav.list]);
+
+  const active = searched === null ? list : search;
+  const total = list.data?.pages[0]?.total;
 
   const listBody = (() => {
-    const query = searched === null ? list : search;
-    if (query.error && !(searched === null && list.isFetchNextPageError)) {
-      return <p role="alert">{query.error.message}</p>;
+    if (active.error && !(searched === null && list.isFetchNextPageError)) {
+      return (
+        <PageError
+          title={searched === null ? "Could not load the memory" : "The search failed"}
+          error={active.error}
+          onRetry={() => void active.refetch()}
+        />
+      );
     }
-    if (query.isPending) return <p className="empty">Loading…</p>;
+    if (active.isPending) return <Skeleton kind="row" count={4} label="Loading the memory" />;
     if (rows.length === 0) {
       return (
-        <p className="empty">
+        <EmptyState
+          tone="projects"
+          size="sm"
+          live
+          title={searched !== null ? "Nothing found" : isFiltered(filters) ? "No chunk passes these filters" : "Nothing is kept yet"}
+          actions={
+            searched === null && isFiltered(filters) ? (
+              <Button
+                variant="ghost"
+                size={phone ? "lg" : "sm"}
+                onClick={(event) => {
+                  // The button goes with the filters: the focus goes to the first kind chip.
+                  event.currentTarget.closest("section")?.querySelector<HTMLElement>("[role='group'] button")?.focus();
+                  clearFilters();
+                }}
+              >
+                Clear filters
+              </Button>
+            ) : undefined
+          }
+        >
           {searched !== null
-            ? "Nothing found: no kept chunk matches, or every match is one search skips."
+            ? "No kept chunk matches, or every match is one search skips."
             : isFiltered(filters)
-              ? "No chunk passes these filters."
-              : "Nothing is kept yet: chunks are cut as sessions run, tasks finish and entries are written."}
-        </p>
+              ? "Loosen a filter to see more."
+              : "Chunks are cut as sessions run, tasks finish and entries are written."}
+        </EmptyState>
       );
     }
     return (
-      <ol className="kn-items" ref={listNav.list}>
-        {rows.map((row) => (
-          <li key={row.id}>
-            <ChunkItem
-              slug={slug}
-              row={row}
-              selected={selected === row.id}
-              onSelect={() => setItem(String(row.id))}
-              onKeyDown={(event) => listNav.onKeyDown(event, String(row.id))}
-            />
-          </li>
-        ))}
+      <ol className="pk-items" ref={listNav.list}>
+        {rows.map((row) => {
+          const { title, body } = splitChunk(row.text, slug);
+          return (
+            <li key={row.id}>
+              <ChunkRow
+                id={row.id}
+                kind={row.kind}
+                title={title}
+                preview={body || title}
+                at={row.at}
+                score={row.score}
+                tags={rowTags(row)}
+                selected={selected === row.id}
+                onSelect={() => setItem(String(row.id))}
+                onKeyDown={(event) => listNav.onKeyDown(event, String(row.id))}
+              />
+            </li>
+          );
+        })}
       </ol>
     );
   })();
 
-  return (
-    <ExplorerLayout
-      label="Memory"
-      nav={nav}
-      open={selected !== null}
-      onBack={() => setItem(null)}
-      facets={
-        <MemoryFacets
-          slug={slug}
-          filters={filters}
-          searching={searched !== null}
-          onChange={setFilters}
-        />
-      }
-      list={
-        <>
-          <div className="kn-list-head">
-            <form
-              role="search"
-              aria-label="Search the memory"
-              className="kn-search"
-              onSubmit={(event) => {
-                event.preventDefault();
-                setSearched(draft.trim());
-              }}
-            >
-              <label className="visually-hidden" htmlFor={queryId}>
-                Search like the chat
-              </label>
-              <input
-                id={queryId}
-                type="search"
-                placeholder="Search like the chat"
-                value={draft}
-                maxLength={MAX_QUERY}
-                onChange={(e) => setDraft(e.target.value)}
-              />
-              <button type="submit" disabled={draft.trim() === ""}>
-                Search
-              </button>
-              {searched !== null && (
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => {
-                    setSearched(null);
-                    setDraft("");
-                  }}
-                >
-                  Clear
-                </button>
-              )}
-            </form>
-            <p className="meta">
-              {searched === null
-                ? `Newest first · ${rows.length} loaded`
-                : search.data
-                  ? `${search.data.hits.length} hits · ${MODES[search.data.mode] ?? search.data.mode}${
-                      search.data.note ? `. ${search.data.note}` : ""
-                    }`
-                  : "Searching…"}
+  const meta =
+    searched === null
+      ? `${formatCount(rows.length)} loaded${total !== undefined ? ` · ${formatCount(total)} in total` : ""}`
+      : search.data
+        ? `${formatCount(search.data.hits.length)} ${search.data.hits.length === 1 ? "hit" : "hits"} · ${MODES[search.data.mode] ?? search.data.mode}${search.data.note ? `. ${search.data.note}` : ""}`
+        : "Searching…";
+
+  const listColumn = (
+    <>
+      <MemoryFilterBar
+        slug={slug}
+        search={
+          <SearchForm
+            initial={searched ?? ""}
+            onSearch={setQuery}
+            onClear={() => setQuery(null)}
+          />
+        }
+        filters={filters}
+        searching={searched !== null}
+        onChange={setFilters}
+        onClear={clearFilters}
+      />
+      <p className="pk-meta-row" aria-live="polite">
+        <span>{meta}</span>
+        {searched === null && <span>newest first</span>}
+      </p>
+      {listBody}
+      {searched === null && list.hasNextPage && (
+        <div className="pk-more-row">
+          <Button
+            size={phone ? "lg" : "md"}
+            block={phone}
+            loading={list.isFetchingNextPage}
+            onClick={() =>
+              void list.fetchNextPage().then((result) => {
+                const loaded = result.data?.pages.at(-1)?.chunks[0];
+                if (loaded && !result.isError) setFocusItem(loaded.id);
+              })
+            }
+          >
+            Load older
+          </Button>
+          {list.isFetchNextPageError && (
+            <p role="alert" className="pk-error">
+              {list.error?.message}
             </p>
-          </div>
-          <div className="kn-scroll">
-            {listBody}
-            {searched === null && list.hasNextPage && (
-              <div className="kn-more">
-                <button
-                  type="button"
-                  disabled={list.isFetchingNextPage}
-                  onClick={() => list.fetchNextPage()}
-                >
-                  {list.isFetchingNextPage ? "Loading…" : "Load more"}
-                </button>
-                {list.isFetchNextPageError && <p role="alert">{list.error?.message}</p>}
-              </div>
-            )}
-          </div>
-        </>
-      }
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <ExplorerShell
+      label="Memory"
+      title="Memory explorer"
+      caption="What agents can recall for this project · newest first"
+      browse="memory"
+      counts={counts}
+      onBrowse={setBrowse}
+      preview={preview}
+      open={phone && selected !== null}
+      back={<BackLink to={{ search: listSearch() }} replace>{`Memory · ${name}`}</BackLink>}
+      list={listColumn}
       detail={
         selected === null ? (
-          <p className="empty">Pick a chunk to read it in full.</p>
+          <EmptyState size="sm" title="Nothing to open">
+            A chunk you pick from the list is read in full here.
+          </EmptyState>
         ) : (
           <ChunkPanel slug={slug} id={selected} onNewer={listNav.previous} onOlder={listNav.next} />
         )
       }
     />
-  );
-}
-
-function ChunkItem({
-  slug,
-  row,
-  selected,
-  onSelect,
-  onKeyDown,
-}: {
-  slug: string;
-  row: Row;
-  selected: boolean;
-  onSelect: () => void;
-  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
-}) {
-  const { title, body } = splitChunk(row.text, slug);
-  return (
-    <button
-      type="button"
-      className="kn-item"
-      data-item={row.id}
-      aria-current={selected ? "true" : undefined}
-      onClick={onSelect}
-      onKeyDown={onKeyDown}
-    >
-      <span className="kn-item-head">
-        <span className={`kind-dot kind-${row.kind}`} aria-hidden="true" />
-        <span className="kn-item-title">{title}</span>
-        <span className="meta mono">
-          <span className="visually-hidden">Chunk </span>#{row.id}
-        </span>
-        <span className="spacer" />
-        {row.score !== undefined && <span className="meta mono">{row.score.toFixed(3)}</span>}
-        <time className="meta" dateTime={row.at}>
-          {ago(row.at)}
-        </time>
-      </span>
-      <span className="kn-item-body">{body}</span>
-      {(Boolean(row.excluded?.length) || row.embedded === false || Boolean(row.visibility)) && (
-        <span className="kn-item-tags">
-          {row.visibility && <span className="chip">{row.visibility}</span>}
-          {row.embedded === false && (
-            <span className="chip chip-stale">waiting for the worker</span>
-          )}
-          {row.excluded?.map((reason) => (
-            <span key={reason} className="chip chip-quarantined" title={EXCLUSIONS[reason].why}>
-              {EXCLUSIONS[reason].label}
-            </span>
-          ))}
-        </span>
-      )}
-    </button>
-  );
-}
-
-/** The filters. Counts are the project's totals, from the inventory. */
-function MemoryFacets({
-  slug,
-  filters,
-  searching,
-  onChange,
-}: {
-  slug: string;
-  filters: MemoryFilters;
-  searching: boolean;
-  onChange: (filters: MemoryFilters) => void;
-}) {
-  const inventory = useKnowledgeInventory(slug).data;
-  const totals = new Map(inventory?.memory.map((row) => [row.kind, row]));
-  const sum = (pick: (row: { total: number; pending: number; skipped: number }) => number) =>
-    [...totals.values()].reduce((a, row) => a + pick(row), 0);
-  // The kinds the project has; every kind until the inventory is in.
-  const kinds = inventory ? MEMORY_KINDS.filter((kind) => totals.has(kind)) : MEMORY_KINDS;
-  const total = sum((row) => row.total);
-  const skipped = sum((row) => row.skipped);
-  const pending = sum((row) => row.pending);
-  const counted = inventory !== undefined;
-
-  return (
-    <div className="kn-facet-groups">
-      <fieldset>
-        <legend>Kind</legend>
-        {kinds.map((kind) => (
-          <label key={kind} className="kn-facet">
-            <input
-              type="checkbox"
-              checked={filters.kinds.includes(kind)}
-              onChange={(e) =>
-                onChange({
-                  ...filters,
-                  // In the filter's order, so the same ticks make the same request.
-                  kinds: MEMORY_KINDS.filter((k) =>
-                    k === kind ? e.target.checked : filters.kinds.includes(k),
-                  ),
-                })
-              }
-            />
-            <span className={`kind-dot kind-${kind}`} aria-hidden="true" />
-            {KIND_LABELS[kind]}
-            {counted && <span className="kn-count">{totals.get(kind)?.total ?? 0}</span>}
-          </label>
-        ))}
-      </fieldset>
-      {/* A search ranks by the query and takes the kind only. */}
-      <fieldset disabled={searching} className="kn-facet-set">
-        <Choice
-          legend="Search"
-          value={filters.skipped}
-          options={[
-            [null, "Any", undefined],
-            [false, "Found by search", counted ? total - skipped : undefined],
-            [true, "Skipped by search", counted ? skipped : undefined],
-          ]}
-          onChange={(skippedValue) => onChange({ ...filters, skipped: skippedValue })}
-        />
-        <Choice
-          legend="Embedding"
-          value={filters.embedded}
-          options={[
-            [null, "Any", undefined],
-            [true, "Embedded", counted ? total - pending : undefined],
-            [false, "Waiting for the worker", counted ? pending : undefined],
-          ]}
-          onChange={(embedded) => onChange({ ...filters, embedded })}
-        />
-        <Choice<Since>
-          legend="From"
-          value={filters.since}
-          options={[
-            ["any", "Any time", undefined],
-            ["day", "Last 24 h", undefined],
-            ["week", "Last 7 days", undefined],
-          ]}
-          onChange={(since) => onChange({ ...filters, since })}
-        />
-        {searching && <p className="hint">A search filters by kind only.</p>}
-      </fieldset>
-      {isFiltered(filters) && (
-        <button type="button" className="btn-link" onClick={() => onChange(NO_FILTERS)}>
-          Clear filters
-        </button>
-      )}
-    </div>
-  );
-}
-
-/** One radio group: a value per option, with its label and an optional count. */
-function Choice<T>({
-  legend,
-  value,
-  options,
-  onChange,
-}: {
-  legend: string;
-  value: T;
-  options: [T, string, number | undefined][];
-  onChange: (value: T) => void;
-}) {
-  const name = useId();
-  return (
-    <fieldset>
-      <legend>{legend}</legend>
-      {options.map(([option, label, count]) => (
-        <label key={label} className="kn-facet">
-          <input
-            type="radio"
-            name={name}
-            checked={value === option}
-            onChange={() => onChange(option)}
-          />
-          {label}
-          {count !== undefined && <span className="kn-count">{count}</span>}
-        </label>
-      ))}
-    </fieldset>
-  );
-}
-
-function ChunkPanel({
-  slug,
-  id,
-  onNewer,
-  onOlder,
-}: {
-  slug: string;
-  id: number;
-  onNewer: (() => void) | null;
-  onOlder: (() => void) | null;
-}) {
-  const query = useMemoryChunk(slug, id);
-  const data = query.data;
-  const link = data?.source ? sourceLink(slug, data.source) : null;
-  const { title, body } = data ? splitChunk(data.content, slug) : { title: "", body: "" };
-  return (
-    <article className="kn-panel" aria-label={`Chunk ${id}`}>
-      <div className="kn-panel-head">
-        {data && (
-          <span className="chip">
-            <span className={`kind-dot kind-${data.kind}`} aria-hidden="true" />
-            {KIND_LABELS[data.kind]}
-          </span>
-        )}
-        <h3 className="mono">Chunk #{id}</h3>
-        <span className="spacer" />
-        <button type="button" className="btn-sm" disabled={!onNewer} onClick={() => onNewer?.()}>
-          ↑ Newer
-        </button>
-        <button type="button" className="btn-sm" disabled={!onOlder} onClick={() => onOlder?.()}>
-          ↓ Older
-        </button>
-      </div>
-      {query.error && <p role="alert">{query.error.message}</p>}
-      {query.isPending && <p className="empty">Loading…</p>}
-      {data && (
-        <>
-          <dl className="facts">
-            <dt>From</dt>
-            <dd>
-              {title}
-              {link && (
-                <>
-                  {" · "}
-                  <Link to={link.to}>{link.label}</Link>
-                </>
-              )}
-            </dd>
-            <dt>When</dt>
-            <dd>
-              <time dateTime={data.source_at}>{ago(data.source_at)} ago</time>
-            </dd>
-            <dt>Embedding</dt>
-            <dd>{data.embedded ? "embedded" : "waiting for the worker"}</dd>
-            <dt>Search</dt>
-            <dd>
-              {data.excluded.length === 0
-                ? "found by search"
-                : data.excluded.map((reason) => <p key={reason}>{EXCLUSIONS[reason].why}</p>)}
-            </dd>
-            {data.visibility && (
-              <>
-                <dt>Visibility</dt>
-                <dd>{data.visibility}</dd>
-              </>
-            )}
-            {data.source?.kind === "kb_page" && (
-              <>
-                <dt>Page</dt>
-                <dd className="mono">{data.source.ref}</dd>
-              </>
-            )}
-          </dl>
-          <pre className="text mono digest" aria-label={`Text of chunk ${id}`}>
-            {body}
-          </pre>
-          {data.truncated && (
-            <p className="hint">The text is cut short here; the source has the rest.</p>
-          )}
-        </>
-      )}
-    </article>
   );
 }

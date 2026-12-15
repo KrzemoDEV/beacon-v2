@@ -50,14 +50,14 @@ from the same children (`useIsMobile`). A job that needs the whole screen is a `
 |---|---|
 | `Popover` | A panel anchored to its trigger (title, body, footer). Not modal. `trigger={(props) => <Button {...props}>...</Button>}` carries `aria-expanded` / `aria-controls`; `children` may be `({ close }) => ...`. Controlled with `open` / `onOpenChange`, or not. `placement` (`below` / `above`) is a preference: it flips and is kept inside the window. `align="end"` lines it up with the trigger's right edge |
 | `BottomSheet` | `{ open, onClose, title, children, footer?, labelledBy? }`: modal dialog, grab handle, Close, Esc, scrim, focus trapped and returned, page scroll locked |
-| `ResponsiveOverlay` | The rule above as a component: `trigger`, `title`, `hint`, `footer`, `children={({ close, panelId, sheet }) => ...}`. Use it for "Move to...", a model choice, "Add to project". `haspopup="menu" \| "listbox"` is for the content that is itself the popup (Menu, Select) |
+| `ResponsiveOverlay` | The rule above as a component: `trigger`, `title`, `hint`, `footer`, `children={({ close, panelId, sheet }) => ...}`. Use it for "Move to...", a model choice, "Add to project". `haspopup="menu" \| "listbox"` is for the content that is itself the popup (Menu, Select). `footer` may be a function `({ close }) => …` (the same api as `children`): a footer button that ends the overlay calls `close`, with no open state kept just for it |
 | `Menu` + `MenuItem` | The ⋯ menu: `aria-haspopup="menu"`, arrow keys, Home / End, type-ahead, Esc; a sheet on a phone. `size="lg"` is the 44 px button for a phone. `destructive` items are red. Choosing an item closes the menu and returns the focus to the button *before* `onSelect` runs, so a dialog that `onSelect` opens returns the focus to the button too. `keepOpen` leaves the menu open under an item that has more to do in it: it opens its own confirmation (pass the trigger props of a `ResponsiveOverlay`: `aria-haspopup` / `aria-expanded` / `aria-controls`, and call its `onClick` from `onSelect`) or runs a request whose refusal it shows in the menu. The item ends the menu when its work is done with `useMenuClose()`, which returns the focus to the menu's button (`components/QuarantineMenuItem.tsx` is the example) |
 | `ChoiceRow` + `ChoiceGroup` | A row option (lamp or icon, title, description, a `mark` such as "now"). A radio in a `ChoiceGroup` (a `radiogroup`: roving Tab stop, arrows choose) or `role="menuitem"` for a list of actions |
-| `Select` | `{ label, value, onChange, options, searchable?, footer?, block? }` (`block`: the button fills its container, as a phone's always does); options are `SelectItem`s (`value`, `label`, `meta`, `count`, `tone`, `group`, `disabled`). A button (`aria-haspopup="listbox"`) opening a listbox; the focus stays on the list or the search field and `aria-activedescendant` names the highlight. Search appears with more than 8 options. On a phone the list, not the search field, takes the focus (the keyboard would cover it) |
+| `Select` | `{ label, value, onChange, options, searchable?, footer?, block?, disabled?, stacked? }` (`block`: the button fills its container, as a phone's always does; `disabled`: dimmed, not focusable; `stacked`: the label above the button, as a form field's, for a column of fields); options are `SelectItem`s (`value`, `label`, `meta`, `count`, `tone`, `group`, `disabled`). A button (`aria-haspopup="listbox"`) opening a listbox; the focus stays on the list or the search field and `aria-activedescendant` names the highlight. Search appears with more than 8 options. On a phone the list, not the search field, takes the focus (the keyboard would cover it) |
 | `SearchField` | Search box; extra `input` attributes pass through (that is how `Select` makes it a combobox). `shortcut="/"` focuses it from anywhere on the page |
 | `FullscreenModal` | `{ open, title, subtitle?, onCancel, primary: { label, shortLabel?, onClick, variant?, disabled?, loading? }, hideCancel?, dirty?, confirmDiscard?, shortcutHint?, aside?, children }`. The primary button is `primary` (yellow) unless `variant` says otherwise (a modal that only shows something ends in a `secondary` "Done"); `hideCancel` drops the Cancel button (the X, named "Close", and Esc remain). Esc / Cancel / the X call `onCancel` (after `confirmDiscard()` when `dirty`; it may return a promise). Ctrl/⌘+Enter runs the primary action. The caller owns `open` |
 | `MarkdownEditor` + `MarkdownHelp` | A labelled text area with a toolbar of exactly what `parseMarkdown` renders (heading, bold, code, bulleted / numbered list, checklist, code block, table), modes Write / Preview / Split (Split is the desktop default; where the editor itself is narrower than two 280 px columns, and on a phone, only Write and Preview), the preview rendered by `Markdown`, a count against `maxLength`. `MarkdownHelp` is the syntax card for a side column |
-| `TextField`, `TitleInput`, `NumberStepper` | Labelled inputs; `onChange` gets the value, not the event. `NumberStepper` is a `spinbutton` (min / max, − / +, typing, Up / Down) |
+| `TextField`, `TextArea`, `TitleInput`, `NumberStepper` | Labelled inputs; `onChange` gets the value, not the event. `TextArea` is `TextField` for several lines (`rows`, drag to resize). `hideLabel` reads the label to a screen reader without drawing it (a reason box beside Accept and Reject): a field always has a label, so never a bare `<input aria-label>`. A caller's own `aria-describedby` joins the hint's. `NumberStepper` is a `spinbutton` (min / max, − / +, typing, Up / Down) |
 
 How the pieces work (all in `overlay/`, one implementation each, tested once in `overlay/overlay.test.tsx`):
 
@@ -87,18 +87,6 @@ How the pieces work (all in `overlay/`, one implementation each, tested once in 
 - The internal glyphs of these components (close, check, chevron, search) come from `components/icons.tsx`;
   icons a *caller* chooses are still passed in.
 
-## The `components/StatusPill.tsx` adapter
-
-`components/StatusPill.tsx` (`<StatusPill status={session.status} />`) is a thin adapter over the
-`ui` pill so the views keep working while they move over. Each view package replaces its callers
-with `StatusPill` from `components/ui` (`tone`, plus `taskTone()` for a task status) and, when the
-last is gone, deletes the adapter and its test.
-
-| Caller | Removed by |
-|---|---|
-| `components/AssignDialog.tsx`, `components/tasks/LeaseBox.tsx`, `views/TaskDetailView.tsx` | 2.6 (tasks) |
-| `views/ProjectDetailView.tsx` | 2.9a (project detail) |
-
 ## Notes for the packages that use these
 
 - `SegmentedTabs` is a filter, so it is a `radiogroup` of `radio` buttons, not tabs: it promises no
@@ -125,11 +113,28 @@ last is gone, deletes the adapter and its test.
   reaches into the card's padding); a page passes `size="lg"` to the controls it puts there (`Menu size="lg"`).
 - `BackLink replace`: the link swaps the page's history entry instead of adding one. For a page whose state is in the
   query string (an opened call), so the browser's Back from the list does not return to it.
+- `Button variant="link"` is the text link of the frames ("Show the whole answer"): signal colour, no box, underlined on
+  hover and focus, `size="lg"` for the 44 px target on a phone. It is not a primary action: it does not count against the
+  one-yellow-button rule. Use it for disclosure and "more" toggles; navigation is a `LinkButton` or a real link.
 - `Button` / `LinkButton` `shape="round"` (icon-only only) is the circle of the phone composer's Send.
 - `StatusPill size="sm"` is the 20 px pill for a crowded row (default 24 px).
 - **Text inputs are at least 16 px on a phone** (`ui-field-input`, `ui-title-input-field`, `ui-search-input`, `ui-md-source`,
   `ui-stepper-input`), so iOS Safari does not zoom in on focus; `phoneInputs.test.ts` reads `ui.css` and fails for a
   library input that is smaller. A new text input goes in its list.
+- `CopyButton iconOnly` (a check for two seconds after a copy) is the copy icon beside a value in a dense row; it is named
+  "Copy" + `what` and is the 44 px target on a phone. `CopyField` is the field with a box around the value.
+- `Callout compact`: one row (title, body cut to a line, `extra` as a quiet count, `actions`), for a callout above a long
+  list; the icon is dropped and on a phone the body wraps under the title.
+- `Button size="xs"` is the 24 px icon button for a dense row (a diff gutter's "+"); on a phone a pseudo-element gives it
+  a 44 px hit area.
+- `Tag caps dot` is the type tag of the design (small capitals, tracked, a square marker, tinted in the family's hue; use a
+  section hue for the family, `neutral` for bookkeeping).
+- `SearchField block` fills the room left in its row (default 260 px); `DetailHeader actionsBelow` puts the actions in a
+  full-width row under the card on a phone (primary `block`, the ⋯ `Menu` beside it).
+- `FactRow` / `FactStack` values are a block, not a flex row: inline children (text, `<code>`, `<time>`, a link) wrap as
+  one run of text and need no wrapper `<span>`. Only a fact with a `state` draws its lamp beside the word.
+- **Hues.** A view element that takes a hue gets `ui-hue` and `data-tone="<a Tone>"` and reads `var(--hue)`; it does not
+  declare `--hue` in its own stylesheet. The tones are the status and section hues, `accent` and `neutral` (`tones.ts`).
 - `BanIcon` (a circle with a slash) is the icon of Revoke and the other "stop accepting" actions.
 
 ## Shell hooks for pages

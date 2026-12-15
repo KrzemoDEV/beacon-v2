@@ -7,7 +7,7 @@ import { ShowMoreButton } from "./ShowMoreButton";
 // text node or an element created here, so nothing in a message is HTML and
 // no link is ever built from the text.
 
-function Inlines({ inlines }: { inlines: Inline[] }) {
+export function Inlines({ inlines }: { inlines: Inline[] }) {
   return (
     <>
       {inlines.map((inline, i) => {

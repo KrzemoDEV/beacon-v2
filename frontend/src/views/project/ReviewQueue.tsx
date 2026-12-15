@@ -1,185 +1,260 @@
-import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link } from "react-router";
-import { kbApi } from "../../api/kb";
-import { type ReviewItem, ledgerApi } from "../../api/ledger";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { AcceptFold, ReviewAside } from "../../components/reviewQueue/Explainers";
+import { ReviewCard, type Decided } from "../../components/reviewQueue/ReviewCard";
+import { CheckIcon, CheckSquareIcon, FolderIcon } from "../../components/icons";
+import { PageError } from "../../components/shell/PageError";
 import {
-  CheckIcon,
-  CheckSquareIcon,
-  FileIcon,
-  ListIcon,
-  LockIcon,
-  XIcon,
-} from "../../components/icons";
-import { authorLabel, bodyText, useRefreshLedger, useReviewQueue } from "../../ledger";
-import { ago } from "../../sessions";
+  Button,
+  Callout,
+  Card,
+  EmptyState,
+  LinkButton,
+  SectionCount,
+  SectionHeader,
+  Select,
+  Skeleton,
+} from "../../components/ui";
+import { useReviewQueue } from "../../ledger";
+import { useProjects } from "../../queries";
+import { ALL_PROJECTS, inProject, projectOptions } from "../../reviewQueue";
+import { useIsMobile } from "../../useIsMobile";
+
+type Notice = { seq: number; reason: "decided" | "retracted" };
 
 /**
- * The proposals waiting for a human, in every project or in one.
- * Used by the Review page (no slug) and by a project's Review tab (slug).
+ * The proposals waiting for a human, across the projects or in one.
+ *
+ * The Review page shows all of them with a project filter (`?project=` in the address); a
+ * project's Review tab passes `project` (its slug) and gets the same cards without the filter
+ * and the Project fact. A decision removes its card, and the focus goes to the card that took its
+ * place (or to the section when it was the last), so a keyboard user can go on deciding.
  */
-export function ReviewQueue({ slug }: { slug?: string }) {
-  const query = useReviewQueue();
-  const items = (query.data ?? []).filter((item) => !slug || item.project === slug);
+export function ReviewQueue({ project }: { project?: string }) {
+  const phone = useIsMobile();
+  const queue = useReviewQueue();
+  const projects = useProjects();
+  const [params, setParams] = useSearchParams();
+  const filter = project ?? params.get("project") ?? ALL_PROJECTS;
+
+  const all = queue.data;
+  const items = useMemo(() => inProject(all ?? [], filter), [all, filter]);
+  const options = useMemo(() => projectOptions(all ?? [], projects.data ?? [], filter), [all, projects.data, filter]);
+  const kbPath = new Map((projects.data ?? []).map((p) => [p.slug, p.kb_path]));
+
+  function chooseProject(slug: string) {
+    const next = new URLSearchParams(params);
+    if (slug === ALL_PROJECTS) next.delete("project");
+    else next.set("project", slug);
+    // Filtering is not navigation: the browser's Back leaves the page.
+    setParams(next, { replace: true });
+  }
+
+  // --- after a decision -------------------------------------------------------------------
+  const section = useRef<HTMLElement>(null);
+  const phoneBody = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  // The card that left and where it stood, until the list has been read again without it.
+  const leaving = useRef<{ id: string; index: number } | null>(null);
+  const [announce, setAnnounce] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
+
+  function onDecided(decided: Decided) {
+    const { item } = decided;
+    leaving.current = { id: item.proposal.id, index: items.indexOf(item) };
+    if (decided.kind === "verdict") {
+      setNotice(null);
+      setAnnounce(`${decided.verdict === "accept" ? "Accepted" : "Rejected"} #${item.proposal.seq} ${item.subject}.`);
+    } else {
+      // The notice is an alert: it is spoken once, by itself.
+      setNotice({ seq: item.proposal.seq, reason: decided.reason });
+      setAnnounce("");
+    }
+  }
+
+  const ids = items.map((item) => item.proposal.id).join(",");
+  useEffect(() => {
+    const wanted = leaving.current;
+    if (!wanted || ids.split(",").includes(wanted.id)) return;
+    leaving.current = null;
+    const cards = list.current?.querySelectorAll<HTMLElement>("[data-rq-card]");
+    (cards?.[Math.min(wanted.index, (cards?.length ?? 1) - 1)] ?? section.current ?? phoneBody.current)?.focus();
+  }, [ids]);
+
+  // --- the pieces ---------------------------------------------------------------------------
+  const count = items.length;
+  const scope = project ?? (filter === ALL_PROJECTS ? null : filter);
+  const intro =
+    count === 0 ? (
+      scope ? (
+        <>No proposals in {scope} wait for you.</>
+      ) : (
+        "Decisions and conventions agents propose wait here for you."
+      )
+    ) : (
+      <>
+        <b>
+          {count} {count === 1 ? "proposal" : "proposals"}
+        </b>{" "}
+        {scope ? `in ${scope} ` : ""}
+        {count === 1 ? "waits" : "wait"} for you.
+        {project ? (
+          <>
+            {" "}
+            <Link className="rq-inline-link" to="/review">
+              All projects: the Review page.
+            </Link>
+          </>
+        ) : (
+          " Accepting or rejecting appends a verdict; nothing is edited."
+        )}
+      </>
+    );
+  const caption = project
+    ? `Proposals in ${project}. Only you accept or reject them.`
+    : "Decisions and conventions agents proposed. Only you accept or reject them.";
+
+  const filterSelect = !project && (
+    <Select
+      label="Project"
+      title="Show proposals from"
+      block={phone}
+      value={filter}
+      onChange={chooseProject}
+      options={options}
+      searchable
+      footer={`${options.length - 1} ${options.length - 1 === 1 ? "project" : "projects"} · type to filter`}
+    />
+  );
+
+  const body = queue.isPending ? (
+    <Skeleton kind="card" count={3} label="Loading the review queue" announce />
+  ) : queue.error && !all ? (
+    <PageError title="Could not load the review queue" error={queue.error} onRetry={() => void queue.refetch()} />
+  ) : items.length === 0 ? (
+    all && all.length > 0 && scope ? (
+      <EmptyState
+        tone="accent"
+        size="sm"
+        live
+        icon={<CheckIcon />}
+        title={`Nothing waits in ${scope}`}
+        actions={
+          project ? (
+            <LinkButton to="/review" variant="secondary" size={phone ? "lg" : "sm"}>
+              Show all projects
+            </LinkButton>
+          ) : (
+            <Button variant="secondary" size={phone ? "lg" : "sm"} onClick={() => chooseProject(ALL_PROJECTS)}>
+              Show all projects
+            </Button>
+          )
+        }
+      >
+        The other projects have proposals waiting.
+      </EmptyState>
+    ) : (
+      <div className="rq-empty">
+        <EmptyState
+          tone="done"
+          icon={<CheckIcon />}
+          title="Nothing waits for review"
+          actions={
+            <LinkButton to="/projects" variant="secondary" size={phone ? "lg" : "md"} icon={<FolderIcon />}>
+              Open projects
+            </LinkButton>
+          }
+        >
+          When an agent proposes a decision or a convention, it lands here and on its project&apos;s Review tab. You
+          can also record a decision yourself in a project&apos;s Ledger.
+        </EmptyState>
+      </div>
+    )
+  ) : (
+    <ul ref={list} className="rq-list">
+      {items.map((item) => (
+        <ReviewCard
+          key={item.proposal.id}
+          item={item}
+          showProject={!project}
+          canPreview={Boolean(kbPath.get(item.project)) && item.proposal.visibility !== "private"}
+          phone={phone}
+          onDecided={onDecided}
+        />
+      ))}
+    </ul>
+  );
+
+  const noticeCallout = notice && (
+    <Callout
+      tone="idle"
+      alert
+      title={`#${notice.seq} was already ${notice.reason === "retracted" ? "retracted" : "decided"}`}
+      actions={
+        <Button variant="ghost" size={phone ? "lg" : "sm"} onClick={() => setNotice(null)}>
+          Dismiss
+        </Button>
+      }
+    >
+      {notice.reason === "retracted"
+        ? "Its author withdrew it before your click."
+        : "Another tab or person decided it before your click."}{" "}
+      The queue is up to date now.
+    </Callout>
+  );
+
+  const live = (
+    <p role="status" className="visually-hidden">
+      {announce}
+    </p>
+  );
+
+  if (phone) {
+    return (
+      <section className="rq-page" aria-label="Review queue">
+        {live}
+        {all && <p className="rq-intro">{intro}</p>}
+        {!all && !queue.isPending && <p className="rq-intro">{caption}</p>}
+        {filterSelect && all && all.length > 0 && <div className="rq-toolbar">{filterSelect}</div>}
+        {noticeCallout}
+        <div ref={phoneBody} tabIndex={-1} className="rq-phone-body">
+          {body}
+        </div>
+        <AcceptFold />
+        <p className="rq-foot">
+          <CheckSquareIcon />
+          Agents propose · only you decide
+        </p>
+      </section>
+    );
+  }
 
   return (
-    <section className="review">
-      <div className="review-head">
-        <h2>Review queue</h2>
-        {query.data && <span className="badge">{items.length}</span>}
-      </div>
-      <p className="hint">
-        Decisions and conventions agents proposed. Only you can accept or reject them; either way
-        Beacon appends a new entry, nothing is edited.
-      </p>
-
-      <div className="review-layout">
-        <div className="review-main">
-          {query.error ? (
-            <p role="alert">{query.error.message}</p>
-          ) : query.isPending ? (
-            <p className="hint">Loading the review queue…</p>
-          ) : items.length === 0 ? (
-            <>
-              <p className="empty">Nothing waits for review.</p>
-              <p className="hint">Proposed decisions and conventions appear here.</p>
-            </>
-          ) : (
-            <ul className="ledger-list">
-              {items.map((item) => (
-                <ReviewCard key={item.proposal.id} item={item} showProject={!slug} />
-              ))}
-            </ul>
+    <section className="rq-page" aria-label="Review queue">
+      {live}
+      <div className="rq-layout">
+        <Card as="section" flush aria-labelledby="rq-title" tabIndex={-1} ref={section} className="rq-section">
+          <SectionHeader
+            tone="accent"
+            id="rq-title"
+            title="Waiting for you"
+            caption={caption}
+            icon={<CheckSquareIcon />}
+            end={all ? <SectionCount>{count}</SectionCount> : undefined}
+          />
+          {filterSelect && all && all.length > 0 && (
+            <div className="rq-toolbar">
+              {filterSelect}
+              <p className="rq-once">One card per subject</p>
+            </div>
           )}
-          <p className="review-foot hint">
-            <CheckSquareIcon />
-            Agents propose · only you decide
-          </p>
-        </div>
-
-        <aside className="card review-aside" aria-labelledby="when-you-accept">
-          <h3 id="when-you-accept">When you accept</h3>
-          <ul className="review-steps">
-            <li>
-              <ListIcon />
-              <span>Beacon appends a verdict entry; nothing is edited.</span>
-            </li>
-            <li>
-              <FileIcon />
-              <span>
-                The next free ADR page is created in the project&apos;s knowledge-base space.
-              </span>
-            </li>
-            <li>
-              <LockIcon />
-              <span>A page you edited is never overwritten: Beacon stops and asks.</span>
-            </li>
-          </ul>
-        </aside>
+          <div className="rq-section-body">
+            {noticeCallout}
+            {body}
+          </div>
+        </Card>
+        <ReviewAside />
       </div>
     </section>
-  );
-}
-
-function ReviewCard({ item, showProject }: { item: ReviewItem; showProject: boolean }) {
-  const refresh = useRefreshLedger();
-  const [reason, setReason] = useState("");
-  const { proposal, accepted } = item;
-  const decide = useMutation({
-    mutationFn: (verdict: "accept" | "reject") =>
-      ledgerApi[verdict](item.project, proposal.id, reason.trim() || undefined),
-    onSuccess: refresh,
-  });
-  const body = bodyText(proposal);
-  // The ADR page accepting would create (only when the project is linked to a KB).
-  const preview = useMutation({ mutationFn: () => kbApi.adrPreview(item.project, proposal.seq) });
-
-  return (
-    <li className="card review-card">
-      <div className="card-header">
-        {showProject && (
-          <Link
-            className="chip chip-project"
-            to={`/projects/${encodeURIComponent(item.project)}?tab=ledger`}
-          >
-            {item.project}
-          </Link>
-        )}
-        <span className="chip review-kind">{proposal.type}</span>
-        <span className="review-id">#{proposal.seq}</span>
-      </div>
-
-      <h3 className="review-title">
-        <span className="mono review-key">{item.subject}</span>
-        <span>{proposal.summary}</span>
-      </h3>
-      <p className="card-meta">
-        {authorLabel(proposal)} · {ago(proposal.provenance.time)} ago
-        {proposal.confidence && (
-          <>
-            {" · confidence "}
-            <strong>{proposal.confidence}</strong>
-          </>
-        )}
-      </p>
-      {body && <p className="review-body">{body}</p>}
-      {accepted && (
-        <p className="review-replaces">
-          <span className="kicker">Replaces</span>
-          <span className="mono">#{accepted.seq}</span>
-          <span>{accepted.summary}</span>
-        </p>
-      )}
-
-      <div className="card-footer">
-        <label className="review-reason">
-          <span className="visually-hidden">Reason for {item.subject}</span>
-          <input
-            placeholder="Reason (optional)"
-            value={reason}
-            maxLength={500}
-            onChange={(e) => setReason(e.target.value)}
-          />
-        </label>
-        <button
-          type="button"
-          className="btn-primary"
-          disabled={decide.isPending}
-          onClick={() => decide.mutate("accept")}
-        >
-          <CheckIcon />
-          Accept
-        </button>
-        <button
-          type="button"
-          className="btn-danger"
-          disabled={decide.isPending}
-          onClick={() => decide.mutate("reject")}
-        >
-          <XIcon />
-          Reject
-        </button>
-        <button
-          type="button"
-          className="btn-outline review-preview-toggle"
-          disabled={preview.isPending}
-          onClick={() => (preview.data ? preview.reset() : preview.mutate())}
-        >
-          <FileIcon />
-          {preview.data ? "Hide ADR page" : "Preview ADR page"}
-        </button>
-      </div>
-      {decide.error && <p role="alert">{decide.error.message}</p>}
-      {preview.error && <p role="alert">{preview.error.message}</p>}
-      {preview.data && (
-        <div className="review-preview">
-          <p className="hint">
-            Accepting creates <span className="mono">{preview.data.path}</span> (the number is taken
-            when the page is written).
-          </p>
-          <pre className="text">{preview.data.markdown}</pre>
-        </div>
-      )}
-    </li>
   );
 }

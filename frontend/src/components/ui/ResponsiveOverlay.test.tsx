@@ -53,3 +53,24 @@ test("rotating a phone to a desktop width while it is open swaps the sheet for t
 
   expect(screen.getByRole("dialog", { name: "Move t-1042" })).not.toHaveAttribute("aria-modal");
 });
+
+test("a footer given as a function gets close, so its button can end the overlay and return the focus", async () => {
+  stubViewport(false);
+  const user = userEvent.setup();
+  render(
+    <ResponsiveOverlay
+      trigger={(props) => <button {...props}>Preview</button>}
+      title="ADR page preview"
+      footer={({ close }) => <button onClick={close}>Close preview</button>}
+    >
+      {() => <p>The page</p>}
+    </ResponsiveOverlay>,
+  );
+  const trigger = screen.getByRole("button", { name: "Preview" });
+  await user.click(trigger);
+
+  await user.click(screen.getByRole("button", { name: "Close preview" }));
+
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});

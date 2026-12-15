@@ -1,81 +1,90 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
+import { ChipIcon } from "../../../components/knowledge/icons";
+import { Card, SectionHeader, SegmentedTabs } from "../../../components/ui";
+import type { MemoryFilters, Since } from "../../../kb";
 import { useIsMobile } from "../../../useIsMobile";
+import { MEMORY_KINDS } from "../../../components/knowledge/memory";
 
 /** What the explorer lists: the retrieval memory or the shared KB pages. */
 export type Browse = "memory" | "pages";
 
+const SINCE_VALUES: readonly Since[] = ["day", "week"];
+
 /**
- * The explorer's place in the URL (`?tab=knowledge&browse=pages&item=…`), so a
- * link opens the same list and the same chunk or page. Switching lists drops
- * the item: an id of one list means nothing in the other.
+ * The explorer's place in the address (`?tab=knowledge&browse=pages&item=…&q=…&kind=…`), so a link
+ * opens the same list, filters, search and chunk or page. Switching lists drops everything else:
+ * an id, a search or a filter of one list means nothing in the other. Changes replace the entry:
+ * picking a chunk or ticking a filter is not a page of its own, so Back leaves the tab.
  */
 export function useExplorerParams() {
   const [params, setParams] = useSearchParams();
   const browse: Browse = params.get("browse") === "pages" ? "pages" : "memory";
   const item = params.get("item");
-  const update = (changes: Record<string, string | null>) =>
+  const query = params.get("q");
+  const embedded = params.get("embedded");
+  const since = params.get("from");
+  const kinds = new Set(params.getAll("kind"));
+  const filters: MemoryFilters = {
+    // In the filter's order, so the same ticks make the same request.
+    kinds: MEMORY_KINDS.filter((kind) => kinds.has(kind)),
+    skipped: params.get("skipped") === "yes" ? true : null,
+    embedded: embedded === "yes" ? true : embedded === "no" ? false : null,
+    since: SINCE_VALUES.find((value) => value === since) ?? "any",
+  };
+
+  const update = (changes: Record<string, string | string[] | null>) =>
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
         for (const [key, value] of Object.entries(changes)) {
-          if (value === null) next.delete(key);
-          else next.set(key, value);
+          next.delete(key);
+          if (value === null) continue;
+          for (const one of Array.isArray(value) ? value : [value]) next.append(key, one);
         }
         return next;
       },
-      // Picking a chunk is not a page of its own: Back leaves the tab, not the chunk.
       { replace: true },
     );
+  const NONE = { item: null, q: null, kind: null, embedded: null, skipped: null, from: null };
   return {
     browse,
     item,
-    setBrowse: (to: Browse) => update({ browse: to === "memory" ? null : to, item: null }),
+    /** The text that was searched for (or, in the pages list, filtered by); null: none. */
+    query,
+    filters,
+    setBrowse: (to: Browse) => update({ ...NONE, browse: to === "memory" ? null : to }),
     setItem: (to: string | null) => update({ item: to }),
+    // A new search or filter shows a different list: the open chunk may not be in it.
+    setQuery: (to: string | null) => update({ q: to, item: null }),
+    setFilters: (to: MemoryFilters) =>
+      update({
+        kind: to.kinds.length > 0 ? [...to.kinds] : null,
+        skipped: to.skipped === true ? "yes" : null,
+        embedded: to.embedded === null ? null : to.embedded ? "yes" : "no",
+        from: to.since === "any" ? null : to.since,
+        item: null,
+      }),
+    clearFilters: () => update({ kind: null, skipped: null, embedded: null, from: null, item: null }),
+    /** The address of the list without the open item (the way back on a phone). */
+    listSearch: () => {
+      const next = new URLSearchParams(params);
+      next.delete("item");
+      return `?${next}`;
+    },
   };
 }
 
-/** The switch between the two lists, at the top of the filter column. */
-export function BrowseNav({
-  browse,
-  counts,
-  onBrowse,
-}: {
-  browse: Browse;
-  counts: Partial<Record<Browse, number>>;
-  onBrowse: (to: Browse) => void;
-}) {
-  const entries: [Browse, string][] = [
-    ["memory", "Memory"],
-    ["pages", "Shared pages"],
-  ];
-  return (
-    <nav className="kn-browse" aria-label="Browse">
-      {entries.map(([id, label]) => (
-        <button
-          key={id}
-          type="button"
-          className={browse === id ? "kn-browse-item active" : "kn-browse-item"}
-          aria-current={browse === id ? "page" : undefined}
-          onClick={() => onBrowse(id)}
-        >
-          {label}
-          {counts[id] !== undefined && <span className="kn-count">{counts[id]}</span>}
-        </button>
-      ))}
-    </nav>
-  );
+/** The filters that narrow the newest-first list (the search takes the kind only). */
+export function isFiltered(filters: MemoryFilters): boolean {
+  return filters.kinds.length > 0 || filters.skipped !== null || filters.embedded !== null || filters.since !== "any";
 }
 
 /**
- * Keyboard and Newer/Older navigation over the list's items: ↑/↓ on an item
- * picks its neighbour and moves focus to it, so the detail follows the focus.
+ * Keyboard and Newer/Older navigation over the list's items: ↑/↓ on an item picks its neighbour
+ * and moves focus to it, so the detail follows the focus.
  */
-export function useListNav(
-  ids: readonly string[],
-  selected: string | null,
-  select: (id: string) => void,
-) {
+export function useListNav(ids: readonly string[], selected: string | null, select: (id: string) => void) {
   const list = useRef<HTMLOListElement>(null);
   const at = selected === null ? -1 : ids.indexOf(selected);
   const go = (index: number, focus: boolean) => {
@@ -100,46 +109,63 @@ export function useListNav(
 }
 
 /**
- * Filters | list | the picked item in full, side by side; the page does not
- * grow with the data, each column scrolls. On a phone the list and the item
- * take turns (with a way back) and the filters fold away.
+ * The explorer: a card with the list on the left and the picked item beside it (a desktop), or the
+ * list and the item taking turns (a phone, where the item is a full page with its own way back).
+ * The Memory | Shared pages switch is a filter, so it is a `SegmentedTabs`.
  */
-export function ExplorerLayout({
+export function ExplorerShell({
   label,
-  nav,
-  facets,
+  title,
+  caption,
+  browse,
+  counts,
+  onBrowse,
+  preview,
   list,
   detail,
   open,
-  onBack,
+  back,
 }: {
+  /** The region's name ("Memory", "Shared pages"). */
   label: string;
-  nav: ReactNode;
-  facets: ReactNode;
+  title: string;
+  caption: string;
+  browse: Browse;
+  counts: Partial<Record<Browse, number>>;
+  onBrowse: (to: Browse) => void;
+  /** The "Preview a prompt" button (a desktop; a phone has it under the list). */
+  preview: ReactNode;
   list: ReactNode;
   detail: ReactNode;
-  // Something is picked: the phone shows it instead of the list.
+  /** Something is picked: a phone shows it instead of the list. */
   open: boolean;
-  onBack: () => void;
+  /** The phone's way back to the list. */
+  back: ReactNode;
 }) {
-  const mobile = useIsMobile();
-  if (mobile) {
+  const phone = useIsMobile();
+  const switcher = (
+    <SegmentedTabs
+      label="Browse"
+      fill={phone}
+      value={browse}
+      onChange={(value) => onBrowse(value as Browse)}
+      items={[
+        { value: "memory", label: "Memory", count: counts.memory },
+        { value: "pages", label: "Shared pages", count: counts.pages },
+      ]}
+    />
+  );
+  if (phone) {
     return (
-      <section className="card kn-explorer-phone" aria-label={label}>
+      <section className="pk-explorer-phone" aria-label={label}>
         {open ? (
           <>
-            <button type="button" className="btn-link kn-back" onClick={onBack}>
-              ← Back to the list
-            </button>
+            {back}
             {detail}
           </>
         ) : (
           <>
-            {nav}
-            <details className="kn-filters">
-              <summary>Filters</summary>
-              {facets}
-            </details>
+            {switcher}
             {list}
           </>
         )}
@@ -147,13 +173,12 @@ export function ExplorerLayout({
     );
   }
   return (
-    <section className="card kn-explorer" aria-label={label}>
-      <div className="kn-facets">
-        {nav}
-        {facets}
+    <Card as="section" aria-label={label} className="pk-explorer">
+      <SectionHeader tone="projects" icon={<ChipIcon />} title={title} caption={caption} end={<>{switcher}{preview}</>} />
+      <div className="pk-explorer-cols">
+        <div className="pk-explorer-list">{list}</div>
+        <div className="pk-explorer-detail">{detail}</div>
       </div>
-      <div className="kn-list">{list}</div>
-      <div className="kn-detail">{detail}</div>
-    </section>
+    </Card>
   );
 }

@@ -296,3 +296,22 @@ test("Enter that confirms an IME composition does not choose an option", async (
 
   expect(onChange).not.toHaveBeenCalled();
 });
+
+test("a disabled select cannot be opened", async () => {
+  const user = userEvent.setup();
+  render(<Select label="Machine" value="" onChange={() => undefined} options={PROJECTS} disabled />);
+  const button = screen.getByRole("button", { name: /Machine/ });
+
+  await user.click(button);
+
+  expect(button).toBeDisabled();
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+});
+
+test("a stacked select shows its label above the button, which is still named label and value", () => {
+  render(<Select label="Machine" value="billing-api" onChange={() => undefined} options={PROJECTS} stacked />);
+
+  const button = screen.getByRole("button", { name: /Machine.*billing-api/ });
+  const label = screen.getByText("Machine", { selector: "[aria-hidden='true']" });
+  expect(label.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});

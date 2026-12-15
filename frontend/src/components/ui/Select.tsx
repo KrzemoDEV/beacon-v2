@@ -92,6 +92,14 @@ type SelectProps = {
   footer?: string;
   /** The heading of the overlay; defaults to the label. */
   title?: string;
+  /** Not available (nothing to choose yet): the button is dimmed, cannot be focused or opened. */
+  disabled?: boolean;
+  /**
+   * The label is drawn above the button, as a form field's is, and the button shows only the value
+   * (it fills its container). Its name is still "label value". For a column of fields (an assignment
+   * form); the default one-line "Label · value" is for a toolbar.
+   */
+  stacked?: boolean;
   /** The button fills its container (a toolbar on a phone) instead of being as wide as its value. A phone's button always does. */
   block?: boolean;
 };
@@ -107,16 +115,37 @@ type SelectProps = {
  * field), Esc closes and returns the focus to the button. The focus stays on the list (or the
  * search field) and `aria-activedescendant` names the highlighted option.
  */
-export function Select({ label, value, onChange, options, searchable, footer, title, block = false }: SelectProps) {
+export function Select({
+  label,
+  value,
+  onChange,
+  options,
+  searchable,
+  footer,
+  title,
+  block = false,
+  disabled = false,
+  stacked = false,
+}: SelectProps) {
   const phone = useIsMobile();
   const selected = options.find((option) => option.value === value);
-  return (
+  const overlay = (
     <ResponsiveOverlay
       title={title ?? label}
       haspopup="listbox"
       openOnArrowDown
       width={360}
-      trigger={(props) => <SelectButton {...props} label={label} selected={selected} phone={phone} block={block} />}
+      trigger={(props) => (
+        <SelectButton
+          {...props}
+          label={label}
+          selected={selected}
+          phone={phone}
+          block={block || stacked}
+          stacked={stacked}
+          disabled={disabled}
+        />
+      )}
     >
       {({ close, panelId, sheet }) => (
         <Listbox
@@ -135,6 +164,16 @@ export function Select({ label, value, onChange, options, searchable, footer, ti
       )}
     </ResponsiveOverlay>
   );
+  if (!stacked) return overlay;
+  return (
+    <div className="ui-field">
+      {/* Drawn label; the button's own (hidden) one names it, so it is not read twice. */}
+      <span className="ui-field-label" aria-hidden="true">
+        {label}
+      </span>
+      {overlay}
+    </div>
+  );
 }
 
 function SelectButton({
@@ -142,19 +181,29 @@ function SelectButton({
   selected,
   phone,
   block,
+  stacked,
+  disabled,
   ...trigger
-}: OverlayTriggerProps & { label: string; selected: SelectItem | undefined; phone: boolean; block: boolean }) {
+}: OverlayTriggerProps & {
+  label: string;
+  selected: SelectItem | undefined;
+  phone: boolean;
+  block: boolean;
+  stacked: boolean;
+  disabled: boolean;
+}) {
   return (
     <button
       {...trigger}
       type="button"
+      disabled={disabled}
       className={cx("ui-select", "ui-hue")}
       data-tone={selected?.tone ?? "none"}
       data-size={phone ? "phone" : "desktop"}
       data-block={block || undefined}
       data-state={trigger["aria-expanded"] ? "open" : "rest"}
     >
-      <span className="ui-select-label">{label}</span>
+      <span className={cx("ui-select-label", stacked && "visually-hidden")}>{label}</span>
       {selected?.tone && <span className="ui-select-lamp" aria-hidden="true" />}
       <span className="ui-select-value">{selected?.label ?? ""}</span>
       {selected?.count !== undefined && <span className="ui-select-count">{selected.count}</span>}

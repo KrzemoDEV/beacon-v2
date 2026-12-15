@@ -24,6 +24,7 @@ export function Callout({
   actions,
   alert = false,
   level,
+  compact = false,
   children,
 }: {
   tone: StatusTone | "accent";
@@ -35,12 +36,18 @@ export function Callout({
   alert?: boolean;
   /** Draws the title as a heading of this level (2 to 4); without it the title is not a heading. */
   level?: 2 | 3 | 4;
+  /**
+   * One line: the title, the body (cut with an ellipsis), the `extra` as a quiet count and the
+   * `actions` at the end, for a callout that sits above a long list (a collapsed review summary).
+   * The icon is dropped. On a phone the body wraps under the title and the actions.
+   */
+  compact?: boolean;
   /** The body: what is wanted, in a sentence or two (any block content). */
   children?: ReactNode;
 }) {
   const Title = level ? (`h${level}` as "h2" | "h3" | "h4") : "span";
   return (
-    <section className="ui-callout ui-hue" data-tone={tone} role={alert ? "alert" : undefined}>
+    <section className="ui-callout ui-hue" data-tone={tone} data-compact={compact || undefined} role={alert ? "alert" : undefined}>
       <div className="ui-callout-head">
         {icon && (
           <span className="ui-callout-icon" aria-hidden="true">

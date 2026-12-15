@@ -1,12 +1,26 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, type TaskDetail, type TaskSpec } from "../api/client";
-import { useProjects } from "../queries";
-import { toolProblem, useRefreshTasks } from "../tasks";
+import { ApiError, api, type TaskDetail, type TaskPatch, type TaskSpec } from "../api/client";
+import { taskApi, type SpecEdit } from "../api/tasks";
+import { useAiStatus } from "../chat";
+import { useMachines, useProjects } from "../queries";
+import { taskSpecKey, useDraftSpec } from "../taskSpecs";
+import { priorityHint, priorityLevel, taskRef, useRefreshTasks, useTasks, type Priority } from "../tasks";
+import { SpecPanel } from "./tasks/SpecPanel";
+import { ToolChips } from "./tasks/ToolChips";
+import { useDiscardConfirm } from "./project/DiscardSheet";
+import { FullscreenModal, MarkdownEditor, MarkdownHelp, NumberStepper, SegmentedTabs, Select, TextField, TitleInput } from "./ui";
+import { PlusIcon } from "./icons";
+
+const PRIORITIES: Priority[] = [0, 1, 2, 3];
+const PRIORITY_TONE = { 0: "neutral", 1: "waiting", 2: "waiting", 3: "error" } as const;
 
 /**
- * Create a task, or edit one (`task` given). Editing a held task changes
- * its next attempt only: the session already has its brief.
+ * Create a task, or edit one (`task` given), in a full-screen window: the title, the brief and the
+ * acceptance criteria as Markdown, the execution spec (new tasks: write it before the task exists),
+ * and the assignment in a side column (a card on a phone). Editing a held task changes its next
+ * attempt only: the session already has its brief. Ctrl/⌘+Enter saves, Esc cancels (asking first
+ * when something was written).
  */
 export function TaskForm({
   task,
@@ -15,230 +29,265 @@ export function TaskForm({
 }: {
   task?: TaskDetail;
   onDone: (task: TaskDetail) => void;
-  onCancel?: () => void;
+  onCancel: () => void;
 }) {
+  const queryClient = useQueryClient();
   const refresh = useRefreshTasks();
-  const projects = (useProjects().data ?? []).filter((p) => p.archived_at === null);
+  const projects = (useProjects().data ?? []).filter((p) => p.archived_at === null || p.project_id === task?.project_id);
+  const machines = (useMachines().data ?? []).filter((m) => m.revoked_at === null);
+  const allTasks = useTasks().data ?? [];
+  const ai = useAiStatus().data;
+
   const [title, setTitle] = useState(task?.title ?? "");
   const [brief, setBrief] = useState(task?.brief ?? "");
   const [acceptance, setAcceptance] = useState(task?.acceptance ?? "");
   const [projectId, setProjectId] = useState(task?.project_id ?? "");
-  const [machine, setMachine] = useState(task?.machine ?? "");
-  const [priority, setPriority] = useState(String(task?.priority ?? 0));
-  const [maxAttempts, setMaxAttempts] = useState(String(task?.max_attempts ?? 3));
   const [repo, setRepo] = useState(task?.repo ?? "");
   const [baseBranch, setBaseBranch] = useState(task?.base_branch ?? "main");
+  const [machine, setMachine] = useState(task?.machine ?? "");
+  const [priority, setPriority] = useState<Priority>(priorityLevel(task?.priority ?? 0));
+  // A task made elsewhere may have a priority outside P0 to P3: it keeps it until the person chooses one.
+  const [priorityTouched, setPriorityTouched] = useState(false);
+  const [maxAttempts, setMaxAttempts] = useState(task?.max_attempts ?? 3);
+  const [dependsOn, setDependsOn] = useState(task?.depends_on ?? "");
   const [tools, setTools] = useState<string[]>(task?.permitted_tools ?? []);
 
-  // The branch fields belong to a project that has repositories, and (as on
-  // the server) can be set only while the task is queued.
-  const repos = projects.find((p) => p.project_id === projectId)?.repos ?? [];
+  // The branch fields belong to a project that has repositories, and (as on the server) can be set
+  // only while the task is queued.
+  const project = projects.find((p) => p.project_id === projectId);
+  const repos = project?.repos ?? [];
   const branchFields = repos.length > 0 && (task === undefined || task.status === "queued");
   const chosenRepo = repos.includes(repo) ? repo : repos[0];
+
+  // --- The spec written before the task exists (new tasks only) ---
+  const [draftId, setDraftId] = useState<string | null>(null);
+  // What the draft was written from: a change since makes it stale, as the server's `stale` does for a task.
+  const [writtenFrom, setWrittenFrom] = useState<string | null>(null);
+  const [attachRefused, setAttachRefused] = useState<string | null>(null);
+  const inputs = JSON.stringify([projectId, title, brief, acceptance]);
+  const draft = useDraftSpec(draftId).data ?? null;
+  const askDraft = useMutation({
+    mutationFn: (model: string) =>
+      taskApi.createDraft({ project_id: projectId, title, brief, acceptance: acceptance.trim() ? acceptance : null, model }),
+    onSuccess: (spec) => {
+      queryClient.setQueryData(taskSpecKey(spec.spec_id), spec);
+      setDraftId(spec.spec_id);
+      setWrittenFrom(inputs);
+      setAttachRefused(null);
+    },
+  });
+  const editDraft = useMutation({
+    mutationFn: (edit: SpecEdit) => taskApi.editSpec(draftId ?? "", edit),
+    onSuccess: (spec) => queryClient.setQueryData(taskSpecKey(spec.spec_id), spec),
+  });
+  const needsForSpec = !projectId ? "Choose a project, then write a title and a brief: the model reads them." : !title.trim() || !brief.trim() ? "Write a title and a brief first: the model reads them." : null;
 
   const save = useMutation({
     mutationFn: () => {
       // Empty optional fields are sent as null: "no constraint".
-      const body: TaskSpec = {
+      const fields: TaskPatch = {
         title,
         brief,
         acceptance: acceptance.trim() ? acceptance : null,
         project_id: projectId || null,
-        machine: machine.trim() || null,
-        priority: Number(priority),
-        max_attempts: Number(maxAttempts),
+        machine: machine || null,
+        max_attempts: maxAttempts,
+        depends_on: dependsOn || null,
         permitted_tools: tools.length > 0 ? tools : null,
       };
       if (branchFields) {
         // A single repository is picked by the server; several need a choice.
-        body.repo = repos.length > 1 ? chosenRepo : null;
-        body.base_branch = baseBranch.trim() || null;
+        fields.repo = repos.length > 1 ? chosenRepo : null;
+        fields.base_branch = baseBranch.trim() || null;
       }
-      return task ? api.updateTask(task.task_id, body) : api.createTask(body);
+      if (task) return api.updateTask(task.task_id, priorityTouched ? { ...fields, priority } : fields);
+      const body: TaskSpec = { ...fields, title, brief, max_attempts: maxAttempts, priority, spec_id: draft?.status === "done" ? draft.spec_id : null };
+      return api.createTask(body);
     },
     onSuccess: async (saved) => {
       await refresh();
       onDone(saved);
     },
+    onError: (error) => {
+      // The draft can no longer be attached (too old, another project): drop it, so Create goes ahead without.
+      if (error instanceof ApiError && error.code === "spec_not_attachable") {
+        setAttachRefused(error.message);
+        setDraftId(null);
+        setWrittenFrom(null);
+      }
+    },
   });
 
-  return (
-    <form
-      className="panel task-form"
-      aria-label={task ? "Edit task" : "New task"}
-      onSubmit={(event) => {
-        event.preventDefault();
-        save.mutate();
-      }}
-    >
-      <h2 className="task-form-title">{task ? "Edit task" : "New task"}</h2>
-      <label>
-        Title
-        <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} required />
-      </label>
-      <label>
-        Brief
-        <textarea
-          value={brief}
-          onChange={(e) => setBrief(e.target.value)}
-          maxLength={6000}
-          rows={6}
-          required
-        />
-      </label>
-      <label>
-        Acceptance criteria
-        <textarea
-          value={acceptance}
-          onChange={(e) => setAcceptance(e.target.value)}
-          maxLength={2000}
-          rows={2}
-        />
-      </label>
-      <div className="row-form">
-        <label>
-          Project
-          <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-            <option value="">any project</option>
-            {projects.map((p) => (
-              <option key={p.project_id} value={p.project_id}>
-                {p.slug}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Machine
-          <input
-            value={machine}
-            onChange={(e) => setMachine(e.target.value)}
-            placeholder="any machine"
-          />
-        </label>
-        <label>
-          Priority
-          <input
-            type="number"
-            value={priority}
-            onChange={(e) => setPriority(e.target.value)}
-            min={-1000}
-            max={1000}
-          />
-        </label>
-        <label>
-          Max attempts
-          <input
-            type="number"
-            value={maxAttempts}
-            onChange={(e) => setMaxAttempts(e.target.value)}
-            min={1}
-            max={20}
-          />
-        </label>
-      </div>
+  const [initial] = useState(() => inputsOf(task));
+  const now = JSON.stringify([title, brief, acceptance, projectId, repo, baseBranch, machine, priority, maxAttempts, dependsOn, tools]);
+  const dirty = now !== initial || draftId !== null;
+  const discard = useDiscardConfirm(task ? "What you changed is not saved anywhere else." : "What you wrote is not saved anywhere else.");
+
+  const projectOptions = [
+    { value: "", label: "Any project" },
+    ...projects.map((p) => ({ value: p.project_id, label: p.slug, meta: p.name })),
+  ];
+  const machineNames = machines.map((m) => m.name);
+  if (machine && !machineNames.includes(machine)) machineNames.push(machine);
+  const dependencyOptions = [
+    { value: "", label: "none" },
+    ...allTasks
+      .filter((t) => t.task_id !== task?.task_id && t.status !== "cancelled" && t.status !== "failed")
+      .map((t) => ({ value: t.task_id, label: taskRef(t.task_id), meta: t.title })),
+  ];
+  if (dependsOn && !dependencyOptions.some((o) => o.value === dependsOn)) dependencyOptions.push({ value: dependsOn, label: taskRef(dependsOn), meta: "" });
+
+  const assignment = (
+    <section className="tk-assignment" aria-labelledby="tk-assignment-title">
+      <h2 id="tk-assignment-title" className="tk-kicker">
+        Assignment
+      </h2>
+      <Select label="Project" value={projectId} onChange={setProjectId} options={projectOptions} stacked />
       {branchFields && (
-        <div className="row-form">
-          {repos.length > 1 && (
-            <label>
-              Repository
-              <select value={chosenRepo} onChange={(e) => setRepo(e.target.value)}>
-                {repos.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label>
-            Base branch
-            <input
-              value={baseBranch}
-              onChange={(e) => setBaseBranch(e.target.value)}
-              maxLength={200}
-              placeholder="main"
-            />
-          </label>
-        </div>
+        <>
+          <Select
+            label="Repository"
+            value={chosenRepo ?? ""}
+            onChange={setRepo}
+            options={repos.map((r) => ({ value: r, label: r }))}
+            stacked
+          />
+          {repos.length === 1 && <p className="tk-field-hint">{project?.slug} has one repository.</p>}
+          <TextField
+            label="Base branch"
+            value={baseBranch}
+            onChange={setBaseBranch}
+            maxLength={200}
+            placeholder="main"
+            hint="The task's branch starts from here."
+          />
+        </>
       )}
-      <ToolChips tools={tools} onChange={setTools} />
-      <div className="actions">
-        <button type="submit" className="btn-primary" disabled={save.isPending}>
-          {task ? "Save" : "Create task"}
-        </button>
-        {onCancel && (
-          <button type="button" onClick={onCancel}>
-            Cancel
-          </button>
-        )}
+      <Select
+        label="Machine"
+        value={machine}
+        onChange={setMachine}
+        options={[{ value: "", label: "any machine" }, ...machineNames.map((name) => ({ value: name, label: name }))]}
+        stacked
+      />
+      <p className="tk-field-hint">The task waits for a session on this machine.</p>
+      <div className="tk-field">
+        <SegmentedTabs
+          label="Priority"
+          fill
+          value={String(priority)}
+          onChange={(value) => {
+            setPriority(priorityLevel(Number(value)));
+            setPriorityTouched(true);
+          }}
+          items={PRIORITIES.map((level) => ({ value: String(level), label: `P${level}`, tone: PRIORITY_TONE[level] === "neutral" ? undefined : PRIORITY_TONE[level] }))}
+        />
+        <p className="tk-field-hint">{priorityHint(priority)}</p>
       </div>
-      {save.error && (
-        <p className="field-error" role="alert">
-          {save.error.message}
-        </p>
-      )}
-    </form>
+      <NumberStepper label="Max attempts" value={maxAttempts} onChange={setMaxAttempts} min={1} max={20} suffix="attempts before it fails" />
+      <Select label="Depends on" value={dependsOn} onChange={setDependsOn} options={dependencyOptions} searchable={dependencyOptions.length > 8} stacked />
+      <ToolChips tools={tools} onChange={setTools} />
+    </section>
+  );
+
+  return (
+    <>
+      <FullscreenModal
+        open
+        title={task ? "Edit task" : "New task"}
+        subtitle={task ? taskRef(task.task_id) : `${project?.slug ?? "any project"} · queued until a session takes it`}
+        onCancel={onCancel}
+        dirty={dirty}
+        confirmDiscard={discard.confirmDiscard}
+        shortcutHint={task ? "Ctrl / ⌘ + Enter saves" : "Ctrl / ⌘ + Enter creates"}
+        primary={{
+          label: task ? "Save" : "Create task",
+          shortLabel: task ? "Save" : "Create",
+          icon: task ? undefined : <PlusIcon />,
+          disabled: !title.trim() || !brief.trim(),
+          loading: save.isPending,
+          onClick: () => save.mutate(),
+        }}
+        aside={
+          <>
+            {assignment}
+            <MarkdownHelp />
+          </>
+        }
+      >
+        <form
+          className="tk-form"
+          aria-label={task ? "Edit task" : "New task"}
+          onSubmit={(event) => {
+            event.preventDefault();
+            // Enter in the title is the same request as Ctrl/⌘+Enter: not while incomplete, not twice.
+            if (!title.trim() || !brief.trim() || save.isPending) return;
+            save.mutate();
+          }}
+        >
+          <TitleInput
+            label="Title"
+            value={title}
+            onChange={setTitle}
+            maxLength={200}
+            required
+            hint="What should the session do? One line, shown on the board."
+          />
+          <MarkdownEditor label="Brief" value={brief} onChange={setBrief} maxLength={6000} required rows={9} />
+          <MarkdownEditor
+            label="Acceptance criteria"
+            value={acceptance}
+            onChange={setAcceptance}
+            maxLength={2000}
+            rows={5}
+            foot="One checkbox per criterion; the session ticks each one when it says done, you check them in Review."
+          />
+          {task === undefined ? (
+            <SpecPanel
+              spec={draft}
+              ai={ai}
+              blockedReason={needsForSpec}
+              stale={draft?.status === "done" && writtenFrom !== null && writtenFrom !== inputs}
+              asking={askDraft.isPending}
+              askError={askDraft.error}
+              onGenerate={(model) => askDraft.mutate(model)}
+              onSave={(edit) => editDraft.mutateAsync(edit)}
+              saving={editDraft.isPending}
+              saveError={editDraft.error}
+            />
+          ) : (
+            <p className="tk-field-hint">The execution spec is on the task&rsquo;s page: write or regenerate it there.</p>
+          )}
+          {attachRefused && (
+            <p role="alert" className="tk-error">
+              {attachRefused} The spec was left out: create the task without it, or write a new one.
+            </p>
+          )}
+          {save.error && !(save.error instanceof ApiError && save.error.code === "spec_not_attachable") && (
+            <p role="alert" className="tk-error">
+              {save.error.message}
+            </p>
+          )}
+        </form>
+      </FullscreenModal>
+      {discard.sheet}
+    </>
   );
 }
 
-/** The allowlist as chips. `*` and patterns are refused here as well as on the server. */
-function ToolChips({ tools, onChange }: { tools: string[]; onChange: (tools: string[]) => void }) {
-  const [draft, setDraft] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-
-  function add() {
-    const name = draft.trim();
-    if (!name) return;
-    const why = toolProblem(name);
-    setProblem(why);
-    if (why) return;
-    if (!tools.includes(name)) onChange([...tools, name].sort());
-    setDraft("");
-  }
-
-  return (
-    <fieldset className="tools">
-      <legend>Permitted tools</legend>
-      <p className="hint">
-        Exact tool names the session may be allowed to use without asking while it holds this
-        task (Bash, Edit, mcp__server__tool). Grants also need BEACON_PERMISSIONS_ENABLED on the
-        server and BEACON_PERMISSIONS=1 on the machine.
-      </p>
-      <div className="actions">
-        {tools.map((tool) => (
-          <span key={tool} className="chip chip-tool">
-            {tool}{" "}
-            <button
-              type="button"
-              className="chip-remove"
-              aria-label={`Remove ${tool}`}
-              onClick={() => onChange(tools.filter((t) => t !== tool))}
-            >
-              ×
-            </button>
-          </span>
-        ))}
-        <input
-          aria-label="Tool name"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              add();
-            }
-          }}
-          placeholder="Bash"
-        />
-        <button type="button" className="btn-sm" onClick={add}>
-          Add tool
-        </button>
-      </div>
-      {problem && (
-        <p className="field-error" role="alert">
-          {problem}
-        </p>
-      )}
-    </fieldset>
-  );
+/** The fields as they were when the form opened, in the shape `dirty` compares. */
+function inputsOf(task: TaskDetail | undefined): string {
+  return JSON.stringify([
+    task?.title ?? "",
+    task?.brief ?? "",
+    task?.acceptance ?? "",
+    task?.project_id ?? "",
+    task?.repo ?? "",
+    task?.base_branch ?? "main",
+    task?.machine ?? "",
+    priorityLevel(task?.priority ?? 0),
+    task?.max_attempts ?? 3,
+    task?.depends_on ?? "",
+    task?.permitted_tools ?? [],
+  ]);
 }

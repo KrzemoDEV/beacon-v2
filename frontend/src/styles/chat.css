@@ -422,24 +422,9 @@
   overflow: hidden;
   mask-image: linear-gradient(#000 60%, transparent);
 }
+/* A Button variant="link"; in the answer's grid it is as wide as its words. */
 .chat-more {
   justify-self: start;
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-ink);
-  font: 600 var(--text-sm) / 1 var(--font-sans);
-  text-decoration: underline;
-  text-decoration-color: var(--color-control);
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-.chat-more:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
 }
 
 /* The block at the end of an answer being written. */

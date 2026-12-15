@@ -5,7 +5,7 @@ import { parseMarkdown } from "../../eventText";
 import { useIsMobile } from "../../useIsMobile";
 import { SparkleIcon } from "../icons";
 import { Markdown } from "../Markdown";
-import { StatusPill } from "../ui";
+import { Button, StatusPill } from "../ui";
 import { ChatNotice } from "./ChatNotice";
 import { ToolCallLine } from "./ToolCallLine";
 
@@ -86,14 +86,15 @@ export function OrchestratorMessage({
           {children}
         </div>
         {clamp && (
-          <button
-            type="button"
+          <Button
+            variant="link"
+            size="lg"
             className="chat-more"
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
           >
             {expanded ? "Show less" : "Show the whole answer"}
-          </button>
+          </Button>
         )}
       </div>
     </div>

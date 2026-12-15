@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useIsMobile } from "../../useIsMobile";
 import { cx, type StatusTone } from "./tones";
 
 /**
@@ -7,6 +8,10 @@ import { cx, type StatusTone } from "./tones";
  * `tone` is the status: it colours the lamp bar on the left; the status word itself goes
  * in the `status` slot (a `StatusPill`), so the colour is never alone. The title is the
  * page's heading (`level`, `h1` by default).
+ *
+ * `actions` sit at the right of the card; on a phone they are at its top right, beside the title.
+ * With `actionsBelow` a phone gets them as a full-width row under the card instead (a primary
+ * action edge to edge, the ⋯ menu beside it): pass the buttons with `block` and `size="lg"`.
  */
 export function DetailHeader({
   tone,
@@ -16,6 +21,7 @@ export function DetailHeader({
   flags,
   meta,
   actions,
+  actionsBelow = false,
   level = 1,
 }: {
   tone: StatusTone;
@@ -25,6 +31,7 @@ export function DetailHeader({
   flags?: ReactNode;
   meta?: ReactNode;
   actions?: ReactNode;
+  actionsBelow?: boolean;
   /**
    * The title's heading level: 1 when this is the page's own heading. The panel's shell must then
    * not draw an `h1` of its own on that page (two `h1`s are two page titles).
@@ -32,7 +39,9 @@ export function DetailHeader({
   level?: 1 | 2;
 }) {
   const Heading = `h${level}` as "h1" | "h2";
-  return (
+  const phone = useIsMobile();
+  const below = actionsBelow && phone;
+  const header = (
     <header className={cx("ui-detail-header", "ui-hue")} data-tone={tone}>
       <div className="ui-detail-header-main">
         {(status || flags) && (
@@ -55,8 +64,15 @@ export function DetailHeader({
         </Heading>
         {meta && <div className="ui-detail-header-meta">{meta}</div>}
       </div>
-      {actions && <div className="ui-detail-header-actions">{actions}</div>}
+      {actions && !below && <div className="ui-detail-header-actions">{actions}</div>}
     </header>
+  );
+  if (!below || !actions) return header;
+  return (
+    <>
+      {header}
+      <div className="ui-detail-actions-below">{actions}</div>
+    </>
   );
 }
 

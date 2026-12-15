@@ -4,6 +4,7 @@ import { useState } from "react";
 import { afterEach, vi } from "vitest";
 import { stubViewport } from "../../test/viewport";
 import { NumberStepper } from "./NumberStepper";
+import { TextArea } from "./TextArea";
 import { TextField } from "./TextField";
 import { TitleInput } from "./TitleInput";
 
@@ -152,4 +153,44 @@ test("typing replaces the number; letters are ignored; an out of range or empty 
   await user.clear(input);
   await user.tab();
   expect(input).toHaveValue("5");
+});
+
+test("a hidden label still names the field", () => {
+  render(<TextField label="Reason for the proposal" hideLabel value="" onChange={() => undefined} />);
+
+  const input = screen.getByRole("textbox", { name: "Reason for the proposal" });
+  expect(input).toBeInTheDocument();
+  expect(screen.getByText("Reason for the proposal")).toHaveClass("visually-hidden");
+});
+
+function Brief({ error }: { error?: string }) {
+  const [value, setValue] = useState("");
+  return <TextArea label="Review body" value={value} onChange={setValue} rows={4} hint="Optional with drafts." error={error} />;
+}
+
+test("a text area is named by its label, edits through onChange and points at its hint", async () => {
+  const user = userEvent.setup();
+  render(<Brief />);
+  const area = screen.getByRole("textbox", { name: "Review body" });
+
+  await user.type(area, "Looks good{Enter}Ship it");
+
+  expect(area.tagName).toBe("TEXTAREA");
+  expect(area).toHaveValue("Looks good\nShip it");
+  expect(area).toHaveAttribute("rows", "4");
+  expect(area).toHaveAccessibleDescription("Optional with drafts.");
+});
+
+test("a text area's error replaces the hint, is announced and marks it invalid", () => {
+  render(<Brief error="Too long" />);
+
+  expect(screen.getByRole("textbox", { name: "Review body" })).toBeInvalid();
+  expect(screen.getByRole("alert")).toHaveTextContent("Too long");
+});
+
+test("a text area can hide its label too", () => {
+  render(<TextArea label="Result note" hideLabel value="" onChange={() => undefined} />);
+
+  expect(screen.getByRole("textbox", { name: "Result note" })).toBeInTheDocument();
+  expect(screen.getByText("Result note")).toHaveClass("visually-hidden");
 });

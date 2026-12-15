@@ -1,563 +1,1079 @@
 /*
- * Tasks (TasksView, TaskDetailView, TaskForm, AssignDialog): the board's four
- * lanes, task cards with their lease box, the detail page and the task form.
- * Imported into the `views` layer by src/styles.css, so a rule here wins over
- * a shared rule of the same specificity. Use the tokens and shared classes
- * from src/styles.css; add only what these views need.
+ * Tasks ("dark signal"): the board (views/TasksView, components/tasks/*), the page of one task
+ * (views/TaskDetailView) and the New / Edit task window (components/TaskForm). Imported into the
+ * `views` layer by src/styles.css. The primitives (Button, Card, StatusPill, Callout, Tag, ...)
+ * have their own `ui-` classes in styles/ui.css; this file only lays them out and styles what these
+ * pages add: lanes and cards, the lease bar, the spec panel, criteria, grants and attempts.
+ * Every class starts with `tk-`.
  *
- * Shared rules these pages lean on (they are not repeated here): .card,
- * .panel, .chip, .task-chip, .pill, .kicker, .meter, .btn-*.
+ * Phone rules sit under `max-width: 860px`, the same number as MOBILE_QUERY (useIsMobile.ts).
  */
 
-/* --- The board: one bordered frame, four lanes ------------------------------- */
-
-.lanes {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  /* Fill the window under the top bar so each lane scrolls on its own. The
-     height includes the frame's border, and 1px is the top bar's bottom
-     border: without them the page scrolls 3px past its end. */
-  box-sizing: border-box;
-  height: calc(100vh - var(--topbar-height) - 1px - 3.25rem);
-  min-height: 26rem;
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-/* The project filter above the board takes a fixed height off the lanes. */
-.board-toolbar {
-  display: flex;
+/* --- Small shared pieces ------------------------------------------------------------------- */
+.tk-kicker {
+  display: inline-flex;
   align-items: center;
-  height: 2rem;
-  margin-bottom: 0.5rem;
-}
-.board-toolbar + .lanes {
-  height: calc(100vh - var(--topbar-height) - 1px - 5.75rem);
-}
-.lane {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-.lane + .lane {
-  border-left: 1px solid var(--color-line);
-}
-.lane-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.9rem 1.1rem;
-  background: var(--color-raised);
-  border-bottom: 1px solid var(--color-line);
-}
-.lane-header h3 {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.2rem;
-  font-size: 0.75rem;
-}
-.lane-header .meta {
-  margin: 0;
-}
-/* The square before the lane's name: the lane's status colour, decoration only. */
-.lane-mark {
-  --tone: var(--color-idle);
-  width: 0.65rem;
-  height: 0.65rem;
-  border-radius: 2px;
-  background: var(--tone);
-}
-.lane-in-progress .lane-mark {
-  --tone: var(--color-working);
-}
-.lane-review .lane-mark {
-  --tone: var(--color-review);
-}
-.lane-closed .lane-mark {
-  --tone: var(--color-done);
-}
-.lane-count {
-  font-size: 1.75rem;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--color-ink);
-}
-.lane-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-.lane-body > .empty {
-  margin: 0;
-  padding: 1rem 1.1rem;
-}
-
-/* --- Task cards: flat rows inside a lane --------------------------------------- */
-
-.task-card {
-  display: grid;
-  gap: 0.55rem;
-  justify-items: start;
-  padding: 1rem 1.1rem;
-  border-bottom: 1px solid var(--color-line);
-}
-.task-card > * {
-  max-width: 100%;
-}
-.task-card .card-title {
-  overflow-wrap: anywhere;
-}
-.task-card .card-meta strong {
-  color: var(--color-ink);
-}
-.task-card p {
-  margin: 0;
-}
-.task-waits {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.8125rem;
+  gap: 6px;
+  font: 600 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--color-ink-muted);
 }
-
-/* The lease: when the session's hold runs out if it stays quiet. */
-.lease {
-  box-sizing: border-box; /* width: 100% must include the padding and border */
-  display: grid;
-  gap: 0.5rem;
-  width: 100%;
-  padding: 0.7rem 0.85rem;
-  background: var(--color-raised);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
-}
-.lease-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem;
-  font-size: 0.8125rem;
-  color: var(--color-ink-muted);
-}
-.lease-head strong {
+.tk-mono {
+  font: 600 12px / 1.2 var(--font-mono);
   color: var(--color-ink);
 }
-.lease .meter {
-  margin: 0;
-  background: var(--color-ink-faint);
-}
-.lease .meter > span {
-  background: var(--color-ink-muted);
-}
-.lease-session {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.8125rem;
-}
-.lease-session .mono {
+.tk-mono-link {
+  font: 600 12px / 1.2 var(--font-mono);
+  color: var(--color-ink);
   text-decoration: underline;
-  text-decoration-color: var(--color-ink-faint);
+  text-decoration-color: var(--color-control);
   text-underline-offset: 3px;
 }
-.lease-machine {
+.tk-mono-link:hover {
+  text-decoration-color: var(--color-ink);
+}
+.tk-count {
+  font: 600 var(--text-sm) / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+}
+.tk-error {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-error);
+}
+.tk-field-hint {
+  margin: 0;
+  font: 400 12.5px / 1.45 var(--font-sans);
   color: var(--color-ink-muted);
 }
-.lease-tools {
+.tk-note {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-}
-.lease-tools .kicker {
-  margin-right: 0.25rem;
-}
-
-.lane-footer {
-  display: grid;
-  gap: 0.35rem;
-  justify-items: start;
-  padding: 1rem 1.1rem;
-}
-.lane-footer p {
+  align-items: flex-start;
+  gap: 8px;
   margin: 0;
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
 }
-.lane-footer .icon.flipped {
+.tk-note > .icon {
+  flex: none;
+  margin-top: 3px;
+}
+.tk-callout-why {
+  display: block;
+  margin: 6px 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--color-waiting);
+  font: 500 12.5px / 1.5 var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.tk-note[data-tone="error"] > .icon {
+  color: var(--color-error);
+}
+.tk-inline-link {
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--color-control);
+  text-underline-offset: 3px;
+}
+/* The chevron of a disclosure turns over while it is open. */
+.tk-detail .icon.flipped,
+.tk-spec .icon.flipped {
   transform: rotate(180deg);
 }
 
-/* Narrower than four lanes need: two by two, then one under the other. Lanes
-   stop filling the window and cap their own height instead. */
-@media (max-width: 1280px) {
-  .lanes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    height: auto;
-  }
-  .board-toolbar + .lanes {
-    height: auto;
-  }
-  .lane-body {
-    max-height: 32rem;
-  }
-  .lane:nth-child(n + 3) {
-    border-top: 1px solid var(--color-line);
-  }
-  .lane:nth-child(3) {
-    border-left: 0;
-  }
+/* The bar under a lease or a grant: how much of the time has gone (a lease) or is left (a grant). */
+.tk-meter {
+  display: block;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--color-overlay);
+  overflow: hidden;
 }
-@media (max-width: 860px) {
-  .lanes {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .lane + .lane {
-    border-left: 0;
-    border-top: 1px solid var(--color-line);
-  }
+.tk-meter > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-working);
+}
+.tk-meter[data-low] > i {
+  background: var(--color-error);
+}
+.tk-meter[data-tone="done"] > i {
+  background: var(--color-done);
+}
+.tk-meter[data-tone="done"][data-low] > i {
+  background: var(--color-waiting);
 }
 
-/* --- Dialogs and forms (assign, new task, edit task) --------------------------- */
-
-.panel.task-form,
-.panel[role="dialog"] {
-  margin-top: 0;
-  margin-bottom: 1rem;
+.tk-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
-.task-form {
-  display: grid;
-  gap: 0.75rem;
-}
-.task-form > label {
-  display: grid;
-  gap: 0.25rem;
-  font-size: 0.8125rem;
+.tk-ref {
+  font: 600 12px / 1 var(--font-mono);
   color: var(--color-ink-muted);
 }
-.task-form textarea {
-  font-family: inherit;
-  resize: vertical;
+.tk-tool {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--color-raised);
+  color: var(--color-ink);
+  font: 600 12px / 1 var(--font-mono);
+  list-style: none;
+  overflow-wrap: anywhere;
 }
-.task-form .row-form {
-  align-items: end;
+.tk-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.task-form-title,
-.assign-title {
-  font-size: 1.0625rem;
-}
-.task-form .tools {
+
+/* The lease a session holds on a task: on a card and in the task's side column. */
+.tk-lease {
   display: grid;
-  gap: 0.5rem;
-  margin: 0;
-  padding: 0.75rem 0.9rem;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-raised);
 }
-.task-form .tools .hint {
+.tk-lease-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tk-lease-ends {
+  font: 400 var(--text-sm) / 1.2 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tk-lease-ends b {
+  font: 650 var(--text-sm) / 1.2 var(--font-mono);
+  color: var(--color-ink);
+}
+.tk-lease-session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.tk-lease-machine {
+  margin-left: auto;
+  font: 400 var(--text-sm) / 1.2 var(--font-sans);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+/* --- The board ------------------------------------------------------------------------------ */
+.tk-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  align-content: start;
+  min-width: 0;
+}
+.tk-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  min-width: 0;
+}
+.tk-hint {
+  margin: 0 0 0 auto;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tk-skeleton {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(256px, 1fr));
+  gap: 16px;
+}
+
+.tk-lanes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(256px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.tk-lane {
+  --hue: var(--color-idle);
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-width: 0;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--color-rail);
+}
+.tk-lane[data-tone="working"] {
+  --hue: var(--color-working);
+}
+.tk-lane[data-tone="review"] {
+  --hue: var(--color-review);
+}
+.tk-lane[data-tone="done"] {
+  --hue: var(--color-done);
+}
+.tk-lane-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 6px 2px;
+}
+.tk-lane-text {
+  min-width: 0;
+}
+.tk-lane-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: 700 var(--text-xs) / 1 var(--font-sans);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--hue);
+}
+.tk-lane-sub {
+  margin: 6px 0 0;
+  font: 400 var(--text-sm) / 1.35 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tk-lane-count {
+  font: 650 var(--text-2xl) / 1 var(--font-mono);
+  color: var(--color-ink);
+}
+.tk-lane-body {
+  position: relative; /* cards hold visually hidden text */
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.tk-lane-empty {
+  margin: 0;
+  padding: 18px 8px 20px;
+  text-align: center;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tk-lane-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tk-lane-foot > p {
   margin: 0;
 }
-.chip-tool .chip-remove {
+.tk-lane-cap {
+  display: block;
+  font-size: 12.5px;
+}
+.tk-lane-lead {
+  margin: -6px 2px 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+
+/* A card: the left bar is the status hue; the title is the link, and the whole card its target. */
+.tk-card {
+  --hue: var(--color-working);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px 14px 14px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  outline: none;
+}
+.tk-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 16px;
+  bottom: 16px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--hue);
+}
+.tk-card[data-tone="idle"] {
+  --hue: var(--color-idle);
+}
+.tk-card[data-tone="waiting"] {
+  --hue: var(--color-waiting);
+}
+.tk-card[data-tone="error"] {
+  --hue: var(--color-error);
+}
+.tk-card[data-tone="done"] {
+  --hue: var(--color-done);
+}
+.tk-card[data-tone="review"] {
+  --hue: var(--color-review);
+}
+.tk-card[data-dim] {
+  opacity: 0.78;
+}
+.tk-card:hover {
+  background: color-mix(in srgb, var(--color-raised) 70%, var(--color-surface));
+}
+.tk-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tk-age {
+  margin-left: auto;
+  font: 500 12px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.tk-card-title {
+  margin: 0;
+  font: 650 var(--text-md) / 1.35 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.tk-card-link {
+  color: inherit;
+  text-decoration: none;
+}
+/* The link's box is the whole card; what has its own action sits above it. */
+.tk-card-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.tk-card-link:focus-visible {
+  outline: none;
+}
+.tk-card-link:focus-visible::after {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.tk-card :is(.tk-inline-link, .ui-button, .tk-tags) {
+  position: relative;
+  z-index: 1;
+}
+.tk-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tk-why > span:last-child {
+  font: 500 12.5px / 1.5 var(--font-mono);
+  color: var(--color-error);
+}
+
+/* The phone's pointer to the other lane that needs you. */
+.tk-teaser {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-ink-muted);
+  font: 400 var(--text-base) / 1.4 var(--font-sans);
+  text-align: left;
   cursor: pointer;
 }
-
-.session-picks {
-  display: grid;
-  gap: 0.4rem;
-  margin: 0.75rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-.session-picks li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0.65rem;
+.tk-teaser:hover {
   background: var(--color-raised);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
-  font-size: 0.8125rem;
 }
-.session-picks .hint {
-  flex-basis: 100%;
+.tk-teaser:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
-
-/* --- The task's own page ------------------------------------------------------ */
-
-.task-page {
-  display: grid;
-  gap: 1rem;
-  max-width: 60rem;
-}
-.task-page .panel {
-  margin-top: 0;
-}
-.task-page .bar {
-  margin-top: 0;
-}
-.task-page h2 {
+.tk-teaser-text {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
-.task-page .panel > h2 {
-  margin-bottom: 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--color-ink-muted);
+.tk-teaser-text b {
+  color: var(--color-ink);
+  font-weight: 650;
 }
-.task-back {
-  font-size: 0.8125rem;
-  color: var(--color-ink-muted);
+.tk-teaser-go {
+  font-size: 22px;
+  line-height: 1;
 }
 
-/*
- * A task's detail page (views/TaskDetailView) uses a wide screen: the texts
- * side by side when they fit, the controls in a column on the right. Every
- * card has a colour of its own (--tone). The colour is decoration: each card
- * and tile names itself in words, and a status keeps its word.
- */
-.task-page.task-detail {
-  max-width: none; /* the whole window: the texts keep their own reading width */
-}
-.task-detail .panel {
-  --tone: var(--color-ink-muted);
-  border-top: 3px solid var(--tone);
-}
-.task-detail .panel > h2,
-.task-acceptance > h2 {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  color: var(--tone);
-}
-.task-detail .panel > h2::before,
-.task-acceptance > h2::before {
-  content: "";
-  flex: none;
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 2px;
-  background: var(--tone);
+@media (max-width: 860px) {
+  .tk-page {
+    gap: 14px;
+  }
+  .tk-lane {
+    padding: 0;
+    background: transparent;
+  }
+  .tk-lane-head {
+    display: none;
+  }
+  .tk-card {
+    padding: 16px 16px 16px 18px;
+  }
 }
 
-/* The head (shared .hero): the card takes the colour of the task's status. */
-.task-hero {
-  --tone: var(--color-idle);
-}
-.task-hero.hero-assigned {
-  --tone: var(--color-working);
-}
-.task-hero.hero-in_progress {
-  --tone: var(--color-working);
-}
-.task-hero.hero-blocked {
-  --tone: var(--color-waiting);
-}
-.task-hero.hero-review {
-  --tone: var(
-    --color-accent
-  ); /* --color-review is the text colour: too plain for a whole card */
-}
-.task-hero.hero-done {
-  --tone: var(--color-done);
-}
-.task-hero.hero-failed {
-  --tone: var(--color-error);
-}
-.task-hero.hero-cancelled {
-  --tone: var(--color-idle);
-}
-
-/* The facts (shared .tiles): a colour per tile. */
-.task-stats .stat-project {
-  --tone: var(--color-accent);
-}
-.task-stats .stat-machine {
-  --tone: var(--color-working);
-}
-.task-stats .stat-priority {
-  --tone: var(--color-waiting);
-}
-.task-stats .stat-attempts {
-  --tone: var(--color-done);
-}
-.task-stats .stat-spent {
-  --tone: var(--color-error);
-}
-.task-stats .stat-depends {
-  --tone: var(--color-tasks);
-}
-
-/* Texts on the left, controls on the right; one column below 80rem. */
-.task-layout {
+/* --- The task's page ---------------------------------------------------------------------- */
+.tk-detail {
+  container: tk-detail / inline-size;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 26rem;
-  gap: 1rem;
-  align-items: start;
-}
-.task-main,
-.task-side {
-  display: grid;
-  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-content: start;
   min-width: 0;
 }
-@media (max-width: 80rem) {
-  .task-layout {
+.tk-detail:focus {
+  outline: none;
+}
+.tk-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  align-items: start;
+}
+.tk-detail-main,
+.tk-detail-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+}
+@container tk-detail (max-width: 860px) {
+  .tk-detail-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-/* The brief and the result side by side once each gets a readable width. */
-.task-texts {
+.tk-phone-actions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 34rem), 1fr));
-  gap: 1rem;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.tk-phone-actions > * {
+  width: 100%;
+}
+
+/* A titled section: a card (a header, then the body inset like it) or, on a phone, flat. */
+.tk-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.tk-section-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  margin: -6px 20px 20px;
+}
+.tk-section-flat {
+  gap: 4px;
+}
+.tk-section-flat > .tk-section-body {
+  margin: 0;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+/* Text that people and agents wrote: the panel's Markdown, set in a readable measure. */
+.tk-text {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  min-width: 0;
+}
+.tk-prose {
+  min-width: 0;
+  font: 400 var(--text-base) / 1.55 var(--font-sans);
+  color: var(--color-ink);
+}
+.tk-prose .md {
+  gap: 10px;
+}
+.tk-prose code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--color-raised);
+  font: 500 0.88em / 1.4 var(--font-mono);
+}
+.tk-prose h3,
+.tk-prose h4,
+.tk-prose h5,
+.tk-prose h6 {
+  margin: 8px 0 0;
+  font: 650 var(--text-md) / 1.3 var(--font-sans);
+}
+.tk-prose[data-clamped] {
+  max-height: 11.5em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 55%, transparent);
+  mask-image: linear-gradient(#000 55%, transparent);
+}
+.tk-text .raw-text summary {
+  font-size: var(--text-sm);
+}
+
+/* Acceptance criteria: the owner's box, and the session's tick beside it. */
+.tk-criteria-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tk-criterion {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
+  gap: 12px;
+  cursor: pointer;
 }
-.task-detail .task-brief {
-  --tone: var(--color-working);
+.tk-check {
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--color-done);
+  cursor: pointer;
 }
-.task-detail .task-result {
-  --tone: var(--color-tasks);
+.tk-check[aria-disabled="true"] {
+  cursor: progress;
 }
-/* Acceptance criteria: a green box inside the brief's card. */
-.task-acceptance {
-  --tone: var(--color-done);
-  margin-top: 1rem;
-  padding: 0.75rem 0.9rem;
-  background: color-mix(in srgb, var(--tone) 7%, var(--color-surface));
-  border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--color-line));
-  border-radius: var(--radius-md);
+.tk-criterion-body {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
 }
-.task-acceptance > h2 {
-  margin: 0 0 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+.tk-criterion-text {
+  font: 400 var(--text-base) / 1.5 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
 }
-.task-detail .task-move {
-  --tone: var(--color-accent);
+.tk-criterion-text code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--color-raised);
+  font: 500 0.88em / 1.4 var(--font-mono);
 }
-.task-detail .task-branch {
-  --tone: var(--color-waiting);
+[data-checked] > .tk-criterion .tk-criterion-text {
+  color: var(--color-ink-muted);
 }
-.task-detail .task-lease {
-  --tone: var(--color-working);
+
+/* The execution spec: a model's plan, tinted in the chat hue so it reads as the model's. */
+.tk-spec {
+  container: tk-spec / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-chat) 6%, var(--color-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-chat) 22%, transparent);
 }
-.task-detail .task-grants {
-  --tone: var(--color-done);
+.tk-spec-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px 12px;
+  min-width: 0;
 }
-.task-detail .task-attempts {
-  --tone: var(--color-tasks);
+/* The title row (icon, title with its tag, the chevron) reads on its own; the actions take a row below. */
+.tk-spec-head > .tk-spec-actions {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-content: flex-start;
 }
-/* The reply card is the sessions' own card; here it gets a colour like its neighbours. */
-.task-detail .reply-card {
-  border-top: 3px solid var(--color-accent);
+.tk-spec-toggle {
+  grid-column: 3;
+  grid-row: 1;
 }
-.task-side .facts dd {
+.tk-spec-title {
+  min-width: 0;
+}
+.tk-spec-title > h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  font: 650 var(--text-lg) / 1.25 var(--font-sans);
+  color: var(--color-ink);
+}
+.tk-spec-meta {
+  margin: 4px 0 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.tk-spec-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tk-spec-summary {
+  margin: 0;
+  font: 500 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-ink);
+}
+.tk-spec-wait,
+.tk-spec-sent,
+.tk-spec-reason {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tk-spec-stale {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-waiting);
+}
+.tk-spec-stale > .icon {
+  flex: none;
+  margin-top: 3px;
+}
+.tk-spec-error {
+  overflow-wrap: anywhere;
+}
+.tk-spec-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+}
+.tk-spec-col {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  min-width: 0;
+}
+@container tk-spec (max-width: 620px) {
+  .tk-spec-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.tk-complexity {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-ground) 55%, transparent);
+}
+.tk-complexity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tk-complexity-head b {
+  font: 700 var(--text-md) / 1 var(--font-sans);
+  color: var(--hue, var(--color-ink));
+}
+.tk-complexity [data-tone="done"] {
+  --hue: var(--color-done);
+}
+.tk-complexity [data-tone="working"] {
+  --hue: var(--color-working);
+}
+.tk-complexity [data-tone="waiting"] {
+  --hue: var(--color-waiting);
+}
+.tk-complexity [data-tone="error"] {
+  --hue: var(--color-error);
+}
+.tk-complexity-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.tk-complexity-bar > i {
+  height: 5px;
+  border-radius: 99px;
+  background: var(--color-overlay);
+}
+.tk-complexity-bar[data-level="1"] > i:nth-child(-n + 1),
+.tk-complexity-bar[data-level="2"] > i:nth-child(-n + 2),
+.tk-complexity-bar[data-level="3"] > i:nth-child(-n + 3),
+.tk-complexity-bar[data-level="4"] > i:nth-child(-n + 4) {
+  background: var(--hue);
+}
+.tk-complexity-reason,
+.tk-complexity-tier {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tk-complexity-tier {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tk-complexity-tier code {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--color-raised);
+  color: var(--color-ink);
+  font: 600 12px / 1.3 var(--font-mono);
+}
+.tk-spec-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.tk-spec-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tk-spec-section-head > h3 {
+  flex: 1;
+  margin: 0;
+  font: 650 var(--text-base) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+}
+.tk-spec-count {
+  font: 500 12px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+}
+.tk-spec-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 0 20px;
+  font: 400 var(--text-base) / 1.5 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.tk-spec-list .md {
+  gap: 0;
+}
+.tk-spec-list code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--color-raised);
+  font: 500 0.88em / 1.4 var(--font-mono);
+}
+.tk-spec-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.tk-spec-sources > li {
+  min-width: 0;
+  max-width: 100%;
+}
+.tk-spec-edit {
+  display: grid;
+  gap: 16px;
+}
+.tk-spec-edit-complexity {
+  display: grid;
+  gap: 12px;
+}
+.tk-spec-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* A confirmation in a popover or a sheet: what happens, then the red button and a way out. */
+.tk-confirm {
+  display: grid;
+  gap: 14px;
+}
+.tk-confirm > p:first-child {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tk-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.tk-move {
+  display: grid;
+  gap: 14px;
+}
+.tk-move-footer {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+}
+.tk-discard {
+  display: grid;
+  gap: 8px;
+}
+.tk-discard-text {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+
+/* The side column. */
+.tk-side-text {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.5 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tk-side-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.tk-grant-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tk-grant-list:focus {
+  outline: none;
+}
+.tk-grant {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-raised);
+}
+.tk-grant-text {
+  display: grid;
+  grid-template-columns: auto minmax(40px, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 5px;
+  min-width: 0;
+}
+.tk-grant-left {
+  font: 600 12.5px / 1 var(--font-mono);
+  color: var(--color-ink);
+}
+.tk-grant-source {
+  grid-column: 1 / -1;
+  font: 400 12px / 1.2 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tk-allow {
+  display: grid;
+  gap: 8px;
+}
+.tk-allow-label {
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  color: var(--color-ink);
+}
+.tk-allow-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tk-allow-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.tk-pr {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.tk-attempt-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tk-attempt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 0;
+}
+.tk-attempt-meta {
+  margin-left: auto;
+  font: 400 var(--text-sm) / 1.3 var(--font-sans);
+  color: var(--color-ink-muted);
+  text-align: right;
+}
+
+/* The assign dialog: live sessions that can take the task. */
+.tk-assign {
+  display: grid;
+  gap: 10px;
+}
+.tk-picks {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tk-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-raised);
+}
+.tk-pick-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.tk-pick-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font: 400 var(--text-sm) / 1.3 var(--font-sans);
+  color: var(--color-ink);
+}
+.tk-pick-project,
+.tk-pick-note {
+  color: var(--color-ink-muted);
+  font: 400 12.5px / 1.4 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+/* --- The New / Edit task window ---------------------------------------------------------- */
+.tk-form {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+.tk-assignment {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.tk-assignment > h2 {
+  margin: 0;
+}
+.tk-field {
+  display: grid;
+  gap: 8px;
+}
+.tk-field-label {
+  padding: 0;
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  color: var(--color-ink);
+}
+.tk-tools-field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tk-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.tk-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 4px 0 10px;
+  border-radius: 8px;
+  background: var(--color-raised);
+  color: var(--color-ink);
+  font: 600 12px / 1 var(--font-mono);
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.task-side .held-line .mono {
-  overflow-wrap: anywhere;
+.tk-chip-remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-ink-muted);
+  cursor: pointer;
 }
-/* The note takes the card's width; the moves wrap under it. */
-.task-move .row-form > label {
-  flex-basis: 100%;
+.tk-chip-remove:hover {
+  background: var(--color-overlay);
+  color: var(--color-ink);
 }
-.task-move .row-form input {
-  width: 100%;
-  box-sizing: border-box;
+.tk-chip-remove:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+.tk-chip-add {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.tk-chip-add-field {
+  flex: 1;
+  min-width: 0;
 }
 
-/* Attempts, newest first: how each ended, as a word in its colour. */
-.attempt-list {
-  display: grid;
-  gap: 0.5rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.attempt-list li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.2rem 0.6rem;
-  align-items: center;
-  padding: 0.5rem 0.65rem;
-  background: var(--color-raised);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
-}
-.attempt-list .mono {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.attempt-list .meta {
-  grid-column: 2;
-  font-size: 0.8125rem;
-}
-.attempt-chip {
-  --tone: var(--color-ink-muted);
-  color: var(--tone);
-  border-color: color-mix(in srgb, var(--tone) 55%, transparent);
-  background: color-mix(in srgb, var(--tone) 12%, transparent);
-}
-.attempt-live {
-  --tone: var(--color-working);
-}
-.attempt-review {
-  --tone: var(--color-accent);
-}
-.attempt-done {
-  --tone: var(--color-done);
-}
-.attempt-failed {
-  --tone: var(--color-error);
-}
-.attempt-released,
-.attempt-lease_expired,
-.attempt-session_ended,
-.attempt-undelivered {
-  --tone: var(--color-waiting);
-}
-.grant-list {
-  display: grid;
-  gap: 0.4rem;
-  margin: 0 0 0.75rem;
-  padding: 0;
-  list-style: none;
-}
-.grant-list li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0.65rem;
-  background: var(--color-raised);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
-}
-.task-page .panel .empty {
-  margin: 0 0 0.75rem;
-}
-.task-page .panel [role="alert"] {
-  margin: 0.5rem 0 0;
-}
-.held-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.5rem;
-}
-.task-page .panel .hint {
-  margin: 0.25rem 0 0.5rem;
-}
-.task-page .panel .row-form .hint {
-  margin: 0;
+@media (max-width: 860px) {
+  .tk-chip {
+    min-height: 44px;
+    padding-left: 14px;
+  }
+  .tk-chip-remove {
+    width: 44px;
+    height: 44px;
+  }
+  .tk-criterion {
+    min-height: 44px;
+    align-items: center;
+  }
+  .tk-assignment {
+    padding: 16px;
+  }
+  .tk-spec {
+    padding: 14px 16px;
+  }
 }

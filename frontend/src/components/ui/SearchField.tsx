@@ -14,6 +14,8 @@ type SearchFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "o
    * It does nothing while the user is typing in a field.
    */
   shortcut?: string;
+  /** Fills the width left in its row or container instead of the default 260 px. */
+  block?: boolean;
   ref?: Ref<HTMLInputElement>;
 };
 
@@ -29,6 +31,7 @@ export function SearchField({
   label = "Search",
   placeholder = "Search",
   shortcut,
+  block = false,
   ref,
   ...input
 }: SearchFieldProps) {
@@ -52,7 +55,7 @@ export function SearchField({
   }, [shortcut]);
 
   return (
-    <label className="ui-search" data-size={phone ? "phone" : "desktop"}>
+    <label className="ui-search" data-size={phone ? "phone" : "desktop"} data-block={block || undefined}>
       <span className="visually-hidden">{label}</span>
       <SearchIcon />
       <input

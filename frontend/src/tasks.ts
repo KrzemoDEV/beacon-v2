@@ -8,7 +8,7 @@ import {
   type TaskStatus,
   type TaskSummary,
 } from "./api/client";
-import { ago } from "./sessions";
+import type { StatusTone } from "./components/ui/tones";
 
 // ["tasks"] is the board; ["tasks", id] one task and ["tasks", id,
 // "assignments"] its history. Invalidating ["tasks"] (what a `task` frame
@@ -61,40 +61,26 @@ export function useRefreshTasks() {
 }
 
 /** The board's four columns (lanes), left to right. */
-export type Column = "queued" | "in progress" | "review" | "closed";
+export type Column = "queued" | "active" | "review" | "closed";
 
 // One entry per TaskStatus: the compiler refuses a status without a column.
 const COLUMN_OF: Record<TaskStatus, Column> = {
   queued: "queued",
-  assigned: "in progress",
-  in_progress: "in progress",
-  blocked: "in progress",
+  assigned: "active",
+  in_progress: "active",
+  blocked: "active",
   review: "review",
   done: "closed",
   failed: "closed",
   cancelled: "closed",
 };
 
-export const LANES: { id: Column; title: string; subtitle: string; empty: string }[] = [
-  { id: "queued", title: "Queued", subtitle: "Waiting for a session", empty: "Nothing is waiting." },
-  {
-    id: "in progress",
-    title: "In progress",
-    subtitle: "One session each",
-    empty: "No session holds a task.",
-  },
-  {
-    id: "review",
-    title: "Review",
-    subtitle: "A session says done: judge it",
-    empty: "Nothing to judge.",
-  },
-  {
-    id: "closed",
-    title: "Closed",
-    subtitle: "Done, failed or cancelled",
-    empty: "Nothing closed yet.",
-  },
+/** The lane's hue is the status it stands for: queued grey, active blue, review purple, closed green. */
+export const LANES: { id: Column; title: string; subtitle: string; empty: string; tone: StatusTone }[] = [
+  { id: "queued", title: "Queued", subtitle: "Waiting for a session", empty: "Nothing is waiting.", tone: "idle" },
+  { id: "active", title: "Active", subtitle: "One session each", empty: "No session holds a task.", tone: "working" },
+  { id: "review", title: "Review", subtitle: "A session says done: judge it", empty: "Nothing to judge.", tone: "review" },
+  { id: "closed", title: "Closed", subtitle: "Done, failed or cancelled", empty: "Nothing closed yet.", tone: "done" },
 ];
 
 export function columnOf(status: TaskStatus): Column {
@@ -104,16 +90,14 @@ export function columnOf(status: TaskStatus): Column {
 /**
  * The board's tasks by lane. The server sends them in its order (live work by
  * priority then oldest first, finished work newest first); grouping keeps that
- * order inside each lane.
+ * order inside each lane, except that a blocked task goes first in Active: it
+ * is the one that waits for you.
  */
 export function groupByLane(tasks: TaskSummary[]): Record<Column, TaskSummary[]> {
-  const lanes: Record<Column, TaskSummary[]> = {
-    queued: [],
-    "in progress": [],
-    review: [],
-    closed: [],
-  };
+  const lanes: Record<Column, TaskSummary[]> = { queued: [], active: [], review: [], closed: [] };
   for (const task of tasks) lanes[columnOf(task.status)].push(task);
+  // Array.prototype.sort is stable: the server's order survives inside each group.
+  lanes.active.sort((a, b) => Number(b.status === "blocked") - Number(a.status === "blocked"));
   return lanes;
 }
 
@@ -134,14 +118,93 @@ export function filterByProject(
 /** Closed tasks shown before "Show N older". */
 export const CLOSED_VISIBLE = 3;
 
-/** "7 done · 1 failed · 1 cancelled": how the given closed tasks ended (zero counts are left out). */
-export function closedSummary(closed: TaskSummary[]): string {
-  const count = (status: TaskStatus) => closed.filter((t) => t.status === status).length;
+type ByStatus = TaskCounts["by_status"];
+
+/** The true counts of one project (`null`: tasks without one), or of all of them (`undefined`). */
+export function statusCounts(counts: TaskCounts, projectId: string | null | undefined): ByStatus {
+  if (projectId === undefined) return counts.by_status;
+  return counts.by_project.find((p) => p.project_id === projectId)?.by_status ?? ZERO_COUNTS;
+}
+
+/** Every task of the counts, whatever its status. */
+export function statusTotal(by: ByStatus): number {
+  return Object.values(by).reduce((sum, n) => sum + n, 0);
+}
+
+/**
+ * How many tasks each project has (`null`: tasks without one), most first as the server sends them: the
+ * server's counts when they came, else what the list holds.
+ */
+export function projectTotals(counts: TaskCounts | undefined, tasks: readonly TaskSummary[]): { projectId: string | null; count: number }[] {
+  if (counts) {
+    return counts.by_project.map((p) => ({ projectId: p.project_id, count: statusTotal(p.by_status) })).filter((p) => p.count > 0);
+  }
+  const listed = new Map<string | null, number>();
+  for (const t of tasks) listed.set(t.project_id, (listed.get(t.project_id) ?? 0) + 1);
+  return [...listed].map(([projectId, count]) => ({ projectId, count }));
+}
+
+const ZERO_COUNTS: ByStatus = {
+  queued: 0,
+  assigned: 0,
+  in_progress: 0,
+  blocked: 0,
+  review: 0,
+  done: 0,
+  failed: 0,
+  cancelled: 0,
+};
+
+/** How many tasks each lane holds, from the server's counts (the list is capped, the counts are not). */
+export function laneTotals(by: ByStatus): Record<Column, number> {
+  return {
+    queued: by.queued,
+    active: by.assigned + by.in_progress + by.blocked,
+    review: by.review,
+    closed: by.done + by.failed + by.cancelled,
+  };
+}
+
+/** "7 done · 1 failed · 1 cancelled": how closed work ended, from `by` less what is on view (zero counts are left out). */
+export function closedSummary(by: Pick<ByStatus, "done" | "failed" | "cancelled">, shown: TaskSummary[] = []): string {
   return (["done", "failed", "cancelled"] as const)
-    .map((status) => [status, count(status)] as const)
+    .map((status) => [status, by[status] - shown.filter((t) => t.status === status).length] as const)
     .filter(([, n]) => n > 0)
     .map(([status, n]) => `${n} ${status}`)
     .join(" · ");
+}
+
+/** P0 to P3: the panel's four levels over the API's -1000..1000, clamped (a bigger number is more urgent). */
+export type Priority = 0 | 1 | 2 | 3;
+
+export function priorityLevel(priority: number): Priority {
+  return Math.min(3, Math.max(0, Math.round(priority))) as Priority;
+}
+
+/** The sentence under the priority choice: what the level means and how it sorts. */
+export function priorityHint(level: Priority): string {
+  const word = ["normal", "soon", "high", "urgent"][level];
+  const levels: Priority[] = [0, 1, 2, 3];
+  const names = (list: Priority[]) =>
+    list.length === 0 ? "" : list.length === 1 ? `P${list[0]}` : `${list.slice(0, -1).map((n) => `P${n}`).join(", ")} and P${list.at(-1)}`;
+  const after = levels.filter((n) => n > level);
+  const before = levels.filter((n) => n < level);
+  const parts = [
+    before.length > 0 && `picked before ${names(before)}`,
+    after.length > 0 && `${before.length > 0 ? "" : "picked "}after ${names(after)}`,
+  ].filter(Boolean);
+  return `P${level} · ${word}: ${parts.join(", ")}`;
+}
+
+/** A task's short reference: an id from the API is 16 hex characters, a card needs a handful ("t-4f1c9d"). */
+export function taskRef(taskId: string): string {
+  return taskId.length <= 8 ? taskId : `t-${taskId.slice(0, 6)}`;
+}
+
+/** The hue of a spec's complexity on a tag: S is easy (green), XL is the one to watch (red). */
+export function complexityTone(complexity: "S" | "M" | "L" | "XL"): StatusTone {
+  const tones: Record<typeof complexity, StatusTone> = { S: "done", M: "working", L: "waiting", XL: "error" };
+  return tones[complexity];
 }
 
 /**
@@ -260,11 +323,4 @@ export function leaseFraction(
 /** "4f1c…a2": enough of a session id to tell sessions apart on a card. */
 export function shortId(id: string): string {
   return id.length <= 8 ? id : `${id.slice(0, 4)}…${id.slice(-2)}`;
-}
-
-/** "Closed 2 h ago", "Closed yesterday". */
-export function closedLabel(updatedAt: string, now: number = Date.now()): string {
-  const days = Math.floor((now - Date.parse(updatedAt)) / 86_400_000);
-  if (days === 1) return "Closed yesterday";
-  return `Closed ${ago(updatedAt, now)} ago`;
 }

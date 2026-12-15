@@ -58,3 +58,16 @@ test("the title is a heading of the level asked for, and plain text otherwise", 
   );
   expect(screen.getByRole("heading", { level: 3, name: "Waiting for permission" })).toBeInTheDocument();
 });
+
+test("a compact callout keeps the title, the body, the extra line and the actions in one row", () => {
+  render(
+    <Callout tone="done" compact level={2} title="Review model · approve" extra="3 findings" actions={<Button>Show findings</Button>}>
+      Small, careful change.
+    </Callout>,
+  );
+
+  expect(screen.getByRole("heading", { level: 2, name: "Review model · approve" })).toBeInTheDocument();
+  expect(screen.getByText("Small, careful change.")).toBeInTheDocument();
+  expect(screen.getByText("3 findings")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Show findings" })).toBeInTheDocument();
+});

@@ -39,11 +39,26 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
           handle: { ownsHeading: true, title: "Session", shortTitle: "Session" },
         },
         { path: "/tasks", element: <TasksView /> },
-        { path: "/tasks/:taskId", element: <TaskDetailView /> },
-        { path: "/tasks/:taskId/review", element: <ReviewView /> },
+        {
+          path: "/tasks/:taskId",
+          element: <TaskDetailView />,
+          // The head card is the page's own h1; the shell shows the kind of page.
+          handle: { ownsHeading: true, title: "Task", shortTitle: "Task" },
+        },
+        {
+          path: "/tasks/:taskId/review",
+          element: <ReviewView />,
+          // The head card is the page's own h1; the shell shows the kind of page.
+          handle: { ownsHeading: true, title: "Code review", shortTitle: "Code review" },
+        },
         { path: "/machines", element: <MachinesView /> },
         { path: "/projects", element: <ProjectsView /> },
-        { path: "/projects/:slug", element: <ProjectDetailView /> },
+        {
+          path: "/projects/:slug",
+          element: <ProjectDetailView />,
+          // The head card is the page's own h1; its tabs are `?tab=` of this one route.
+          handle: { ownsHeading: true, title: "Project", shortTitle: "Project" },
+        },
         { path: "/review", element: <ReviewQueue /> },
         // One page for all three routes (the list, a new conversation, one conversation): the
         // children draw nothing, so starting a conversation keeps ChatView mounted in the middle

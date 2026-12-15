@@ -1,173 +1,106 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router";
 import type { KnowledgeInventory } from "../../../api/kb";
+import { BoardIcon, ListIcon } from "../../../components/icons";
+import { ChipIcon } from "../../../components/knowledge/icons";
+import { KindBars } from "../../../components/knowledge/KindBars";
+import { KnowledgeTile } from "../../../components/knowledge/KnowledgeTile";
+import { MEMORY_KINDS } from "../../../components/knowledge/memory";
+import { BookIcon } from "../../../components/settings/icons";
+import { PageError } from "../../../components/shell";
+import {
+  Callout,
+  DonutStat,
+  Legend,
+  LegendRow,
+  Skeleton,
+  formatCount,
+  taskTone,
+  type DonutSlice,
+} from "../../../components/ui";
 import { useKnowledgeInventory } from "../../../kb";
-import { ago } from "../../../sessions";
-import { countsLine, KIND_LABELS } from "./memory";
+import { useIsMobile } from "../../../useIsMobile";
 
-/**
- * Counts of everything Beacon keeps for the project, one tile each, the label
- * linked to where it is listed. The bars repeat the words under them (a share
- * of the whole), so they are hidden from screen readers.
- */
-export function InventoryTiles({ slug, action }: { slug: string; action: ReactNode }) {
-  const query = useKnowledgeInventory(slug);
-  const data = query.data;
-  const project = `/projects/${encodeURIComponent(slug)}`;
+// The task statuses the ring shows, in the board's order; a session picking a task up and working on it
+// are one slice ("active", as on the board).
+const TASK_SLICES: { label: string; statuses: string[]; tone: DonutSlice["tone"] }[] = [
+  { label: "queued", statuses: ["queued"], tone: taskTone("queued") },
+  { label: "active", statuses: ["assigned", "in_progress"], tone: taskTone("in_progress") },
+  { label: "blocked", statuses: ["blocked"], tone: taskTone("blocked") },
+  { label: "review", statuses: ["review"], tone: taskTone("review") },
+  { label: "done", statuses: ["done"], tone: taskTone("done") },
+  { label: "failed", statuses: ["failed"], tone: taskTone("failed") },
+  { label: "cancelled", statuses: ["cancelled"], tone: taskTone("cancelled") },
+];
 
-  return (
-    <section className="kn-tiles" aria-label="What Beacon keeps">
-      {query.error && <p role="alert">{query.error.message}</p>}
-      {query.isPending && <p className="empty">Loading…</p>}
-      {data && (
-        <>
-          <Tile label={<Link to={project}>Sessions</Link>} value={data.sessions.total}>
-            {data.sessions.last_seen_at ? (
-              <>
-                last seen{" "}
-                <time dateTime={data.sessions.last_seen_at}>
-                  {ago(data.sessions.last_seen_at)} ago
-                </time>
-              </>
-            ) : (
-              "none seen yet"
-            )}
-          </Tile>
-          <TasksTile slug={slug} byStatus={data.tasks.by_status} />
-          <LedgerTile project={project} ledger={data.ledger} />
-          <KbPagesTile project={project} pages={data.kb_pages} />
-          <MemoryTile data={data} />
-          <div className="kn-tiles-action">{action}</div>
-        </>
-      )}
-      {data && !data.embedding_enabled && (
-        <p className="hint kn-tiles-note">
-          Embedding is off (<code>BEACON_AI_EMBED_MODEL</code>): chunks stay pending and search
-          matches words only.
-        </p>
-      )}
-      {data && data.memory_without_project > 0 && (
-        <p className="hint kn-tiles-note">
-          Besides these, {data.memory_without_project} chunk
-          {data.memory_without_project === 1 ? " belongs" : "s belong"} to no project (chat
-          summaries): counted here, not listed.
-        </p>
-      )}
-    </section>
-  );
+/** The ring's slices from the counts per status: only the ones that have tasks. */
+export function taskSlices(byStatus: Record<string, number>): DonutSlice[] {
+  return TASK_SLICES.map(({ label, statuses, tone }) => ({
+    label,
+    tone,
+    count: statuses.reduce((sum, status) => sum + (byStatus[status] ?? 0), 0),
+  })).filter((slice) => slice.count > 0);
 }
 
-function Tile({
-  label,
-  value,
-  extra,
-  meter,
-  children,
-}: {
-  label: ReactNode;
-  value: number;
-  extra?: ReactNode;
-  meter?: ReactNode;
-  children: ReactNode;
-}) {
+function Value({ children, unit }: { children: number; unit?: string }) {
   return (
-    <div className="card kn-tile">
-      <h3 className="kicker">{label}</h3>
-      <p className="kn-value">
-        {value}
-        {extra && <small>{extra}</small>}
-      </p>
-      {meter}
-      <p className="meta">{children}</p>
-    </div>
-  );
-}
-
-/** A bar split into parts, each `share` of the whole, coloured by its class. */
-function Meter({ parts }: { parts: { key: string; share: number; className: string }[] }) {
-  return (
-    <span className="kn-meter" aria-hidden="true">
-      {parts.map((part) => (
-        <span key={part.key} className={part.className} style={{ width: `${part.share * 100}%` }} />
-      ))}
-    </span>
+    <p className="pk-tile-value">
+      <b>{formatCount(children)}</b>
+      {unit && <span>{unit}</span>}
+    </p>
   );
 }
 
 function TasksTile({ slug, byStatus }: { slug: string; byStatus: Record<string, number> }) {
-  const total = Object.values(byStatus).reduce((a, b) => a + b, 0);
+  const slices = taskSlices(byStatus);
   return (
-    <Tile
-      label={<Link to={`/tasks?project=${encodeURIComponent(slug)}`}>Tasks</Link>}
-      value={total}
-      meter={
-        total > 0 && (
-          <Meter
-            parts={Object.entries(byStatus).map(([status, count]) => ({
-              key: status,
-              share: count / total,
-              // The status colours of TaskStatusChip (`--tone`).
-              className: `task-${status}`,
-            }))}
-          />
-        )
-      }
-    >
-      {countsLine(byStatus) || "none yet"}
-    </Tile>
+    <KnowledgeTile label="Tasks" to={`/tasks?project=${encodeURIComponent(slug)}`} tone="tasks" icon={<BoardIcon />}>
+      {slices.length === 0 ? (
+        <p className="pk-tile-note">No task yet.</p>
+      ) : (
+        <DonutStat slices={slices} label="tasks" />
+      )}
+    </KnowledgeTile>
   );
 }
 
-function LedgerTile({
-  project,
-  ledger,
-}: {
-  project: string;
-  ledger: KnowledgeInventory["ledger"];
-}) {
+function LedgerTile({ project, ledger }: { project: string; ledger: KnowledgeInventory["ledger"] }) {
   const total = Object.values(ledger.by_visibility).reduce((a, b) => a + b, 0);
-  const details = [
-    countsLine(ledger.by_visibility),
-    ledger.retracted > 0 ? `${ledger.retracted} retracted` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // Shared and private first (the two a project has), then whatever else the server counts.
+  const keys = [
+    ...["shared", "private"].filter((key) => key in ledger.by_visibility),
+    ...Object.keys(ledger.by_visibility).filter((key) => key !== "shared" && key !== "private"),
+  ];
   return (
-    <Tile label={<Link to={`${project}?tab=ledger`}>Ledger</Link>} value={total}>
-      {details || "no entries yet"}
-    </Tile>
+    <KnowledgeTile label="Ledger" to={`${project}?tab=ledger`} tone="projects" icon={<ListIcon />}>
+      <Value unit={total === 1 ? "entry" : "entries"}>{total}</Value>
+      {total === 0 ? (
+        <p className="pk-tile-note">No entries yet.</p>
+      ) : (
+        <Legend>
+          {keys.map((key) => (
+            <LegendRow key={key} label={key} count={formatCount(ledger.by_visibility[key])} />
+          ))}
+          {ledger.retracted > 0 && <LegendRow label="retracted" count={formatCount(ledger.retracted)} />}
+        </Legend>
+      )}
+    </KnowledgeTile>
   );
 }
 
-function KbPagesTile({
-  project,
-  pages,
-}: {
-  project: string;
-  pages: KnowledgeInventory["kb_pages"];
-}) {
+function KbPagesTile({ project, pages }: { project: string; pages: KnowledgeInventory["kb_pages"] }) {
   const total = pages.shared + pages.not_shared;
   return (
-    <Tile
-      label={<Link to={`${project}?tab=kb`}>KB pages</Link>}
-      value={pages.shared}
-      extra={`of ${total} shared`}
-      meter={
-        total > 0 && (
-          <Meter
-            parts={[
-              {
-                key: "shared",
-                share: pages.shared / total,
-                className: "kn-accent",
-              },
-            ]}
-          />
-        )
-      }
-    >
-      {pages.not_shared} not shared, not kept
-    </Tile>
+    <KnowledgeTile label="KB pages" to={`${project}?tab=kb`} tone="machines" icon={<BookIcon />}>
+      <Value unit={`of ${formatCount(total)} shared`}>{pages.shared}</Value>
+      {total === 0 ? (
+        <p className="pk-tile-note">No page in the project&rsquo;s KB folder.</p>
+      ) : (
+        <Legend>
+          <LegendRow tone="done" label="shared" count={formatCount(pages.shared)} />
+          <LegendRow label="not shared" count={formatCount(pages.not_shared)} />
+        </Legend>
+      )}
+    </KnowledgeTile>
   );
 }
 
@@ -177,37 +110,91 @@ function MemoryTile({ data }: { data: KnowledgeInventory }) {
   const total = sum((row) => row.total);
   const pending = sum((row) => row.pending);
   const skipped = sum((row) => row.skipped);
+  // In the filter's order, the kinds the project has.
+  const rows = MEMORY_KINDS.flatMap((kind) => {
+    const row = data.memory.find((entry) => entry.kind === kind);
+    return row ? [{ kind, total: row.total }] : [];
+  });
   return (
-    <Tile
-      label="Memory chunks"
-      value={total}
-      extra={total > 0 && pending === 0 ? "all embedded" : undefined}
-      meter={
-        total > 0 && (
-          <Meter
-            parts={data.memory.map((row) => ({
-              key: row.kind,
-              share: row.total / total,
-              className: `kind-${row.kind}`,
-            }))}
-          />
-        )
-      }
-    >
+    <KnowledgeTile label="Memory chunks" tone="neutral" icon={<ChipIcon />}>
+      <Value>{total}</Value>
       {total === 0 ? (
-        "No memory yet: chunks are cut as sessions run, tasks finish and entries are written."
+        <p className="pk-tile-note">
+          No memory yet: chunks are cut as sessions run, tasks finish and entries are written.
+        </p>
       ) : (
         <>
-          {data.memory.map((row) => (
-            <span key={row.kind} className="kn-legend">
-              <span className={`kind-dot kind-${row.kind}`} aria-hidden="true" />
-              {KIND_LABELS[row.kind]} {row.total}
-            </span>
-          ))}
-          {pending > 0 && <span className="kn-legend">{pending} waiting for the worker</span>}
-          {skipped > 0 && <span className="kn-legend">{skipped} skipped by search</span>}
+          <KindBars rows={rows} />
+          {(pending > 0 || skipped > 0) && (
+            <p className="pk-tile-facts">
+              {pending > 0 && (
+                <span>
+                  <b>{formatCount(pending)}</b> waiting for the worker
+                </span>
+              )}
+              {skipped > 0 && (
+                <span>
+                  <b>{formatCount(skipped)}</b> skipped by search
+                </span>
+              )}
+            </p>
+          )}
         </>
       )}
-    </Tile>
+    </KnowledgeTile>
+  );
+}
+
+/**
+ * Counts of everything Beacon keeps for the project: tasks (a ring), the ledger, the KB pages and the
+ * memory chunks (a bar per kind). On a phone the tiles are a strip that scrolls sideways, memory
+ * first (it is what the explorer under it lists). Sessions are not counted here: the project page
+ * lists them.
+ */
+export function InventoryTiles({ slug }: { slug: string }) {
+  const phone = useIsMobile();
+  const query = useKnowledgeInventory(slug);
+  const data = query.data;
+  const project = `/projects/${encodeURIComponent(slug)}`;
+
+  if (query.error && !data) {
+    return (
+      <PageError title="Could not count what Beacon keeps" error={query.error} tone="waiting" onRetry={() => void query.refetch()}>
+        The explorer below still works.
+      </PageError>
+    );
+  }
+  if (!data) {
+    return <Skeleton kind="tile" count={4} label="Loading what Beacon keeps" className="pk-tiles" />;
+  }
+
+  const tiles: ReactNode[] = [
+    <TasksTile key="tasks" slug={slug} byStatus={data.tasks.by_status} />,
+    <LedgerTile key="ledger" project={project} ledger={data.ledger} />,
+    <KbPagesTile key="kb" project={project} pages={data.kb_pages} />,
+  ];
+  const memory = <MemoryTile key="memory" data={data} />;
+  return (
+    <>
+      {/* The strip scrolls sideways on a phone, so a keyboard must be able to reach it. */}
+      <div
+        className="pk-tiles"
+        {...(phone ? { role: "group", "aria-label": "What Beacon keeps", tabIndex: 0 } : {})}
+      >
+        {phone ? [memory, ...tiles] : [...tiles, memory]}
+      </div>
+      {!data.embedding_enabled && (
+        <Callout tone="idle" title="Embeddings are off">
+          Chunks stay pending and search matches words only. Set <code>BEACON_AI_EMBED_MODEL</code> to turn them on.
+        </Callout>
+      )}
+      {data.memory_without_project > 0 && (
+        <p className="pk-tile-note">
+          Besides these, {formatCount(data.memory_without_project)} chunk
+          {data.memory_without_project === 1 ? " belongs" : "s belong"} to no project (chat summaries): counted
+          here, not listed.
+        </p>
+      )}
+    </>
   );
 }

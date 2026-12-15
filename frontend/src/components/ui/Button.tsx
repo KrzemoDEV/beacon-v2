@@ -2,20 +2,25 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, MouseEvent, ReactNode,
 import { Link, type LinkProps } from "react-router";
 import { cx } from "./tones";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "destructive";
-export type ButtonSize = "sm" | "md" | "lg";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "link" | "danger" | "destructive";
+export type ButtonSize = "xs" | "sm" | "md" | "lg";
 
 /**
  * What each variant is for (guide):
  * - primary: the one recommended action of a card, in the signal yellow (Ack, New task);
  * - secondary: outlined, the ordinary button (the default here);
  * - ghost: quiet (Copy ID, Log out);
+ * - link: text in the signal colour with no box, underlined on hover and focus: the "Show the whole
+ *   answer" under a clamped text. It is a control that reads as a link, not a recommended action,
+ *   so it does not count against the one-yellow-button rule. Pass `size="lg"` on a phone (44 px);
  * - danger: quiet red text for a reversible or minor negative (Reject, Discard);
  * - destructive: a red button that confirms a consequential action inside a popover,
  *   sheet or modal that says what will happen (Revoke, Overwrite). Never yellow.
  *
  * A control sizes itself from `size` and nothing else (`lg` is the 44 px target for a phone):
- * the phone's own min-height rule of styles/mobile.css leaves `ui-` controls out.
+ * the phone's own min-height rule of styles/mobile.css leaves `ui-` controls out. `xs` is the 24 px
+ * icon button for a dense row (the "+" in a diff's gutter); on a phone it keeps a 44 px hit area
+ * around it, so a rows' worth of them are still tappable.
  */
 type Look = {
   variant?: ButtonVariant;
