@@ -91,6 +91,7 @@ function serveTurns(extra: Parameters<typeof routeFetch>[0] = {}, overrides: Par
           status: "waiting",
           alerting: true,
           last_message: "Allow Bash: alembic upgrade head on the staging database?",
+          waiting_for: "permission",
           event_count: 11,
           turn_count: 2,
           recent_events: twoTurns(),
@@ -281,7 +282,7 @@ test.each([
   expect(callout).toHaveTextContent(body);
 });
 
-test("free text never makes a session 'wait for permission': only the hook says so", async () => {
+test("the callout says what the server says the session waits for, never what its text suggests", async () => {
   routes({
     "GET /api/sessions/s1": () =>
       json(
@@ -289,18 +290,19 @@ test("free text never makes a session 'wait for permission': only the hook says 
         detail({
           status: "waiting",
           alerting: true,
-          last_message: "Should I allow retries on the staging database?",
-          recent_events: [ev("note", "Notification", "Should I allow retries on the staging database?", { status: "waiting" })],
+          waiting_for: "input",
+          last_message: "Allow Bash: alembic upgrade head? I need your permission.",
+          recent_events: [ev("note", "Notification", "Allow Bash: alembic upgrade head? I need your permission.", { status: "waiting" })],
         }),
       ),
   });
   renderWithProviders("/sessions/s1");
 
   const callout = (await screen.findByText(/Waiting for you · 2 min/)).closest("section")!;
-  expect(callout).not.toHaveTextContent("permission");
+  expect(callout).not.toHaveTextContent("A reply cannot answer a permission prompt");
 });
 
-test("a PermissionRequest among the newest events is what makes it a permission prompt", async () => {
+test("a permission prompt is what the server says, whatever events the page holds", async () => {
   routes({
     "GET /api/sessions/s1": () =>
       json(
@@ -308,11 +310,9 @@ test("a PermissionRequest among the newest events is what makes it a permission 
         detail({
           status: "waiting",
           alerting: true,
+          waiting_for: "permission",
           last_message: "Run the migration?",
-          recent_events: [
-            ev("note", "Notification", "Run the migration?", { status: "waiting" }),
-            ev("perm", "PermissionRequest", "Bash: alembic upgrade head", { status: "waiting" }),
-          ],
+          recent_events: [ev("note", "Notification", "Run the migration?", { status: "waiting" })],
         }),
       ),
   });

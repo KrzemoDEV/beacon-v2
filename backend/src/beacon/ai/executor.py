@@ -36,22 +36,22 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from http import HTTPStatus
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from beacon import audit
-from beacon.ai import actions, fence, loop, store
+from beacon.ai import actions, fence, loop, schemas, store
 from beacon.ai.actions import Payload
 from beacon.ai.policy import effective_policy
-from beacon.ai.schemas import ProposalOut
+from beacon.ai.schemas import ActionNotice, NoticeTarget
 from beacon.ai.tools import read
 from beacon.auth.principals import ORCHESTRATOR, SYSTEM, Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.domain.actions import ActionName, Policy, ProposalStatus
+from beacon.domain.actions import ActionName, NoticeOutcome, Policy, ProposalStatus
 from beacon.domain.agents import AgentActionState
 from beacon.errors import Conflict, DomainError, NotFound
 from beacon.ids import new_id
@@ -155,6 +155,61 @@ def _refusal(exc: Exception) -> str:
     if isinstance(exc, ActionFailed):
         return "the action failed"
     return "invalid payload"
+
+
+@dataclass(frozen=True)
+class _Failure:
+    """How a run ended badly, for the notice: Beacon's own words only."""
+
+    outcome: NoticeOutcome
+    code: str | None
+
+
+def _failure(exc: Exception | None) -> _Failure:
+    """The notice's outcome and code for what a handler raised (None: an
+    unexpected error). A refusal keeps its stable code, never its message."""
+    if isinstance(exc, DomainError):
+        return _Failure(NoticeOutcome.REFUSED, exc.code)
+    if isinstance(exc, ActionFailed):
+        return _Failure(NoticeOutcome.FAILED, None)
+    if exc is None:
+        return _Failure(NoticeOutcome.FAILED, "unexpected")
+    return _Failure(NoticeOutcome.REFUSED, "invalid_payload")
+
+
+# The result key naming what an action touched, for the actions whose
+# result Beacon itself writes (never a machine agent's report).
+_TARGETS: dict[ActionName, tuple[str, Literal["task", "session", "machine"]]] = {
+    ActionName.CREATE_TASK: ("task_id", "task"),
+    ActionName.ASSIGN_TASK: ("task_id", "task"),
+    ActionName.ACK_SESSION: ("session_id", "session"),
+}
+
+
+def _target(row: Proposal, outcome: NoticeOutcome) -> NoticeTarget | None:
+    """What the action touched, from Beacon's own result: the task or session
+    an action ran on, or the machine an agent action was queued for. Never
+    from the payload (the model wrote it) or an agent's report."""
+    action = ActionName(row.action)
+    if outcome is NoticeOutcome.SENT:
+        key, kind = "machine", "machine"
+    elif outcome is NoticeOutcome.EXECUTED and action in _TARGETS:
+        key, kind = _TARGETS[action]
+    else:
+        return None
+    value = (row.result or {}).get(key)
+    return NoticeTarget(kind=kind, id=value) if isinstance(value, str) else None
+
+
+def _notice(row: Proposal, outcome: NoticeOutcome, error_code: str | None = None) -> dict[str, Any]:
+    """The ``notice`` of an action_result message about ``row``."""
+    return ActionNotice(
+        action=ActionName(row.action),
+        outcome=outcome,
+        proposal_id=row.proposal_id,
+        target=_target(row, outcome),
+        error_code=error_code,
+    ).model_dump(mode="json")
 
 
 async def propose(
@@ -284,6 +339,14 @@ async def execute(
     Re-validates the stored payload: the world may have changed since it was
     proposed, and the services the handlers call check it again too.
     """
+    row, _ = await _execute(db, row, actor, settings)
+    return row
+
+
+async def _execute(
+    db: AsyncSession, row: Proposal, actor: Principal, settings: Settings
+) -> tuple[Proposal, _Failure | None]:
+    """``execute``, and how it failed (None: it ran, or was queued)."""
     # Lock the row and look again: the sweep may have given up on this proposal
     # while this process was getting to it, and a late finisher must not undo
     # that (or run the action a second time). Holding the lock until the commit
@@ -291,12 +354,13 @@ async def execute(
     await db.refresh(row, with_for_update=True)
     if row.status != ProposalStatus.APPROVED.value:
         log.warning("proposal %s is %s, not approved: not executing", row.proposal_id, row.status)
-        return row
+        return row, None
     action = ActionName(row.action)
     handler = HANDLERS.get(action)
     failure: str | None = None
-    # The same failure in Beacon's own words, for the audit detail.
+    # The same failure in Beacon's own words, for the audit detail and the notice.
     reason = ""
+    ended: _Failure | None = None
     result: dict[str, Any] = {}
     try:
         payload = actions.parse(action, row.payload)
@@ -309,6 +373,7 @@ async def execute(
     except (DomainError, ActionFailed, ValidationError, ValueError) as exc:
         failure = exc.message if isinstance(exc, DomainError) else str(exc)
         reason = _refusal(exc)
+        ended = _failure(exc)
     except Exception:
         # The claim already committed "approved". The worker's sweep would end
         # it as failed after ten minutes, but only with "it may or may not have
@@ -318,6 +383,7 @@ async def execute(
         log.exception("action %s of proposal %s failed unexpectedly", action, row.proposal_id)
         failure = UNEXPECTED_FAILURE
         reason = "unexpected failure"
+        ended = _failure(None)
     if failure is not None:
         await _mark_failed(db, row, actor, failure, reason)
     elif action in AGENT_ACTIONS:
@@ -339,7 +405,7 @@ async def execute(
             detail=_audit_detail(row),
         )
     await announce(db, row)
-    return row
+    return row, ended
 
 
 async def _mark_failed(
@@ -380,6 +446,7 @@ async def fail_stranded(db: AsyncSession, row: Proposal) -> None:
         f"[Beacon] Proposal {row.proposal_id} ({row.action}) was approved but did not finish. "
         + outcome_text(row),
         untrusted=is_untrusted(row),
+        notice=_notice(row, NoticeOutcome.FAILED, "did_not_finish"),
     )
 
 
@@ -403,6 +470,7 @@ async def finish_agent_action(db: AsyncSession, action: AgentAction, actor: Prin
         return
     state = AgentActionState(action.state)
     if state is AgentActionState.SUCCEEDED:
+        outcome = NoticeOutcome.EXECUTED
         row.status = ProposalStatus.EXECUTED.value
         row.result = action.result
         row.executed_at = utcnow()
@@ -418,10 +486,13 @@ async def finish_agent_action(db: AsyncSession, action: AgentAction, actor: Prin
     else:
         row.result = None
         if state is AgentActionState.EXPIRED:
+            outcome = NoticeOutcome.EXPIRED
             error = f"the machine's agent did not run it: {action.error_message}"
             reason = "the agent did not run it"
         else:
-            verb = "refused" if state is AgentActionState.REJECTED else "failed"
+            rejected = state is AgentActionState.REJECTED
+            outcome = NoticeOutcome.REFUSED if rejected else NoticeOutcome.FAILED
+            verb = "refused" if rejected else "failed"
             error = f"the machine's agent {verb} it ({action.error_code}): {action.error_message}"
             # The code is a closed list (agents/protocol.py); the message is the agent's.
             reason = f"the agent {verb} it ({action.error_code})"
@@ -434,6 +505,8 @@ async def finish_agent_action(db: AsyncSession, action: AgentAction, actor: Prin
         f"[Beacon] The machine's agent finished proposal {row.proposal_id} ({row.action}). "
         + outcome_text(row),
         untrusted=state is not AgentActionState.EXPIRED,
+        # The code is the agent's (a closed list) or Beacon's "expired".
+        notice=_notice(row, outcome, action.error_code),
     )
 
 
@@ -500,29 +573,44 @@ async def decide(
     async with session_factory() as db:
         row = await db.get_one(Proposal, proposal_id, populate_existing=True)
         if approve:
-            row = await execute(db, row, actor, settings)
+            row, failed = await _execute(db, row, actor, settings)
             outcome = {
                 ProposalStatus.EXECUTED.value: "was executed",
                 ProposalStatus.APPROVED.value: "was sent to the machine's agent",
             }.get(row.status, "failed")
-            notice = (
+            sentence = (
                 f"[Beacon] The operator approved proposal {row.proposal_id} ({row.action}); "
                 f"it {outcome}. "
             )
+            ended = failed or _Failure(_settled(row), None)
+            fields = _notice(row, ended.outcome, ended.code)
         else:
-            notice = (
+            sentence = (
                 f"[Beacon] The operator rejected proposal {row.proposal_id} ({row.action}); "
                 "do not retry it unless the operator asks. "
             )
+            fields = _notice(row, NoticeOutcome.REJECTED)
         await store.append_message(
             db,
             row.conversation_id,
             "action_result",
-            notice + outcome_text(row),
+            sentence + outcome_text(row),
             untrusted=is_untrusted(row),
+            notice=fields,
         )
         await db.commit()
     return row
+
+
+def _settled(row: Proposal) -> NoticeOutcome:
+    """The outcome of an approved proposal that did not fail in this run: it
+    ran, was queued for a machine's agent, or something else (the sweep)
+    had already ended it as failed."""
+    if row.status == ProposalStatus.EXECUTED.value:
+        return NoticeOutcome.EXECUTED
+    if row.status == ProposalStatus.APPROVED.value:
+        return NoticeOutcome.SENT
+    return NoticeOutcome.FAILED
 
 
 # --- the loop's side: write tools ------------------------------------------------------
@@ -572,7 +660,8 @@ async def dispatch_action(
         untrusted=is_untrusted(row),
         preview=f"{row.action}: {row.status}",
     )
-    card = ProposalOut.build(row).model_dump(mode="json")
+    async with state.session_factory() as db:
+        card = (await schemas.card(db, row)).model_dump(mode="json")
     return output, [loop.TurnEvent("proposal", card)]
 
 

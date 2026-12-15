@@ -103,6 +103,9 @@ export function session(overrides: Partial<SessionSummary> = {}): SessionSummary
     stale: false,
     alerting: false,
     started_by_beacon: false,
+    waiting_for: null,
+    can_reply: true,
+    reply_blocked: null,
     ...overrides,
   };
 }
@@ -276,6 +279,9 @@ export function ledgerEntry(overrides: Partial<LedgerEntry> = {}): LedgerEntry {
     expires_at: null,
     retracted: false,
     quarantined: false,
+    quarantined_reason: null,
+    quarantined_at: null,
+    quarantined_by: null,
     ...overrides,
   };
 }
@@ -321,6 +327,7 @@ export function aiStatus(overrides: Partial<AiStatus> = {}): AiStatus {
     embed_model: "embed-small",
     embed_backlog: 0,
     models: ["orchestrator", "orchestrator-fast"],
+    model_descriptions: { orchestrator: "The default: answers every conversation that picks no other model" },
     checked_at: null,
     ...overrides,
   };
@@ -479,6 +486,9 @@ export function memoryChunk(overrides: Partial<MemoryChunk> = {}): MemoryChunk {
     embedded: true,
     preview: "ran the migrations",
     excluded: [],
+    quarantined_reason: null,
+    quarantined_at: null,
+    quarantined_by: null,
     ...overrides,
   };
 }

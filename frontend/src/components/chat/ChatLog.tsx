@@ -75,7 +75,7 @@ export function ChatLog({
         )}
         {messages.slice(start).map((m, i) => (
           <Fragment key={m.message_id}>
-            <StoredMessage message={m} proposals={proposals} last={start + i === lastAnswer} currentModel={modelName} />
+            <StoredMessage message={m} last={start + i === lastAnswer} currentModel={modelName} />
             {proposals
               .filter((p) => p.message_id === m.message_id)
               .map((p) => (

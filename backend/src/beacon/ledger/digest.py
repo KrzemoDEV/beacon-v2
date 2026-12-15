@@ -30,6 +30,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from typing import Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -132,11 +133,22 @@ def _plain_id(session_id: str | None) -> str | None:
     return None
 
 
+def as_shown(line: DigestLine) -> DigestLine:
+    """``line`` with its free text cleaned and cut as the digest prints it."""
+    return replace(
+        line,
+        who=clean(line.who, 60),
+        subject=clean(line.subject, 120) if line.subject else line.subject,
+        summary=clean(line.summary),
+    )
+
+
 def render_line(line: DigestLine) -> str:
-    kind = f"{line.type}/{line.status}" if line.status else line.type
-    subject = f"{clean(line.subject, 120)}: " if line.subject else ""
-    tag = f"[#{line.seq} {kind} · trust={line.trust} · {clean(line.who, 60)}]"
-    return f"{tag} {subject}{clean(line.summary)}"
+    shown = as_shown(line)
+    kind = f"{shown.type}/{shown.status}" if shown.status else shown.type
+    subject = f"{shown.subject}: " if shown.subject else ""
+    tag = f"[#{shown.seq} {kind} · trust={shown.trust} · {shown.who}]"
+    return f"{tag} {subject}{shown.summary}"
 
 
 def header(inputs: DigestInputs) -> str:
@@ -163,11 +175,26 @@ def how_to_write(session_id: str | None) -> str:
     )
 
 
+# Which part of the digest a section is: the accepted decisions, the open
+# questions and proposals, and what is new since the reader's cursor.
+SectionKey = Literal["current", "open", "new"]
+
+
 @dataclass(frozen=True)
 class DigestSection:
+    key: SectionKey
     title: str
     # Rendered entry lines, as they appear in the text.
     lines: tuple[str, ...]
+    # The same entries in their parts, cleaned as the lines have them.
+    entries: tuple[DigestLine, ...]
+    # Entries of the section the budget had no room for (and, for "new",
+    # the ones past ``TAIL_LOAD`` that were never loaded).
+    left_out: int = 0
+
+    @property
+    def shown(self) -> int:
+        return len(self.entries)
 
 
 @dataclass(frozen=True)
@@ -186,6 +213,16 @@ class DigestLayout:
     # How many entries the sections show, and how many were left out.
     shown: int = 0
     omitted: int = 0
+
+    @property
+    def current(self) -> int:
+        """Accepted decisions and conventions shown."""
+        return sum(s.shown for s in self.sections if s.key == "current")
+
+    @property
+    def proposed(self) -> int:
+        """Proposals shown (waiting for a human), in whichever section."""
+        return sum(1 for s in self.sections for e in s.entries if e.status == "proposed")
 
     @property
     def text(self) -> str:
@@ -215,39 +252,43 @@ def layout_digest(inputs: DigestInputs) -> DigestLayout:
     shown: set[int] = set()
     omitted = 0
 
-    def section(title: str, lines: Sequence[DigestLine]) -> None:
+    def section(
+        key: SectionKey, title: str, lines: Sequence[DigestLine], unloaded: int = 0
+    ) -> None:
         nonlocal used, omitted
         fresh = [line for line in lines if line.seq not in shown]
-        if not fresh:
-            return
         # The title is paid for with the first line that fits; a section
         # none of whose lines fit has no title either.
         title_cost = len(title) + 1
-        kept: list[str] = []
+        kept: list[tuple[DigestLine, str]] = []
+        left_out = unloaded
         for line in fresh:
             text = render_line(line)
             cost = len(text) + 1 + title_cost
             if used + cost > inputs.budget:
-                omitted += 1
+                left_out += 1
                 continue
             used += cost
             title_cost = 0
-            kept.append(text)
+            kept.append((line, text))
             shown.add(line.seq)
+        omitted += left_out
         if kept:
-            sections.append(DigestSection(title, tuple(kept)))
+            texts = tuple(text for _, text in kept)
+            entries = tuple(as_shown(line) for line, _ in kept)
+            sections.append(DigestSection(key, title, texts, entries, left_out))
 
-    section("Current decisions and conventions (accepted by a human):", inputs.current)
-    section("Open questions and proposed decisions:", inputs.open_items)
-    section("New since your last read, newest first:", inputs.tail)
+    section("current", "Current decisions and conventions (accepted by a human):", inputs.current)
+    section("open", "Open questions and proposed decisions:", inputs.open_items)
+    # Tail entries that were never loaded (past TAIL_LOAD) count as left out.
+    unloaded = max(0, inputs.tail_total - len(inputs.tail))
+    section("new", "New since your last read, newest first:", inputs.tail, unloaded)
     note = None
     if not inputs.tail:
         nothing_new = "(nothing new since your last read)"
         if used + len(nothing_new) + 1 <= inputs.budget:
             note = nothing_new
             used += len(nothing_new) + 1
-    # Tail entries that were never loaded (past TAIL_LOAD) count as omitted.
-    omitted += max(0, inputs.tail_total - len(inputs.tail))
     footer = []
     if omitted:
         footer.append(f"{omitted} older entries omitted — beacon-log tail / ledger_search")

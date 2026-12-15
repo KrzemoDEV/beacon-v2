@@ -2,6 +2,7 @@
 database, and create the sessions and projects tasks are assigned to."""
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -10,7 +11,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import OWNER, Principal
-from beacon.board import service
+from beacon.board import deletion, service
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.domain.status import SessionStatus
@@ -42,6 +43,7 @@ def add_session(
     session_id: str = "s1",
     *,
     machine: str = "mac-mini",
+    tool: str = "claude-code",
     status: SessionStatus = SessionStatus.WORKING,
     project_id: str | None = None,
     seen_ago: timedelta = timedelta(0),
@@ -53,7 +55,7 @@ def add_session(
             AgentSession(
                 session_id=session_id,
                 machine=machine,
-                tool="claude-code",
+                tool=tool,
                 status=status,
                 first_seen_at=at,
                 last_event_at=at,
@@ -127,6 +129,57 @@ def task_row(settings: Settings, task_id: str) -> Any:
         return await db.scalar(select(Task).where(Task.task_id == task_id))
 
     return run_db(settings, go)
+
+
+async def _until_a_write_waits(db: AsyncSession) -> None:
+    """Return once another connection waits for a lock (``pg_stat_activity``),
+    or fail after 10 s: the deadline, not a sleep, decides the ordering."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        waiting = await db.scalar(
+            text(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+            )
+        )
+        if waiting:
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("the other write never waited for the delete's lock")
+
+
+def race_a_delete(
+    settings: Settings, task_id: str, other: Callable[[AsyncSession], Awaitable[Any]]
+) -> Exception | None:
+    """Delete ``task_id`` and, while the delete holds the task's lock but has
+    not committed, run ``other`` in its own session; the delete commits once
+    ``other`` waits for a lock. Returns what ``other`` raised (None: it
+    committed)."""
+
+    async def go() -> Exception | None:
+        engine = create_engine(settings.database_url)
+        factory = create_session_factory(engine)
+
+        async def run_other() -> None:
+            async with factory() as db:
+                await other(db)
+                await db.commit()
+
+        try:
+            async with factory() as deleting, factory() as watching:
+                await deletion.delete_task(deleting, OWNER, task_id)
+                pending = asyncio.ensure_future(run_other())
+                await _until_a_write_waits(watching)
+                await deleting.commit()
+                try:
+                    await pending
+                except Exception as exc:
+                    return exc
+                return None
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(go())
 
 
 def session_principal(session_id: str = "s1", machine: str = "mac-mini") -> Principal:

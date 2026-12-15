@@ -81,7 +81,7 @@ export function ReviewHeader({
           )
         ) : (
           <>
-            <AskAgent taskId={page.task_id} files={page.files} sessionId={session} variant="ghost" desktopSize="md" />
+            <AskAgent taskId={page.task_id} sessionId={session} variant="ghost" desktopSize="md" />
             {href && (
               <LinkButton href={href} target="_blank" icon={<LinkIcon />}>
                 Open on GitHub

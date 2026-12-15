@@ -24,7 +24,7 @@ from typing import Any, Final
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from beacon.domain.diffs import commentable
-from beacon.domain.reviews import CommentSide, Verdict
+from beacon.domain.reviews import MAX_FINDING_TITLE, CommentSide, Verdict
 from beacon.github.client import ReviewCommentIn
 from beacon.review_model.client import ReviewModelFailed
 from beacon.review_model.context import ReviewUnit, evidence_keys, quotable_lines
@@ -77,6 +77,8 @@ class _Comment(BaseModel):
     side: CommentSide = CommentSide.RIGHT
     body: str
     evidence: list[str] = Field(default_factory=list)
+    # Checked afterwards (``title_of``): a bad title costs the title only.
+    title: Any = None
 
     @field_validator("side", mode="before")
     @classmethod
@@ -127,10 +129,12 @@ class Evidence:
 
 @dataclass(frozen=True, slots=True)
 class ModelComment:
-    """A comment the model drafted, with the quote of the code that kept it."""
+    """A comment the model drafted, with the quote of the code that kept it
+    and its short title (None when the model gave none fit to keep)."""
 
     comment: ReviewCommentIn
     evidence: str
+    title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,7 +186,7 @@ def checked(
         parsed = _comment(item, max_body_chars)
         if parsed is None:
             continue
-        comment, quotes = parsed
+        comment, quotes, title = parsed
         # A path the model was not shown, or a line GitHub would refuse:
         # not a claim about unseen code, so not counted as one.
         if comment in seen or not evidence.allows(comment):
@@ -192,7 +196,7 @@ def checked(
             unverified += 1
             continue
         seen.add(comment)
-        accepted.append(ModelComment(comment, clean(quote, MAX_EVIDENCE_CHARS)))
+        accepted.append(ModelComment(comment, clean(quote, MAX_EVIDENCE_CHARS), title))
         if len(accepted) == limit:
             break
     return Checked(accepted, unverified)
@@ -207,6 +211,19 @@ def verdict_of(given: Any) -> Verdict:
     return Verdict.UNCLEAR
 
 
+def title_of(given: Any) -> str | None:
+    """A finding's title as it can be stored: one line without control
+    characters, cut to ``MAX_FINDING_TITLE``; None when the model gave no
+    text (the panel then names the finding by its first sentence)."""
+    if not isinstance(given, str):
+        return None
+    visible = "".join(char for char in given if char.isspace() or char.isprintable())
+    flat = " ".join(visible.split())
+    if not flat:
+        return None
+    return flat if len(flat) <= MAX_FINDING_TITLE else flat[: MAX_FINDING_TITLE - 1] + "…"
+
+
 def clean(text: str, limit: int) -> str:
     """``text`` as it can be stored: PostgreSQL refuses a NUL in a text
     value, and a model can write one (``\\u0000`` in JSON)."""
@@ -214,7 +231,9 @@ def clean(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _comment(item: Any, max_body_chars: int) -> tuple[ReviewCommentIn, list[str]] | None:
+def _comment(
+    item: Any, max_body_chars: int
+) -> tuple[ReviewCommentIn, list[str], str | None] | None:
     try:
         parsed = _Comment.model_validate(item)
     except ValidationError:
@@ -223,4 +242,4 @@ def _comment(item: Any, max_body_chars: int) -> tuple[ReviewCommentIn, list[str]
     if not body:
         return None
     comment = ReviewCommentIn(path=parsed.path, line=parsed.line, side=parsed.side, body=body)
-    return comment, parsed.evidence
+    return comment, parsed.evidence, title_of(parsed.title)

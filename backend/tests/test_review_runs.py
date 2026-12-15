@@ -361,6 +361,69 @@ def test_the_chain_reviews_each_file_then_consolidates_the_pull_request(
     ]
 
 
+def test_a_findings_title_is_stored_and_an_untitled_one_falls_back_to_its_first_sentence(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI
+) -> None:
+    start(client)
+    titled = NAMING | {"title": "Unclear variable name"}
+    # A draft from before titles reads like one the model gave none.
+    untitled = on_app(12, "Log it instead. Print goes to nowhere.", "print(message)")
+    fake_model.script.extend([answer("app.", [titled, untitled]), answer("Fine.", [])])
+    run_chain(on)
+    own = {"path": "src/app.py", "line": 10, "side": "RIGHT", "body": "Why hello? Explain."}
+    assert client.post(f"/api/tasks/{TASK}/review/comments", json=own).status_code == 201
+
+    page = client.get(f"/api/tasks/{TASK}/review").json()
+
+    assert sorted((c["line"], c["title"]) for c in page["comments"]) == [
+        # The operator's own draft is not a finding: no title.
+        (10, None),
+        (11, "Unclear variable name"),
+        (12, "Log it instead."),
+    ]
+    stored = fetch(on, "SELECT line, title FROM review_comments ORDER BY line")
+    assert [(row.line, row.title) for row in stored] == [
+        (10, None),
+        (11, "Unclear variable name"),
+        (12, None),
+    ]
+
+
+def run_status_in_activity(client: TestClient) -> str:
+    status: str = client.get(f"/api/tasks/{TASK}/review/activity").json()["runs"][0]["status"]
+    return status
+
+
+def test_a_done_run_on_a_commit_older_than_the_head_is_reported_superseded(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI, pull: FakePull
+) -> None:
+    start(client)
+    fake_model.script.extend([answer("app.", []), answer("Fine.", [])])
+    run_chain(on)
+    assert (run_page(client)["status"], run_status_in_activity(client)) == ("done", "done")
+
+    pull.head_sha = "c" * 40
+
+    # The page reads the head from GitHub (and stores it on the task); the
+    # activity judges against the head the task last saw.
+    assert run_page(client)["status"] == "superseded"
+    assert run_status_in_activity(client) == "superseded"
+    # Reported, never stored.
+    assert run_rows(on)[0].status == "done"
+
+
+def test_a_failed_run_on_an_older_commit_stays_failed(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI, pull: FakePull
+) -> None:
+    start(client)
+    fake_model.down = True
+    run_chain(on)
+
+    pull.head_sha = "c" * 40
+
+    assert run_page(client)["status"] == "failed"
+
+
 def test_a_finished_run_replaces_the_untouched_drafts_of_earlier_runs(
     client: TestClient, on: Settings, fake_model: FakeOpenAI
 ) -> None:

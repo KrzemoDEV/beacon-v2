@@ -10,6 +10,7 @@ from beacon.domain.status import (
     is_stale,
     status_for,
     turn_kind_for,
+    waiting_for,
 )
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
@@ -100,3 +101,59 @@ def test_thresholds_per_project_fall_back_to_the_default() -> None:
     # A project that has no setting, and a session that has no project.
     assert thresholds.for_project("other") == FIFTEEN_MINUTES
     assert thresholds.for_project(None) == FIFTEEN_MINUTES
+
+
+@pytest.mark.parametrize(
+    ("status", "hooks", "expected"),
+    [
+        # Newest first. A notice alone is the session asking for you.
+        pytest.param(SessionStatus.WAITING, ["Notification"], "input", id="a-notice"),
+        pytest.param(
+            SessionStatus.WAITING, ["Notification", "Stop"], "input", id="a-notice-after-an-answer"
+        ),
+        pytest.param(SessionStatus.WAITING, [], "input", id="no-events-kept"),
+        # A permission request, with its notice after it, is a permission prompt.
+        pytest.param(SessionStatus.WAITING, ["PermissionRequest"], "permission", id="a-request"),
+        pytest.param(
+            SessionStatus.WAITING,
+            ["Notification", "PermissionRequest", "PreToolUse"],
+            "permission",
+            id="a-request-and-its-notice",
+        ),
+        pytest.param(
+            SessionStatus.WAITING,
+            ["Notification", "Notification", "PermissionRequest"],
+            "permission",
+            id="two-notices",
+        ),
+        # A tool call that is the newest event of a waiting session is on hold.
+        pytest.param(
+            SessionStatus.WAITING,
+            ["PreToolUse", "UserPromptSubmit"],
+            "permission",
+            id="a-call-on-hold",
+        ),
+        # An older request that something else came after is answered.
+        pytest.param(
+            SessionStatus.WAITING,
+            ["Notification", "PostToolUse", "PermissionRequest"],
+            "input",
+            id="an-answered-request",
+        ),
+        pytest.param(
+            SessionStatus.WAITING,
+            [None, "PermissionRequest"],
+            "input",
+            id="an-event-without-a-hook",
+        ),
+        # Only a waiting session waits for anything.
+        pytest.param(SessionStatus.WORKING, ["PermissionRequest"], None, id="working"),
+        pytest.param(SessionStatus.IDLE, ["Stop"], None, id="stopped"),
+        pytest.param(SessionStatus.ERROR, ["Notification"], None, id="failed"),
+        pytest.param(SessionStatus.DONE, ["SessionEnd", "PermissionRequest"], None, id="done"),
+    ],
+)
+def test_what_a_waiting_session_waits_for_comes_from_its_hooks(
+    status: SessionStatus, hooks: list[str | None], expected: str | None
+) -> None:
+    assert waiting_for(status, hooks) == expected

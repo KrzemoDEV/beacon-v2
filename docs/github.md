@@ -86,7 +86,8 @@ in the words of the refusal when it cannot).
 `GET /api/tasks/{task_id}/review/activity` returns the comments, the submitted reviews and the
 model runs from Beacon's database alone, without a call to GitHub: the panel polls it while a run
 is open. A comment is `outdated` there against the head commit the task last saw (a page view or
-the poll stores it).
+the poll stores it). In both answers a done run that read an older commit than that head has the
+status `superseded` (reported, never stored): its findings may be out of date.
 
 The page opens on the model's verdict: a band with its overall verdict (merge, changes or unclear)
 and its numbered findings, each jumping to its comment, with *Run again* beside it. Three tabs
@@ -112,9 +113,12 @@ merged pull request has no bar, only a note that it is merged.
   time: a second one while the first talks to GitHub gets 409. If GitHub refuses, the review is
   recorded as failed with its reason and the drafts stay drafts. Audited as `review.submit`. A
   merged pull request takes no review (409, code `pull_request_merged`; the panel hides Submit).
-- **Ask the agent** sends a question about a file and line as an operator reply to the session that
-  last held the task ([Replying to a session](board.md#replying-to-a-session): an idle omp or Claude
-  Code session is woken). Its answer appears in that session's transcript; the page links to it.
+- **Ask the agent** sends a question as an operator reply to the session that last held the task
+  ([Replying to a session](board.md#replying-to-a-session): an idle omp or Claude Code session is
+  woken): about a file and line from a comment or the diff, or about the whole pull request from the
+  page's header (`POST .../review/consult` without `path`; a `line` needs a `path`). Only the
+  question (at most 4,000 characters) and a one-line reference go, never the diff. Its answer
+  appears in that session's transcript; the page links to it.
 
 ## The review model
 
@@ -159,7 +163,10 @@ with an answer budget of 16384.
   that kept a comment is shown under it, and the run's card counts the comments drafted, the
   repeats the last step dropped and the comments dropped without proof. A comment must also sit on
   a line GitHub accepts. At most 50 comments of 2,000 characters per file, and a summary of 4,000:
-  its first paragraph is shown, the rest unfolds. Everything it writes is a draft marked "review
+  its first paragraph is shown, the rest unfolds. Each comment carries a short `title` (one line, at
+  most 80 characters) that names the finding in the verdict band; a draft from before titles is
+  named by the first sentence of its body (the API's `title` says it either way; your own drafts
+  have none). Everything it writes is a draft marked "review
   model": you edit, discard or submit it. Model drafts have `@mentions` defused when submitted.
 - **Running it again replaces the last review.** When a run finishes, the drafts of earlier runs
   that you never touched are discarded, so the list does not fill with repeats. A draft you
@@ -171,7 +178,7 @@ with an answer budget of 16384.
 |---|---|
 | `tasks` | `repo`, `base_branch`, `work_branch` (all or none), `pr_number`, `pr_url`, `pr_state`, `pr_head_sha`, `pr_checked_at` |
 | `projects` | `review_guidelines` (at most 20,000 characters) |
-| `review_comments` | drafts, submitted and discarded comments, with their commit, file, line, side and author (`human` or `reviewer_model`); a model's draft keeps the quote that proved it (`evidence`) |
+| `review_comments` | drafts, submitted and discarded comments, with their commit, file, line, side and author (`human` or `reviewer_model`); a model's draft keeps the quote that proved it (`evidence`) and its `title` |
 | `code_reviews` | each submit: event, body, state (`pending`, `submitted`, `failed`), GitHub's review id and link or the error |
 | `review_runs` | each model run: model, commit, status, steps done of steps in all, the plan (the files its steps read, and the ones it skipped with the reason), summary, verdict, error, number of drafts, comments dropped without proof (`unverified_count`) and repeats dropped (`repeat_count`) |
 

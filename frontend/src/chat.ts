@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "./api/client";
-import { chatApi } from "./api/chat";
+import { chatApi, type ActionNotice } from "./api/chat";
 
 // Everything under ["chat"]: a `chat` or `proposal` frame from the global
 // stream ("this conversation changed") invalidates the lot.
@@ -193,37 +193,43 @@ export function decisionNote(error: unknown): string | null {
 
 type NoticeTone = "done" | "error" | "idle" | "working";
 
+/** "task 7c1e…d2", "machine mac-mini": what the action touched, by Beacon's own id. */
+function targetText(target: ActionNotice["target"]): string {
+  if (!target) return "";
+  const id = target.kind === "machine" ? target.id : shortId(target.id);
+  return ` (${target.kind} ${id})`;
+}
+
+/** "(not managed)": a stable code from Beacon or the machine's agent, as words. */
+function codeText(code: string | null): string {
+  return code ? ` (${code.replace(/_/g, " ")})` : "";
+}
+
 /**
- * Beacon writes a line into the conversation when a proposal is decided or a machine finishes it,
- * but it is addressed to the model (a sentence and the outcome as JSON). The log shows the sentence
- * as a quiet notice: its tone and a short text, from the wording Beacon itself uses. Text that does
- * not match is not shown (null): a notice must never repeat words someone else could have written.
+ * Beacon writes a line into the conversation when a proposal is decided or a machine finishes it.
+ * Its text is addressed to the model; the log draws a quiet notice from the fields Beacon stored
+ * with it (`notice`), never from the text, so words someone else wrote can never look like one.
+ * A line stored before those fields existed gets a neutral notice that claims nothing.
  */
-export function describeNotice(
-  content: string,
-  proposals: { proposal_id: string; status: string; error: string | null }[],
-): { tone: NoticeTone; text: string } | null {
-  const approved = /^\[Beacon\] The operator approved proposal \S+ \((\w+)\); it (was executed|was sent to the machine's agent|failed)\./.exec(
-    content,
-  );
-  if (approved) {
-    const [, action, outcome] = approved;
-    if (outcome === "was executed") return { tone: "done", text: `Approved ${action}: it ran.` };
-    if (outcome === "failed") return { tone: "error", text: `Approved ${action}: it failed.` };
-    return { tone: "working", text: `Approved ${action}: sent to the machine's agent.` };
+export function describeNotice(notice: ActionNotice | null): { tone: NoticeTone; text: string } {
+  if (!notice) return { tone: "idle", text: "A proposal changed; its card shows how." };
+  const { action, outcome } = notice;
+  const target = targetText(notice.target);
+  const code = codeText(notice.error_code);
+  switch (outcome) {
+    case "executed":
+      return { tone: "done", text: `${action} ran${target}.` };
+    case "sent":
+      return { tone: "working", text: `${action} sent to the machine's agent${target}.` };
+    case "rejected":
+      return { tone: "idle", text: `Rejected ${action}: nothing ran.` };
+    case "refused":
+      return { tone: "error", text: `${action} was refused${code}: nothing ran.` };
+    case "failed":
+      return { tone: "error", text: `${action} failed${code}.` };
+    case "expired":
+      return { tone: "idle", text: `${action} expired before the machine's agent ran it.` };
   }
-  const rejected = /^\[Beacon\] The operator rejected proposal \S+ \((\w+)\)/.exec(content);
-  if (rejected) return { tone: "idle", text: `Rejected ${rejected[1]}: nothing ran.` };
-  const finished = /^\[Beacon\] The machine's agent finished proposal (\S+) \((\w+)\)/.exec(content);
-  if (finished) {
-    const [, proposalId, action] = finished;
-    const proposal = proposals.find((p) => p.proposal_id === proposalId);
-    if (proposal?.status === "executed") return { tone: "done", text: `${action} finished on the machine.` };
-    return { tone: "error", text: `${action} failed on the machine.` };
-  }
-  const stranded = /^\[Beacon\] Proposal \S+ \((\w+)\) was approved but did not finish\./.exec(content);
-  if (stranded) return { tone: "error", text: `${stranded[1]} was approved but did not finish.` };
-  return null;
 }
 
 // --- Messages ----------------------------------------------------------------------------------

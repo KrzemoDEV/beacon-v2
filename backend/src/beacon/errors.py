@@ -37,6 +37,7 @@ ErrorCode = Literal[
     "kb_off",  # the KB link is off
     "kb_writes_off",  # the KB is read-only (no write URL)
     "wrong_write_state",  # the Beacon page is not in a state this action applies to
+    "kb_no_path",  # the project has no KB path, so it has no pages in the KB
     # Projects
     "repo_taken",  # the repository already belongs to another project
     # Chat proposals
@@ -44,6 +45,8 @@ ErrorCode = Literal[
     "proposal_not_pending",  # the proposal was approved, rejected or run already
     # Tasks
     "criteria_changed",  # the acceptance criterion's text changed since the panel read it
+    "task_held",  # a session holds the task: release or cancel it before deleting it
+    "task_has_dependents",  # another task depends on this one, so it cannot be deleted
     # Execution specs
     "ai_off",  # no AI endpoint is set up, so nothing can be generated
     "unknown_model",  # the model named is not one of the offered models

@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
 from beacon.api.deps import Db, HumanPrincipal, SettingsDep, get_settings, login_key
+from beacon.api.kb import Kb
 from beacon.auth import cookies
 from beacon.auth.principals import (
     OWNER,
@@ -60,7 +61,7 @@ from beacon.ledger import append, counts, digest, links, partitions, queries, re
 from beacon.ledger.filters import STATUS_BUCKETS, StatusBucket
 from beacon.ledger.links import EntryLinks
 from beacon.ledger.queries import Entry
-from beacon.ledger.schema import EntryIn, EntryType
+from beacon.ledger.schema import DECIDABLE, EntryIn, EntryType
 from beacon.models import AgentSession, LedgerCurrent, LedgerQuarantine, Project
 
 router = APIRouter(tags=["ledger"])
@@ -215,6 +216,11 @@ class EntryOut(BaseModel):
     # Panel only: flagged, not hidden. Agents never receive such entries.
     retracted: bool
     quarantined: bool
+    # Set while ``quarantined``: the quarantine's reason, when it began, and
+    # the actor kind that made it ("human" for the panel user).
+    quarantined_reason: str | None
+    quarantined_at: datetime | None
+    quarantined_by: str | None
     # Later entries that point at this one, among those the reader may see
     # (a session never learns of a private or hidden one this way).
     retracted_by_seq: int | None
@@ -227,7 +233,12 @@ class AppendOut(EntryOut):
     duplicate: bool
 
 
-def entry_out(entry: Entry, slug: str, entry_links: EntryLinks) -> EntryOut:
+def entry_out(
+    entry: Entry,
+    slug: str,
+    entry_links: EntryLinks,
+    quarantine: review.QuarantineNote | None = None,
+) -> EntryOut:
     git = (
         GitOut(repo=entry.git_repo, branch=entry.git_branch, commit=entry.git_commit)
         if entry.git_repo or entry.git_branch or entry.git_commit
@@ -266,6 +277,9 @@ def entry_out(entry: Entry, slug: str, entry_links: EntryLinks) -> EntryOut:
         expires_at=entry.expires_at,
         retracted=entry.retracted,
         quarantined=entry.quarantined,
+        quarantined_reason=quarantine.reason if quarantine else None,
+        quarantined_at=quarantine.at if quarantine else None,
+        quarantined_by=quarantine.by if quarantine else None,
         retracted_by_seq=entry_links.retracted_by_seq,
         answered_by_seqs=list(entry_links.answered_by_seqs),
         decided_by_seq=entry_links.decided_by_seq,
@@ -276,7 +290,7 @@ async def entries_out(
     db: AsyncSession, principal: Principal, project: Project, entries: Sequence[Entry]
 ) -> list[EntryOut]:
     """``entries`` with their reverse links, computed under what
-    ``principal`` may see."""
+    ``principal`` may see, and why the quarantined ones are."""
     found = await links.reverse_links(
         db,
         project.project_id,
@@ -284,7 +298,13 @@ async def entries_out(
         include_private=sees_private(principal),
         include_hidden=principal.kind == "human",
     )
-    return [entry_out(e, project.slug, found.get(e.id, links.NO_LINKS)) for e in entries]
+    notes = await review.quarantine_notes(
+        db, project.project_id, {e.id: e for e in entries if e.quarantined}
+    )
+    return [
+        entry_out(e, project.slug, found.get(e.id, links.NO_LINKS), notes.get(e.id))
+        for e in entries
+    ]
 
 
 async def one_out(
@@ -411,6 +431,9 @@ IdsQuery = Annotated[
         description=f"comma-separated entry ids (at most {MAX_IDS}), e.g. link targets",
     ),
 ]
+# Full text over summaries and text parts (the permanent log only), as typed
+# into a search box: words, "quoted phrases", -excluded, OR.
+TextQuery = Annotated[str | None, Query(min_length=1, max_length=200, description="full text")]
 
 
 @router.get("/projects/{slug}/ledger/entries", response_model=list[EntryOut])
@@ -428,10 +451,12 @@ async def tail(
     machine_id: Annotated[str | None, Query(max_length=200)] = None,
     session: Annotated[str | None, Query(max_length=200, description="filter by session")] = None,
     order: Order = "asc",
+    q: TextQuery = None,
 ) -> list[EntryOut]:
     """Entries between `after_seq` and `before_seq` (both the permanent log
-    and live status entries), filtered by type, status bucket, id, machine
-    and session. `status=hidden` is for the panel user only (403)."""
+    and live status entries), filtered by type, status bucket, id, machine,
+    session and full text (`q`: the permanent log only, so no live status
+    entries). `status=hidden` is for the panel user only (403)."""
     filters = queries.EntryFilter(
         after_seq=after_seq,
         before_seq=before_seq,
@@ -441,6 +466,7 @@ async def tail(
         ids=tuple(i.upper() for i in ids.split(",")) if ids else None,
         statuses=parse_statuses(statuses, principal),
         unanswered=unanswered,
+        q=q,
     )
     return await _tail(slug, db, principal, filters=filters, limit=limit, order=order)
 
@@ -672,33 +698,66 @@ class LedgerCountsOut(BaseModel):
 
 
 @router.get("/projects/{slug}/ledger/counts", response_model=LedgerCountsOut)
-async def ledger_counts(slug: str, db: Db, actor: HumanPrincipal) -> LedgerCountsOut:
-    """Type × status counts over the whole ledger, for the panel's tabs. Each
-    equals the length of the list `?types=<type>&status=<bucket>` returns.
-    Panel only: they count private and hidden entries."""
+async def ledger_counts(
+    slug: str, db: Db, actor: HumanPrincipal, q: TextQuery = None
+) -> LedgerCountsOut:
+    """Type × status counts over the whole ledger, for the panel's tabs, or
+    over what the search `q` finds. Each equals the length of the list
+    `?types=<type>&status=<bucket>[&q=<q>]` returns. Panel only: they count
+    private and hidden entries."""
     project = await projects.get_by_slug(db, slug)
-    result = await counts.panel_counts(db, project.project_id, now=utcnow())
+    result = await counts.panel_counts(db, project.project_id, now=utcnow(), q=q)
     return LedgerCountsOut.model_validate(result)
+
+
+class DigestEntryOut(BaseModel):
+    """One entry line of the digest in its parts, cleaned as the text has
+    them (still agent-written text: show it as text)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    seq: int
+    type: str
+    # "accepted by #12" when a verdict came after the entry was written.
+    status: str | None
+    trust: str
+    who: str
+    subject: str | None
+    summary: str
 
 
 class DigestSectionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    key: digest.SectionKey
     title: str
     lines: list[str]
+    # The same entries as ``lines``, in their parts.
+    entries: list[DigestEntryOut]
+    shown: int
+    # Entries of this section the budget had no room for (for "new": also
+    # the ones past the load limit).
+    left_out: int
 
 
 class DigestPreviewOut(BaseModel):
     # Exactly what an agent with no read cursor gets.
     text: str
+    # Beacon's header line (project, as-of seq, checkpoint), the text's first;
+    # None when not even the frame fits the budget.
+    header: str | None
     as_of_seq: int
     budget: int
     chars: int
-    # The text's sections, line for line as the text has them.
+    # The text's sections, line for line as the text has them; a section
+    # none of whose entries fit is not in the text, so not here either.
     sections: list[DigestSectionOut]
     # Entries shown, and entries left out for lack of room.
     shown: int
     omitted: int
+    # Of those shown: accepted decisions and conventions, and proposals.
+    current: int
+    proposed: int
     # Entries no agent's digest has because they are private.
     private_withheld: int
 
@@ -719,12 +778,15 @@ async def digest_preview(
     text = layout.text
     return DigestPreviewOut(
         text=text,
+        header=layout.head[0] if layout.head else None,
         as_of_seq=preview.as_of_seq,
         budget=layout.budget,
         chars=len(text),
         sections=[DigestSectionOut.model_validate(s) for s in layout.sections],
         shown=layout.shown,
         omitted=layout.omitted,
+        current=layout.current,
+        proposed=layout.proposed,
         private_withheld=preview.private_withheld,
     )
 
@@ -808,26 +870,40 @@ class ReviewItemOut(BaseModel):
     accepted: EntryOut | None
     # Where that decision lives in the knowledge base (its ADR page).
     kb_ref: str | None
+    # Accepting would write an ADR page the panel can preview now: the KB
+    # link is on, the project has a KB path and the proposal is shared (the
+    # preview route refuses exactly the other cases).
+    adr_preview_available: bool
 
 
 @router.get("/ledger/review", response_model=list[ReviewItemOut])
-async def review_queue(db: Db, actor: HumanPrincipal) -> list[ReviewItemOut]:
+async def review_queue(db: Db, actor: HumanPrincipal, kb: Kb) -> list[ReviewItemOut]:
     """Pending proposals across every project but the archived ones, oldest
     first."""
     items = await queries.review_queue(db)
     found: dict[str, EntryLinks] = {}
+    notes: dict[str, review.QuarantineNote] = {}
     for project_id in {item.project_id for item in items}:
         mine = [e for i in items if i.project_id == project_id for e in (i.proposal, i.accepted)]
+        shown = [e for e in mine if e is not None]
         found |= await links.reverse_links(
-            db,
-            project_id,
-            [e for e in mine if e is not None],
-            include_private=True,
-            include_hidden=True,
+            db, project_id, shown, include_private=True, include_hidden=True
+        )
+        notes |= await review.quarantine_notes(
+            db, project_id, {e.id: e for e in shown if e.quarantined}
         )
 
     def out(entry: Entry, slug: str) -> EntryOut:
-        return entry_out(entry, slug, found.get(entry.id, links.NO_LINKS))
+        return entry_out(entry, slug, found.get(entry.id, links.NO_LINKS), notes.get(entry.id))
+
+    def previewable(item: queries.ReviewItem) -> bool:
+        proposal = item.proposal
+        return (
+            kb is not None
+            and item.kb_path is not None
+            and proposal.type in DECIDABLE
+            and proposal.visibility != "private"
+        )
 
     return [
         ReviewItemOut(
@@ -836,6 +912,7 @@ async def review_queue(db: Db, actor: HumanPrincipal) -> list[ReviewItemOut]:
             proposal=out(item.proposal, item.slug),
             accepted=out(item.accepted, item.slug) if item.accepted else None,
             kb_ref=item.kb_ref,
+            adr_preview_available=previewable(item),
         )
         for item in items
     ]

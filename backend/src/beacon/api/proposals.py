@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from beacon.ai import executor, store
 from beacon.ai.runner import ChatRunner
-from beacon.ai.schemas import ProposalOut
+from beacon.ai.schemas import ProposalOut, card, cards
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.auth.principals import Principal
 from beacon.config import Settings
@@ -32,7 +32,7 @@ async def list_proposals(
     query = select(Proposal).order_by(Proposal.created_at.desc()).limit(limit)
     if status is not None:
         query = query.where(Proposal.status == status.value)
-    return [ProposalOut.build(row) for row in await db.scalars(query)]
+    return await cards(db, (await db.scalars(query)).all())
 
 
 async def _decide(
@@ -56,7 +56,7 @@ async def _decide(
         if conversation is not None and conversation.archived_at is None:
             runner: ChatRunner = request.app.state.chat
             runner.continue_later(row.conversation_id, store.model_for(conversation, settings))
-    return ProposalOut.build(row)
+    return await card(db, row)
 
 
 @router.post("/{proposal_id}/approve", response_model=ProposalOut)

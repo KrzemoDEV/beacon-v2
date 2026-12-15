@@ -90,3 +90,5 @@ def test_owned_pages() -> None:
 def test_linkable() -> None:
     assert paths.linkable("projects/x/30-Decisions/ADR-001-a b")
     assert not paths.linkable("projects/x/evil]]|[[other")
+    # `$` alone would accept a trailing newline, which ends the link's line.
+    assert not paths.linkable("projects/x/30-Decisions/ADR-001-a\n")

@@ -33,10 +33,13 @@ can be passed wherever the audit log expects one, and compares equal to
 
 import re
 import secrets as random_ids
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
+from typing import Protocol
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, secret_scan
@@ -47,7 +50,7 @@ from beacon.errors import Conflict, Forbidden, Invalid, NotFound, Unprocessable
 from beacon.ledger import append, events, queries
 from beacon.ledger.append import Appended
 from beacon.ledger.schema import DECIDABLE, MAX_SUMMARY, EntryIn
-from beacon.models import LedgerQuarantine, Project
+from beacon.models import AuditEntry, LedgerQuarantine, Project
 
 MAX_REASON = 500
 
@@ -310,3 +313,68 @@ async def lift(db: AsyncSession, actor: Principal, quarantine_id: str) -> Ledger
     audit.record(db, actor, LedgerAction.LIFT, target=row.quarantine_id)
     await events.announce(db, row.project_id, None, events.QUARANTINE)
     return row
+
+
+@dataclass(frozen=True, slots=True)
+class QuarantineNote:
+    """Why, since when and by whom an entry's source is quarantined."""
+
+    reason: str
+    at: datetime
+    # The actor kind of the audit row that made it; None when there is none
+    # (a row written outside ``quarantine``).
+    by: str | None
+
+
+class Sourced(Protocol):
+    """What wrote an entry (a ledger ``Entry``, the entry of a chunk)."""
+
+    @property
+    def machine_id(self) -> str | None: ...
+
+    @property
+    def session_id(self) -> str | None: ...
+
+
+async def quarantine_notes[K](
+    db: AsyncSession, project_id: str, sources: Mapping[K, Sourced]
+) -> dict[K, QuarantineNote]:
+    """For each source with a live quarantine on its machine or session (in
+    the project or in every project), that quarantine; the oldest one when
+    several apply. Pass only the entries flagged ``quarantined``: one query
+    for all of them, none when there are none."""
+    machines = {s.machine_id for s in sources.values() if s.machine_id is not None}
+    sessions = {s.session_id for s in sources.values() if s.session_id is not None}
+    if not machines and not sessions:
+        return {}
+    q = LedgerQuarantine
+    made_by = and_(
+        AuditEntry.target == q.quarantine_id, AuditEntry.action == LedgerAction.QUARANTINE
+    )
+    rows = await db.execute(
+        select(q.source_kind, q.source_id, q.reason, q.created_at, AuditEntry.actor_kind)
+        .outerjoin(AuditEntry, made_by)
+        .where(
+            q.lifted_at.is_(None),
+            or_(q.project_id.is_(None), q.project_id == project_id),
+            or_(
+                and_(q.source_kind == "machine", q.source_id.in_(machines)),
+                and_(q.source_kind == "session", q.source_id.in_(sessions)),
+            ),
+        )
+        .order_by(q.created_at.desc())
+    )
+    # Newest first, so a source's oldest quarantine is the one written last.
+    live: dict[tuple[str, str | None], QuarantineNote] = {
+        (kind, ref): QuarantineNote(reason, at, by) for kind, ref, reason, at, by in rows
+    }
+    notes: dict[K, QuarantineNote] = {}
+    for key, source in sources.items():
+        candidates = (
+            live.get(("machine", source.machine_id)),
+            live.get(("session", source.session_id)),
+        )
+        found = [note for note in candidates if note is not None]
+        if found:
+            notes[key] = min(found, key=lambda note: note.at)
+    return notes

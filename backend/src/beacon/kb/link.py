@@ -55,19 +55,33 @@ async def inspect_path(
     except KbError as exc:
         raise BadGateway(f"the KB could not be listed: {exc}") from None
     under = {p.path for p in listing if paths.is_under(p.path, path)}
-    rows = await db.execute(
-        select(Project.slug, Project.kb_path).where(
-            Project.kb_path.is_not(None), Project.project_id != (except_project or "")
-        )
-    )
-    overlaps = [slug for slug, other in rows if other is not None and paths.nests(path, other)]
     return PathCheck(
         path=path,
         exists=bool(under),
         pages=len(under),
         has_decisions=any(paths.is_under(p, f"{path}/{paths.DECISIONS_FOLDER}") for p in under),
         template_path=paths.find_template(under, path),
-        overlaps=sorted(overlaps),
+        overlaps=await overlapping(db, path, except_project=except_project),
+    )
+
+
+async def overlapping(
+    db: AsyncSession, path: str, *, except_project: str | None = None
+) -> list[str]:
+    """Slugs (sorted) of the other projects whose kb_path contains ``path``
+    or sits in it."""
+    rows = await db.execute(
+        select(Project.slug, Project.kb_path).where(
+            Project.kb_path.is_not(None), Project.project_id != (except_project or "")
+        )
+    )
+    return sorted(slug for slug, other in rows if other is not None and paths.nests(path, other))
+
+
+def overlap_refusal(path: str, slug: str) -> Unprocessable:
+    return Unprocessable(
+        f"{path!r} overlaps the KB path of project {slug!r}; "
+        "project spaces must not contain each other"
     )
 
 
@@ -79,8 +93,5 @@ async def check_kb_path(
     if not check.exists:
         raise Unprocessable(f"the KB has no pages under {check.path!r}")
     if check.overlaps:
-        raise Unprocessable(
-            f"{check.path!r} overlaps the KB path of project {check.overlaps[0]!r}; "
-            "project spaces must not contain each other"
-        )
+        raise overlap_refusal(check.path, check.overlaps[0])
     return check.path

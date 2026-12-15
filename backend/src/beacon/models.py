@@ -42,6 +42,7 @@ from beacon.domain.actions import (
 from beacon.domain.agents import PLATFORMS, AgentActionKind, AgentActionState
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.reviews import (
+    MAX_FINDING_TITLE,
     CommentAuthor,
     CommentSide,
     CommentState,
@@ -1150,6 +1151,10 @@ class ChatMessage(Base):
     # stream sent) and whether the tool answered; NULL on other roles.
     preview: Mapped[str | None] = mapped_column(Text)
     tool_ok: Mapped[bool | None] = mapped_column(Boolean)
+    # An action_result message's outcome, written by Beacon alone (the
+    # executor), never from model output: ``ai.schemas.ActionNotice``. NULL
+    # on other roles and on notices written before revision 0038.
+    notice: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # An assistant message is written as "interrupted" when it starts and
     # becomes "complete" when it ends, so a crash mid-stream leaves it marked.
     state: Mapped[str] = mapped_column(Text, server_default=text("'complete'"))
@@ -1490,6 +1495,10 @@ class ReviewComment(Base):
     # The model's quote of the code the comment relies on (None for the
     # operator's drafts): what the comment was kept for.
     evidence: Mapped[str | None] = mapped_column(Text)
+    # The review model's short name for its finding, one line (None for the
+    # operator's drafts and for drafts from before titles: the API then names
+    # a finding by the first sentence of its body).
+    title: Mapped[str | None] = mapped_column(Text)
     state: Mapped[str] = mapped_column(Text)
     # The review it was submitted with.
     review_id: Mapped[str | None] = mapped_column(
@@ -1507,6 +1516,10 @@ class ReviewComment(Base):
             f"author_kind IN {_in([a.value for a in CommentAuthor])}", name="author_kind"
         ),
         CheckConstraint(f"state IN {_in([s.value for s in CommentState])}", name="state"),
+        CheckConstraint(
+            f"title IS NULL OR char_length(title) BETWEEN 1 AND {MAX_FINDING_TITLE}",
+            name="title_length",
+        ),
     )
 
 

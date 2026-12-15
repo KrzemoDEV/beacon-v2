@@ -283,15 +283,15 @@ export function groupByFile(comments: ReviewComment[], files: ReviewFile[], runs
 
 // --- The model's run -------------------------------------------------------------------------
 
-/** The run as the page words it: a done run that read an older commit than the head is superseded. */
-export type RunState = "queued" | "running" | "done" | "failed" | "superseded";
-
-export function runState(run: ReviewRun, headSha: string): RunState {
-  if (run.status === "done" && run.commit_sha !== headSha) return "superseded";
-  return run.status;
+/**
+ * The newest finished run: done, or done on a commit older than the pull request's head (the server
+ * reports that as "superseded"). A failed run is not finished.
+ */
+export function finishedRun(runs: ReviewRun[]): ReviewRun | undefined {
+  return runs.find((r) => r.status === "done" || r.status === "superseded");
 }
 
-export const RUN_TONE: Record<RunState, StatusTone> = {
+export const RUN_TONE: Record<ReviewRun["status"], StatusTone> = {
   queued: "idle",
   running: "working",
   done: "done",
@@ -350,30 +350,23 @@ export type Finding = {
   /** 1-based, in file and line order; the comment's card carries the same number. */
   number: number;
   comment: ReviewComment;
-  /** The comment's first sentence. */
+  /** The comment's title as the server gives it (the model's, or the first sentence of an older draft). */
   text: string;
 };
 
-/** The first sentence of `text` (up to a full stop, `?` or `!` followed by a space), or all of it. */
-export function firstSentence(text: string): string {
-  const flat = text.trim().replace(/\s+/g, " ");
-  const end = /^(.*?[.!?])(?:\s|$)/.exec(flat);
-  return end?.[1] ?? flat;
-}
-
 /**
  * The newest finished run's model drafts that are still there (not discarded, not outdated), in
- * the order of the pull request's files and by line. The server gives no list of findings: they
- * are the first sentences of those drafts.
+ * the order of the pull request's files and by line, named by their titles.
  */
 export function findingsOf(page: ReviewPage): Finding[] {
-  const run = page.runs.find((r) => r.status === "done");
+  const run = finishedRun(page.runs);
   if (!run) return [];
   const mine = page.comments.filter(
     (c) => c.run_id === run.run_id && c.author_kind === "reviewer_model" && c.state !== "discarded" && !c.outdated,
   );
   const ordered = groupByFile(mine, page.files, []).flatMap((g) => g.comments);
-  return ordered.map((comment, i) => ({ number: i + 1, comment, text: firstSentence(comment.body) }));
+  // A model draft always has a title from the server; "" only satisfies the type.
+  return ordered.map((comment, i) => ({ number: i + 1, comment, text: comment.title ?? "" }));
 }
 
 // --- Code shown beside a comment ---------------------------------------------------------------

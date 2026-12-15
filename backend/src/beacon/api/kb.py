@@ -15,7 +15,7 @@
 from datetime import UTC, date, datetime
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon import projects
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.errors import BadGateway, Conflict, NotFound
-from beacon.kb import adr, knowledge, link, panel_url, resolve, writes
+from beacon.kb import adr, jobs, knowledge, link, panel_url, resolve, writes
 from beacon.kb.base import KbError, KnowledgeBase, modified_at
 from beacon.ledger import queries
 from beacon.models import KbAdrRequest, KbPage, KbSyncState, KbWrite
@@ -275,6 +275,28 @@ async def kb_writes_out(db: AsyncSession, rows: list[KbWrite]) -> list[KbWriteOu
             if last_modified != edited[path].recorded_last_modified:
                 times[path] = modified_at(last_modified)
     return [kb_write_out(row, times.get(row.path)) for row in rows]
+
+
+class KbRefreshOut(BaseModel):
+    # False: a re-read was asked for already and has not run yet; this click
+    # added nothing.
+    queued: bool
+    # The re-read is done once ``ProjectKb.last_poll_at`` is at or after this.
+    requested_at: datetime
+
+
+@router.post(
+    "/projects/{slug}/kb/refresh", response_model=KbRefreshOut, status_code=status.HTTP_202_ACCEPTED
+)
+async def refresh_kb(slug: str, db: Db, kb: Kb, actor: HumanPrincipal) -> KbRefreshOut:
+    """Re-read the KB now instead of at the next minute (409 `kb_off`,
+    `kb_no_path` or `project_archived`). Clicking again before it ran adds
+    nothing, so polls never stack."""
+    project = await projects.get_by_slug(db, slug)
+    now = datetime.now(UTC)
+    queued = await jobs.refresh(db, kb, actor, project, now=now)
+    await db.commit()
+    return KbRefreshOut(queued=queued, requested_at=now)
 
 
 @router.get("/projects/{slug}/kb", response_model=ProjectKb)

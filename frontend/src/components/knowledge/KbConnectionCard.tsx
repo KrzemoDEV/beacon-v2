@@ -2,13 +2,28 @@ import type { Ref } from "react";
 import type { ProjectKb } from "../../api/kb";
 import { ago } from "../../sessions";
 import { useIsMobile } from "../../useIsMobile";
+import { RefreshIcon } from "../icons";
 import { SafeCopyButton } from "../SafeCopy";
 import { BookIcon, ExternalIcon } from "../settings/icons";
-import { FactList, FactStack, LinkButton } from "../ui";
+import { Button, FactList, FactStack, LinkButton } from "../ui";
 import { Section } from "./Section";
 import { safeKbHref } from "./kbWrites";
 import { UnlinkKbFolder } from "./UnlinkKbFolder";
+import { type RereadState, useKbRefreshNow } from "./useKbRefreshNow";
 
+/** What the card says of a re-read, in words (the button only shows that something is running). */
+function rereadNote(state: RereadState): string {
+  switch (state.kind) {
+    case "pending":
+      return "Reading the KB…";
+    case "done":
+      return "Done: the KB was read again.";
+    case "slow":
+      return "Still waiting: the read is queued, and Last poll shows when it has run.";
+    default:
+      return "";
+  }
+}
 
 /**
  * What Beacon knows of the project's KB link: the folder (with Copy), when the KB was last read,
@@ -31,6 +46,8 @@ export function KbConnectionCard({
   const layout = phone ? "stack" : "row";
   const root = safeKbHref(kb.browse_url, kb.kb_path ?? "");
   const polled = kb.last_poll_at ? `${ago(kb.last_poll_at)} ago` : "not read yet";
+  const reread = useKbRefreshNow(slug, kb.last_poll_at);
+  const note = rereadNote(reread.state);
   return (
     <Section
       ref={ref}
@@ -47,7 +64,23 @@ export function KbConnectionCard({
           value={kb.kb_path ?? ""}
           action={kb.kb_path ? <SafeCopyButton value={kb.kb_path} what="KB path" /> : undefined}
         />
-        <FactStack layout={layout} label="Last poll" mono value={polled} />
+        <FactStack
+          layout={layout}
+          label="Last poll"
+          mono
+          value={polled}
+          action={
+            <Button
+              variant="secondary"
+              size={phone ? "lg" : "sm"}
+              icon={<RefreshIcon />}
+              loading={reread.state.kind === "pending"}
+              onClick={reread.start}
+            >
+              Re-read now
+            </Button>
+          }
+        />
         <FactStack
           layout={layout}
           label="Beacon writes"
@@ -67,6 +100,15 @@ export function KbConnectionCard({
           }
         />
       </FactList>
+      {/* A live region that is always there: a status inserted with its text is not announced. */}
+      <p className="pk-note" role="status" hidden={note === ""}>
+        {note}
+      </p>
+      {reread.state.kind === "refused" && (
+        <p role="alert" className="pk-error">
+          {reread.state.message}
+        </p>
+      )}
       {kb.kb_path && (
         <div className="pk-foot">
           <UnlinkKbFolder slug={slug} path={kb.kb_path} onUnlinked={onUnlinked} />

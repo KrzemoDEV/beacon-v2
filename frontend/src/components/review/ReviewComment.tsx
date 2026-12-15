@@ -220,7 +220,6 @@ export function ReviewComment({
             {inDiff && kind !== "outdated" && (
               <AskAgent
                 taskId={taskId}
-                files={page.files}
                 sessionId={page.consult_session_id}
                 target={{ path: comment.path, line: comment.line }}
                 variant="ghost"

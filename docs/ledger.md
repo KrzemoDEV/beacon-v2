@@ -134,8 +134,12 @@ renders the same digest. Reading a digest may advance the reader's cursor (`sess
 `participant:<machine>/<tool>` across sessions), which is what "new since you last looked" means.
 
 The panel's Digest tab reads `GET /api/projects/{slug}/ledger/digest/preview?budget_chars=` (panel
-only): the same text an agent without a cursor gets, split into its sections line for line, with
-how many entries were shown and left out and how many private entries every digest withholds.
+only): the same text an agent without a cursor gets, with its header line and its sections. Each
+section carries its entries as parts (`seq`, `type`, `status`, `trust`, `who`, `subject`, `summary`,
+cleaned as the text has them) beside the lines, and how many of its entries were shown and left out
+(`shown`, `left_out`). The preview also counts the entries shown that are current (accepted) and
+proposed, the entries left out in all, and how many private entries every digest withholds. The panel
+draws the parts; it does not parse the text.
 
 Delivery:
 
@@ -196,8 +200,13 @@ Changes are announced on the panel's event stream as kind `ledger` with ids only
 
 The entry list (`GET /api/projects/{slug}/ledger/entries`) pages either way (`after_seq`,
 `before_seq`, `order`), fetches up to 100 entries by id (`ids=`), lists questions nobody answered
-(`unanswered=true`) and filters by status bucket (`status=`, comma-separated). An entry is in one
-bucket at most:
+(`unanswered=true`) and filters by status bucket (`status=`, comma-separated). It also takes `q`, a
+full-text search (1 to 200 characters, `websearch_to_tsquery` syntax: words, `"phrases"`, `or`,
+`-word`) over summaries and text parts. `q` is one more filter of the list, so it combines with
+`type`, `status` and `before_seq` paging, and the results stay in seq order rather than best-match
+order. A search reads the permanent log only: live status entries have no search text and never
+match. (`GET /api/projects/{slug}/ledger/search` and `GET /api/ledger/search`, which agents use,
+return the best matches first and do not page.) An entry is in one bucket at most:
 
 | Bucket | Entries |
 |---|---|
@@ -208,7 +217,9 @@ bucket at most:
 
 Only the panel may ask for `hidden` (a session gets 403). `GET /api/projects/{slug}/ledger/counts`
 (panel only) counts every type × bucket over the whole ledger from the same SQL, so each count
-equals the list it labels; `any_status` is everything but the decided proposals.
+equals the list it labels; `any_status` is everything but the decided proposals. With the same `q`
+the counts are those of the search (permanent log only), so a filter's count matches the list the
+search shows under it.
 
 Every entry the API returns carries its reverse links: `retracted_by_seq`, `answered_by_seqs` and
 `decided_by_seq`. They are computed under the reader's own visibility, so a session never learns

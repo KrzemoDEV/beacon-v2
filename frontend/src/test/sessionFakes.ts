@@ -14,6 +14,7 @@ export function sessionStats(overrides: Partial<SessionStats> = {}): SessionStat
     stale: 0,
     by_status: NO_STATUSES,
     by_project: [],
+    by_machine: [],
     ...overrides,
   };
 }
@@ -36,15 +37,13 @@ export function taskCounts(by_status: Partial<TaskCounts["by_status"]> = {}): Ta
   };
 }
 
-/** A session as its own page reads it: the list's fields plus the counts and whether it can be replied to. */
+/** A session as its own page reads it: the list's fields plus its recent events and counts. */
 export function sessionDetail(overrides: Partial<SessionDetail> = {}): SessionDetail {
   return {
     ...session(),
     recent_events: [],
     event_count: 0,
     turn_count: 0,
-    can_reply: true,
-    reply_blocked: null,
     ...overrides,
   };
 }

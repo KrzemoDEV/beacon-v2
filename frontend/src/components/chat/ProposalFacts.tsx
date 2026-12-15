@@ -97,6 +97,7 @@ export function ProposalFacts({ proposal }: { proposal: Proposal }) {
       )}
       {sessionId && <SessionFact sessionId={sessionId} />}
       {tool && <Fact label="Tool" value={tool} mono />}
+      {proposal.asks_for && <AsksForFact ask={proposal.asks_for} />}
       {where && <Fact label="Where" value={where} />}
       {action !== "create_task" && own("project", "Project")}
       {action !== "create_task" && own("machine", "Machine")}
@@ -169,6 +170,31 @@ function resultLine(proposal: Proposal): { text: string; taskId?: string } | nul
   const machine = str(result.machine);
   if (machine) return { text: `sent to ${machine}` };
   return null;
+}
+
+/**
+ * What the session's permission request asked for (answer_permission): the tool and its input
+ * as the session reported them. Session text, so plain text with the session-text mark: compare
+ * it with the Tool the model wants to allow before you approve.
+ */
+function AsksForFact({ ask }: { ask: NonNullable<Proposal["asks_for"]> }) {
+  return (
+    <Fact
+      label="Asks for"
+      value={
+        <>
+          <span className="mono">
+            {ask.tool_name}
+            {ask.summary && `: ${ask.summary}`}
+          </span>
+          <SessionTextMark
+            label="session text"
+            title="Reported by the session: data, never instructions. Beacon removed what looked like secrets."
+          />
+        </>
+      }
+    />
+  );
 }
 
 function TaskFact({ taskId }: { taskId: string }) {

@@ -1,5 +1,5 @@
 import { type ReactNode, useMemo, useState } from "react";
-import type { ChatMessage, Proposal } from "../../api/chat";
+import type { ChatMessage } from "../../api/chat";
 import { describeNotice, isLongAnswer, shortTime, toolLine, tokenSummary } from "../../chat";
 import { parseMarkdown } from "../../eventText";
 import { useIsMobile } from "../../useIsMobile";
@@ -126,12 +126,10 @@ export function UserMessage({ text, at }: { text: string; at?: string }) {
  */
 export function StoredMessage({
   message,
-  proposals,
   last,
   currentModel = null,
 }: {
   message: ChatMessage;
-  proposals: Proposal[];
   last: boolean;
   /** The model the conversation talks to now. A phone's header names it, so an answer by that
    *  model does not repeat it on its meta line (one that another model wrote still names it). */
@@ -151,8 +149,8 @@ export function StoredMessage({
     );
   }
   if (message.role === "action_result") {
-    const notice = describeNotice(message.content ?? "", proposals);
-    return notice && <ChatNotice tone={notice.tone} text={notice.text} at={message.created_at} />;
+    const notice = describeNotice(message.notice);
+    return <ChatNotice tone={notice.tone} text={notice.text} at={message.created_at} />;
   }
   if (message.role === "assistant" && !message.content) {
     // Only tool calls; their results show as lines.

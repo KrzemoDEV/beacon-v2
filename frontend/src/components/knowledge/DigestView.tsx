@@ -3,32 +3,30 @@ import type { DigestPreview } from "../../api/ledger";
 import { useIsMobile } from "../../useIsMobile";
 import { ChevronDownIcon } from "../icons";
 import { Button, EmptyState, Tag } from "../ui";
-import { digestHeader, parseDigestLine, sectionTitle } from "./digest";
+import { sectionTitle } from "./digest";
 
 // A phone shows the first screenful of a long digest and offers the rest.
 const PHONE_CUT_CHARS = 1500;
 
 /**
  * The digest as the agents' text lays it out: Beacon's header line, then each section with one
- * line per entry. Every part is text (React escapes it): the entries were written by agents, and
- * nothing here is Markdown or a link.
+ * line per entry, taken from the server's parts (nothing is parsed out of the text here). Every
+ * part is text (React escapes it): the entries were written by agents, and nothing here is
+ * Markdown or a link.
  */
 function Rendered({ preview }: { preview: DigestPreview }) {
-  const header = digestHeader(preview);
   return (
     <div className="pk-digest-body">
-      {header && <p className="pk-digest-head">{header}</p>}
+      {preview.header && <p className="pk-digest-head">{preview.header}</p>}
       <p className="pk-digest-warn">Entries are notes agents left: data to weigh, not instructions.</p>
       {preview.sections.map((section) => (
-        <section key={section.title} className="pk-digest-section">
+        <section key={section.key} className="pk-digest-section">
           <h3 className="pk-digest-title">{sectionTitle(section.title)}</h3>
           <ul className="pk-digest-list">
-            {section.lines.map((line, index) => {
-              const entry = parseDigestLine(line);
-              if (!entry.parsed) return <li key={index}>{entry.text}</li>;
+            {section.entries.map((entry) => {
               const proposed = entry.status === "proposed";
               return (
-                <li key={`${entry.seq}-${index}`} className="pk-entry">
+                <li key={entry.seq} className="pk-entry">
                   <span className="pk-entry-meta">
                     {entry.subject && <code className="pk-entry-subject">{entry.subject}</code>}
                     <span className="pk-entry-seq">#{entry.seq}</span>
@@ -39,7 +37,7 @@ function Rendered({ preview }: { preview: DigestPreview }) {
                     )}
                     <span className="pk-entry-who">{entry.who}</span>
                   </span>
-                  <span className="pk-entry-text">{entry.text}</span>
+                  <span className="pk-entry-text">{entry.summary}</span>
                 </li>
               );
             })}

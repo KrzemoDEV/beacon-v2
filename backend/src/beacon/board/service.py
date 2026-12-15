@@ -259,8 +259,14 @@ async def check_project(db: AsyncSession, project_id: str | None) -> None:
 
 async def _check_dependency(db: AsyncSession, task_id: str | None, depends_on: str) -> None:
     """``depends_on`` exists and following the chain never comes back to
-    ``task_id`` (a cycle would make both tasks unassignable forever)."""
-    if await db.scalar(select(Task.task_id).where(Task.task_id == depends_on)) is None:
+    ``task_id`` (a cycle would make both tasks unassignable forever).
+
+    The parent is read ``FOR SHARE``: a delete of it (``deletion.py``, which
+    holds its lock) either finishes first, and the parent is gone (404), or
+    waits for this transaction and then sees the new dependent (409). An
+    unlocked read would pass, and the insert's foreign key would fail later."""
+    parent = select(Task.task_id).where(Task.task_id == depends_on).with_for_update(read=True)
+    if await db.scalar(parent) is None:
         raise NotFound(f"no task {depends_on!r} to depend on")
     seen: set[str] = set()
     current: str | None = depends_on

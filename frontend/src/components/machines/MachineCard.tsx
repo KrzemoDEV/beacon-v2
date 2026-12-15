@@ -1,6 +1,7 @@
+import { Link } from "react-router";
 import type { MachineSummary } from "../../api/client";
 import { machineState, statePill } from "../../machines";
-import { ago } from "../../sessions";
+import { ago, machineSessionsPath } from "../../sessions";
 import { useIsMobile } from "../../useIsMobile";
 import { ClockIcon, LockIcon, PulseIcon, ShieldIcon, TerminalIcon } from "../icons";
 import { StatusPill, Tag } from "../ui";
@@ -91,10 +92,17 @@ export function MachineCard({
         </ul>
       </div>
       <footer className="mach-foot">
-        <span className="mach-sessions">
-          <PulseIcon />
-          Sessions · {sessions}
-        </span>
+        {sessions > 0 ? (
+          <Link className="mach-sessions" to={machineSessionsPath(machine.name)}>
+            <PulseIcon />
+            Sessions · {sessions}
+          </Link>
+        ) : (
+          <span className="mach-sessions">
+            <PulseIcon />
+            Sessions · {sessions}
+          </span>
+        )}
         <span className="mach-spacer" />
         <RevokeConfirm machine={machine} now={now} onRevoked={onRevoked} />
         <MachineMenu machineId={machine.machine_id} name={machine.name} />

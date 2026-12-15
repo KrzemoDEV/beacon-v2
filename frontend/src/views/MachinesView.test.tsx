@@ -86,6 +86,22 @@ describe("the list", () => {
     expect(card.getByText(/Sessions · 5/)).toBeInTheDocument();
   });
 
+  test("Sessions · N opens the board filtered to that machine, whatever its name holds", async () => {
+    routeFetch({
+      "GET /api/machines": () =>
+        json(200, [
+          reporting("studio", { sessions: { by_status: { working: 2, waiting: 0, error: 0, idle: 0, done: 0 }, live: 2, stale: 0 } }),
+          reporting("a&b=c", { sessions: { by_status: { working: 0, waiting: 0, error: 0, idle: 0, done: 0 }, live: 0, stale: 0 } }),
+        ]),
+    });
+    renderWithProviders("/machines");
+
+    const card = within(await screen.findByRole("article", { name: "studio" }));
+    expect(card.getByRole("link", { name: /Sessions · 2/ })).toHaveAttribute("href", "/sessions?machine=studio");
+    // A machine with no session has nothing to open.
+    expect(within(screen.getByRole("article", { name: "a&b=c" })).queryByRole("link", { name: /Sessions/ })).not.toBeInTheDocument();
+  });
+
   test("hostname and platform are separate bidi-isolated elements, so one cannot reorder the other", async () => {
     routeFetch({
       "GET /api/machines": () =>

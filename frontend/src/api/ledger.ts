@@ -46,6 +46,8 @@ export type TailParams = {
   ids?: readonly string[];
   /** Questions nobody answered yet. */
   unanswered?: boolean;
+  /** Full-text search over the permanent log; the other filters and paging still apply. */
+  q?: string;
 };
 
 /** How many entries a page of the ledger holds. */
@@ -53,19 +55,20 @@ export const LEDGER_PAGE = 50;
 
 export const ledgerApi = {
   // Newest first: the panel shows the latest entries at the top.
-  entries: (slug: string, { types, status, before_seq, ids, unanswered, limit = LEDGER_PAGE }: TailParams = {}) => {
+  entries: (slug: string, { types, status, before_seq, ids, unanswered, q, limit = LEDGER_PAGE }: TailParams = {}) => {
     const query = new URLSearchParams({ order: "desc", limit: String(limit) });
     if (types) query.set("types", types);
     if (status) query.set("status", status);
     if (before_seq !== undefined) query.set("before_seq", String(before_seq));
     if (ids?.length) query.set("ids", ids.join(","));
     if (unanswered) query.set("unanswered", "true");
+    if (q) query.set("q", q);
     return request<LedgerEntry[]>(`${project(slug)}/entries?${query}`);
   },
-  // Type x status counts over the whole ledger (private and hidden entries included).
-  counts: (slug: string) => request<LedgerCounts>(`${project(slug)}/counts`),
-  search: (slug: string, q: string) =>
-    request<LedgerEntry[]>(`${project(slug)}/search?${new URLSearchParams({ q })}`),
+  // Type x status counts over the whole ledger (private and hidden entries included), or over what
+  // the search `q` finds.
+  counts: (slug: string, q?: string) =>
+    request<LedgerCounts>(`${project(slug)}/counts${q ? `?${new URLSearchParams({ q })}` : ""}`),
   current: (slug: string) => request<CurrentItem[]>(`${project(slug)}/current`),
   // What every agent gets (shared entries only) in its sections; reading it moves no cursor.
   digestPreview: (slug: string, budget: number) =>

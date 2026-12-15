@@ -16,10 +16,11 @@ RESERVED_PREFIXES = ("Library/",)
 # The ADR number in a file name: ADR-007-slug, ADR_021_Title, ADR-1234.
 ADR_NAME = re.compile(r"^ADR(?P<sep>[-_])(?P<number>\d{3,})(?P<rest>.*)$")
 # Characters a kb_path may contain (letters, digits, . _ - / and spaces are
-# not allowed: they would need escaping in every link).
-KB_PATH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
+# not allowed: they would need escaping in every link). Validators below use
+# `fullmatch`: a `$` anchor alone also accepts a trailing newline.
+KB_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
 # Page names Beacon will put inside a [[wiki link]] unescaped.
-LINKABLE = re.compile(r"^[^\[\]|#^\n\r]+$")
+LINKABLE = re.compile(r"[^\[\]|#^\n\r]+")
 CANONICAL_NAMES = ("index",)
 # Where a project keeps its ADR template, first found wins (the
 # SilverBullet template folder, then a template page among the ADRs).
@@ -42,7 +43,7 @@ def normalise_kb_path(raw: str) -> str:
         raise BadPath("a KB path has no empty, '.' or '..' parts")
     if any(path.startswith(prefix) or path + "/" == prefix for prefix in RESERVED_PREFIXES):
         raise BadPath("Library/ belongs to the KB itself, not to a project")
-    if not KB_PATH.match(path):
+    if not KB_PATH.fullmatch(path):
         raise BadPath("letters, digits, '.', '_', '-' and '/' only, at most 200 characters")
     return path
 
@@ -101,7 +102,7 @@ def kind_of(path: str, kb_path: str) -> str:
 
 def linkable(path: str) -> bool:
     """True when ``path`` can go into a ``[[link]]`` as it is."""
-    return bool(LINKABLE.match(path))
+    return bool(LINKABLE.fullmatch(path))
 
 
 def find_template(page_paths: set[str], kb_path: str) -> str | None:

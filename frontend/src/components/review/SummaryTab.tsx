@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { ReviewPage } from "../../api/client";
-import { findingsOf, runState, shortSha, summaryParts } from "../../reviews";
+import { findingsOf, finishedRun, shortSha, summaryParts } from "../../reviews";
 import { ListIcon, SparkleIcon } from "../icons";
 import { Card, SectionHeader } from "../ui";
 import { FindingRow } from "./FindingRow";
@@ -26,7 +26,7 @@ export function SummaryTab({
   const summaryId = useId();
   const findingsId = useId();
   const latest = page.runs[0];
-  const finished = page.runs.find((r) => r.status === "done");
+  const finished = finishedRun(page.runs);
   const findings = findingsOf(page);
 
   if (!latest || !finished) {
@@ -44,7 +44,7 @@ export function SummaryTab({
   }
 
   const { lead, rest } = summaryParts(finished);
-  const superseded = runState(finished, page.pr.head_sha) === "superseded";
+  const superseded = finished.status === "superseded";
   return (
     <div className="rc-columns">
       <div className="rc-main">

@@ -46,6 +46,17 @@ function budgetOf(raw: string | null): number {
   return Number.isInteger(value) && value >= MIN_BUDGET && value <= MAX_BUDGET ? value : DEFAULT_BUDGET;
 }
 
+// What a section is called in the "What goes in" card; its full title is on the digest itself.
+const SECTION_LABEL: Record<Preview["sections"][number]["key"], string> = {
+  current: "Current",
+  open: "Open",
+  new: "New",
+};
+
+function shownText(shown: number, leftOut: number): string {
+  return `${shown} shown${leftOut > 0 ? ` · ${leftOut} left out` : ""}`;
+}
+
 function withheld(count: number): string {
   return count === 0 ? "none" : `${count} private ${count === 1 ? "entry" : "entries"}`;
 }
@@ -181,11 +192,16 @@ function GoesIn({
       }
     >
       <FactList labelWidth={88}>
-        <FactRow
-          label="Entries"
-          mono
-          value={`${preview.shown} shown${preview.omitted > 0 ? ` · ${preview.omitted} left out` : ""}`}
-        />
+        <FactRow label="Entries" mono value={shownText(preview.shown, preview.omitted)} />
+        <FactRow label="Of those" mono value={`${preview.current} current · ${preview.proposed} proposed`} />
+        {preview.sections.map((section) => (
+          <FactRow
+            key={section.key}
+            label={SECTION_LABEL[section.key]}
+            mono
+            value={shownText(section.shown, section.left_out)}
+          />
+        ))}
         <FactRow label="Withheld" value={withheld(preview.private_withheld)} />
         <FactRow label="Length" mono value={`${formatCount(preview.chars)} of ${formatCount(preview.budget)} chars`} />
         <FactRow label="Tokens" mono value={`about ${formatCount(approxTokens(preview.chars))}`} />

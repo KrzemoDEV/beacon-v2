@@ -160,8 +160,7 @@ async def start_run(
     # The state the task last saw (the page and the poll keep it current).
     if task.pr_state == PrState.MERGED.value:
         raise Conflict(PULL_MERGED, code="pull_request_merged")
-    await _fail_stale(db, task_id)
-    if await db.scalar(select(exists().where(ReviewRun.task_id == task_id, _is_open()))):
+    if await has_open_run(db, task_id):
         raise Conflict(RUN_OPEN, code="run_open")
     run = ReviewRun(
         run_id=new_id(),
@@ -190,6 +189,14 @@ async def start_run(
     )
     await board.announce(db, task)
     return run
+
+
+async def has_open_run(db: AsyncSession, task_id: str) -> bool:
+    """Whether a model review of the task is queued or running. A run that
+    stopped making progress is failed first, so a dead worker never holds
+    the task for good. The caller holds the task's lock (``board.lock_task``)."""
+    await _fail_stale(db, task_id)
+    return bool(await db.scalar(select(exists().where(ReviewRun.task_id == task_id, _is_open()))))
 
 
 def _is_open() -> ColumnElement[bool]:

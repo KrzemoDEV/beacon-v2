@@ -417,6 +417,23 @@ def test_a_ledger_chunk_points_at_its_entry(panel: TestClient, seed: Seed) -> No
     assert data["excluded"] == ["retracted"]
 
 
+def test_a_chunk_of_a_quarantined_source_says_why_and_since_when(
+    panel: TestClient, seed: Seed, settings: Settings
+) -> None:
+    """The seed quarantines ``s-q`` with a raw row, so no audit row names who did it."""
+    (created_at,) = fetch(settings, "SELECT created_at FROM ledger_quarantine")[0]
+    listed = {c["id"]: c for c in all_chunks(panel)}
+    detail = panel.get(f"{BASE}/memory/{seed.ids['quarantined']}").json()
+
+    def note(c: dict[str, Any]) -> tuple[Any, ...]:
+        return (c["quarantined_reason"], c["quarantined_at"], c["quarantined_by"])
+
+    assert (detail["quarantined_reason"], detail["quarantined_by"]) == ("test", None)
+    assert datetime.fromisoformat(detail["quarantined_at"]) == created_at
+    assert note(listed[seed.ids["quarantined"]]) == note(detail)
+    assert note(listed[seed.ids["plain"]]) == (None, None, None)
+
+
 def test_a_task_chunk_points_at_its_task(panel: TestClient, seed: Seed) -> None:
     data = panel.get(f"{BASE}/memory/{seed.ids['task']}").json()
     assert data["source"]["kind"] == "task"

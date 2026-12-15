@@ -92,6 +92,60 @@ describe("the head card", () => {
   });
 });
 
+describe("Delete task…", () => {
+  test("asks first, says what goes with the task, deletes it and returns to the board", async () => {
+    const { fetchMock } = serve({}, {
+      "DELETE /api/tasks/t1": () => json(204, null),
+    });
+    const user = userEvent.setup();
+    const { router } = renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("button", { name: /More actions for Round totals/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Round totals?" });
+    expect(dialog).toHaveTextContent(/attempts, tool grants, execution specs and review drafts/);
+    expect(dialog).toHaveTextContent(/cannot be undone/);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+
+    await user.click(within(dialog).getByRole("button", { name: "Delete task" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/tasks"));
+    expect(fetchMock.mock.calls.filter(([url, init]) => url === "/api/tasks/t1" && init?.method === "DELETE")).toHaveLength(1);
+  });
+
+  test.each([
+    ["task_held", /A session holds this task/],
+    ["run_open", /A model review of this task is running/],
+    ["submit_in_flight", /A review of this task is on its way to GitHub/],
+    ["task_has_dependents", /Another task depends on this one/],
+  ])("a refusal with code %s says why in the panel's words and keeps the task", async (code, words) => {
+    serve(held(), { "DELETE /api/tasks/t1": () => json(409, { detail: "refused", code }) });
+    const user = userEvent.setup();
+    const { router } = renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("button", { name: /More actions for Round totals/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Round totals?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete task" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(words);
+    expect(router.state.location.pathname).toBe("/tasks/t1");
+  });
+
+  test("a refusal without a known code shows the server's words", async () => {
+    serve({}, { "DELETE /api/tasks/t1": () => json(404, { detail: "no task 't1'" }) });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+
+    await user.click(await screen.findByRole("button", { name: /More actions for Round totals/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Round totals?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete task" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("no task 't1'");
+  });
+});
+
 describe("the page's states", () => {
   test("an unknown task says so and offers the board", async () => {
     routeFetch({ "GET /api/tasks/t1": () => json(404, { detail: "no such task" }), "GET /api/sessions": () => json(200, []), "GET /api/projects": () => json(200, []) });
@@ -524,6 +578,19 @@ describe("the reply", () => {
     expect(within(card).getByRole("link", { name: "s1" })).toHaveAttribute("href", "/sessions/s1");
   });
 
+  test("is off before anything is sent when the session cannot be replied to, with the reason", async () => {
+    serve(held(), {
+      "GET /api/sessions": () =>
+        json(200, [session({ session_id: "s1", tool: "codex", can_reply: false, reply_blocked: "tool_unsupported" })]),
+    });
+    renderWithProviders("/tasks/t1");
+
+    const card = await screen.findByRole("region", { name: "Reply" });
+    await waitFor(() => expect(within(card).getByRole("textbox")).toBeDisabled());
+    expect(card).toHaveTextContent("Beacon cannot send text to a codex session.");
+    expect(within(card).getByRole("button", { name: /^Send/ })).toBeDisabled();
+  });
+
   test("a task nobody ever held has nobody to reply to", async () => {
     serve();
     renderWithProviders("/tasks/t1");
@@ -549,6 +616,18 @@ describe("on a phone", () => {
 
     await user.click(screen.getByRole("button", { name: /More actions/ }));
     expect(screen.getByRole("menuitem", { name: "Edit task" })).toBeInTheDocument();
+  });
+
+  test("Reply is unavailable, and says why, when the session cannot be replied to", async () => {
+    serve(held(), {
+      "GET /api/sessions": () =>
+        json(200, [session({ session_id: "s1", tool: "claude-code", can_reply: false, reply_blocked: "directives_off" })]),
+    });
+    renderWithProviders("/tasks/t1");
+
+    const reply = await screen.findByRole("button", { name: "Reply" });
+    await waitFor(() => expect(reply).toHaveAttribute("aria-disabled", "true"));
+    expect(reply).toHaveAccessibleDescription("Replies to sessions are switched off in this Beacon.");
   });
 
   test("a long brief is cut until the whole of it is asked for", async () => {

@@ -3,17 +3,12 @@ import { ChevronDownIcon } from "../icons";
 import { ChoiceGroup, ChoiceRow, ResponsiveOverlay } from "../ui";
 import { ModelIcon } from "./chatIcons";
 
-/** What each offered model is, from what the AI status says about it. */
-function describe(model: string, ai: AiStatus): string {
-  if (model === ai.default_model) return "Default model";
-  if (model === ai.fast_model) return "The fast model";
-  return "Also offered by the endpoint";
-}
-
 /**
  * The model a conversation talks to, and the way to change it: a button showing the model in
  * mono (and "default" when it is the server's), opening a Popover of `ChoiceRow`s on a desktop and
- * a BottomSheet on a phone. `value` is the conversation's own choice, `null` for the default.
+ * a BottomSheet on a phone. Each row carries the line the server gives for its model
+ * (`model_descriptions`: the operator's note, or what the default and the fast model are for).
+ * `value` is the conversation's own choice, `null` for the default.
  * It works before the first message too: the choice is then made when the conversation starts.
  * One offered model is no choice, so then there is no button.
  */
@@ -83,7 +78,13 @@ export function ModelPicker({
           }}
         >
           {ai.models.map((model) => (
-            <ChoiceRow key={model} value={model} label={model} description={describe(model, ai)} tone="idle" />
+            <ChoiceRow
+              key={model}
+              value={model}
+              label={model}
+              description={ai.model_descriptions[model] ?? undefined}
+              tone="idle"
+            />
           ))}
         </ChoiceGroup>
       )}

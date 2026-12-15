@@ -12,10 +12,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, projects
+from beacon.auth.principals import OWNER
 from beacon.config import Settings
 from beacon.db import create_engine
 from beacon.domain.status import SessionStatus
 from beacon.domain.tasks import TaskStatus
+from beacon.errors import Invalid
 from beacon.models import KbPage, Project, Task
 from tests.board_helpers import add_project, add_session, create, run_db
 from tests.conftest import post_event
@@ -59,10 +61,24 @@ def test_create_list_get_and_patch(user_client: TestClient) -> None:
     assert user_client.get("/api/projects/nope").status_code == 404
 
 
-@pytest.mark.parametrize("slug", ["Demo", "-demo", "de mo", "a" * 64, ""])
+# "demo\n": a `$`-anchored pattern accepts one trailing newline.
+@pytest.mark.parametrize("slug", ["Demo", "-demo", "de mo", "a" * 64, "", "demo\n"])
 def test_bad_slugs_are_refused(user_client: TestClient, slug: str) -> None:
     response = user_client.post("/api/projects", json={"slug": slug, "name": "X"})
     assert response.status_code == 400
+
+
+def test_a_kb_path_with_a_trailing_newline_is_refused_by_the_service(settings: Settings) -> None:
+    """The route normalises the path first; the service's own check must
+    hold for any other caller."""
+
+    async def go(db: AsyncSession) -> None:
+        await projects.create_project(
+            db, OWNER, slug="demo", name="Demo", kb_path="projects/demo\n"
+        )
+
+    with pytest.raises(Invalid, match="kb_path"):
+        run_db(settings, go)
 
 
 @pytest.mark.parametrize("kb_path", ["../etc", "projects/demo"])

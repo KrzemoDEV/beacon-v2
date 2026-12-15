@@ -156,6 +156,7 @@ def test_stats_of_an_empty_board(user_client: TestClient) -> None:
         "alerting": 0,
         "oldest_alert_at": None,
         "by_project": [],
+        "by_machine": [],
     }
 
 

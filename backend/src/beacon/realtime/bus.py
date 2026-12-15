@@ -18,12 +18,16 @@ Three properties worth knowing:
 * **Small.** Postgres rejects a payload of 8,000 bytes or more. A bigger message is
   sent as ``{"type": kind, "ref": id}`` and the listener re-reads it with
   the kind's registered *rehydrator*.
+
+A kind may also have a *follower*: a message the listener computes once and publishes after
+a batch of that kind (the session counts that go with a ``session`` frame), so no panel has
+to ask for it and a burst of changes costs one computation, not one per change or per panel.
 """
 
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
 import asyncpg
@@ -46,6 +50,9 @@ MAX_PAYLOAD_BYTES = 7999
 Rehydrator = Callable[[AsyncSession, str, Settings], Awaitable[Message | None]]
 rehydrators: dict[str, Rehydrator] = {}
 
+Follower = Callable[[AsyncSession, Settings], Awaitable[Message]]
+followers: dict[str, Follower] = {}
+
 
 def rehydrator(kind: str) -> Callable[[Rehydrator], Rehydrator]:
     """Register how to rebuild a ``kind`` message from its ref, for messages
@@ -53,6 +60,17 @@ def rehydrator(kind: str) -> Callable[[Rehydrator], Rehydrator]:
 
     def decorator(fn: Rehydrator) -> Rehydrator:
         rehydrators[kind] = fn
+        return fn
+
+    return decorator
+
+
+def follower(kind: str) -> Callable[[Follower], Follower]:
+    """Register the message to publish after messages of ``kind``: it is built from the database
+    once per batch, after the change is committed (a notification is delivered only then)."""
+
+    def decorator(fn: Follower) -> Follower:
+        followers[kind] = fn
         return fn
 
     return decorator
@@ -119,6 +137,7 @@ class Listener:
         *,
         channel: str = CHANNEL,
         check_seconds: float = 30.0,
+        follow_seconds: float = 0.5,
     ) -> None:
         self.dsn = asyncpg_dsn(database_url)
         self.hub = hub
@@ -126,12 +145,20 @@ class Listener:
         self.settings = settings
         self.channel = channel
         self.check_seconds = check_seconds
+        # The least time between two runs of one follower: changes that arrive in between
+        # are answered by one run after it.
+        self.follow_seconds = follow_seconds
         self.connection: asyncpg.Connection | None = None
         self.connected = asyncio.Event()
         # Strong references to rehydration tasks: asyncio keeps only weak
         # ones, and a task nobody references can be garbage-collected
         # before it finishes.
         self._tasks: set[asyncio.Task[None]] = set()
+        # The kinds whose follower is running or waiting out its interval, and those that
+        # changed again meanwhile.
+        self._following: set[str] = set()
+        self._changed: set[str] = set()
+        self._follow_tasks: set[asyncio.Task[None]] = set()
 
     def _on_notification(self, connection: object, pid: int, channel: str, payload: str) -> None:
         # asyncpg calls this in the event loop's own thread, synchronously:
@@ -145,11 +172,44 @@ class Listener:
         if not isinstance(message, dict):
             return
         if "ref" in message and len(message) == 2:
-            task = asyncio.get_running_loop().create_task(self._rehydrate(message))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self._spawn(self._rehydrate(message), self._tasks)
             return
+        self._publish(message)
+
+    def _spawn(self, work: Coroutine[Any, Any, None], tasks: set[asyncio.Task[None]]) -> None:
+        task = asyncio.get_running_loop().create_task(work)
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    def _publish(self, message: Message) -> None:
         self.hub.publish(message)
+        kind = str(message.get("type"))
+        if kind in followers:
+            if kind in self._following:
+                self._changed.add(kind)
+            else:
+                self._following.add(kind)
+                self._spawn(self._follow(kind), self._follow_tasks)
+
+    async def _follow(self, kind: str) -> None:
+        """Publish ``kind``'s follower message now, and once more after ``follow_seconds`` if
+        another message of the kind arrived since the last run started."""
+        try:
+            while True:
+                self._changed.discard(kind)
+                try:
+                    async with self.sessions() as db:
+                        message = await followers[kind](db, self.settings)
+                except Exception:
+                    # Nobody awaits this task; the next change tries again.
+                    log.exception("cannot build the follower of a %s message", kind)
+                else:
+                    self.hub.publish(message)
+                await asyncio.sleep(self.follow_seconds)
+                if kind not in self._changed:
+                    return
+        finally:
+            self._following.discard(kind)
 
     async def _rehydrate(self, message: Message) -> None:
         fn = rehydrators.get(str(message.get("type")))
@@ -164,7 +224,7 @@ class Listener:
             log.exception("cannot rehydrate a %s notification", message.get("type"))
             return
         if full is not None:
-            self.hub.publish(full)
+            self._publish(full)
 
     def on_reconnected(self) -> None:
         """Called after every successful reconnect (not the first connect).
@@ -187,6 +247,14 @@ class Listener:
 
     async def run(self) -> None:
         """Listen forever, reconnecting with backoff. Cancel the task to stop."""
+        try:
+            await self._listen()
+        finally:
+            # A follower sleeps between runs: end it with the listener.
+            for task in list(self._follow_tasks):
+                task.cancel()
+
+    async def _listen(self) -> None:
         delay = 1.0
         first = True
         while True:

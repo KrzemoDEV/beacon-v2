@@ -11,16 +11,18 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import OWNER
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
-from beacon.domain.reviews import ReviewEvent, work_branch
-from beacon.errors import Conflict
+from beacon.domain.reviews import CommentSide, ReviewEvent, work_branch
+from beacon.errors import Conflict, NotFound
 from beacon.github.client import GitHubClient, SubmittedReview
-from beacon.reviews import submit
+from beacon.reviews import drafts, submit
+from beacon.reviews.drafts import DraftIn
 from beacon.reviews.submit import PENDING_STALE_AFTER, STALE_PENDING_ERROR, SubmitIn
-from tests.board_helpers import fetch
+from tests.board_helpers import fetch, race_a_delete
 from tests.conftest import enroll_machine
 from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, make_key_pair
 from tests.review_helpers import (
@@ -684,6 +686,24 @@ def test_two_submits_at_once_post_one_review(
     assert [row.state for row in review_rows(gh)] == ["submitted"]
 
 
+def test_a_draft_added_while_its_task_is_deleted_is_a_404_not_a_500(
+    client: TestClient, gh: Settings, fake: FakeGitHub
+) -> None:
+    github = GitHubClient(gh, transport=fake.transport())
+    body = DraftIn(path="src/app.py", line=11, side=CommentSide.RIGHT, body="Why?")
+
+    async def add(db: AsyncSession) -> None:
+        try:
+            await drafts.add_draft(db, OWNER, github, TASK, body, settings=gh)
+        finally:
+            await github.close()
+
+    raised = race_a_delete(gh, TASK, add)
+
+    assert isinstance(raised, NotFound), raised
+    assert comment_rows(gh) == []
+
+
 # --- consulting the session -------------------------------------------------------------
 
 
@@ -724,6 +744,42 @@ def test_a_question_about_a_whole_file_names_no_line(client: TestClient, gh: Set
     assert response.status_code == 201, response.text
     (row,) = fetch(gh, "SELECT payload FROM directives")
     assert row.payload["text"] == f"About logo.png on branch {work_branch(TASK)} (PR #1): Why?"
+
+
+def test_a_question_without_a_path_is_about_the_whole_pull_request(
+    client: TestClient, gh: Settings
+) -> None:
+    add_assignment(gh, "s1", claimed_ago=timedelta(hours=1), assignment_id="a1")
+
+    response = client.post(f"{URL}/consult", json={"question": "Why two commits?"})
+
+    assert response.status_code == 201, response.text
+    (row,) = fetch(gh, "SELECT payload FROM directives")
+    assert row.payload["text"] == (
+        f"About the pull request (PR #1) on branch {work_branch(TASK)}: Why two commits?"
+    )
+    assert "review.consult" in audit_actions(gh)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"line": 3, "question": "Why?"},
+        {"path": None, "line": 3, "question": "Why?"},
+        {"question": "x" * 4001},
+        {"question": ""},
+    ],
+    ids=["line-without-path", "null-path-with-line", "too-long", "empty"],
+)
+def test_a_whole_pull_request_question_is_bounded_and_names_no_line(
+    client: TestClient, gh: Settings, body: dict[str, Any]
+) -> None:
+    add_assignment(gh, "s1", claimed_ago=timedelta(hours=1), assignment_id="a1")
+
+    response = client.post(f"{URL}/consult", json=body)
+
+    assert response.status_code == 422
+    assert fetch(gh, "SELECT count(*) FROM directives")[0][0] == 0
 
 
 def test_a_question_without_a_session_is_409(client: TestClient, gh: Settings) -> None:

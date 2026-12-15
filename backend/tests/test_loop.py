@@ -332,3 +332,25 @@ def test_a_reload_shows_the_tool_lines_the_stream_sent(
     # Other roles carry neither.
     others = [m for m in detail["messages"] if m["role"] != "tool"]
     assert {(m["preview"], m["tool_ok"]) for m in others} == {(None, None)}
+
+
+def test_an_over_long_tool_name_is_stored_cut_and_the_call_refused(
+    ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    # The name is the model's output: nothing bounds it but the model. A real
+    # tool name is at most 128 characters (the same rule as task tool grants).
+    long_name = "list_sessions" + "x" * 500
+    cid = new_conversation(ai_settings)
+    fake_ai.script.extend([Reply(tool_calls=[ToolCall(long_name, {})]), Reply(text="Sorry.")])
+
+    events = turn(ai_settings, cid)
+
+    [call] = [e.data for e in events if e.kind == "tool_call"]
+    [result] = [e.data for e in events if e.kind == "tool_result"]
+    rows = stored(ai_settings, cid)
+    [tool] = [r for r in rows if r.role == "tool"]
+    [asked] = [r for r in rows if r.role == "assistant" and r.tool_calls]
+    cut = long_name[: loop.MAX_TOOL_NAME - 1] + "…"
+    assert (tool.tool_name, call["name"], result["name"], result["ok"]) == (cut, cut, cut, False)
+    assert asked.tool_calls[0]["function"]["name"] == cut
+    assert long_name not in fake_ai.chat_requests[1]["messages"][-1]["content"]

@@ -28,8 +28,8 @@ test("the guidelines count is the number of list items, whatever the lists", () 
 });
 
 describe("the sentence under 'proposals wait for you'", () => {
-  const replaces = { project: "demo", subject: "invoices/rounding", kb_ref: null, accepted: ledgerEntry({ seq: 101 }), proposal: ledgerEntry({ type: "decision" }) };
-  const fresh = { project: "demo", subject: "workers/retries", kb_ref: null, accepted: null, proposal: ledgerEntry({ type: "convention" }) };
+  const replaces = { project: "demo", subject: "invoices/rounding", kb_ref: null, adr_preview_available: false, accepted: ledgerEntry({ seq: 101 }), proposal: ledgerEntry({ type: "decision" }) };
+  const fresh = { project: "demo", subject: "workers/retries", kb_ref: null, adr_preview_available: false, accepted: null, proposal: ledgerEntry({ type: "convention" }) };
 
   test("names what each proposal replaces or starts, then what a verdict does", () => {
     expect(proposalSummary([replaces, fresh])).toBe(

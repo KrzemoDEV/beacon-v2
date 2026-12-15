@@ -208,21 +208,49 @@ test("Needs you lists the alerting sessions, the longest wait first, on cards th
   expect(within(card).getByText("waiting")).toBeInTheDocument();
 });
 
-test("a waiting session offers Reply, a failed one Copy ID; both Ack", async () => {
+test("a card offers Reply when the server says a reply would be accepted, Copy ID when it would not; both Ack", async () => {
   routes({
     "GET /api/sessions": () =>
       json(200, [
         waiting("w", "2026-11-21T12:08:00Z", { machine: "studio" }),
-        waiting("e", "2026-11-21T12:00:00Z", { machine: "build-box", status: "error", last_message: "pytest: 3 failed" }),
+        // Not by status: a failed session can be replied to, and a waiting one that cannot is not offered Reply.
+        waiting("e", "2026-11-21T12:06:00Z", { machine: "build-box", status: "error", last_message: "pytest: 3 failed" }),
+        waiting("c", "2026-11-21T12:04:00Z", { machine: "codex-box", tool: "codex", can_reply: false, reply_blocked: "tool_unsupported" }),
+        waiting("d", "2026-11-21T12:02:00Z", { machine: "off-box", status: "done", can_reply: false, reply_blocked: "directives_off" }),
       ]),
   });
   renderWithProviders("/sessions");
 
   const card = await needsYou();
   expect(within(card).getByRole("link", { name: "Reply to studio \u00b7 beacon" })).toHaveAttribute("href", "/sessions/w");
-  expect(within(card).queryByRole("link", { name: /Reply to build-box/ })).not.toBeInTheDocument();
-  expect(within(card).getByRole("button", { name: "Copy ID of build-box \u00b7 beacon" })).toBeInTheDocument();
-  expect(within(card).getAllByRole("button", { name: /^Ack/ })).toHaveLength(2);
+  expect(within(card).getByRole("link", { name: "Reply to build-box \u00b7 beacon" })).toHaveAttribute("href", "/sessions/e");
+  expect(within(card).queryByRole("link", { name: /Reply to codex-box/ })).not.toBeInTheDocument();
+  expect(within(card).getByRole("button", { name: "Copy ID of codex-box \u00b7 beacon" })).toBeInTheDocument();
+  expect(within(card).queryByRole("link", { name: /Reply to off-box/ })).not.toBeInTheDocument();
+  expect(within(card).getByRole("button", { name: "Copy ID of off-box \u00b7 beacon" })).toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: "Copy ID of studio \u00b7 beacon" })).not.toBeInTheDocument();
+  expect(within(card).getAllByRole("button", { name: /^Ack/ })).toHaveLength(4);
+});
+
+test("a card says what a waiting session waits for, as the server says it", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        waiting("p", "2026-11-21T12:08:00Z", { machine: "studio", waiting_for: "permission" }),
+        waiting("i", "2026-11-21T12:06:00Z", { machine: "build-box", waiting_for: "input" }),
+        // Words never decide: this one only talks about permission.
+        waiting("t", "2026-11-21T12:04:00Z", { machine: "chatty", waiting_for: "input", last_message: "May I have permission to continue?" }),
+      ]),
+  });
+  renderWithProviders("/sessions");
+
+  const card = await needsYou();
+  const tags = (machine: string) =>
+    within(within(card).getByRole("heading", { name: new RegExp(`^${machine}`) }).closest("article")!);
+  expect(tags("studio").getByText("asks permission")).toBeInTheDocument();
+  expect(tags("build-box").getByText("waits for you")).toBeInTheDocument();
+  expect(tags("chatty").getByText("waits for you")).toBeInTheDocument();
+  expect(tags("chatty").queryByText("asks permission")).not.toBeInTheDocument();
 });
 
 test("ledger proposals waiting are counted under Needs you and link to Review", async () => {
@@ -404,11 +432,16 @@ test("a tab with no sessions says so and offers all of them", async () => {
   expect(within(await monitor()).getByRole("table")).toBeInTheDocument();
 });
 
-test("a streamed session update replaces its row, and the counts are read again", async () => {
-  const fetchMock = routes({ "GET /api/sessions": () => json(200, [session()]) });
+test("a streamed session update replaces its row, and the counts frame that follows it sets the counts", async () => {
+  const fetchMock = routes({
+    "GET /api/sessions": () => json(200, [session()]),
+    "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 0 } })),
+  });
   renderWithProviders("/sessions");
   act(() => FakeEventSource.latest().emit("hello", {}));
   await within(await monitor()).findByText("working");
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  await within(tabs).findByRole("radio", { name: /^Working\s*1$/ });
   const statsCalls = () => fetchMock.mock.calls.filter(([url]) => url === "/api/sessions/stats").length;
   const before = statsCalls();
 
@@ -419,10 +452,17 @@ test("a streamed session update replaces its row, and the counts are read again"
     last_event_received_at: "2026-11-21T12:01:00Z",
   });
   act(() => FakeEventSource.latest().emit("session", { type: "session", session: update }));
-
   expect(await within(await monitor()).findByText("waiting")).toBeInTheDocument();
-  // A `session` frame changes only the list: the tiles and tabs read their numbers again.
-  await vi.waitFor(() => expect(statsCalls()).toBeGreaterThan(before), { timeout: 3000 });
+  const stats = sessionStats({ alerting: 1, by_status: { working: 0, waiting: 1, error: 0, idle: 0, done: 0 } });
+  act(() => FakeEventSource.latest().emit("session_stats", { type: "session_stats", stats }));
+
+  // The frame's numbers are the tabs' and tiles': nothing asks the server for them, then or later.
+  expect(await within(tabs).findByRole("radio", { name: /^Waiting\s*1$/ })).toBeInTheDocument();
+  expect(within(tabs).getByRole("radio", { name: /^Working\s*0$/ })).toBeInTheDocument();
+  expect(await screen.findByRole("group", { name: "Needs you" })).toHaveTextContent("1");
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  expect(statsCalls()).toBe(before);
+  expect(within(tabs).getByRole("radio", { name: /^Waiting\s*1$/ })).toBeInTheDocument();
 });
 
 test("the status tab lives in the address: choosing one writes it, opening a link picks it", async () => {
@@ -454,24 +494,31 @@ test("an unknown status in the address shows every session", async () => {
   expect(within(tabs).getByRole("radio", { name: /^All/ })).toBeChecked();
 });
 
-test("a burst of session frames makes the tiles read their counts once, not once per tile", async () => {
-  const fetchMock = routes({ "GET /api/sessions": () => json(200, [session()]) });
+test("a session frame keeps a status tab's own list current without reading it again", async () => {
+  const stuck = waiting("w", "2026-11-21T12:08:00Z", { machine: "studio" });
+  const fetchMock = routes({
+    "GET /api/sessions": () => json(200, [stuck]),
+    "GET /api/sessions?status=waiting": () => json(200, [stuck]),
+    "GET /api/sessions/stats": () =>
+      json(200, sessionStats({ alerting: 1, by_status: { working: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
+  });
+  const user = userEvent.setup();
   renderWithProviders("/sessions");
-  act(() => FakeEventSource.latest().emit("hello", {}));
-  await within(await monitor()).findByText("working");
-  const statsCalls = () => fetchMock.mock.calls.filter(([url]) => url === "/api/sessions/stats").length;
-  await vi.waitFor(() => expect(statsCalls()).toBeGreaterThan(0));
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  const before = statsCalls();
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  await user.click(await within(tabs).findByRole("radio", { name: /^Waiting\s*600$/ }));
+  await within(await monitor()).findByRole("link", { name: "studio, open session" });
+  const listCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("status=waiting")).length;
+  const before = listCalls();
 
-  for (const at of ["12:01", "12:02", "12:03"]) {
-    const update = session({ last_event_received_at: `2026-11-21T${at}:00Z`, last_message: `step ${at}` });
-    act(() => FakeEventSource.latest().emit("session", { type: "session", session: update }));
-  }
+  // Another waiting session arrives; the first goes back to work.
+  const arrived = waiting("n", "2026-11-21T12:09:00Z", { machine: "build-box" });
+  act(() => FakeEventSource.latest().emit("session", { type: "session", session: arrived }));
+  act(() => FakeEventSource.latest().emit("session", { type: "session", session: { ...stuck, status: "working", alerting: false } }));
 
-  await vi.waitFor(() => expect(statsCalls()).toBeGreaterThan(before), { timeout: 3000 });
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  expect(statsCalls() - before).toBe(1);
+  const table = within(await monitor()).getByRole("table");
+  expect(await within(table).findByRole("link", { name: "build-box, open session" })).toBeInTheDocument();
+  expect(within(table).queryByRole("link", { name: "studio, open session" })).not.toBeInTheDocument();
+  expect(listCalls()).toBe(before);
 });
 
 test("an Ack on a status tab that asks the server for its list shows in that list", async () => {
@@ -656,11 +703,106 @@ describe("on a phone", () => {
     const user = userEvent.setup();
     routes({
       "GET /api/sessions": () =>
-        json(200, [waiting("01a25288-09e2", "2026-11-21T12:08:00Z", { machine: "studio", project: "mopla", status: "error" })]),
+        json(200, [
+          waiting("01a25288-09e2", "2026-11-21T12:08:00Z", {
+            machine: "studio",
+            project: "mopla",
+            status: "error",
+            can_reply: false,
+            reply_blocked: "directives_off",
+          }),
+        ]),
     });
     renderWithProviders("/sessions");
 
     await user.click(await screen.findByRole("button", { name: "Copy ID of studio \u00b7 mopla" }));
     expect(await navigator.clipboard.readText()).toBe("01a25288-09e2");
   });
+});
+
+// --- a machine's sessions ----------------------------------------------------------------------------
+
+const machineShare = (machine: string, by_status: Partial<ReturnType<typeof sessionStats>["by_status"]>) => ({
+  machine,
+  stale: 0,
+  alerting: 0,
+  oldest_alert_at: null,
+  by_status: { working: 0, waiting: 0, error: 0, idle: 0, done: 0, ...by_status },
+});
+
+test("?machine= shows one machine's sessions under a chip that removes the filter", async () => {
+  const user = userEvent.setup();
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        session({ session_id: "a", machine: "alpha", status: "working" }),
+        waiting("b", "2026-11-21T12:08:00Z", { machine: "beta" }),
+        session({ session_id: "c", machine: "beta", status: "idle" }),
+      ]),
+    "GET /api/sessions/stats": () =>
+      json(
+        200,
+        sessionStats({
+          by_status: { working: 1, waiting: 1, error: 0, idle: 1, done: 0 },
+          by_machine: [machineShare("alpha", { working: 1 }), machineShare("beta", { waiting: 1, idle: 1 })],
+        }),
+      ),
+  });
+  const { router } = renderWithProviders("/sessions?machine=beta&status=waiting");
+
+  const table = within(await monitor()).getByRole("table");
+  expect(await within(table).findByRole("link", { name: "beta, open session" })).toBeInTheDocument();
+  expect(within(table).queryByRole("link", { name: "alpha, open session" })).not.toBeInTheDocument();
+  // Counts are the machine's: All = its two sessions, not the fleet's three.
+  const tabs = within(await monitor()).getByRole("radiogroup", { name: "Sessions by status" });
+  expect(await within(tabs).findByRole("radio", { name: /^All\s*2$/ })).toBeInTheDocument();
+  // Needs you lists only its sessions.
+  const card = await needsYou();
+  expect(within(card).getByRole("heading", { name: /^beta/ })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: /^Machine \u00b7 beta/ }));
+
+  // The chip goes, the status tab stays in the address, every machine is back.
+  expect(router.state.location.search).toBe("?status=waiting");
+  expect(screen.queryByRole("button", { name: /^Machine \u00b7/ })).not.toBeInTheDocument();
+});
+
+test("a machine with more sessions than the page holds asks the server for its own list", async () => {
+  const mine = [session({ session_id: "old", machine: "alpha", status: "done" })];
+  const fetchMock = routes({
+    "GET /api/sessions": () => json(200, [session({ session_id: "new", machine: "beta" })]),
+    "GET /api/sessions?machine=alpha": () => json(200, mine),
+    "GET /api/sessions/stats": () =>
+      json(
+        200,
+        sessionStats({
+          by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 1 },
+          by_machine: [machineShare("alpha", { done: 1 }), machineShare("beta", { working: 1 })],
+        }),
+      ),
+  });
+  renderWithProviders("/sessions?machine=alpha");
+
+  const table = within(await monitor()).getByRole("table");
+  expect(await within(table).findByRole("link", { name: "alpha, open session" })).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledWith("/api/sessions?machine=alpha", expect.anything());
+});
+
+test("a machine nothing is known about says so, with a way back to every machine", async () => {
+  const user = userEvent.setup();
+  routes({ "GET /api/sessions": () => json(200, [session({ machine: "alpha" })]) });
+  const { router } = renderWithProviders("/sessions?machine=ghost");
+
+  const empty = await monitor();
+  expect(await within(empty).findByText("No sessions on ghost")).toBeInTheDocument();
+  await user.click(within(empty).getByRole("button", { name: "Show all machines" }));
+  expect(router.state.location.search).toBe("");
+});
+
+test("something that is not a machine name in the address is ignored", async () => {
+  routes({ "GET /api/sessions": () => json(200, [session({ machine: "alpha" })]) });
+  renderWithProviders("/sessions?machine=../etc");
+
+  expect(await within(await monitor()).findByRole("link", { name: "alpha, open session" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Machine \u00b7/ })).not.toBeInTheDocument();
 });

@@ -181,6 +181,15 @@
   font: 600 var(--text-sm) / 1 var(--font-sans);
   color: var(--color-ink-muted);
 }
+/* A machine with sessions links to the board filtered to it. */
+a.mach-sessions {
+  min-height: 32px;
+  color: var(--color-ink);
+  border-radius: var(--radius-md);
+}
+a.mach-sessions:hover {
+  text-decoration: underline;
+}
 
 /* --- The agent row -------------------------------------------------------------------------- */
 .mach-agent {
@@ -444,6 +453,9 @@
   .mach-sessions {
     padding-inline: 4px;
     white-space: nowrap;
+  }
+  a.mach-sessions {
+    min-height: 44px;
   }
   .mach-row,
   .mach-revoked {

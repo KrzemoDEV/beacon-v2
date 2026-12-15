@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ledger.filters import STATUS_BUCKETS, bucket_sql
-from beacon.ledger.queries import ALL_VISIBILITIES, entries_sql, hidden_filter
+from beacon.ledger.queries import ALL_VISIBILITIES, MATCHES, entries_sql, hidden_filter
 from beacon.ledger.schema import EntryType
 
 ENTRY_TYPES: tuple[str, ...] = get_args(EntryType)
@@ -40,27 +40,29 @@ class LedgerCounts:
     by_type: dict[str, TypeCounts]
 
 
-def _counts_sql() -> str:
+def _counts_sql(*, search: bool) -> str:
     # One ``count(*) FILTER (WHERE …)`` column per bucket, in one pass over
     # both tables. The panel sees hidden entries, hence include_hidden=True.
+    # A search reads the permanent log only, as the list's search does.
     columns = ", ".join(
         f"count(*) FILTER (WHERE {bucket_sql(b, include_hidden=True)}) AS {b}"
         for b in STATUS_BUCKETS
     )
+    rows = entries_sql(MATCHES, ephemeral=False) if search else entries_sql("TRUE")
     return (
         f"SELECT t.type, count(*) AS total, max(t.recorded_at) AS last_recorded_at, {columns} "
-        f"FROM ({entries_sql('TRUE')}) t GROUP BY t.type"
+        f"FROM ({rows}) t GROUP BY t.type"
     )
 
 
-async def panel_counts(db: AsyncSession, project_id: str, *, now: datetime) -> LedgerCounts:
+async def panel_counts(
+    db: AsyncSession, project_id: str, *, now: datetime, q: str | None = None
+) -> LedgerCounts:
     """Type × status counts over the whole ledger (live status entries
-    included, as the list shows them). Panel only: see the module docstring."""
-    rows = (
-        await db.execute(
-            text(_counts_sql()), {"pid": project_id, "vis": list(ALL_VISIBILITIES), "now": now}
-        )
-    ).mappings()
+    included, as the list shows them), or over the entries the full-text
+    search ``q`` finds. Panel only: see the module docstring."""
+    params = {"pid": project_id, "vis": list(ALL_VISIBILITIES), "now": now, "q": q}
+    rows = (await db.execute(text(_counts_sql(search=q is not None)), params)).mappings()
     by_type = dict.fromkeys(ENTRY_TYPES, TypeCounts())
     last: datetime | None = None
     for row in rows:

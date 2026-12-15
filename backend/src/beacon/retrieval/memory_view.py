@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.ai.client import AiClient
 from beacon.config import Settings
 from beacon.ledger.queries import visibilities
+from beacon.ledger.review import QuarantineNote, quarantine_notes
 from beacon.retrieval import search
 from beacon.retrieval.exclusions import (
     KB_PAGE_SHARED,
@@ -67,6 +68,11 @@ class ChunkSummary:
     embedded: bool
     preview: str
     excluded: list[Excluded]
+    # Set for a chunk of a quarantined source's ledger entry
+    # (``ledger.review.QuarantineNote``).
+    quarantined_reason: str | None = None
+    quarantined_at: datetime | None = None
+    quarantined_by: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +98,9 @@ class ChunkDetail:
     content: str
     truncated: bool
     source: Source | None
+    quarantined_reason: str | None = None
+    quarantined_at: datetime | None = None
+    quarantined_by: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,14 +137,16 @@ CHUNK_SKIPPED: Final = (
     f"({LEDGER_RETRACTED} OR {LEDGER_QUARANTINED} OR {_PRIVATE} OR {_NOT_SHARED})"
 )
 
-# The columns both the list and the detail show, with the flags.
+# The columns both the list and the detail show, with the flags, and who
+# wrote a ledger chunk's entry (for the quarantine that hides it).
 _CHUNK_COLUMNS = f"""
     e.id, e.source_kind, e.source_id, e.chunk_no, e.session_id, e.visibility, e.source_at,
     e.embedding IS NOT NULL AS embedded,
     {LEDGER_RETRACTED} AS retracted,
     {LEDGER_QUARANTINED} AS quarantined,
     {_PRIVATE} AS private,
-    {_NOT_SHARED} AS not_shared
+    {_NOT_SHARED} AS not_shared,
+    l.machine_id AS ledger_machine_id, l.session_id AS ledger_session_id
 """
 # The flags read ``l`` and ``:vis`` (the agents' ``visibilities``).
 CHUNK_FROM: Final = f"""
@@ -152,6 +163,26 @@ def _excluded(row: Row[Any]) -> list[Excluded]:
         ("not_shared", row.not_shared),
     ]
     return [reason for reason, applies in flags if applies]
+
+
+@dataclass(frozen=True, slots=True)
+class _Writer:
+    """Who wrote a ledger chunk's entry (``review.Sourced``)."""
+
+    machine_id: str | None
+    session_id: str | None
+
+
+async def _quarantine_notes(
+    db: AsyncSession, project_id: str, rows: Sequence[Row[Any]]
+) -> dict[int, QuarantineNote]:
+    """Why the quarantined rows' sources are quarantined, by chunk id."""
+    writers = {
+        row.id: _Writer(row.ledger_machine_id, row.ledger_session_id)
+        for row in rows
+        if row.quarantined
+    }
+    return await quarantine_notes(db, project_id, writers)
 
 
 async def chunks(
@@ -203,12 +234,14 @@ async def chunks(
     """
     # One row more than a page tells whether there is a next page.
     rows = (await db.execute(text(sql), params)).all()
-    page = [_summary(row) for row in rows[:PAGE_SIZE]]
+    shown = rows[:PAGE_SIZE]
+    notes = await _quarantine_notes(db, project_id, shown)
+    page = [_summary(row, notes.get(row.id)) for row in shown]
     next_before = page[-1].id if len(rows) > PAGE_SIZE else None
     return ChunkPage(chunks=page, next_before=next_before, total=total or 0)
 
 
-def _summary(row: Row[Any]) -> ChunkSummary:
+def _summary(row: Row[Any], note: QuarantineNote | None) -> ChunkSummary:
     return ChunkSummary(
         id=row.id,
         kind=row.source_kind,
@@ -220,6 +253,9 @@ def _summary(row: Row[Any]) -> ChunkSummary:
         embedded=row.embedded,
         preview=row.preview,
         excluded=_excluded(row),
+        quarantined_reason=note.reason if note else None,
+        quarantined_at=note.at if note else None,
+        quarantined_by=note.by if note else None,
     )
 
 
@@ -245,6 +281,7 @@ async def chunk(db: AsyncSession, project_id: str, chunk_id: int) -> ChunkDetail
     ).one_or_none()
     if row is None:
         return None
+    note = (await _quarantine_notes(db, project_id, [row])).get(row.id)
     return ChunkDetail(
         id=row.id,
         kind=row.source_kind,
@@ -258,6 +295,9 @@ async def chunk(db: AsyncSession, project_id: str, chunk_id: int) -> ChunkDetail
         content=row.content,
         truncated=row.truncated,
         source=_source(row.source_kind, row.source_id, row.session_id),
+        quarantined_reason=note.reason if note else None,
+        quarantined_at=note.at if note else None,
+        quarantined_by=note.by if note else None,
     )
 
 

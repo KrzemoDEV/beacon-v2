@@ -169,7 +169,6 @@ export function DiffView({
                             taskId={taskId}
                             file={file}
                             target={place}
-                            files={page.files}
                             sessionId={page.consult_session_id}
                             phone={phone}
                             onClose={close}

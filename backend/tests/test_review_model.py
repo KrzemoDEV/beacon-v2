@@ -13,7 +13,7 @@ import pytest
 
 from beacon.ai import budget
 from beacon.config import Settings
-from beacon.domain.reviews import CommentSide, Verdict
+from beacon.domain.reviews import MAX_FINDING_TITLE, CommentSide, Verdict
 from beacon.github.client import PrFile, ReviewCommentIn
 from beacon.github.snapshot import RepoSnapshot
 from beacon.review_model import client as review_client
@@ -25,6 +25,7 @@ from beacon.review_model.client import (
 )
 from beacon.review_model.context import REMOVED_NAMES_NOTE, ReviewUnit, build_units
 from beacon.review_model.review import (
+    CONSOLIDATION_INSTRUCTIONS,
     DEFAULT_GUIDELINES,
     MAX_COMMENT_CHARS,
     MAX_COMMENTS,
@@ -696,6 +697,55 @@ def test_nul_characters_never_reach_the_database(
 
     assert result.summary == "Fine."
     assert drafts_of(result) == [comment(body="Say why.")]
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        ("Greeting changed without a test", "Greeting changed without a test"),
+        ("  Two\nlines\tof title  ", "Two lines of title"),
+        ("t" * (MAX_FINDING_TITLE + 40), "t" * (MAX_FINDING_TITLE - 1) + "…"),
+        ("Bell\x07 and\x00 NUL", "Bell and NUL"),
+        ("", None),
+        ("  \n ", None),
+        (None, None),
+        (42, None),
+        (["a list"], None),
+    ],
+    ids=[
+        "plain",
+        "on-one-line",
+        "too-long",
+        "control-characters",
+        "empty",
+        "blank",
+        "null",
+        "a-number",
+        "a-list",
+    ],
+)
+def test_a_finding_keeps_a_short_one_line_title_and_a_bad_title_costs_only_the_title(
+    fake: FakeOpenAI, review_settings: Settings, given: Any, kept: str | None
+) -> None:
+    fake.script.append(answer(comments=[as_json(comment()) | {"title": given}]))
+
+    result = run_unit(review_settings)
+
+    assert drafts_of(result) == [comment()]
+    assert [finding.title for finding in result.comments] == [kept]
+
+
+def test_a_finding_without_a_title_key_has_none_and_the_prompts_ask_for_one(
+    fake: FakeOpenAI, review_settings: Settings
+) -> None:
+    fake.script.append(answer(comments=[as_json(comment())]))
+
+    result = run_unit(review_settings)
+
+    system, _ = prompt(fake)
+    assert [finding.title for finding in result.comments] == [None]
+    assert '"title"' in system and f"at most {MAX_FINDING_TITLE} characters" in system
+    assert '"title"' in CONSOLIDATION_INSTRUCTIONS
 
 
 # --- the consolidation ---------------------------------------------------------------

@@ -24,26 +24,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from beacon import projects
-from beacon.agents.linking import started_by_beacon
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.schemas import (
     EventPage,
     EventSummary,
+    MachineSessionStats,
     ProjectSessionStats,
     SessionDetail,
     SessionStats,
     SessionSummary,
     StatusCounts,
 )
-from beacon.board.messages import reply_blocked
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.domain.sessions import acknowledge_session
+from beacon.domain.sessions import acknowledge_session, summarize
 from beacon.domain.status import ALERT_STATUSES, SessionStatus
-from beacon.errors import Unprocessable
+from beacon.errors import NotFound, Unprocessable
 from beacon.hub import Message
-from beacon.models import AgentSession, Event, Project, Timestamp
-from beacon.realtime.bus import rehydrator
+from beacon.machines import MACHINE_NAME
+from beacon.models import AgentSession, Event, Machine, Project, Timestamp
+from beacon.realtime.bus import follower, rehydrator
 
 # Every route in this router needs a logged-in user.
 router = APIRouter(prefix="/sessions", tags=["sessions"], dependencies=[CurrentUser])
@@ -66,25 +66,34 @@ async def _session_message(db: AsyncSession, session_id: str, settings: Settings
     row = await db.get(AgentSession, session_id)
     if row is None:
         return None
-    summary = await _summary(db, row, settings)
+    [summary] = await summarize(db, [row], settings)
     return {"type": "session", "session": summary.model_dump(mode="json")}
 
 
-async def _summary(
-    db: AsyncSession, row: AgentSession, settings: Settings, *, full_message: bool = False
-) -> SessionSummary:
-    linked = await started_by_beacon(db, [row.session_id])
-    stale_after = await projects.stale_after_for(db, row.project_id, settings.stale_after)
-    return SessionSummary.build(
-        row,
-        utcnow(),
-        stale_after,
-        started_by_beacon=bool(linked),
-        full_message=full_message,
-    )
+@follower("session")
+async def _session_stats_message(db: AsyncSession, settings: Settings) -> Message:
+    """The counts to send after a batch of ``session`` frames, so a panel never re-reads them."""
+    stats = await compute_stats(db, settings)
+    return {"type": "session_stats", "stats": stats.model_dump(mode="json")}
 
 
 LIST_LIMIT = 500
+
+
+async def _require_machine(db: AsyncSession, name: str) -> None:
+    """404 for a machine name nothing knows, so a typo is not mistaken for "a machine with no
+    sessions". A machine counts as known by its enrollment (revoked ones keep their sessions) or
+    by a session that reported under the name."""
+    known = await db.scalar(
+        select(
+            or_(
+                exists().where(Machine.name == name),
+                exists().where(AgentSession.machine == name),
+            )
+        )
+    )
+    if not known:
+        raise NotFound("unknown machine")
 
 
 @router.get("", response_model=list[SessionSummary])
@@ -92,13 +101,14 @@ async def list_sessions(
     db: Db,
     settings: SettingsDep,
     project: Annotated[str | None, Query()] = None,
+    machine: Annotated[str | None, Query(pattern=MACHINE_NAME)] = None,
     include_unlinked: Annotated[bool, Query()] = False,
     # Not named `status`: that is the fastapi module imported above.
     only_status: Annotated[SessionStatus | None, Query(alias="status")] = None,
 ) -> list[SessionSummary]:
-    """Newest activity first; ``?project=<slug>`` keeps one project's sessions and
-    ``?status=<status>`` one status, filtered before the cap of ``LIST_LIMIT``
-    so a tab can reach sessions beyond the newest page.
+    """Newest activity first; ``?project=<slug>`` keeps one project's sessions,
+    ``?machine=<name>`` one machine's and ``?status=<status>`` one status, all filtered
+    before the cap of ``LIST_LIMIT`` so a tab can reach sessions beyond the newest page.
 
     Only sessions that belong to a project are listed, unless
     ``?include_unlinked=true`` (a repo removed from its project leaves
@@ -109,28 +119,16 @@ async def list_sessions(
         query = query.where(AgentSession.project_id.is_not(None))
     if only_status is not None:
         query = query.where(AgentSession.status == only_status)
+    if machine is not None:
+        await _require_machine(db, machine)
+        query = query.where(AgentSession.machine == machine)
     if project is not None:
         # Raises NotFound (a 404) for an unknown slug, so a typo is not
         # mistaken for "a project with no sessions".
         found = await projects.get_by_slug(db, project)
         query = query.where(AgentSession.project_id == found.project_id)
     rows = list(await db.scalars(query.limit(LIST_LIMIT)))
-    linked = await started_by_beacon(db, [row.session_id for row in rows])
-    # Each session is judged by its own project's threshold, all loaded in
-    # one query (never one per row).
-    thresholds = await projects.stale_thresholds(
-        db, [row.project_id for row in rows], settings.stale_after
-    )
-    now = utcnow()
-    return [
-        SessionSummary.build(
-            row,
-            now,
-            thresholds.for_project(row.project_id),
-            started_by_beacon=row.session_id in linked,
-        )
-        for row in rows
-    ]
+    return await summarize(db, rows, settings)
 
 
 def _alerting() -> ColumnElement[bool]:
@@ -156,14 +154,14 @@ def _stale(now: datetime, default_seconds: int) -> ColumnElement[bool]:
     )
 
 
-@router.get("/stats", response_model=SessionStats)
-async def session_stats(db: Db, settings: SettingsDep) -> SessionStats:
+async def compute_stats(db: AsyncSession, settings: Settings) -> SessionStats:
     """True counts over every linked session (the ones the list shows, without its cap of
-    ``LIST_LIMIT``), grouped in the database."""
+    ``LIST_LIMIT``), grouped in the database: overall, per project and per machine."""
     stale, alerting = _stale(utcnow(), settings.stale_after_seconds), _alerting()
     rows = await db.execute(
         select(
             AgentSession.project_id,
+            AgentSession.machine,
             AgentSession.status,
             func.count(),
             func.count().filter(stale),
@@ -172,21 +170,31 @@ async def session_stats(db: Db, settings: SettingsDep) -> SessionStats:
         )
         .outerjoin(Project, Project.project_id == AgentSession.project_id)
         .where(AgentSession.project_id.is_not(None))
-        .group_by(AgentSession.project_id, AgentSession.status)
+        .group_by(AgentSession.project_id, AgentSession.machine, AgentSession.status)
     )
     total: Counter[SessionStatus] = Counter()
     per_project: dict[str, Counter[SessionStatus]] = {}
     stale_per_project: Counter[str] = Counter()
+    per_machine: dict[str, Counter[SessionStatus]] = {}
+    stale_per_machine: Counter[str] = Counter()
+    alerting_per_machine: Counter[str] = Counter()
+    oldest_per_machine: dict[str, datetime] = {}
     alerting_count = 0
     oldest_alert_at: datetime | None = None
-    for project_id, row_status, count, stale_count, alerting_rows, oldest in rows:
+    for project_id, machine, row_status, count, stale_count, alerting_rows, oldest in rows:
         assert project_id is not None  # the WHERE above keeps linked sessions only
         total[row_status] += count
         per_project.setdefault(project_id, Counter())[row_status] += count
         stale_per_project[project_id] += stale_count
+        per_machine.setdefault(machine, Counter())[row_status] += count
+        stale_per_machine[machine] += stale_count
+        alerting_per_machine[machine] += alerting_rows
         alerting_count += alerting_rows
-        if oldest is not None and (oldest_alert_at is None or oldest < oldest_alert_at):
-            oldest_alert_at = oldest
+        if oldest is not None:
+            if oldest_alert_at is None or oldest < oldest_alert_at:
+                oldest_alert_at = oldest
+            if machine not in oldest_per_machine or oldest < oldest_per_machine[machine]:
+                oldest_per_machine[machine] = oldest
     return SessionStats(
         by_status=StatusCounts.build(total),
         stale=sum(stale_per_project.values()),
@@ -200,7 +208,23 @@ async def session_stats(db: Db, settings: SettingsDep) -> SessionStats:
             )
             for project_id, counts in sorted(per_project.items())
         ],
+        by_machine=[
+            MachineSessionStats(
+                machine=machine,
+                by_status=StatusCounts.build(counts),
+                stale=stale_per_machine[machine],
+                alerting=alerting_per_machine[machine],
+                oldest_alert_at=oldest_per_machine.get(machine),
+            )
+            for machine, counts in sorted(per_machine.items())
+        ],
     )
+
+
+@router.get("/stats", response_model=SessionStats)
+async def session_stats(db: Db, settings: SettingsDep) -> SessionStats:
+    """The same counts a ``session_stats`` frame carries (see ``compute_stats``)."""
+    return await compute_stats(db, settings)
 
 
 # Events are ordered, and paged, by (received_at, event_id): received_at alone
@@ -342,8 +366,7 @@ async def get_session(session_id: str, db: Db, settings: SettingsDep) -> Session
         )
     )
     event_count, turn_count = totals.one()
-    blocked = reply_blocked(row.tool, settings)
-    summary = await _summary(db, row, settings, full_message=True)
+    [summary] = await summarize(db, [row], settings, full_message=True)
     # `**summary.model_dump()` unpacks the summary's fields as keyword
     # arguments, so the detail is "the summary plus what only the page needs".
     return SessionDetail(
@@ -351,8 +374,6 @@ async def get_session(session_id: str, db: Db, settings: SettingsDep) -> Session
         recent_events=recent.events,
         event_count=event_count,
         turn_count=turn_count,
-        can_reply=blocked is None,
-        reply_blocked=blocked,
     )
 
 
@@ -394,4 +415,5 @@ async def acknowledge(
     user saw. Idempotent."""
     row = await acknowledge_session(db, session_id, body.seen_event_received_at, settings)
     await db.commit()
-    return await _summary(db, row, settings)
+    [summary] = await summarize(db, [row], settings)
+    return summary

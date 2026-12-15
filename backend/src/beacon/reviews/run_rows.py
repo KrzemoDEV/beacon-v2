@@ -162,7 +162,9 @@ async def drafted(db: AsyncSession, run_id: str) -> Drafted:
         drafts = by_path.pop(note.path, [])
         comments = [
             ModelComment(
-                ReviewCommentIn(d.path, d.line, CommentSide(d.side), d.body), d.evidence or ""
+                ReviewCommentIn(d.path, d.line, CommentSide(d.side), d.body),
+                d.evidence or "",
+                d.title,
             )
             for d in drafts
         ]
@@ -284,6 +286,7 @@ def _add_drafts(
                 side=comment.side.value,
                 body=comment.body,
                 evidence=kept.evidence,
+                title=kept.title,
                 author_kind=CommentAuthor.MODEL.value,
                 run_id=run.run_id,
                 state=CommentState.DRAFT.value,

@@ -386,7 +386,7 @@ def proposal(settings: Settings, proposal_id: str) -> Any:
 def notices(settings: Settings, conversation_id: str) -> list[Any]:
     return fetch(
         settings,
-        "SELECT content, untrusted FROM messages "
+        "SELECT content, untrusted, notice FROM messages "
         "WHERE conversation_id = :c AND role = 'action_result' ORDER BY seq",
         c=conversation_id,
     )
@@ -448,6 +448,7 @@ def test_send_to_session_reaches_the_agent_and_records_its_outcome(agent_on: Set
     assert out.proposal_id in notice.content
     assert "UNTRUSTED:action-result" in notice.content
     assert notice.untrusted
+    assert (notice.notice["outcome"], notice.notice["error_code"]) == ("executed", None)
 
 
 def test_an_agent_refusal_fails_the_proposal(agent_on: Settings) -> None:
@@ -468,6 +469,8 @@ def test_an_agent_refusal_fails_the_proposal(agent_on: Settings) -> None:
     assert "not_managed" in row.error and "not started by me" in row.error
     [notice] = notices(agent_on, cid)
     assert notice.untrusted  # the agent's own words
+    # Refused before it ran (never accepted), with the agent's code from the closed list.
+    assert (notice.notice["outcome"], notice.notice["error_code"]) == ("refused", "not_managed")
 
 
 def test_an_action_the_agent_never_ran_fails_its_proposal(agent_on: Settings) -> None:
@@ -503,6 +506,7 @@ def test_an_action_the_agent_never_ran_fails_its_proposal(agent_on: Settings) ->
     assert "never delivered in time" in row.error
     [notice] = notices(agent_on, cid)
     assert not notice.untrusted  # Beacon's own words: later auto actions stay possible
+    assert (notice.notice["outcome"], notice.notice["error_code"]) == ("expired", "expired")
 
 
 def test_start_session_runs_in_the_projects_latest_folder_on_that_machine(

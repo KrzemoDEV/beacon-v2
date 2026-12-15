@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from pydantic import BaseModel, ConfigDict
 
 from beacon.board.messages import ReplyBlocked
-from beacon.domain.status import SessionStatus, TurnKind, is_alerting, is_stale
+from beacon.domain.status import SessionStatus, TurnKind, WaitingFor, is_alerting, is_stale
 from beacon.ingest.redaction import LIST_MESSAGE_LIMIT, cut
 from beacon.models import AgentSession, Event
 
@@ -37,6 +37,13 @@ class SessionSummary(BaseModel):
     alerting: bool
     # Started through a machine agent (PLAN-009), not by a human.
     started_by_beacon: bool
+    # What a waiting session waits for, from its hooks (``domain.status.waiting_for``);
+    # None for a session that is not waiting.
+    waiting_for: WaitingFor | None
+    # Whether a reply would be accepted now, and if not, why (the codes a refused
+    # reply carries as well): one rule for the list, the live frames and the detail.
+    can_reply: bool
+    reply_blocked: ReplyBlocked | None
 
     @classmethod
     def build(
@@ -45,7 +52,9 @@ class SessionSummary(BaseModel):
         now: datetime,
         stale_after: timedelta,
         *,
-        started_by_beacon: bool = False,
+        started_by_beacon: bool,
+        waiting_for: WaitingFor | None,
+        reply_blocked: ReplyBlocked | None,
         full_message: bool = False,
     ) -> "SessionSummary":
         """``full_message`` keeps the whole last message and last turn message (the session
@@ -79,6 +88,9 @@ class SessionSummary(BaseModel):
             stale=is_stale(row.status, row.last_event_received_at, now, stale_after),
             alerting=is_alerting(row.status, row.last_event_received_at, row.acked_at),
             started_by_beacon=started_by_beacon,
+            waiting_for=waiting_for,
+            can_reply=reply_blocked is None,
+            reply_blocked=reply_blocked,
         )
 
 
@@ -127,10 +139,6 @@ class SessionDetail(SessionSummary):
     # True totals: ``recent_events`` is only the newest few.
     event_count: int
     turn_count: int
-    # Whether a reply would be accepted now, and if not, why (the codes a
-    # refused reply carries as well).
-    can_reply: bool
-    reply_blocked: ReplyBlocked | None
 
 
 class StatusCounts(BaseModel):
@@ -157,6 +165,16 @@ class ProjectSessionStats(BaseModel):
     stale: int
 
 
+class MachineSessionStats(BaseModel):
+    """One machine's share of ``SessionStats``: what the board shows when filtered to it."""
+
+    machine: str
+    by_status: StatusCounts
+    stale: int
+    alerting: int
+    oldest_alert_at: datetime | None
+
+
 class SessionStats(BaseModel):
     """True counts over every linked session, not just the newest page of the list.
 
@@ -169,3 +187,5 @@ class SessionStats(BaseModel):
     alerting: int
     oldest_alert_at: datetime | None
     by_project: list[ProjectSessionStats]
+    # Sorted by machine name; the sessions of a machine that has none linked are not listed.
+    by_machine: list[MachineSessionStats]

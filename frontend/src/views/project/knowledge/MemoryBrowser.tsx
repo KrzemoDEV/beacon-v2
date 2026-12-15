@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { MemoryExclusion, MemoryKind } from "../../../api/kb";
 import { ChunkRow } from "../../../components/knowledge/ChunkRow";
 import { exclusionLabel, splitChunk } from "../../../components/knowledge/memory";
+import { type QuarantineFacts, quarantineSentence } from "../../../ledger";
 import { PageError, usePageTitle } from "../../../components/shell";
 import { BackLink, Button, EmptyState, SearchField, Skeleton, Tag, formatCount } from "../../../components/ui";
 import { useMemory, useMemorySearch } from "../../../kb";
@@ -29,6 +30,8 @@ interface Row {
   embedded?: boolean;
   visibility?: string | null;
   excluded?: MemoryExclusion[];
+  /** Since when, by whom and why the source is quarantined (all null when it is not). */
+  quarantine?: QuarantineFacts;
 }
 
 /**
@@ -99,7 +102,11 @@ function rowTags(row: Row): ReactNode {
     <>
       {row.visibility && <Tag>{row.visibility}</Tag>}
       {row.embedded === false && <Tag tone="waiting">waiting for the worker</Tag>}
-      {skipped && <Tag tone="error">{exclusionLabel(row.excluded ?? [])}</Tag>}
+      {skipped && (
+        <Tag tone="error" title={(row.quarantine && quarantineSentence(row.quarantine)) ?? undefined}>
+          {exclusionLabel(row.excluded ?? [])}
+        </Tag>
+      )}
     </>
   );
 }
@@ -137,6 +144,7 @@ export function MemoryBrowser({
           embedded: chunk.embedded,
           visibility: chunk.visibility,
           excluded: chunk.excluded,
+          quarantine: chunk,
         }))
       : (search.data?.hits ?? []).map((hit) => ({
           id: hit.id,

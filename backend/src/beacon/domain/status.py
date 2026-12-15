@@ -13,7 +13,7 @@ going", ``domain/tasks.py``) is a separate axis and must never be merged into
 this one: the panel shows the two as separate badges.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -80,6 +80,37 @@ def turn_kind_for(hook_event_name: str | None) -> TurnKind | None:
     if hook_event_name is None:
         return None
     return HOOK_TURN_KIND.get(hook_event_name)
+
+
+# What a waiting session waits for: a decision on a tool call ("permission": answered in the
+# session's own terminal) or the person's attention for something else ("input").
+WaitingFor = Literal["permission", "input"]
+
+# How many of a session's newest events decide ``waiting_for``. A permission prompt is one
+# PermissionRequest and the notice that follows it: a few events, never a long run.
+WAITING_LOOKBACK = 20
+
+
+def waiting_for(status: SessionStatus, newest_hooks: Sequence[str | None]) -> WaitingFor | None:
+    """What a session is waiting for, from the hooks it sent and nothing it wrote.
+
+    ``newest_hooks`` are its newest events' hook names, newest first. A waiting session asks
+    permission when a ``PermissionRequest`` is among them with only notices after it (its own
+    ``Notification`` follows it), or when a tool call is its newest event: the call is on hold.
+    Any other waiting session wants input. Message text never decides: a session could use the
+    word "permission", or avoid it, to make a prompt look like something else. A session that is
+    not waiting waits for nothing.
+    """
+    if status is not SessionStatus.WAITING:
+        return None
+    if newest_hooks and newest_hooks[0] == "PreToolUse":
+        return "permission"
+    for hook in newest_hooks:
+        if hook == "PermissionRequest":
+            return "permission"
+        if hook != "Notification":
+            break
+    return "input"
 
 
 def is_stale(

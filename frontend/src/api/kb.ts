@@ -14,6 +14,7 @@ export type SharedPage = components["schemas"]["SharedPageOut"];
 export type SharedPageText = components["schemas"]["PageOut"];
 export type PromptPreview = components["schemas"]["PreviewOut"];
 export type ResolveAction = components["schemas"]["ResolveIn"]["action"];
+export type KbRefresh = components["schemas"]["KbRefreshOut"];
 export type KnowledgeInventory = components["schemas"]["Inventory"];
 export type MemoryCount = components["schemas"]["MemoryCountOut"];
 export type MemoryKind = MemoryCount["kind"];
@@ -89,4 +90,7 @@ export const kbApi = {
     request<AdrRequest>(`/api/kb/adr-requests/${requestId}/retry`, {
       method: "POST",
     }),
+  // Pulls the next KB poll forward to now (it reads every linked project's pages).
+  refresh: (slug: string) =>
+    request<KbRefresh>(`/api/projects/${encodeURIComponent(slug)}/kb/refresh`, { method: "POST" }),
 };

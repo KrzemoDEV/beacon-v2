@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { DECIDABLE, type CurrentItem, type LedgerEntry } from "../../api/ledger";
 import { ago } from "../../sessions";
 import { brief, writer } from "./ledgerView";
+import { QuarantineNote } from "../QuarantineNote";
 
 /** What the cards need to name the entries they point at: the loaded ones and the link targets read by id. */
 export type LedgerLookup = {
@@ -108,6 +109,7 @@ export function EntryLinks({ entry, lookup }: { entry: LedgerEntry; lookup: Ledg
   }
   if (entry.quarantined && !entry.retracted) {
     add("quarantined", <>Left out of digests and prompts while <em>{entry.provenance.machine ?? "its source"}</em> is quarantined</>);
+    if (entry.quarantined_at) add("quarantine-note", <QuarantineNote facts={entry} />);
   }
   if (entry.refs.length > 0) {
     add(

@@ -210,6 +210,11 @@ class ChunkSummary(_FromService):
     preview: str
     # Why search_history would skip the chunk; empty when it can find it.
     excluded: list[Excluded]
+    # Set while "quarantined" is among the reasons: the quarantine's reason,
+    # when it began, and the actor kind that made it.
+    quarantined_reason: str | None
+    quarantined_at: datetime | None
+    quarantined_by: str | None
 
 
 class MemoryPage(_FromService):
@@ -241,6 +246,9 @@ class ChunkDetail(_FromService):
     content: str
     truncated: bool
     source: SourceOut | None
+    quarantined_reason: str | None
+    quarantined_at: datetime | None
+    quarantined_by: str | None
 
 
 class MemorySearchIn(BaseModel):

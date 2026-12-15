@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useRef } from "react";
 import { type CurrentItem, type LedgerEntry, ledgerApi } from "../../api/ledger";
+import { quarantineSentence } from "../../ledger";
 import { ago } from "../../sessions";
 import { useIsMobile } from "../../useIsMobile";
 import { CheckIcon, FileIcon, LockIcon, XIcon } from "../icons";
@@ -9,6 +10,7 @@ import { writer } from "./ledgerView";
 import { refusalText } from "./refusal";
 import { useRefreshProjectLedger } from "./refresh";
 import { useKeepFocusWhenRemoved } from "../useKeepFocus";
+import { QuarantineNote } from "../QuarantineNote";
 
 /** "decision · accepted by you · 30 d ago · from #103": what an entry in force says about itself. */
 function InForceMeta({ entry, origin }: { entry: LedgerEntry; origin: LedgerEntry | undefined }) {
@@ -95,12 +97,16 @@ export function CurrentSubject({
           {pending.quarantined && (
             <>
               <span className="proj-cs-flag">
-                <Tag tone="waiting" icon={<LockIcon />} title="The proposing machine or session is quarantined">
+                <Tag
+                  tone="waiting"
+                  icon={<LockIcon />}
+                  title={quarantineSentence(pending) ?? "The proposing machine or session is quarantined"}
+                >
                   Quarantined source
                 </Tag>
               </span>
               <span className="proj-cs-meta">
-                Its source is quarantined and hidden from agents. Your verdict is recorded under your name, so read it before you decide.
+                <QuarantineNote facts={pending} /> Its source is hidden from agents. Your verdict is recorded under your name, so read it before you decide.
               </span>
             </>
           )}

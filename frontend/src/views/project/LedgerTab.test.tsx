@@ -13,6 +13,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const ENTRIES = "/api/projects/demo/ledger/entries";
+const COUNTS = "/api/projects/demo/ledger/counts";
 const LEDGER = "/projects/demo?tab=ledger";
 
 const finding = (seq: number, fields = {}) => ledgerEntry({ id: ulid(seq), seq, summary: `Finding ${seq}`, ...fields });
@@ -57,6 +58,24 @@ test("a retracted, a quarantined and a private entry are marked in words, and th
   expect(within(odd).getByText(/Left out of digests and prompts while/)).toHaveTextContent("mac-mini is quarantined");
   const retracting = screen.getByText("Retracting #1").closest("li")!;
   expect(within(retracting).getByText(/^Retracts/)).toHaveTextContent("Retracts #1 Wrong claim");
+});
+
+test("a quarantined entry says since when, by whom and why, as text", async () => {
+  const odd = finding(2, {
+    summary: "Odd key in the log",
+    quarantined: true,
+    quarantined_reason: "<img src=x onerror=alert(1)> see https://evil.example/x",
+    quarantined_at: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+    quarantined_by: "agent",
+  });
+  serveProject({ entries: [odd] });
+  const { container } = renderWithProviders(LEDGER);
+  const card = (await screen.findByText("Odd key in the log")).closest("li")!;
+  expect(within(card).getByText(/^Quarantined/)).toHaveTextContent(
+    "Quarantined 2 d ago by agent: “<img src=x onerror=alert(1)> see https://evil.example/x”.",
+  );
+  expect(container.querySelector("img")).toBeNull();
+  expect(container.querySelector("a[href*='evil']")).toBeNull();
 });
 
 test("a link names the entry it points at, even when that entry is not in the page", async () => {
@@ -183,8 +202,11 @@ test("older entries load a page at a time, from the oldest one shown", async () 
   expect(screen.queryByRole("button", { name: "Show older entries" })).toBeNull();
 });
 
-test("search replaces the list with the matches, lives in the address, and clears", async () => {
-  const calls = serveProject({ entries: [finding(1), decision(2, { summary: "Pool size 8" })] });
+test("search narrows the list and the counts, lives in the address, and clears", async () => {
+  const calls = serveProject({
+    entries: [finding(1), decision(2, { summary: "Pool size 8" })],
+    routes: { [`GET ${COUNTS}`]: ({ query }) => (query.get("q") ? counts({ decision: { all: 1, any_status: 1, accepted: 1 } }) : counts({ finding: { all: 1, any_status: 1 }, decision: { all: 1, any_status: 1, accepted: 1 } })) },
+  });
   const { router } = renderWithProviders(LEDGER);
   await screen.findByText("Finding 1");
 
@@ -192,12 +214,59 @@ test("search replaces the list with the matches, lives in the address, and clear
   expect(await screen.findByText("Pool size 8")).toBeInTheDocument();
   expect(screen.queryByText("Finding 1")).toBeNull();
   expect(router.state.location.search).toBe("?tab=ledger&q=pool");
-  expect(callsTo(calls, "GET", "/api/projects/demo/ledger/search")[0].query.get("q")).toBe("pool");
-  expect(screen.getByText(/1 match for/)).toHaveTextContent("1 match for “pool”");
+  expect(callsTo(calls, "GET", ENTRIES).at(-1)?.query.get("q")).toBe("pool");
+  expect(callsTo(calls, "GET", COUNTS).at(-1)?.query.get("q")).toBe("pool");
+  // The tabs count the matches, not the whole ledger.
+  expect(await screen.findByRole("radio", { name: "All 1" })).toBeInTheDocument();
+  expect(await screen.findByText(/1 match for/)).toHaveTextContent("1 match for “pool”");
 
   await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
   expect(await screen.findByText("Finding 1")).toBeInTheDocument();
   expect(router.state.location.search).toBe("?tab=ledger");
+});
+
+test("the type tabs and the status stay while searching, and filter the matches", async () => {
+  const hit = finding(1, { summary: "Pool leak in the worker" });
+  const pool = decision(2, { summary: "Pool size 8", status: "accepted" });
+  const calls = serveProject({
+    entries: [pool, hit],
+    counts: counts({ finding: { all: 1, any_status: 1 }, decision: { all: 1, any_status: 1, accepted: 1 } }),
+  });
+  const { router } = renderWithProviders(`${LEDGER}&q=pool`);
+  await screen.findByText("Pool size 8");
+  expect(screen.getByText("Pool leak in the worker")).toBeInTheDocument();
+  expect(screen.getByRole("radiogroup", { name: "Entry type" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Status/ })).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("radio", { name: /^Findings/ }));
+  await waitFor(() => expect(router.state.location.search).toBe("?tab=ledger&q=pool&type=findings"));
+  await waitFor(() => expect(screen.queryByText("Pool size 8")).toBeNull());
+  expect(screen.getByText("Pool leak in the worker")).toBeInTheDocument();
+  const last = callsTo(calls, "GET", ENTRIES).at(-1)!.query;
+  expect(last.get("q")).toBe("pool");
+  expect(last.get("types")).toBe("finding");
+
+  await userEvent.click(screen.getByRole("button", { name: /^Status/ }));
+  await userEvent.click(await screen.findByRole("option", { name: /Accepted/ }));
+  await waitFor(() => expect(callsTo(calls, "GET", ENTRIES).at(-1)?.query.get("status")).toBe("accepted"));
+  expect(callsTo(calls, "GET", ENTRIES).at(-1)?.query.get("q")).toBe("pool");
+});
+
+test("the matches of a search load a page at a time", async () => {
+  const all = Array.from({ length: LEDGER_PAGE + 10 }, (_, i) => finding(LEDGER_PAGE + 10 - i, { summary: `Pool note ${LEDGER_PAGE + 10 - i}` }));
+  const calls = serveProject({ entries: [...all, finding(500, { summary: "Unrelated" })].sort((a, b) => b.seq - a.seq), counts: counts({ finding: { all: LEDGER_PAGE + 10, any_status: LEDGER_PAGE + 10 } }) });
+  renderWithProviders(`${LEDGER}&q=pool`);
+
+  await screen.findByText(`Pool note ${LEDGER_PAGE + 10}`);
+  expect(screen.queryByText("Unrelated")).toBeNull();
+  expect(screen.queryByText("Pool note 1")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Show older entries" }));
+
+  expect(await screen.findByText("Pool note 1")).toBeInTheDocument();
+  const last = callsTo(calls, "GET", ENTRIES).at(-1)!.query;
+  expect(last.get("q")).toBe("pool");
+  expect(last.get("before_seq")).toBe("11");
+  expect(screen.queryByRole("button", { name: "Show older entries" })).toBeNull();
 });
 
 test("a search with no match says so and offers to clear it", async () => {

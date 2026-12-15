@@ -36,7 +36,7 @@ export function human(): LedgerEntry["provenance"] {
 
 type Options = {
   project?: Project;
-  /** Newest first, as the API lists them; filtered here by `types`, `status`, `before_seq`, `ids` and `unanswered`. */
+  /** Newest first, as the API lists them; filtered here by `types`, `status`, `q`, `before_seq`, `ids` and `unanswered`. */
   entries?: LedgerEntry[];
   counts?: LedgerCounts;
   current?: CurrentItem[];
@@ -62,6 +62,8 @@ export function serveProject({ project: own = project(), entries = [], counts: t
     const status = query.get("status");
     if (status === "needs_you") shown = shown.filter((e) => current.some((c) => c.pending?.id === e.id));
     else if (status) shown = shown.filter((e) => e.status === status);
+    const q = query.get("q")?.toLowerCase();
+    if (q) shown = shown.filter((e) => e.summary.toLowerCase().includes(q));
     if (query.get("unanswered") === "true") shown = shown.filter((e) => e.type === "question" && e.answered_by_seqs.length === 0);
     const before = query.get("before_seq");
     if (before) shown = shown.filter((e) => e.seq < Number(before));
@@ -74,8 +76,6 @@ export function serveProject({ project: own = project(), entries = [], counts: t
     [`GET ${base}/ledger/entries`]: list,
     [`GET ${base}/ledger/counts`]: () => totals ?? counts({}, entries.length),
     [`GET ${base}/ledger/current`]: () => current,
-    [`GET ${base}/ledger/search`]: ({ query }) =>
-      entries.filter((e) => e.summary.toLowerCase().includes((query.get("q") ?? "").toLowerCase())),
     [`GET /api/ledger/review`]: () => [],
   };
 

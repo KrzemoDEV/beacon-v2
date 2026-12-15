@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.task_specs import SpecOut, spec_out
-from beacon.board import grants, service
+from beacon.board import deletion, grants, service
 from beacon.board.directives import SpecSent
 from beacon.board.service import TaskPatch, TaskSpec
 from beacon.clock import utcnow
@@ -455,6 +455,17 @@ async def update_task(
     await service.update_task(db, actor, task_id, body)
     await db.commit()
     return await task_detail(db, task_id, settings)
+
+
+@router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_task(task_id: str, db: Db, actor: HumanPrincipal) -> None:
+    """Delete the task with its attempts, grants, specs and review records
+    (the audit log keeps its history). 409 while a session holds it
+    (``task_held``), a model review of it is open (``run_open``), a review is
+    on its way to GitHub (``submit_in_flight``), or another task depends on
+    it (``task_has_dependents``)."""
+    await deletion.delete_task(db, actor, task_id)
+    await db.commit()
 
 
 @router.put("/{task_id}/criteria/{n}", response_model=TaskDetail)

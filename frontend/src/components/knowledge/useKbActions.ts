@@ -16,6 +16,8 @@ export function kbRefusal(error: unknown): string {
       return "This page changed in the meantime, so that choice no longer applies. The list shows where it stands now.";
     }
     if (error.code === "kb_off") return "The KB link is off: set BEACON_KB_URL and restart Beacon.";
+    if (error.code === "kb_no_path") return "This project has no KB folder, so there is nothing to read. Link a folder first.";
+    if (error.code === "project_archived") return "This project is archived, so its KB is not read.";
     return error.message;
   }
   return error instanceof Error ? error.message : "The request failed.";

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { ReviewFile, ReviewPage } from "../../api/client";
-import { draftCounts, readableText, safeHttpUrl, skipReason, splitPath, type DraftCount } from "../../reviews";
+import { draftCounts, finishedRun, readableText, safeHttpUrl, skipReason, splitPath, type DraftCount } from "../../reviews";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "../icons";
 import { Button, Card, EmptyState, LinkButton, ResponsiveOverlay, Tag } from "../ui";
 import { AskAgent } from "./AskAgent";
@@ -214,7 +214,6 @@ function FilePane({
           <span className="rc-grow" />
           <AskAgent
             taskId={taskId}
-            files={page.files}
             sessionId={page.consult_session_id}
             target={{ path: file.path, line: null }}
           />
@@ -242,7 +241,6 @@ function FilePane({
         <div className="rc-pane-foot">
           <AskAgent
             taskId={taskId}
-            files={page.files}
             sessionId={page.consult_session_id}
             target={{ path: file.path, line: null }}
             variant="secondary"
@@ -267,7 +265,7 @@ function NoDiff({
   filesLink: string | null;
   phone: boolean;
 }) {
-  const finished = page.runs.find((r) => r.status === "done");
+  const finished = finishedRun(page.runs);
   const skipped = finished?.skipped.find((s) => s.path === file.path);
   return (
     <div className="rc-nodiff">

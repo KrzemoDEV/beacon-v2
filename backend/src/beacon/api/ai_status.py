@@ -39,6 +39,10 @@ class AiStatus(BaseModel):
     embed_model: str | None = None
     # The per-conversation switch (BEACON_AI_MODELS), default first.
     models: list[str] = []
+    # One line per model of ``models`` for the picker (BEACON_AI_MODEL_NOTES,
+    # else the default's and the fast model's role); None: nothing to say.
+    # The operator's configuration, not model or session text.
+    model_descriptions: dict[str, str | None] = {}
     tier_models: TierModels = Field(default_factory=TierModels)
     # Chunks waiting for a vector (None without an embedding model). A
     # number that only grows means the embedder is down or misconfigured.
@@ -69,6 +73,7 @@ async def ai_status(
         fast_model=settings.ai_fast,
         embed_model=settings.ai_embed_model,
         models=settings.ai_model_list,
+        model_descriptions=settings.ai_model_descriptions,
         tier_models=TierModels(**settings.ai_tiers),
         embed_backlog=await embed_job.backlog(db) if settings.ai_embed_model else None,
     )

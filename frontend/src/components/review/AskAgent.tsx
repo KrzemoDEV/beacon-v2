@@ -1,28 +1,27 @@
 import { useMutation } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import { api, type ReviewFile } from "../../api/client";
+import { api } from "../../api/client";
 import { readableText, useRefreshReview } from "../../reviews";
 import { useIsMobile } from "../../useIsMobile";
 import { ChatIcon } from "../icons";
 import { sessionPath } from "../sessions/SessionBits";
-import { Button, ResponsiveOverlay, Select, TextArea, type ButtonSize, type ButtonVariant } from "../ui";
+import { Button, ResponsiveOverlay, TextArea, type ButtonSize, type ButtonVariant } from "../ui";
 
 /** Where the question points: a file, and a line of it when there is one (the old number for a removed line). */
 export type AskTarget = { path: string; line: number | null };
 
 /**
- * "Ask the agent": a question about a file (and a line of it) for the session that did the work,
- * sent as an operator reply. A Popover under its button on a desktop, a sheet on a phone. Without
- * a `target` the sheet first asks which file. The answer comes in the session, not here, so what
- * the sheet shows after sending is where it went.
+ * "Ask the agent": a question for the session that did the work, sent as an operator reply: about a
+ * file (and a line of it) when there is a `target`, else about the whole pull request. A Popover
+ * under its button on a desktop, a sheet on a phone. The answer comes in the session, not here, so
+ * what the sheet shows after sending is where it went.
  *
  * `sessionId` is the session that last held the task; without one nobody can be asked and the
  * button says so instead of opening something that cannot work.
  */
 export function AskAgent({
   taskId,
-  files,
   sessionId,
   target,
   variant = "ghost",
@@ -31,7 +30,6 @@ export function AskAgent({
   desktopSize = "sm",
 }: {
   taskId: string;
-  files: ReviewFile[];
   sessionId: string | null;
   target?: AskTarget;
   variant?: ButtonVariant;
@@ -67,7 +65,7 @@ export function AskAgent({
         </Button>
       )}
     >
-      {({ close }) => <Question taskId={taskId} files={files} target={target} onClose={close} />}
+      {({ close }) => <Question taskId={taskId} target={target} onClose={close} />}
     </ResponsiveOverlay>
   );
 }
@@ -78,21 +76,19 @@ function placeOf({ path, line }: AskTarget): string {
 
 function Question({
   taskId,
-  files,
   target,
   onClose,
 }: {
   taskId: string;
-  files: ReviewFile[];
   target: AskTarget | undefined;
   onClose: () => void;
 }) {
   const phone = useIsMobile();
   const refresh = useRefreshReview(taskId);
   const [question, setQuestion] = useState("");
-  const [path, setPath] = useState(target?.path ?? files[0]?.path ?? "");
   const send = useMutation({
-    mutationFn: () => api.consult(taskId, { path, line: target?.line ?? null, question }),
+    // Without a target the question is about the whole pull request: no path, no line.
+    mutationFn: () => api.consult(taskId, target ? { path: target.path, line: target.line, question } : { question }),
     onSuccess: refresh,
   });
 
@@ -120,19 +116,15 @@ function Question({
         send.mutate();
       }}
     >
-      {target ? (
-        <p className="rc-ask-note">
-          About <bdi className="rc-mono">{readableText(placeOf(target))}</bdi>
-        </p>
-      ) : (
-        <Select
-          label="File"
-          value={path}
-          onChange={setPath}
-          block
-          options={files.map((f) => ({ value: f.path, label: readableText(f.path) }))}
-        />
-      )}
+      <p className="rc-ask-note">
+        {target ? (
+          <>
+            About <bdi className="rc-mono">{readableText(placeOf(target))}</bdi>
+          </>
+        ) : (
+          "About the whole pull request"
+        )}
+      </p>
       <TextArea label="Question" value={question} onChange={setQuestion} rows={4} maxLength={4000} required data-autofocus />
       {send.error && (
         <p role="alert" className="rc-error">
@@ -145,7 +137,7 @@ function Question({
           variant="secondary"
           size={phone ? "lg" : "md"}
           loading={send.isPending}
-          aria-disabled={!question.trim() || path === "" || undefined}
+          aria-disabled={!question.trim() || undefined}
         >
           Send question
         </Button>

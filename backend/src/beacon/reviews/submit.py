@@ -196,6 +196,17 @@ async def _fail_stale_pending(db: AsyncSession, task_id: str) -> None:
     )
 
 
+async def has_pending(db: AsyncSession, task_id: str) -> bool:
+    """Whether a review of the task is on its way to GitHub. One pending
+    longer than ``PENDING_STALE_AFTER`` is failed first, as the next submit
+    would: its process died, and it must not hold the task for good."""
+    await _fail_stale_pending(db, task_id)
+    pending = select(CodeReview.review_id).where(
+        CodeReview.task_id == task_id, CodeReview.state == ReviewState.PENDING.value
+    )
+    return await db.scalar(pending.limit(1)) is not None
+
+
 async def _current_drafts(db: AsyncSession, ref: PrRef, head_sha: str) -> list[ReviewComment]:
     rows = await db.scalars(
         select(ReviewComment)

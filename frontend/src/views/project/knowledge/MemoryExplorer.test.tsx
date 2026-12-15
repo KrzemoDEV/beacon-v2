@@ -471,6 +471,31 @@ describe("a chunk", () => {
     expect(within(panel).queryByText("found by search")).not.toBeInTheDocument();
   });
 
+  test("a quarantined chunk shows the reason as text in its panel and in the tag's tooltip", async () => {
+    const quarantine = {
+      quarantined_reason: "<img src=x onerror=alert(1)> see https://evil.example/x",
+      quarantined_at: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+      quarantined_by: "human",
+    };
+    routeFetch({
+      ...base,
+      [MEMORY]: () => page([memoryChunk({ id: 30, kind: "ledger_entry", excluded: ["quarantined"], ...quarantine })]),
+      [CHUNK(30)]: () => detail(30, "demo > ledger finding\nx", { kind: "ledger_entry", excluded: ["quarantined"], ...quarantine }),
+    });
+    const { container } = renderWithProviders("/projects/demo?tab=knowledge&item=30");
+    const panel = await screen.findByRole("article", { name: "Chunk 30" });
+    expect(await within(panel).findByText(/by you:/)).toHaveTextContent(
+      "Quarantined 3 h ago by you: “<img src=x onerror=alert(1)> see https://evil.example/x”.",
+    );
+    const row = await within(await explorer()).findByRole("button", { name: /#30/ });
+    expect(within(row).getByText("quarantined · hidden from chat").closest(".ui-tag")).toHaveAttribute(
+      "title",
+      "Quarantined 3 h ago by you: “<img src=x onerror=alert(1)> see https://evil.example/x”.",
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("a[href*='evil']")).toBeNull();
+  });
+
   test("a chunk that no longer exists says so instead of failing", async () => {
     routeFetch({ ...base, [CHUNK(99)]: () => json(404, { detail: "no such chunk" }) });
     renderWithProviders("/projects/demo?tab=knowledge&item=99");

@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from beacon.ai import budget, fence, prompts, store
 from beacon.ai.client import AiClient, AiFailed, AiUnavailable
 from beacon.ai.tools import read
+from beacon.board.grants import MAX_TOOL_NAME
 from beacon.config import Settings
 from beacon.errors import DomainError
 from beacon.models import ChatMessage
@@ -53,6 +54,15 @@ SAVE_EVERY_SECONDS = 1.0
 # How often a wait checks whether the client went away.
 TICK_SECONDS = 0.25
 PREVIEW_CHARS = 160
+
+
+def _tool_name(name: str) -> str:
+    """A tool call's name, at most ``MAX_TOOL_NAME`` characters (the limit of
+    tool names everywhere). The name is the model's output and nothing else
+    bounds it; a longer one is no tool's, so it is cut with a marker that no
+    tool name contains: the call then matches no tool and is refused, and the
+    stored messages, the stream and the refusal never carry more than the cut."""
+    return name if len(name) <= MAX_TOOL_NAME else name[: MAX_TOOL_NAME - 1] + "…"
 
 
 @dataclass(frozen=True)
@@ -332,7 +342,7 @@ async def run_turn(state: TurnState, user_text: str | None) -> AsyncIterator[Tur
                         call = calls.setdefault(piece.index, _Call())
                         call.id = piece.id or call.id
                         if piece.function is not None:
-                            call.name = piece.function.name or call.name
+                            call.name = _tool_name(piece.function.name or call.name)
                             call.arguments += piece.function.arguments or ""
                 if time.monotonic() - last_save > SAVE_EVERY_SECONDS:
                     last_save = time.monotonic()

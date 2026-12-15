@@ -19,7 +19,7 @@ import {
 } from "../../components/project/ledgerView";
 import { PageError } from "../../components/shell/PageError";
 import { Button, Card, EmptyState, SearchField, Select, SegmentedTabs, Skeleton } from "../../components/ui";
-import { useLedgerCounts, useLedgerCurrent, useLedgerEntries, useLedgerSearch, useLedgerTargets } from "../../ledger";
+import { useLedgerCounts, useLedgerCurrent, useLedgerEntries, useLedgerTargets } from "../../ledger";
 import { useIsMobile } from "../../useIsMobile";
 
 /** The value of a URL parameter when it is one of `allowed`; a stale or edited link falls back. */
@@ -64,12 +64,16 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
     setParams(next, { replace: true });
   }
 
-  const counts = useLedgerCounts(slug);
-  const listed = useLedgerEntries(slug, { types: typesOf(tab) || undefined, status: status === "any" ? undefined : status });
-  const found = useLedgerSearch(slug, q);
+  // A search narrows the list and the counts alike: the tabs, the status and paging work as ever.
+  const counts = useLedgerCounts(slug, q || undefined);
+  const listed = useLedgerEntries(slug, {
+    types: typesOf(tab) || undefined,
+    status: status === "any" ? undefined : status,
+    q: q || undefined,
+  });
   const current = useLedgerCurrent(slug);
 
-  const loaded = q ? (found.data ?? []) : (listed.data?.pages.flat() ?? []);
+  const loaded = listed.data?.pages.flat() ?? [];
   const targets = useLedgerTargets(slug, missingTargets(loaded));
   const lookup: LedgerLookup = {
     byId: new Map([...(targets.data ?? []), ...loaded].map((entry) => [entry.id, entry])),
@@ -83,13 +87,23 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
   // Accepting a proposal appends an accepted copy, so the log holds the same text twice: the verdict
   // is the entry that counts and the decided proposal is left out unless asked for.
   const decidedCount = counts.data ? tabCount(counts.data, tab, "decided") : 0;
-  const hideDecided = !q && status === "any" && !showDecided;
+  const hideDecided = status === "any" && !showDecided;
   const shown = hideDecided ? loaded.filter((entry) => !isDecidedProposal(entry)) : loaded;
   const decidedSeqs = loaded.filter(isDecidedProposal).map((entry) => entry.seq);
 
-  const query = q ? found : listed;
+  const query = listed;
   const filtered = tab !== "all" || status !== "any";
   const nothingAtAll = !filtered && !q && (counts.data ? counts.data.total === 0 : listed.data?.pages[0]?.length === 0);
+
+  // The server counts the matches of the open tab and status; until its counts for this search are
+  // in, the entries loaded so far stand in (more may follow).
+  const matched = counts.data && !counts.isPlaceholderData;
+  const matches = !matched
+    ? shown.length
+    : status === "any"
+      ? tabCount(counts.data, tab, showDecided ? "all" : "any_status")
+      : tabCount(counts.data, tab, status);
+  const matchText = `${matches}${!matched && listed.hasNextPage ? "+" : ""} ${matches === 1 ? "match" : "matches"}`;
 
   function search(event: FormEvent) {
     event.preventDefault();
@@ -141,11 +155,11 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
       block={phone}
       onChange={(value) => change({ status: value === "any" ? null : value })}
       options={statusOptions(counts.data, tab)}
-      footer="Totals over the whole ledger, for the type tab above"
+      footer={q ? "Matches of the search, for the type tab above" : "Totals over the whole ledger, for the type tab above"}
     />
   );
   const decidedToggle =
-    status === "any" && !q && decidedCount > 0 ? (
+    status === "any" && decidedCount > 0 ? (
       <label className="proj-check">
         <input type="checkbox" checked={showDecided} onChange={(e) => change({ decided: e.target.checked ? "1" : null })} />
         {phone ? (
@@ -177,12 +191,7 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
 
   return (
     <div className="proj-ledger">
-      {q ? (
-        <div className="proj-toolbar">
-          {searchBox}
-          {!archived && addButton}
-        </div>
-      ) : phone ? (
+      {phone ? (
         <>
           <div className="proj-toolbar">
             {searchBox}
@@ -208,9 +217,9 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
         </>
       )}
 
-      {q && !found.isPending && (
+      {q && !listed.isPending && (
         <p className="proj-muted" role="status">
-          {found.data?.length ?? 0} {found.data?.length === 1 ? "match" : "matches"} for “{q}” ·{" "}
+          {matchText} for “{q}” ·{" "}
           <Button variant="ghost" size={phone ? "lg" : "sm"} onClick={() => { setTyped(""); change({ q: null }); }}>
             Clear search
           </Button>
@@ -252,7 +261,7 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
               </Button>
             }
           >
-            {q ? "The search reads summaries and texts, best match first." : "Change the type or the status to see more of the ledger."}
+            {q ? "The search reads summaries and texts of the log; live status entries are not searched." : "Change the type or the status to see more of the ledger."}
           </EmptyState>
         </Card>
       )}
@@ -265,7 +274,7 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
         </ul>
       )}
 
-      {!q && listed.hasNextPage && (
+      {listed.hasNextPage && (
         <div className="proj-more">
           <Button size={phone ? "lg" : "md"} block={phone} loading={listed.isFetchingNextPage} onClick={() => void listed.fetchNextPage()}>
             Show older entries

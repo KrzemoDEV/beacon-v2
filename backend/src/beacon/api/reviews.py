@@ -21,8 +21,11 @@ from beacon.domain.reviews import (
     PrState,
     ReviewEvent,
     ReviewState,
+    RunState,
     RunStatus,
     Verdict,
+    first_sentence,
+    run_state,
 )
 from beacon.errors import BadGateway
 from beacon.github.client import MAX_PR_FILES, PrFile, PullRequest
@@ -133,6 +136,10 @@ class CommentOut(BaseModel):
     # On a commit that is no longer the pull request's head: its line may
     # point at other code now, so it is never submitted.
     outdated: bool
+    # The finding's short name: the review model's title, or, for a model
+    # draft from before titles, the first sentence of its body. None for the
+    # operator's own drafts. Text, like the body.
+    title: str | None
 
     @classmethod
     def build(cls, row: ReviewComment, head_sha: str | None) -> "CommentOut":
@@ -153,7 +160,14 @@ class CommentOut(BaseModel):
             updated_at=row.updated_at,
             submitted_at=row.submitted_at,
             outdated=row.commit_sha != head_sha,
+            title=_title(row),
         )
+
+
+def _title(row: ReviewComment) -> str | None:
+    if row.title is not None:
+        return row.title
+    return first_sentence(row.body) if row.author_kind == CommentAuthor.MODEL.value else None
 
 
 class ReviewOut(BaseModel):
@@ -182,7 +196,9 @@ class RunOut(BaseModel):
     # The head commit the model read (its drafts anchor to it).
     commit_sha: str
     model: str
-    status: RunStatus
+    # The stored status, or "superseded" for a done run that read an older
+    # commit than the pull request's head (as far as the answer knows it).
+    status: RunState
     # The model's summary, shown as text; None while the run is open (the
     # column then holds the steps' notes for the last one: reviews/jobs.py).
     summary: str | None
@@ -211,16 +227,20 @@ class RunOut(BaseModel):
     finished_at: datetime | None
 
     @classmethod
-    def build(cls, run: ReviewRun) -> "RunOut":
+    def build(cls, run: ReviewRun, head_sha: str | None) -> "RunOut":
+        """``run`` as shown; ``head_sha`` is the pull request's head commit
+        the answer judges ``superseded`` against (None: not known)."""
         out = cls.model_validate(run)
-        if out.status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        stored = RunStatus(run.status)
+        out.status = run_state(stored, run.commit_sha, head_sha)
+        if stored in (RunStatus.QUEUED, RunStatus.RUNNING):
             # The columns hold the steps' notes, and no verdict yet.
             out.summary = None
             out.verdict = None
         plan = Plan.of(run)
         if plan is not None:
             out.skipped = plan.skipped
-            if out.status is RunStatus.RUNNING:
+            if stored is RunStatus.RUNNING:
                 out.current_path = plan.current_path(run.units_done)
         return out
 
@@ -294,7 +314,7 @@ async def get_review(
         files_cut=len(page.files) >= MAX_PR_FILES,
         comments=[CommentOut.build(c, head) for c in page.comments],
         reviews=[ReviewOut.model_validate(r) for r in page.reviews],
-        runs=[RunOut.build(r) for r in page.runs],
+        runs=[RunOut.build(r, head) for r in page.runs],
         model_review=ModelReviewOut(available=reason is None, reason=reason),
         consult_session_id=page.consult_session_id,
     )
@@ -312,7 +332,7 @@ async def get_activity(task_id: str, db: Db) -> ActivityOut:
     return ActivityOut(
         comments=[CommentOut.build(c, head) for c in found.comments],
         reviews=[ReviewOut.model_validate(r) for r in found.reviews],
-        runs=[RunOut.build(r) for r in found.runs],
+        runs=[RunOut.build(r, head) for r in found.runs],
     )
 
 
@@ -372,9 +392,10 @@ async def submit_review(
 async def ask_session(
     task_id: str, body: ConsultIn, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> ConsultOut:
-    """Ask the session that last held the task about a file (and a line):
-    an operator reply, delivered with the session's next hook. 409 when no
-    session ever held the task or replies are switched off."""
+    """Ask the session that last held the task about a file (and a line),
+    or, without a path, about the whole pull request: an operator reply,
+    delivered with the session's next hook. 409 when no session ever held the
+    task or replies are switched off."""
     reply = await consult.consult(db, actor, task_id, body, settings=settings)
     await db.commit()
     return ConsultOut(session_id=reply.session_id, message_id=reply.directive_id)
@@ -389,4 +410,5 @@ async def start_model_run(
     or GitHub is off, there is no pull request, or a run is already open."""
     run: ReviewRun = await jobs.start_run(db, actor, task_id, settings=settings)
     await db.commit()
-    return RunOut.build(run)
+    # Just queued: not done, so nothing to judge against the head.
+    return RunOut.build(run, None)

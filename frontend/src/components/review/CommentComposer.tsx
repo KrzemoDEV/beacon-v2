@@ -19,7 +19,6 @@ export function CommentComposer({
   taskId,
   file,
   target,
-  files,
   sessionId,
   phone,
   onClose,
@@ -27,7 +26,6 @@ export function CommentComposer({
   taskId: string;
   file: ReviewFile;
   target: LineTarget;
-  files: ReviewFile[];
   sessionId: string | null;
   phone: boolean;
   onClose: () => void;
@@ -80,7 +78,6 @@ export function CommentComposer({
         <span className="rc-grow" />
         <AskAgent
           taskId={taskId}
-          files={files}
           sessionId={sessionId}
           target={{ path: file.path, line: target.no }}
           label="Ask the agent instead"

@@ -23,12 +23,13 @@ job finished, so a job either happened completely or will be retried.
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
-from beacon.worker.jobs import check_timeout
+from beacon.worker.jobs import check_timeout, enqueue
 
 Handler = Callable[[AsyncSession, dict[str, Any]], Awaitable[None]]
 
@@ -79,3 +80,18 @@ def periodic(
         return fn
 
     return decorator
+
+
+def periodic_key(name: str, slot: int) -> str:
+    """The dedupe key of periodic job ``name``'s run for time slot ``slot``
+    (``now // every``): unique in the table, so a slot runs once."""
+    return f"periodic:{name}:{slot}"
+
+
+async def run_next_now(db: AsyncSession, name: str, *, now: datetime) -> bool:
+    """Bring periodic job ``name``'s next scheduled run forward to ``now``
+    (the caller commits). The run takes the next slot's dedupe key, so the
+    worker adds nothing when it reaches that slot, and asking again before
+    then adds nothing either. True when this call queued the run."""
+    slot = int(now.timestamp() // schedule[name].every_seconds) + 1
+    return await enqueue(db, name, run_after=now, dedupe_key=periodic_key(name, slot)) is not None

@@ -3,9 +3,9 @@ import type { ReviewPage, ReviewRun } from "../../api/client";
 import {
   filesRead,
   findingsOf,
+  finishedRun,
   openRun,
   readableText,
-  runState,
   shortSha,
   skipReason,
   summaryParts,
@@ -157,7 +157,7 @@ export function ModelBand({
     );
   }
 
-  const finished = page.runs.find((r) => r.status === "done");
+  const finished = finishedRun(page.runs);
   const findings = findingsOf(page);
   const finishedLook = finished ? verdictLook(finished.verdict) : null;
 
@@ -217,7 +217,7 @@ export function ModelBand({
   // A finished run: `latest` is done.
   const look = verdictLook(latest.verdict);
   const { lead, rest } = summaryParts(latest);
-  const state = runState(latest, page.pr.head_sha);
+  const state = latest.status;
   const skipped = latest.skipped;
   const read = filesRead(latest);
   const took = tookSeconds(latest);

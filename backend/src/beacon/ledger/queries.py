@@ -184,6 +184,14 @@ class EntryFilter:
     statuses: tuple[StatusBucket, ...] = ()
     # Questions nobody answered yet (in a way the reader can see).
     unanswered: bool = False
+    # Full text (``websearch_to_tsquery`` syntax) over summaries and text
+    # parts; None: any. Live status entries have no search text, so a search
+    # reads the permanent log only.
+    q: str | None = None
+
+
+# The permanent log's full-text condition, with ``:q`` the query as typed.
+MATCHES = "e.search @@ websearch_to_tsquery('simple', :q)"
 
 
 async def entries(
@@ -228,10 +236,13 @@ async def entries(
         outer.append(any_bucket_sql(filters.statuses, include_hidden=include_hidden))
     if filters.unanswered:
         outer.append(UNANSWERED)
+    if filters.q is not None:
+        where.append(MATCHES)
+        params["q"] = filters.q
     order = "DESC" if newest_first else "ASC"
+    rows = entries_sql(" AND ".join(where), ephemeral=filters.q is None)
     sql = (
-        f"SELECT * FROM ({entries_sql(' AND '.join(where))}) t "
-        f"WHERE {' AND '.join(outer)} ORDER BY t.seq {order} LIMIT :limit"
+        f"SELECT * FROM ({rows}) t WHERE {' AND '.join(outer)} ORDER BY t.seq {order} LIMIT :limit"
     )
     return await _fetch(db, sql, params)
 
@@ -546,6 +557,8 @@ class ReviewItem:
     accepted: Entry | None
     # Where that decision lives in the knowledge base (its ADR page).
     kb_ref: str | None
+    # The project's KB space (None: not linked), where an accepted ADR goes.
+    kb_path: str | None
 
 
 async def review_queue(db: AsyncSession) -> list[ReviewItem]:
@@ -554,15 +567,15 @@ async def review_queue(db: AsyncSession) -> list[ReviewItem]:
     rows = (
         await db.execute(
             text(
-                "SELECT c.project_id, p.slug FROM ledger_current c "
+                "SELECT c.project_id, p.slug, p.kb_path FROM ledger_current c "
                 "JOIN projects p ON p.project_id = c.project_id "
                 "WHERE c.pending_seq IS NOT NULL AND p.archived_at IS NULL "
-                "GROUP BY c.project_id, p.slug ORDER BY p.slug"
+                "GROUP BY c.project_id, p.slug, p.kb_path ORDER BY p.slug"
             )
         )
     ).all()
     items: list[ReviewItem] = []
-    for project_id, slug in rows:
+    for project_id, slug, kb_path in rows:
         for item in await current(
             db, project_id, include_private=True, include_hidden=True, subjects_with="pending"
         ):
@@ -575,6 +588,7 @@ async def review_queue(db: AsyncSession) -> list[ReviewItem]:
                         proposal=item.pending,
                         accepted=item.accepted,
                         kb_ref=item.kb_ref,
+                        kb_path=kb_path,
                     )
                 )
     items.sort(key=lambda i: i.proposal.recorded_at)

@@ -25,6 +25,7 @@ from beacon.realtime.bus import (
     Listener,
     asyncpg_dsn,
     encode,
+    followers,
     notify,
     rehydrators,
 )
@@ -231,6 +232,86 @@ def test_a_failing_rehydrator_is_logged_and_the_listener_keeps_working(
     assert any("cannot rehydrate a boom_kind" in r.getMessage() for r in caplog.records)
 
 
+async def _sessions(b: Bench, count: int) -> list[Message]:
+    """The next ``count`` session frames, without the counts that follow them."""
+    frames: list[Message] = []
+    while len(frames) < count:
+        frame = await b.next()
+        if frame["type"] != "session_stats":
+            frames.append(frame)
+    return frames
+
+
+async def settle(b: Bench, quiet: float = 0.8) -> list[Message]:
+    """Everything that arrives until nothing has for ``quiet`` seconds."""
+    got: list[Message] = []
+    while True:
+        try:
+            got.append(await b.next(quiet))
+        except TimeoutError:
+            return got
+
+
+def test_a_burst_of_messages_is_followed_by_one_computation_and_the_last_word(
+    settings: Settings,
+) -> None:
+    runs: list[int] = []
+
+    async def count(db: AsyncSession, _: Settings) -> Message:
+        seen = await db.scalar(text("SELECT 1"))
+        runs.append(seen or 0)
+        return {"type": "tally", "runs": len(runs)}
+
+    async def scenario(b: Bench) -> None:
+        b.listener.follow_seconds = 0.2
+        async with b.publisher() as db:
+            for n in range(20):
+                await notify(db, "tick", {"n": n})
+            await db.commit()
+        got = await settle(b)
+        # Twenty messages, and the counts: one run right away for the first, one more for the
+        # rest that came while it waited; never one run per message.
+        assert [m["type"] for m in got].count("tick") == 20
+        assert 1 <= len(runs) <= 3
+        assert got[-1] == {"type": "tally", "runs": len(runs)}
+        # A later change is followed again: the follower is not used up.
+        async with b.publisher() as db:
+            await notify(db, "tick", {"n": 99})
+            await db.commit()
+        assert [m["type"] for m in await settle(b)] == ["tick", "tally"]
+
+    followers["tick"] = count
+    try:
+        run(settings, scenario)
+    finally:
+        followers.pop("tick")
+
+
+def test_a_failing_follower_is_logged_and_the_listener_keeps_working(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def boom(db: AsyncSession, _: Settings) -> Message:
+        raise RuntimeError("follower exploded")
+
+    async def scenario(b: Bench) -> None:
+        async with b.publisher() as db:
+            await notify(db, "tick", {"n": 1})
+            await db.commit()
+        assert await b.next() == {"type": "tick", "n": 1}
+        async with b.publisher() as db:
+            await notify(db, "ping", {"n": 2})
+            await db.commit()
+        assert await b.next() == {"type": "ping", "n": 2}  # still alive
+
+    followers["tick"] = boom
+    try:
+        with caplog.at_level("ERROR"):
+            run(settings, scenario)
+    finally:
+        followers.pop("tick")
+    assert any("cannot build the follower of a tick" in r.getMessage() for r in caplog.records)
+
+
 def _assign(client: TestClient, remote: str) -> None:
     client.post("/api/projects", json={"slug": "demo", "name": "Demo"})
     assert client.post("/api/projects/demo/repos", json={"remote_url": remote}).status_code == 200
@@ -254,7 +335,7 @@ def test_assigning_and_unassigning_a_repo_announces_each_session(
 
     async def scenario(b: Bench) -> None:
         await asyncio.to_thread(_assign, user_client, "github.com/example/demo")
-        frames = [await b.next(), await b.next()]
+        frames = await _sessions(b, 2)
         assert {f["session"]["session_id"] for f in frames} == {"s-a", "s-b"}
         assert all(f["type"] == "session" and f["session"]["project_id"] for f in frames)
 
@@ -263,7 +344,7 @@ def test_assigning_and_unassigning_a_repo_announces_each_session(
             "/api/projects/demo/repos",
             params={"remote": "github.com/example/demo"},
         )
-        frames = [await b.next(), await b.next()]
+        frames = await _sessions(b, 2)
         assert all(f["session"]["project_id"] is None for f in frames)
 
     run(settings, scenario)

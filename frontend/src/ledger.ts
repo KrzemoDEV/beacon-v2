@@ -1,15 +1,15 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LEDGER_PAGE, type LedgerEntry, type TailParams, ledgerApi } from "./api/ledger";
+import { ago } from "./sessions";
 
 // Everything under ["ledger"]: a `ledger` frame from the stream (ids only)
 // invalidates the lot and whatever is on screen is re-read.
 export const ledgerKey = ["ledger"] as const;
 export const ledgerEntriesKey = (slug: string, params: TailParams) =>
   ["ledger", slug, "entries", params] as const;
-export const ledgerCountsKey = (slug: string) => ["ledger", slug, "counts"] as const;
+export const ledgerCountsKey = (slug: string, q?: string) => ["ledger", slug, "counts", q ?? ""] as const;
 export const ledgerTargetsKey = (slug: string, ids: readonly string[]) =>
   ["ledger", slug, "targets", ids] as const;
-export const ledgerSearchKey = (slug: string, q: string) => ["ledger", slug, "search", q] as const;
 export const ledgerCurrentKey = (slug: string) => ["ledger", slug, "current"] as const;
 export const ledgerDigestKey = (slug: string, budget: number) =>
   ["ledger", slug, "digest", budget] as const;
@@ -40,9 +40,17 @@ export function useUnansweredQuestions(slug: string, enabled: boolean) {
   });
 }
 
-/** The counts of every type x status over the whole ledger (the type tabs and the status select). */
-export function useLedgerCounts(slug: string) {
-  return useQuery({ queryKey: ledgerCountsKey(slug), queryFn: () => ledgerApi.counts(slug) });
+/**
+ * The counts of every type x status over the whole ledger (the type tabs and the status select), or
+ * over the entries a search finds when `q` is given.
+ */
+export function useLedgerCounts(slug: string, q?: string) {
+  return useQuery({
+    queryKey: ledgerCountsKey(slug, q),
+    queryFn: () => ledgerApi.counts(slug, q),
+    // Typing another search keeps the last counts on the tabs until the new ones arrive.
+    placeholderData: keepPreviousData,
+  });
 }
 
 /** The entries an entry links to (what it supersedes, answers or was made from), read by id. */
@@ -51,14 +59,6 @@ export function useLedgerTargets(slug: string, ids: readonly string[]) {
     queryKey: ledgerTargetsKey(slug, ids),
     queryFn: () => ledgerApi.entries(slug, { ids, limit: ids.length }),
     enabled: ids.length > 0,
-  });
-}
-
-export function useLedgerSearch(slug: string, q: string) {
-  return useQuery({
-    queryKey: ledgerSearchKey(slug, q),
-    queryFn: () => ledgerApi.search(slug, q),
-    enabled: q.length > 0,
   });
 }
 
@@ -123,4 +123,27 @@ export function liveQuarantine<T extends { source_kind: string; source_id: strin
   id: string,
 ): T | undefined {
   return quarantines?.find((q) => q.source_kind === kind && q.source_id === id && !q.lifted_at);
+}
+
+/** What an entry or a memory chunk says of the quarantine that hides it (all null when none does). */
+export type QuarantineFacts = Pick<LedgerEntry, "quarantined_reason" | "quarantined_at" | "quarantined_by">;
+
+/** Who quarantined the source, in the panel's words ("you" for its user); null when unknown. */
+function quarantinedBy(kind: string | null): string | null {
+  if (kind === "human") return "you";
+  if (kind === "orchestrator") return "the chat";
+  return kind;
+}
+
+/** What follows "Quarantined 3 h ago": ` by you: “leaked a token”.` */
+export function quarantineTail(facts: QuarantineFacts): string {
+  const by = quarantinedBy(facts.quarantined_by);
+  const reason = facts.quarantined_reason?.trim();
+  return `${by ? ` by ${by}` : ""}${reason ? `: “${reason}”.` : "."}`;
+}
+
+/** `Quarantined 3 h ago by you: “leaked a token”.` (for a tooltip); null when nothing is quarantined. */
+export function quarantineSentence(facts: QuarantineFacts, now: number = Date.now()): string | null {
+  if (!facts.quarantined_at) return null;
+  return `Quarantined ${ago(facts.quarantined_at, now)} ago${quarantineTail(facts)}`;
 }

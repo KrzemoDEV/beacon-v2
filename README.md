@@ -1160,6 +1160,7 @@ the chat page says AI is off.
 | `BEACON_AI_API_KEY` | unset | Its key, if it needs one. Never shown in the panel or logged. |
 | `BEACON_AI_MODEL` | required with the URL | The chat model. Never an "abliterated" (refusal-removed) model. |
 | `BEACON_AI_MODELS` | unset | More models offered in each conversation's model switch (comma-separated). |
+| `BEACON_AI_MODEL_NOTES` | the default's and the fast model's role | One line per offered model for the model picker, as `model=description; model=description`. A note for a model that is not offered stops the server at start. [`docs/ai.md`](docs/ai.md#off-unless-configured-fail-closed) |
 | `BEACON_AI_FAST_MODEL` | `BEACON_AI_MODEL` | Alert one-liners and summaries of old chat messages. |
 | `BEACON_AI_TIER_MODELS` | fast: the fast model; standard: `BEACON_AI_MODEL`; strong: unset | The model an execution spec suggests per tier, as `fast=…,standard=…,strong=…` (any subset). Each must be an offered model; a bad value stops the server at start. [`docs/specs.md`](docs/specs.md#model-tiers) |
 | `BEACON_SPEC_GENERATE_PER_HOUR` | 30 | Execution spec generations you may ask for in an hour (each is one model call over the project's context); more are refused (429). [`docs/specs.md`](docs/specs.md#editing-and-regenerating) |

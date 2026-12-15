@@ -603,3 +603,119 @@ describe("pages of the KB", () => {
     expect(document.querySelector("a[href^='javascript']")).toBeNull();
   });
 });
+
+describe("Re-read now", () => {
+  const REFRESH = "POST /api/projects/demo/kb/refresh";
+  const reads = (fetchMock: ReturnType<typeof routeFetch>) =>
+    fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/demo/kb")).length;
+
+  afterEach(() => vi.useRealTimers());
+
+  test("is an ordinary (secondary) button, not the card's yellow one", async () => {
+    routeFetch({ ...base, [KB]: () => json(200, card()) });
+    renderWithProviders("/projects/demo?tab=kb");
+    expect(await screen.findByRole("button", { name: "Re-read now" })).toHaveAttribute("data-variant", "secondary");
+  });
+
+  test("asks for the read, waits while the KB status shows the old poll, and says done once Last poll catches up", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let lastPoll = new Date(Date.now() - 6 * 60_000).toISOString();
+    let requestedAt = "";
+    const fetchMock = routeFetch({
+      ...base,
+      [KB]: () => json(200, card({ last_poll_at: lastPoll })),
+      [REFRESH]: () => {
+        requestedAt = new Date().toISOString();
+        return json(202, { queued: true, requested_at: requestedAt });
+      },
+    });
+    renderWithProviders("/projects/demo?tab=kb");
+    const button = await screen.findByRole("button", { name: "Re-read now" });
+    await userEvent.click(button);
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/projects/demo/kb/refresh", expect.objectContaining({ method: "POST" }));
+    expect(await screen.findByText("Reading the KB…")).toBeInTheDocument();
+    expect(button).toHaveAttribute("aria-busy", "true");
+
+    // The status is read again while the poll has not run, and the wait goes on.
+    const before = reads(fetchMock);
+    await vi.advanceTimersByTimeAsync(4100);
+    expect(reads(fetchMock)).toBeGreaterThan(before);
+    expect(screen.getByText("Reading the KB…")).toBeInTheDocument();
+
+    // A poll that started before the request does not count: the wait goes on.
+    lastPoll = new Date(Date.parse(requestedAt) - 1000).toISOString();
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(screen.getByText("Reading the KB…")).toBeInTheDocument();
+
+    lastPoll = new Date(Date.parse(requestedAt) + 1000).toISOString();
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(await screen.findByText("Done: the KB was read again.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Re-read now" })).not.toHaveAttribute("aria-busy");
+
+    // Done: the status is not read on a timer any more.
+    const settled = reads(fetchMock);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads(fetchMock)).toBe(settled);
+  });
+
+  test("when the poll does not run in time it stops asking and says it is still waiting", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetchMock = routeFetch({
+      ...base,
+      [KB]: () => json(200, card()),
+      [REFRESH]: () => json(202, { queued: true, requested_at: new Date().toISOString() }),
+    });
+    renderWithProviders("/projects/demo?tab=kb");
+    await userEvent.click(await screen.findByRole("button", { name: "Re-read now" }));
+    expect(await screen.findByText("Reading the KB…")).toBeInTheDocument();
+
+    await vi.advanceTimersByTimeAsync(91_000);
+    expect(screen.getByText(/Still waiting: the read is queued/)).toBeInTheDocument();
+    expect(screen.queryByText("Reading the KB…")).not.toBeInTheDocument();
+    const settled = reads(fetchMock);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads(fetchMock)).toBe(settled);
+    // It can be asked for again.
+    expect(screen.getByRole("button", { name: "Re-read now" })).not.toHaveAttribute("aria-busy");
+  });
+
+  test.each([
+    ["kb_off", /The KB link is off: set BEACON_KB_URL/],
+    ["kb_no_path", /no KB folder, so there is nothing to read/],
+    ["project_archived", /This project is archived/],
+  ])("a refusal with the code %s is told in the panel's words, not the server's", async (code, words) => {
+    routeFetch({
+      ...base,
+      [KB]: () => json(200, card()),
+      [REFRESH]: () => json(409, { detail: "server wording that must not show", code }),
+    });
+    renderWithProviders("/projects/demo?tab=kb");
+    await userEvent.click(await screen.findByRole("button", { name: "Re-read now" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(words);
+    expect(screen.queryByText(/server wording that must not show/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Reading the KB…")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Re-read now" })).not.toHaveAttribute("aria-busy");
+  });
+
+  test("asking again after a refusal clears it", async () => {
+    let refuse = true;
+    routeFetch({
+      ...base,
+      [KB]: () => json(200, card()),
+      [REFRESH]: () =>
+        refuse
+          ? json(409, { detail: "archived", code: "project_archived" })
+          : json(202, { queued: true, requested_at: new Date().toISOString() }),
+    });
+    renderWithProviders("/projects/demo?tab=kb");
+    await userEvent.click(await screen.findByRole("button", { name: "Re-read now" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    refuse = false;
+    await userEvent.click(screen.getByRole("button", { name: "Re-read now" }));
+    expect(await screen.findByText("Reading the KB…")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});

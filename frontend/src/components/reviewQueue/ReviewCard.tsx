@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import { Link } from "react-router";
 import { ApiError } from "../../api/client";
 import { type ReviewItem, ledgerApi } from "../../api/ledger";
-import { authorLabel, bodyText } from "../../ledger";
+import { authorLabel, bodyText, quarantineSentence } from "../../ledger";
 import { adrName, confidenceTone } from "../../reviewQueue";
 import { ago } from "../../sessions";
 import { CheckIcon, FileIcon, LockIcon, PlusIcon, XIcon } from "../icons";
@@ -11,6 +11,7 @@ import { LedgerTypeTag } from "../project/LedgerTypeTag";
 import { useRefreshProjectLedger } from "../project/refresh";
 import { failureSentence } from "../shell/failure";
 import { Button, Callout, FactList, FactRow, Lamp, ResponsiveOverlay, Tag, TextField } from "../ui";
+import { QuarantineNote } from "../QuarantineNote";
 import { AdrPreview } from "./AdrPreview";
 import { Why } from "./Why";
 
@@ -33,14 +34,11 @@ const REASON_MAX = 500;
 export function ReviewCard({
   item,
   showProject,
-  canPreview,
   phone,
   onDecided,
 }: {
   item: ReviewItem;
   showProject: boolean;
-  /** The project has a KB path and the entry is shared: there is an ADR page to preview. */
-  canPreview: boolean;
   phone: boolean;
   onDecided: (decided: Decided) => void;
 }) {
@@ -83,7 +81,11 @@ export function ReviewCard({
         <p className="rq-subject">
           <span className="rq-subject-name">{item.subject}</span>
           {proposal.quarantined && (
-            <Tag tone="waiting" icon={<LockIcon />} title="The proposing machine or session is quarantined">
+            <Tag
+              tone="waiting"
+              icon={<LockIcon />}
+              title={quarantineSentence(proposal) ?? "The proposing machine or session is quarantined"}
+            >
               Quarantined source
             </Tag>
           )}
@@ -98,8 +100,8 @@ export function ReviewCard({
         {body ? <Why text={body} phone={phone} /> : <p className="rq-nothing">The author gave no reasons.</p>}
         {proposal.quarantined && (
           <p className="rq-quarantine">
-            Its source is quarantined and hidden from agents. Your verdict is recorded under your name, so read
-            the text before you accept.
+            <QuarantineNote facts={proposal} /> Its source is hidden from agents. Your verdict is recorded under
+            your name, so read the text before you accept.
           </p>
         )}
       </div>
@@ -220,7 +222,7 @@ export function ReviewCard({
             </div>
           )}
         </ResponsiveOverlay>
-        {canPreview && (
+        {item.adr_preview_available && (
           <ResponsiveOverlay
             title={`ADR page preview · #${proposal.seq}`}
             hint="Esc closes"

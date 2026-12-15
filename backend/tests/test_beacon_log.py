@@ -41,7 +41,7 @@ def test_it_parses_as_python_3_9() -> None:
 
 def test_ulids_match_the_server(cli: ModuleType) -> None:
     first, second = cli.new_ulid(1_700_000_000), cli.new_ulid(1_700_000_001)
-    assert ULID.match(first) and ULID.match(second)
+    assert ULID.fullmatch(first) and ULID.fullmatch(second)
     assert first < second  # sortable by time
 
 

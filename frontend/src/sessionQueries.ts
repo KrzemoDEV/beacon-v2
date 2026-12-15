@@ -6,11 +6,10 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
-import { api, type SessionStatus, type SessionSummary } from "./api/client";
-import { sessionsApi, type EventPage } from "./api/sessions";
-import { sessionsKey, useSessions } from "./queries";
-import { applySessionUpdate } from "./sessions";
+import { api, type SessionSummary } from "./api/client";
+import { sessionsApi, type EventPage, type SessionFilter, type SessionStats } from "./api/sessions";
+import { sessionsKey } from "./queries";
+import { STATUS_ORDER, applySessionUpdate } from "./sessions";
 
 // One session with its recent events. Under ["sessions"], so everything that
 // invalidates the sessions (the stream's hello/resync, a project change)
@@ -66,52 +65,70 @@ export async function refreshNewestEvents(queryClient: QueryClient, sessionId: s
 
 // True counts (the list is capped) under ["sessions"], so a stream resync re-reads them too.
 export const sessionStatsKey = [...sessionsKey, "stats"] as const;
-// The lists a status tab asks the server for when the page's list is capped.
-export const sessionsByStatusKey = [...sessionsKey, "status"] as const;
-const STATS_REFRESH_MS = 30_000;
-// A burst of `session` frames (each writes the list) asks for one re-read.
-const STATS_DEBOUNCE_MS = 1_000;
+// The lists the server filters (a status tab, a machine) when the page's list is capped.
+export const filteredSessionsKey = [...sessionsKey, "filtered"] as const;
+const filteredKey = ({ status, machine }: SessionFilter) =>
+  [...filteredSessionsKey, status ?? null, machine ?? null] as const;
 
-/** The true session counts: the KPI tiles and the status tabs. Several tiles read it: one request. */
+/**
+ * The true session counts: the KPI tiles and the status tabs. Several tiles read it: one request.
+ * Nothing polls it: the stream's `session_stats` frame writes it after every change (see
+ * `writeSessionStats`), and the stream's `hello` and `resync` re-read it, which covers every way a
+ * frame can be missed. The counts hold no clock (staleness is not among the ones the panel shows).
+ */
 export function useSessionStats() {
-  return useQuery({
-    queryKey: sessionStatsKey,
-    queryFn: sessionsApi.stats,
-    refetchInterval: STATS_REFRESH_MS,
-  });
+  return useQuery({ queryKey: sessionStatsKey, queryFn: sessionsApi.stats });
+}
+
+/** The counts a `session_stats` frame carries: written as they are, no re-read. */
+export function writeSessionStats(queryClient: QueryClient, stats: SessionStats): void {
+  queryClient.setQueryData<SessionStats>(sessionStatsKey, stats);
+}
+
+function matches(session: SessionSummary, { status, machine }: SessionFilter): boolean {
+  return (status === undefined || session.status === status) && (machine === undefined || session.machine === machine);
+}
+
+/** The filter a filtered list's key was made from (`filteredKey`). */
+function filterOf(key: readonly unknown[]): SessionFilter {
+  const [, , status, machine] = key;
+  return {
+    status: STATUS_ORDER.find((candidate) => candidate === status),
+    machine: typeof machine === "string" ? machine : undefined,
+  };
 }
 
 /**
- * Keep what the server counts in step with the list the stream writes. A `session` frame changes
- * only the list in the cache, so the counts and the lists of the status tabs are re-read shortly
- * after the list changes. Mount it once, on the page that shows them: every list write (a frame,
- * the 30 s poll, an Ack) restarts one timer.
+ * Write one changed session into every list in the cache: the page's own, and each filtered list
+ * that holds it or should (a session that stopped matching its filter leaves it). A frame then
+ * keeps all of them current, so none is re-read. `inPlace` keeps rows where they are (the pointer
+ * is over the table).
  */
-export function useServerCountsFollowList() {
-  const queryClient = useQueryClient();
-  const listedAt = useSessions().dataUpdatedAt;
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void queryClient.invalidateQueries({ queryKey: sessionStatsKey });
-      void queryClient.invalidateQueries({ queryKey: sessionsByStatusKey });
-    }, STATS_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [listedAt, queryClient]);
+export function writeSessionUpdate(
+  queryClient: QueryClient,
+  updated: SessionSummary,
+  { inPlace = false }: { inPlace?: boolean } = {},
+): void {
+  queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
+    applySessionUpdate(current ?? [], updated, { inPlace }),
+  );
+  for (const { queryKey } of queryClient.getQueryCache().findAll({ queryKey: filteredSessionsKey })) {
+    queryClient.setQueryData<SessionSummary[]>(queryKey, (current) => {
+      if (current === undefined) return current;
+      if (!matches(updated, filterOf(queryKey))) return current.filter((s) => s.session_id !== updated.session_id);
+      return applySessionUpdate(current, updated, { inPlace });
+    });
+  }
 }
 
 /**
- * The sessions with one status straight from the server, for a status tab whose list the main
- * one (capped at the newest page) cannot fill. Off unless `enabled`.
+ * The sessions the server filters, for a tab or a machine whose list the main one (capped at the
+ * newest page) cannot fill. Off unless `enabled`. Kept current by `writeSessionUpdate`.
  */
-export function useSessionsWithStatus(status: SessionStatus, enabled: boolean) {
+export function useFilteredSessions(filter: SessionFilter, enabled: boolean) {
   return useQuery({
-    queryKey: [...sessionsByStatusKey, status] as const,
-    queryFn: () => sessionsApi.byStatus(status),
+    queryKey: filteredKey(filter),
+    queryFn: () => sessionsApi.filtered(filter),
     enabled,
   });
 }
@@ -129,13 +146,11 @@ export function useAckSession() {
       api.ack(sessionId, seen),
     onSuccess: (updated: SessionSummary) => {
       // In place: an Ack must not move the row away from under the pointer.
-      queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
-        applySessionUpdate(current ?? [], updated, { inPlace: true }),
-      );
+      writeSessionUpdate(queryClient, updated, { inPlace: true });
       // The session itself, not the pages of its activity under the same key: an Ack adds no event.
       void queryClient.invalidateQueries({ queryKey: sessionKey(updated.session_id), exact: true });
+      // The counts: the server also sends them after the change, this one is for the tab that acked.
       void queryClient.invalidateQueries({ queryKey: sessionStatsKey });
-      void queryClient.invalidateQueries({ queryKey: sessionsByStatusKey });
     },
   });
 }

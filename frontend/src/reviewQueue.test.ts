@@ -8,6 +8,7 @@ const item = (slug: string, seq: number): ReviewItem => ({
   proposal: ledgerEntry({ seq, project: slug }),
   accepted: null,
   kb_ref: null,
+  adr_preview_available: false,
 });
 
 describe("projectOptions", () => {

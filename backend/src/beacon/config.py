@@ -17,6 +17,39 @@ from beacon.limits import DEFAULT_MAX_BODY_BYTES
 from beacon.security import origin_of
 from beacon.specs.tiers import MODEL_TIERS, ModelTier, parse_tier_models
 
+# What the chat's model picker says about the two built-in roles when
+# BEACON_AI_MODEL_NOTES says nothing about their model.
+DEFAULT_MODEL_NOTE = "The default: answers every conversation that picks no other model"
+FAST_MODEL_NOTE = "The fast model: alert one-liners and chat summaries"
+MAX_MODEL_NOTE = 120
+
+
+def parse_model_notes(value: str) -> dict[str, str]:
+    """``"a=Local, private; b=Strongest"`` as ``{"a": "Local, private", "b":
+    "Strongest"}``. Entries are separated by ``;`` (a description often holds
+    a comma); each splits at its first ``=``.
+
+    Raises:
+        ValueError: an entry is not ``model=description``, names a model
+            twice, or has a description that is too long or holds a control
+            character (it is shown as one line in the panel).
+    """
+    out: dict[str, str] = {}
+    for entry in value.split(";"):
+        if not entry.strip():
+            continue
+        model, sep, description = (part.strip() for part in entry.partition("="))
+        if not sep or not model or not description:
+            raise ValueError(f"{entry.strip()!r} is not model=description")
+        if model in out:
+            raise ValueError(f"model {model!r} is named twice")
+        if len(description) > MAX_MODEL_NOTE:
+            raise ValueError(f"{model!r}: a description is at most {MAX_MODEL_NOTE} characters")
+        if not description.isprintable():
+            raise ValueError(f"the description of {model!r} holds a control character")
+        out[model] = description
+    return out
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -184,6 +217,10 @@ class Settings(BaseSettings):
     # The models offered in the chat's per-conversation switch,
     # comma-separated. Unset: only ai_model.
     ai_models: str | None = None
+    # One line about each offered model for the chat's model picker:
+    # ``model=description; model=description`` (docs/ai.md). Defaults: the
+    # default and the fast model say what their role is, others say nothing.
+    ai_model_notes: str | None = None
     # The model of each tier an execution spec suggests (docs/specs.md):
     # ``fast=…,standard=…,strong=…``, any subset. Defaults: fast is the fast
     # model, standard is ai_model, strong is unset. Each name must be one of
@@ -372,6 +409,21 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def model_notes_are_offered(self) -> Self:
+        """Refused at start: a typo would describe a model nobody can pick."""
+        try:
+            notes = parse_model_notes(self.ai_model_notes or "")
+        except ValueError as exc:
+            raise ValueError(f"BEACON_AI_MODEL_NOTES: {exc}") from exc
+        for model in notes:
+            if model not in self.ai_model_list:
+                raise ValueError(
+                    f"BEACON_AI_MODEL_NOTES: {model} is not one of the offered models "
+                    "(BEACON_AI_MODEL, BEACON_AI_MODELS)"
+                )
+        return self
+
+    @model_validator(mode="after")
     def tier_models_are_offered(self) -> Self:
         """Refused at start: a typo would otherwise suggest a model nobody serves."""
         if self.ai_tier_models is None or not self.ai_tier_models.strip():
@@ -430,6 +482,14 @@ class Settings(BaseSettings):
     @property
     def ai_fast(self) -> str | None:
         return self.ai_fast_model or self.ai_model
+
+    @property
+    def ai_model_descriptions(self) -> dict[str, str | None]:
+        """One line about each model of ``ai_model_list``: its note, else what
+        its role is (default, fast), else None."""
+        notes = parse_model_notes(self.ai_model_notes or "")
+        roles = {self.ai_fast: FAST_MODEL_NOTE, self.ai_model: DEFAULT_MODEL_NOTE}
+        return {model: notes.get(model) or roles.get(model) for model in self.ai_model_list}
 
     @property
     def ai_tiers(self) -> dict[ModelTier, str | None]:

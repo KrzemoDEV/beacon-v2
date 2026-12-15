@@ -8,6 +8,7 @@ import {
   sourceLink,
   splitChunk,
 } from "../../../components/knowledge/memory";
+import { QuarantineNote } from "../../../components/QuarantineNote";
 import { SafeCopyButton } from "../../../components/SafeCopy";
 import { PageError } from "../../../components/shell";
 import { Button, EmptyState, FactList, FactStack, LinkButton, Skeleton, Tag } from "../../../components/ui";
@@ -94,6 +95,9 @@ export function ChunkPanel({
               </span>
             ))}
           />
+        )}
+        {data.quarantined_at && (
+          <FactStack layout={phone ? "stack" : "row"} label="Quarantine" value={<QuarantineNote facts={data} />} />
         )}
         <FactStack layout={phone ? "stack" : "row"}
           label="Visibility"

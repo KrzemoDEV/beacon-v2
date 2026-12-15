@@ -1,13 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type RefObject } from "react";
 import { api, type SessionSummary } from "../../api/client";
+import type { SessionStats } from "../../api/sessions";
 import { chatKey } from "../../chat";
 import { kbKey } from "../../kb";
 import { ledgerKey } from "../../ledger";
-import { machinesKey, projectSessionsRootKey, sessionsKey } from "../../queries";
+import { machinesKey, projectSessionsRootKey } from "../../queries";
 import { sessionMessagesKey } from "../../sessionMessages";
-import { sessionKey } from "../../sessionQueries";
-import { applySessionUpdate } from "../../sessions";
+import { sessionKey, writeSessionStats, writeSessionUpdate } from "../../sessionQueries";
 import { retryDelayMs } from "./autoRetry";
 import { taskSpecKey, taskSpecsKey } from "../../taskSpecs";
 import { tasksKey } from "../../tasks";
@@ -64,15 +64,19 @@ export function usePanelStream(
       // a repository left its project.
       source.addEventListener("session", (event) => {
         const { session } = dataOf(event) as { session: SessionSummary };
-        queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
-          applySessionUpdate(current ?? [], session, { inPlace: pointerOverTable.current }),
-        );
+        writeSessionUpdate(queryClient, session, { inPlace: pointerOverTable.current });
         if (session.project_id === null) {
           // It may still be open on its own page (which keeps working for any
           // stored session) or listed under the project it just left.
           void queryClient.invalidateQueries({ queryKey: sessionKey(session.session_id) });
           void queryClient.invalidateQueries({ queryKey: projectSessionsRootKey });
         }
+      });
+      // The server computes the true counts once per batch of changes and sends them right after
+      // the `session` frames: written as they are, so nothing re-reads the counts.
+      source.addEventListener("session_stats", (event) => {
+        const { stats } = dataOf(event) as { stats: SessionStats };
+        writeSessionStats(queryClient, stats);
       });
       // A task changed (from the panel, a session's report or the worker's lease sweep). The frame
       // names only the task, so re-read the board, the counts and any open task: every ["tasks", ...].

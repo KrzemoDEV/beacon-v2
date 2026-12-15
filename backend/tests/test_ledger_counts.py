@@ -377,3 +377,58 @@ def test_a_session_never_learns_of_a_private_answer_through_a_link(client: TestC
     for entry in listed.values():
         pointed = [entry["retracted_by_seq"], entry["decided_by_seq"], *entry["answered_by_seqs"]]
         assert {s for s in pointed if s is not None} <= visible
+
+
+# --- searching the list ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("q", ["finding", "plan", "cron OR region"])
+def test_every_count_of_a_search_equals_the_list_it_labels(client: TestClient, q: str) -> None:
+    """Search is one more filter of the list, so the tabs keep true totals."""
+    _ledger(client)
+    login(client)
+    counts = client.get(COUNTS, params={"q": q}).json()
+
+    assert counts["total"] == len(_seqs(client.get(URL, params={"q": q, "limit": 200})))
+    for type_ in TYPES:
+        for bucket in ("all", *STATUS_BUCKETS):
+            params = {"q": q, "types": type_, "limit": 200}
+            if bucket != "all":
+                params["status"] = bucket
+            listed = _seqs(client.get(URL, params=params))
+            assert len(listed) == counts["by_type"][type_][bucket], (type_, bucket)
+
+
+def test_a_search_takes_the_type_and_status_filters_and_pages_back(client: TestClient) -> None:
+    _, e = _ledger(client)
+    login(client)
+    findings = ["finding", "private_finding", "retracted_finding", "quarantined"]
+
+    def search(**params: Any) -> list[int]:
+        return _seqs(client.get(URL, params={"q": "finding", "order": "desc", **params}))
+
+    newest = search(types="finding", limit=2)
+    older = search(types="finding", limit=2, before_seq=newest[-1])
+    hidden = search(status="hidden")
+
+    assert newest + older == sorted((e[n]["seq"] for n in findings), reverse=True)
+    assert hidden == sorted((e[n]["seq"] for n in findings[2:]), reverse=True)
+    assert search(types="decision") == []
+
+
+def test_a_session_searches_the_list_under_its_own_visibility(client: TestClient) -> None:
+    token, e = _ledger(client)
+
+    found = _seqs(client.get(URL, params={"q": "finding"}, headers=s_headers(token)))
+
+    # Not the private finding, nor the hidden ones.
+    assert found == [e["finding"]["seq"]]
+
+
+@pytest.mark.parametrize("q", ["", "x" * 201])
+def test_a_bad_search_is_422(client: TestClient, q: str) -> None:
+    world(client)
+    login(client)
+
+    assert client.get(URL, params={"q": q}).status_code == 422
+    assert client.get(COUNTS, params={"q": q}).status_code == 422

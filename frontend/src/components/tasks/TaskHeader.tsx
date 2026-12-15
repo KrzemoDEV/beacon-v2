@@ -9,6 +9,7 @@ import { Button, DetailHeader, Menu, MenuItem, MetaItem, Tag, taskTone, useMenuC
 import { FlagIcon } from "./icons";
 import { MoveTo } from "./MoveTo";
 import { AssignButton } from "./AssignButton";
+import { DeleteTaskItem } from "./DeleteTask";
 import { SpecTag, TaskPill } from "./TaskBits";
 import { priorityLevel } from "../../tasks";
 
@@ -22,8 +23,8 @@ function madeBy(task: Pick<TaskDetail, "created_by_kind" | "created_by_id">): st
 /**
  * The task's head card and the page's `h1`: its status, priority and spec, the title with its
  * project, a meta line (ID, machine, attempt, when and by whom it was made) and the actions: Assign
- * while it is queued (the one yellow action), Move to…, Edit and the ⋯ menu with Copy ID. On a phone
- * only the ⋯ menu stays here; Move to… is under the card with Reply.
+ * while it is queued (the one yellow action), Move to…, Edit and the ⋯ menu with Copy ID and Delete
+ * task…. On a phone only the ⋯ menu stays here; Move to… is under the card with Reply.
  */
 export function TaskHeader({
   task,
@@ -85,6 +86,7 @@ export function TaskHeader({
           <Menu label={`More actions for ${task.title}`} size={phone ? "lg" : "md"}>
             <CopyIdItem taskId={task.task_id} />
             {phone && <EditItem onEdit={onEdit} />}
+            <DeleteTaskItem task={task} />
           </Menu>
         </>
       }

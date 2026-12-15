@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
+  ApiError,
   api,
   type Assignment,
   type SessionSummary,
@@ -58,6 +59,26 @@ export function useRefreshTasks() {
       queryClient.invalidateQueries({ queryKey: tasksKey }),
       queryClient.invalidateQueries({ queryKey: ["audit"] }),
     ]);
+}
+
+/**
+ * Why a delete was refused, in the panel's words, from the refusal's code; the server's own words for
+ * any other failure.
+ */
+export function deleteRefusal(error: Error): string {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case "task_held":
+        return "A session holds this task. Release it or cancel it first, then delete it.";
+      case "run_open":
+        return "A model review of this task is running. Wait for it to finish, then delete the task.";
+      case "submit_in_flight":
+        return "A review of this task is on its way to GitHub. Try again in a moment.";
+      case "task_has_dependents":
+        return "Another task depends on this one. Change or delete that task first.";
+    }
+  }
+  return error.message;
 }
 
 /** The board's four columns (lanes), left to right. */

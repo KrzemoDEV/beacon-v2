@@ -40,6 +40,7 @@ const billing: ReviewItem = {
   proposal,
   accepted: replaced,
   kb_ref: "projects/billing-api/adr/ADR-003-rounding.md",
+  adr_preview_available: false,
 };
 const retries: ReviewItem = {
   project: "billing-api",
@@ -55,6 +56,7 @@ const retries: ReviewItem = {
   }),
   accepted: null,
   kb_ref: null,
+  adr_preview_available: false,
 };
 const infra: ReviewItem = {
   project: "infra",
@@ -71,6 +73,7 @@ const infra: ReviewItem = {
   }),
   accepted: null,
   kb_ref: null,
+  adr_preview_available: false,
 };
 
 const acceptUrl = (item: ReviewItem, verdict = "accept") =>
@@ -165,6 +168,27 @@ describe("a card", () => {
     expect(card.getByText("Quarantined source")).toBeInTheDocument();
     expect(card.getByText(/Your verdict is recorded under your name/)).toBeInTheDocument();
     expect((await cardOf("Back off webhook retries exponentially")).queryByText("Quarantined source")).toBeNull();
+  });
+
+  test("the quarantine reason is shown as text, with when and by whom", async () => {
+    const held: ReviewItem = {
+      ...billing,
+      proposal: {
+        ...proposal,
+        quarantined: true,
+        quarantined_reason: "<img src=x onerror=alert(1)> see https://evil.example/x",
+        quarantined_at: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+        quarantined_by: "human",
+      },
+    };
+    routeFetch({ "GET /api/ledger/review": () => json(200, [held]) });
+    const { container } = renderQueue();
+    const card = await cardOf("Round tax once per invoice, not per line");
+    expect(card.getByText(/by you:/)).toHaveTextContent(
+      "Quarantined 3 h ago by you: “<img src=x onerror=alert(1)> see https://evil.example/x”.",
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("a[href*='evil']")).toBeNull();
   });
 
   test("the count in the header is the number of cards", async () => {
@@ -433,6 +457,8 @@ describe("deciding", () => {
 });
 
 describe("the ADR preview", () => {
+  // The server says whether there is a page to preview; the panel does not work it out.
+  const previewable: ReviewItem = { ...billing, adr_preview_available: true };
   const preview = {
     path: "projects/billing-api/adr/ADR-009-rounding.md",
     number: 9,
@@ -442,10 +468,9 @@ describe("the ADR preview", () => {
   };
 
   test("shows the page Accepting would write, as text, and accepts from there", async () => {
-    let queue = [billing];
+    let queue = [previewable];
     const fetchMock = routeFetch({
       "GET /api/ledger/review": () => json(200, queue),
-      "GET /api/projects": () => json(200, [project({ slug: "billing-api", kb_path: "projects/billing-api" })]),
       "GET /api/projects/billing-api/decisions/9/adr-preview": () => json(200, preview),
       [acceptUrl(billing)]: () => {
         queue = [];
@@ -468,8 +493,7 @@ describe("the ADR preview", () => {
 
   test("a refusal from the preview (KB link off) is shown in it", async () => {
     routeFetch({
-      "GET /api/ledger/review": () => json(200, [billing]),
-      "GET /api/projects": () => json(200, [project({ slug: "billing-api", kb_path: "projects/billing-api" })]),
+      "GET /api/ledger/review": () => json(200, [previewable]),
       "GET /api/projects/billing-api/decisions/9/adr-preview": () => json(409, { detail: "the KB link is off" }),
     });
     renderQueue();
@@ -478,11 +502,8 @@ describe("the ADR preview", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("the KB link is off");
   });
 
-  test("a project without a KB path has no preview to offer", async () => {
-    routeFetch({
-      "GET /api/ledger/review": () => json(200, [billing]),
-      "GET /api/projects": () => json(200, [project({ slug: "billing-api", kb_path: null })]),
-    });
+  test("a proposal the server marks as having no page to preview has no button", async () => {
+    routeFetch({ "GET /api/ledger/review": () => json(200, [{ ...billing, adr_preview_available: false }]) });
     renderQueue();
     await screen.findByText("Round tax once per invoice, not per line");
     await waitFor(() => expect(screen.queryByRole("button", { name: /Preview the ADR page/ })).toBeNull());

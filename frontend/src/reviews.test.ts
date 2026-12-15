@@ -4,14 +4,13 @@ import {
   commonIndent,
   filterCounts,
   findingsOf,
-  firstSentence,
+  finishedRun,
   groupByFile,
   inFilter,
   isBusy,
   kindOf,
   mergeActivity,
   parsePatch,
-  runState,
   safeHttpUrl,
   skipReason,
   snippetOf,
@@ -80,29 +79,30 @@ function comment(overrides: Partial<ReviewComment>): ReviewComment {
     updated_at: "2026-01-01T00:00:00Z",
     submitted_at: null,
     outdated: false,
+    title: null,
     ...overrides,
   };
 }
 
 const RUN = { run_id: "run-2", commit_sha: "h", status: "done" } as ReviewRun;
 
-test("findings are the first sentences of the newest finished run's live model drafts, in file and line order", () => {
+test("findings are the titles of the newest finished run's live model drafts, in file and line order", () => {
   const page = {
     files: [{ path: "b.py" }, { path: "a.py" }],
     runs: [{ ...RUN, run_id: "run-3", status: "running" }, RUN],
     comments: [
-      comment({ comment_id: "a9", path: "a.py", line: 9, body: "Nine. Rest." }),
-      comment({ comment_id: "b2", path: "b.py", line: 2, body: "Two! Rest." }),
-      comment({ comment_id: "a1", path: "a.py", line: 1, body: "One? Rest." }),
+      comment({ comment_id: "a9", path: "a.py", line: 9, body: "Nine. Rest.", title: "Ninth problem" }),
+      comment({ comment_id: "b2", path: "b.py", line: 2, body: "Two! Rest.", title: "Second problem" }),
+      comment({ comment_id: "a1", path: "a.py", line: 1, body: "One? Rest.", title: "First problem" }),
       comment({ comment_id: "mine", author_kind: "human", run_id: null }),
       comment({ comment_id: "old", outdated: true }),
       comment({ comment_id: "other-run", run_id: "run-1" }),
     ],
   } as unknown as ReviewPage;
   expect(findingsOf(page).map((f) => [f.number, f.comment.comment_id, f.text])).toEqual([
-    [1, "b2", "Two!"],
-    [2, "a1", "One?"],
-    [3, "a9", "Nine."],
+    [1, "b2", "Second problem"],
+    [2, "a1", "First problem"],
+    [3, "a9", "Ninth problem"],
   ]);
 });
 
@@ -111,20 +111,10 @@ test("there are no findings before a run has finished", () => {
   expect(findingsOf(page)).toEqual([]);
 });
 
-test.each([
-  ["Plain. Next.", "Plain."],
-  ["No full stop at all", "No full stop at all"],
-  ["Version 1.2 is out. Then more.", "Version 1.2 is out."],
-  ["Line one\nstill one. Two.", "Line one still one."],
-  ["", ""],
-])("the first sentence of %j is %j", (text, first) => {
-  expect(firstSentence(text)).toBe(first);
-});
-
-test("a finished run that read an older commit than the head is superseded; a failed one stays failed", () => {
-  expect(runState({ ...RUN, commit_sha: "old" }, "h")).toBe("superseded");
-  expect(runState(RUN, "h")).toBe("done");
-  expect(runState({ ...RUN, status: "failed", commit_sha: "old" }, "h")).toBe("failed");
+test("a run the server reports superseded is still the newest finished one; a failed one is not", () => {
+  const superseded = { ...RUN, run_id: "run-3", status: "superseded" } as ReviewRun;
+  expect(finishedRun([{ ...RUN, run_id: "run-4", status: "failed" } as ReviewRun, superseded, RUN])).toBe(superseded);
+  expect(finishedRun([{ ...RUN, status: "running" } as ReviewRun])).toBeUndefined();
 });
 
 test("the verdict's colour comes from its structured value", () => {

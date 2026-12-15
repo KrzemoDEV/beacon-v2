@@ -1,8 +1,7 @@
 import { Link } from "react-router";
 import type { SessionStatus, SessionSummary, TaskSummary } from "../../api/client";
-import type { SessionStats } from "../../api/sessions";
-import { useSessionsWithStatus } from "../../sessionQueries";
-import { STATUS_ORDER, ago, messageLine } from "../../sessions";
+import { useFilteredSessions } from "../../sessionQueries";
+import { STATUS_ORDER, ago, messageLine, type SessionCounts } from "../../sessions";
 import { useUrlChoice } from "./useUrlChoice";
 import { PulseIcon } from "../icons";
 import { Button, EmptyState, LinkButton, SectionHeader, SegmentedTabs, type SegmentedItem } from "../ui";
@@ -16,7 +15,7 @@ import {
   sessionPath,
   whereLabel,
 } from "./SessionBits";
-import { SessionStatusPill } from "./SessionCard";
+import { SessionStatusPill, WaitingTag } from "./SessionCard";
 
 type Tab = "all" | SessionStatus;
 
@@ -29,7 +28,7 @@ const TAB_LABELS: Record<SessionStatus, string> = {
 };
 
 /** The tabs: All, then one per status, each with the server's true count when it is known. */
-function tabItems(stats: SessionStats | undefined): SegmentedItem[] {
+function tabItems(stats: SessionCounts | undefined): SegmentedItem[] {
   const total = stats ? STATUS_ORDER.reduce((sum, status) => sum + stats.by_status[status], 0) : undefined;
   return [
     { value: "all", label: "All", count: total },
@@ -49,18 +48,27 @@ function tabItems(stats: SessionStats | undefined): SegmentedItem[] {
  *
  * A tab filters the list the page already holds. When the server has more sessions than that list
  * (it is capped at the newest page) the tab asks the server for that status instead, so Done and
- * Idle reach past the newest sessions.
+ * Idle reach past the newest sessions. The same for a machine filter: `sessions` and `stats` are
+ * already that machine's, and the server is asked for its list when the page's holds fewer than the
+ * counts say.
  */
 export function SessionMonitor({
   sessions,
   stats,
+  machine,
+  onShowAllMachines,
   tasks,
   slugs,
   now,
   onPointerOver,
 }: {
   sessions: SessionSummary[];
-  stats: SessionStats | undefined;
+  /** The counts of the sessions shown: the fleet's, or the machine filter's. */
+  stats: SessionCounts | undefined;
+  /** The machine the sessions are filtered to, if any. */
+  machine: string | null;
+  /** Removes the machine filter. */
+  onShowAllMachines: () => void;
   /** session_id -> the task it holds. */
   tasks: Map<string, TaskSummary>;
   /** project_id -> slug, for the project links. */
@@ -72,9 +80,10 @@ export function SessionMonitor({
   const [tab, setTab] = useUrlChoice<Tab>("status", ["all", ...STATUS_ORDER], "all");
   const total = stats ? STATUS_ORDER.reduce((sum, status) => sum + stats.by_status[status], 0) : 0;
   const capped = total > sessions.length;
-  const remote = useSessionsWithStatus(tab === "all" ? "working" : tab, tab !== "all" && capped);
-  const local = tab === "all" ? sessions : sessions.filter((s) => s.status === tab);
-  const shown = tab !== "all" && capped && remote.data ? remote.data : local;
+  const status = tab === "all" ? undefined : tab;
+  const remote = useFilteredSessions({ status, machine: machine ?? undefined }, capped && (status !== undefined || machine !== null));
+  const local = status === undefined ? sessions : sessions.filter((s) => s.status === status);
+  const shown = capped && remote.data ? remote.data : local;
 
   return (
     <SessionSection
@@ -91,7 +100,13 @@ export function SessionMonitor({
       after={
         shown.length === 0 ? (
           <div className="sess-body">
-            <MonitorEmpty tab={tab} anySessions={sessions.length > 0 || total > 0} onShowAll={() => setTab("all")} />
+            <MonitorEmpty
+              tab={tab}
+              machine={machine}
+              anySessions={sessions.length > 0 || total > 0}
+              onShowAll={() => setTab("all")}
+              onShowAllMachines={onShowAllMachines}
+            />
           </div>
         ) : (
           <div
@@ -135,7 +150,35 @@ export function SessionMonitor({
   );
 }
 
-function MonitorEmpty({ tab, anySessions, onShowAll }: { tab: Tab; anySessions: boolean; onShowAll: () => void }) {
+function MonitorEmpty({
+  tab,
+  machine,
+  anySessions,
+  onShowAll,
+  onShowAllMachines,
+}: {
+  tab: Tab;
+  machine: string | null;
+  anySessions: boolean;
+  onShowAll: () => void;
+  onShowAllMachines: () => void;
+}) {
+  if (!anySessions && machine !== null) {
+    return (
+      <EmptyState
+        size="sm"
+        live
+        title={`No sessions on ${machine}`}
+        actions={
+          <Button size="sm" onClick={onShowAllMachines}>
+            Show all machines
+          </Button>
+        }
+      >
+        A session on this machine shows here once it reports from a project&rsquo;s repository.
+      </EmptyState>
+    );
+  }
   if (!anySessions) {
     return (
       <EmptyState
@@ -205,8 +248,9 @@ function SessionRow({
             {line.text}
           </span>
         </div>
-        {(task || s.project_id) && (
+        {(task || s.project_id || (s.waiting_for !== null && !s.stale)) && (
           <div className="sess-what-extra">
+            <WaitingTag session={s} />
             {task && <TaskChip task={task} />}
             <QuarantinedTag sessionId={s.session_id} />
           </div>

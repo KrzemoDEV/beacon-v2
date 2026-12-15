@@ -89,9 +89,46 @@ class RunStatus(StrEnum):
     FAILED = "failed"
 
 
+class RunState(StrEnum):
+    """How the API reports a run: its stored ``RunStatus``, or ``superseded``
+    for a done run that read an older commit than the pull request's head
+    (its drafts are outdated). Computed when shown, never stored."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+    SUPERSEDED = "superseded"
+
+
+def run_state(status: RunStatus, commit_sha: str, head_sha: str | None) -> RunState:
+    """``status`` as reported against ``head_sha`` (None: the head is not
+    known, so nothing is superseded). A failed run stays failed: it did not
+    finish a review that a newer commit could have outdated."""
+    if status is RunStatus.DONE and head_sha is not None and commit_sha != head_sha:
+        return RunState.SUPERSEDED
+    return RunState(status.value)
+
+
 class Verdict(StrEnum):
     """What the review model says about merging the pull request."""
 
     MERGE = "merge"  # it can be merged as it is
     CHANGES = "changes"  # it needs changes first
     UNCLEAR = "unclear"  # the model did not say, or could not tell
+
+
+# A finding's title, the review model's short name for one of its comments:
+# one line of at most this many characters (a CHECK holds the same bound).
+MAX_FINDING_TITLE = 80
+
+_SENTENCE_END = re.compile(r"^(.*?[.!?])(?:\s|$)")
+
+
+def first_sentence(text: str) -> str:
+    """The first sentence of ``text`` on one line (up to a ".", "?" or "!"
+    followed by a space or the end), or all of it: the name of a finding the
+    model gave no title (it was drafted before titles existed)."""
+    flat = " ".join(text.split())
+    end = _SENTENCE_END.match(flat)
+    return end.group(1) if end else flat

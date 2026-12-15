@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { Link } from "react-router";
 import type { CodeReview, ReviewPage, ReviewRun } from "../../api/client";
-import { RUN_TONE, filesRead, openRun, runState, safeHttpUrl, shortSha, tookSeconds, type RunState } from "../../reviews";
+import { RUN_TONE, filesRead, openRun, safeHttpUrl, shortSha, tookSeconds } from "../../reviews";
 import { ago, span } from "../../sessions";
 import { CheckSquareIcon, FileIcon, SparkleIcon } from "../icons";
 import { Card, FactList, FactRow, SectionHeader, StatusPill } from "../ui";
@@ -56,8 +56,8 @@ export function FilesCard({ page }: { page: ReviewPage }) {
   );
 }
 
-/** A run's state as the pill's word: "superseded" is a finished run on an older commit. */
-export function RunPill({ state }: { state: RunState }) {
+/** A run's status as the pill's word: "superseded" is a finished run on an older commit than the head. */
+export function RunPill({ state }: { state: ReviewRun["status"] }) {
   return <StatusPill size="sm" tone={RUN_TONE[state]} label={state} />;
 }
 
@@ -72,7 +72,7 @@ export function RunsCard({ page }: { page: ReviewPage }) {
       ) : (
         <ul className="rc-rows">
           {page.runs.map((run) => (
-            <RunRow key={run.run_id} run={run} head={page.pr.head_sha} />
+            <RunRow key={run.run_id} run={run} />
           ))}
         </ul>
       )}
@@ -80,8 +80,8 @@ export function RunsCard({ page }: { page: ReviewPage }) {
   );
 }
 
-function RunRow({ run, head }: { run: ReviewRun; head: string }) {
-  const state = runState(run, head);
+function RunRow({ run }: { run: ReviewRun }) {
+  const state = run.status;
   const took = tookSeconds(run);
   const drafts = `${run.comment_count} ${run.comment_count === 1 ? "draft" : "drafts"}`;
   return (
@@ -179,7 +179,7 @@ export function RunFacts({
   phone: boolean;
 }) {
   const titleId = useId();
-  const state = runState(run, page.pr.head_sha);
+  const state = run.status;
   const read = filesRead(run);
   const took = tookSeconds(run);
   const open = run.status === "queued" || run.status === "running";

@@ -811,6 +811,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{slug}/kb/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Kb
+         * @description Re-read the KB now instead of at the next minute (409 `kb_off`,
+         *     `kb_no_path` or `project_archived`). Clicking again before it ran adds
+         *     nothing, so polls never stack.
+         */
+        post: operations["refresh_kb_api_projects__slug__kb_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{slug}/knowledge": {
         parameters: {
             query?: never;
@@ -966,9 +988,10 @@ export interface paths {
         };
         /**
          * Ledger Counts
-         * @description Type × status counts over the whole ledger, for the panel's tabs. Each
-         *     equals the length of the list `?types=<type>&status=<bucket>` returns.
-         *     Panel only: they count private and hidden entries.
+         * @description Type × status counts over the whole ledger, for the panel's tabs, or
+         *     over what the search `q` finds. Each equals the length of the list
+         *     `?types=<type>&status=<bucket>[&q=<q>]` returns. Panel only: they count
+         *     private and hidden entries.
          */
         get: operations["ledger_counts_api_projects__slug__ledger_counts_get"];
         put?: never;
@@ -1050,8 +1073,9 @@ export interface paths {
         /**
          * Tail
          * @description Entries between `after_seq` and `before_seq` (both the permanent log
-         *     and live status entries), filtered by type, status bucket, id, machine
-         *     and session. `status=hidden` is for the panel user only (403).
+         *     and live status entries), filtered by type, status bucket, id, machine,
+         *     session and full text (`q`: the permanent log only, so no live status
+         *     entries). `status=hidden` is for the panel user only (403).
          */
         get: operations["tail_api_projects__slug__ledger_entries_get"];
         put?: never;
@@ -1294,9 +1318,9 @@ export interface paths {
         };
         /**
          * List Sessions
-         * @description Newest activity first; ``?project=<slug>`` keeps one project's sessions and
-         *     ``?status=<status>`` one status, filtered before the cap of ``LIST_LIMIT``
-         *     so a tab can reach sessions beyond the newest page.
+         * @description Newest activity first; ``?project=<slug>`` keeps one project's sessions,
+         *     ``?machine=<name>`` one machine's and ``?status=<status>`` one status, all filtered
+         *     before the cap of ``LIST_LIMIT`` so a tab can reach sessions beyond the newest page.
          *
          *     Only sessions that belong to a project are listed, unless
          *     ``?include_unlinked=true`` (a repo removed from its project leaves
@@ -1320,8 +1344,7 @@ export interface paths {
         };
         /**
          * Session Stats
-         * @description True counts over every linked session (the ones the list shows, without its cap of
-         *     ``LIST_LIMIT``), grouped in the database.
+         * @description The same counts a ``session_stats`` frame carries (see ``compute_stats``).
          */
         get: operations["session_stats_api_sessions_stats_get"];
         put?: never;
@@ -1620,7 +1643,15 @@ export interface paths {
         get: operations["get_task_api_tasks__task_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Task
+         * @description Delete the task with its attempts, grants, specs and review records
+         *     (the audit log keeps its history). 409 while a session holds it
+         *     (``task_held``), a model review of it is open (``run_open``), a review is
+         *     on its way to GitHub (``submit_in_flight``), or another task depends on
+         *     it (``task_has_dependents``).
+         */
+        delete: operations["delete_task_api_tasks__task_id__delete"];
         options?: never;
         head?: never;
         /** Update Task */
@@ -1846,9 +1877,10 @@ export interface paths {
         put?: never;
         /**
          * Ask Session
-         * @description Ask the session that last held the task about a file (and a line):
-         *     an operator reply, delivered with the session's next hook. 409 when no
-         *     session ever held the task or replies are switched off.
+         * @description Ask the session that last held the task about a file (and a line),
+         *     or, without a path, about the whole pull request: an operator reply,
+         *     delivered with the session's next hook. 409 when no session ever held the
+         *     task or replies are switched off.
          */
         post: operations["ask_session_api_tasks__task_id__review_consult_post"];
         delete?: never;
@@ -1981,6 +2013,23 @@ export interface components {
          * @enum {string}
          */
         ActionName: "create_task" | "assign_task" | "answer_permission" | "send_to_session" | "start_session" | "stop_session" | "ack_session";
+        /**
+         * ActionNotice
+         * @description An ``action_result`` message's outcome as fields (``messages.notice``).
+         *
+         *     Built by the executor from the proposal row and what it saw happen, never
+         *     from model output: the panel draws its notices from these fields alone,
+         *     so a model answer in Beacon's words draws none.
+         */
+        ActionNotice: {
+            action: components["schemas"]["ActionName"];
+            /** Error Code */
+            error_code: string | null;
+            outcome: components["schemas"]["NoticeOutcome"];
+            /** Proposal Id */
+            proposal_id: string;
+            target: components["schemas"]["NoticeTarget"] | null;
+        };
         /** ActionPolicyOut */
         ActionPolicyOut: {
             action: components["schemas"]["ActionName"];
@@ -2154,6 +2203,13 @@ export interface components {
             /** Fast Model */
             fast_model?: string | null;
             /**
+             * Model Descriptions
+             * @default {}
+             */
+            model_descriptions: {
+                [key: string]: string | null;
+            };
+            /**
              * Models
              * @default []
              */
@@ -2192,6 +2248,12 @@ export interface components {
             provenance: components["schemas"]["ProvenanceOut"];
             /** Quarantined */
             quarantined: boolean;
+            /** Quarantined At */
+            quarantined_at: string | null;
+            /** Quarantined By */
+            quarantined_by: string | null;
+            /** Quarantined Reason */
+            quarantined_reason: string | null;
             /** Refs */
             refs: string[];
             /** Retracted */
@@ -2327,6 +2389,12 @@ export interface components {
              * @enum {string}
              */
             kind: "transcript_window" | "task_result" | "chat_summary" | "ledger_entry" | "kb_page";
+            /** Quarantined At */
+            quarantined_at: string | null;
+            /** Quarantined By */
+            quarantined_by: string | null;
+            /** Quarantined Reason */
+            quarantined_reason: string | null;
             /** Session Id */
             session_id: string | null;
             source: components["schemas"]["SourceOut"] | null;
@@ -2366,6 +2434,12 @@ export interface components {
             kind: "transcript_window" | "task_result" | "chat_summary" | "ledger_entry" | "kb_page";
             /** Preview */
             preview: string;
+            /** Quarantined At */
+            quarantined_at: string | null;
+            /** Quarantined By */
+            quarantined_by: string | null;
+            /** Quarantined Reason */
+            quarantined_reason: string | null;
             /** Session Id */
             session_id: string | null;
             /**
@@ -2415,6 +2489,8 @@ export interface components {
             state: components["schemas"]["CommentState"];
             /** Submitted At */
             submitted_at: string | null;
+            /** Title */
+            title: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -2446,13 +2522,14 @@ export interface components {
         };
         /**
          * ConsultIn
-         * @description A question about a file (and a line of it) for the session that did the work.
+         * @description A question for the session that did the work: about a file (and a
+         *     line of it), or, without a path, about the whole pull request.
          */
         ConsultIn: {
             /** Line */
             line?: number | null;
             /** Path */
-            path: string;
+            path?: string | null;
             /** Question */
             question: string;
         };
@@ -2568,6 +2645,27 @@ export interface components {
              */
             kind: "data";
         };
+        /**
+         * DigestEntryOut
+         * @description One entry line of the digest in its parts, cleaned as the text has
+         *     them (still agent-written text: show it as text).
+         */
+        DigestEntryOut: {
+            /** Seq */
+            seq: number;
+            /** Status */
+            status: string | null;
+            /** Subject */
+            subject: string | null;
+            /** Summary */
+            summary: string;
+            /** Trust */
+            trust: string;
+            /** Type */
+            type: string;
+            /** Who */
+            who: string;
+        };
         /** DigestPreviewOut */
         DigestPreviewOut: {
             /** As Of Seq */
@@ -2576,10 +2674,16 @@ export interface components {
             budget: number;
             /** Chars */
             chars: number;
+            /** Current */
+            current: number;
+            /** Header */
+            header: string | null;
             /** Omitted */
             omitted: number;
             /** Private Withheld */
             private_withheld: number;
+            /** Proposed */
+            proposed: number;
             /** Sections */
             sections: components["schemas"]["DigestSectionOut"][];
             /** Shown */
@@ -2589,8 +2693,19 @@ export interface components {
         };
         /** DigestSectionOut */
         DigestSectionOut: {
+            /** Entries */
+            entries: components["schemas"]["DigestEntryOut"][];
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "current" | "open" | "new";
+            /** Left Out */
+            left_out: number;
             /** Lines */
             lines: string[];
+            /** Shown */
+            shown: number;
             /** Title */
             title: string;
         };
@@ -2758,6 +2873,12 @@ export interface components {
             provenance: components["schemas"]["ProvenanceOut"];
             /** Quarantined */
             quarantined: boolean;
+            /** Quarantined At */
+            quarantined_at: string | null;
+            /** Quarantined By */
+            quarantined_by: string | null;
+            /** Quarantined Reason */
+            quarantined_reason: string | null;
             /** Refs */
             refs: string[];
             /** Retracted */
@@ -3042,6 +3163,16 @@ export interface components {
             not_shared: number;
             /** Shared */
             shared: number;
+        };
+        /** KbRefreshOut */
+        KbRefreshOut: {
+            /** Queued */
+            queued: boolean;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
         };
         /** KbStatus */
         KbStatus: {
@@ -3352,6 +3483,21 @@ export interface components {
             /** Machine Id */
             machine_id: string;
         };
+        /**
+         * MachineSessionStats
+         * @description One machine's share of ``SessionStats``: what the board shows when filtered to it.
+         */
+        MachineSessionStats: {
+            /** Alerting */
+            alerting: number;
+            by_status: components["schemas"]["beacon__api__schemas__StatusCounts"];
+            /** Machine */
+            machine: string;
+            /** Oldest Alert At */
+            oldest_alert_at: string | null;
+            /** Stale */
+            stale: number;
+        };
         /** MachineSummary */
         MachineSummary: {
             agent: components["schemas"]["AgentStatus"];
@@ -3466,6 +3612,7 @@ export interface components {
             message_id: string;
             /** Model */
             model: string | null;
+            notice: components["schemas"]["ActionNotice"] | null;
             /** Preview */
             preview: string | null;
             /** Prompt Tokens */
@@ -3505,6 +3652,26 @@ export interface components {
             /** Reason */
             reason: string | null;
         };
+        /**
+         * NoticeOutcome
+         * @description How a proposal ended, as its chat notice (an ``action_result``
+         *     message) says it.
+         * @enum {string}
+         */
+        NoticeOutcome: "executed" | "sent" | "rejected" | "refused" | "failed" | "expired";
+        /**
+         * NoticeTarget
+         * @description What an action touched, by Beacon's own id.
+         */
+        NoticeTarget: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "task" | "session" | "machine";
+        };
         /** PageOut */
         PageOut: {
             /** Body */
@@ -3537,6 +3704,22 @@ export interface components {
             path: string;
             /** Template Path */
             template_path: string | null;
+        };
+        /**
+         * PermissionAsk
+         * @description What the session's permission request asked for, as its hook event
+         *     stored it: session text (redacted at ingest, like every event message).
+         */
+        PermissionAsk: {
+            /**
+             * Asked At
+             * Format: date-time
+             */
+            asked_at: string;
+            /** Summary */
+            summary: string | null;
+            /** Tool Name */
+            tool_name: string;
         };
         /**
          * Policy
@@ -3678,6 +3861,7 @@ export interface components {
         ProposalOut: {
             /** Action */
             action: string;
+            asks_for: components["schemas"]["PermissionAsk"] | null;
             /** Conversation Id */
             conversation_id: string;
             /**
@@ -3825,6 +4009,8 @@ export interface components {
         /** ReviewItemOut */
         ReviewItemOut: {
             accepted: components["schemas"]["EntryOut"] | null;
+            /** Adr Preview Available */
+            adr_preview_available: boolean;
             /** Kb Ref */
             kb_ref: string | null;
             /** Project */
@@ -3921,7 +4107,7 @@ export interface components {
             skipped: components["schemas"]["SkippedFile"][];
             /** Started At */
             started_at: string | null;
-            status: components["schemas"]["RunStatus"];
+            status: components["schemas"]["RunState"];
             /** Summary */
             summary: string | null;
             /** Units Done */
@@ -3933,11 +4119,13 @@ export interface components {
             verdict: components["schemas"]["Verdict"] | null;
         };
         /**
-         * RunStatus
-         * @description A review model's run over one pull request.
+         * RunState
+         * @description How the API reports a run: its stored ``RunStatus``, or ``superseded``
+         *     for a done run that read an older commit than the pull request's head
+         *     (its drafts are outdated). Computed when shown, never stored.
          * @enum {string}
          */
-        RunStatus: "queued" | "running" | "done" | "failed";
+        RunState: "queued" | "running" | "done" | "failed" | "superseded";
         /**
          * SessionCounts
          * @description What a machine's sessions are doing now.
@@ -4011,6 +4199,8 @@ export interface components {
             tool: string;
             /** Turn Count */
             turn_count: number;
+            /** Waiting For */
+            waiting_for: ("permission" | "input") | null;
         };
         /** SessionMessage */
         SessionMessage: {
@@ -4055,6 +4245,8 @@ export interface components {
         SessionStats: {
             /** Alerting */
             alerting: number;
+            /** By Machine */
+            by_machine: components["schemas"]["MachineSessionStats"][];
             /** By Project */
             by_project: components["schemas"]["ProjectSessionStats"][];
             by_status: components["schemas"]["beacon__api__schemas__StatusCounts"];
@@ -4074,6 +4266,8 @@ export interface components {
             acked_at: string | null;
             /** Alerting */
             alerting: boolean;
+            /** Can Reply */
+            can_reply: boolean;
             /** Cwd */
             cwd: string | null;
             /**
@@ -4111,6 +4305,8 @@ export interface components {
             project: string | null;
             /** Project Id */
             project_id: string | null;
+            /** Reply Blocked */
+            reply_blocked: ("directives_off" | "tool_unsupported") | null;
             /** Session Id */
             session_id: string;
             /** Stale */
@@ -4120,6 +4316,8 @@ export interface components {
             status: components["schemas"]["SessionStatus"];
             /** Tool */
             tool: string;
+            /** Waiting For */
+            waiting_for: ("permission" | "input") | null;
         };
         /** SessionsOut */
         SessionsOut: {
@@ -6145,6 +6343,37 @@ export interface operations {
             };
         };
     };
+    refresh_kb_api_projects__slug__kb_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbRefreshOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     overview_api_projects__slug__knowledge_get: {
         parameters: {
             query?: never;
@@ -6418,7 +6647,10 @@ export interface operations {
     };
     ledger_counts_api_projects__slug__ledger_counts_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description full text */
+                q?: string | null;
+            };
             header?: never;
             path: {
                 slug: string;
@@ -6576,6 +6808,8 @@ export interface operations {
                 /** @description filter by session */
                 session?: string | null;
                 order?: "asc" | "desc";
+                /** @description full text */
+                q?: string | null;
                 session_id?: string | null;
             };
             header?: {
@@ -7075,6 +7309,7 @@ export interface operations {
         parameters: {
             query?: {
                 project?: string | null;
+                machine?: string | null;
                 include_unlinked?: boolean;
                 status?: components["schemas"]["SessionStatus"] | null;
             };
@@ -7639,6 +7874,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TaskDetail"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_task_api_tasks__task_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -66,6 +66,7 @@ WITHDRAW_REASONS = {
     "review": "the task was moved to review",
     "lease_expired": "this session stopped reporting to Beacon for too long",
     "undelivered": "the brief could not be delivered in time",
+    "deleted": "the task was deleted",
 }
 
 

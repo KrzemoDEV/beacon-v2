@@ -32,6 +32,7 @@ function comment(overrides: Partial<ReviewComment> = {}): ReviewComment {
     updated_at: "2026-11-21T12:00:00Z",
     submitted_at: null,
     outdated: false,
+    title: null,
     ...overrides,
   };
 }
@@ -211,8 +212,8 @@ describe("the model's run", () => {
       page({
         runs: [run({ comment_count: 2, repeat_count: 1, unverified_count: 3 })],
         comments: [
-          comment({ comment_id: "m2", line: 3, author_kind: "reviewer_model", run_id: "run-1", body: "Second thing. More words." }),
-          comment({ comment_id: "m1", line: 2, author_kind: "reviewer_model", run_id: "run-1", body: "First thing. More words." }),
+          comment({ comment_id: "m2", line: 3, author_kind: "reviewer_model", run_id: "run-1", body: "Second thing. More words.", title: "Tenant not checked" }),
+          comment({ comment_id: "m1", line: 2, author_kind: "reviewer_model", run_id: "run-1", body: "First thing. More words.", title: "Export ignores filters" }),
           comment({ comment_id: "mine", line: 2, body: "Mine, not a finding." }),
         ],
       }),
@@ -221,8 +222,8 @@ describe("the model's run", () => {
     expect(screen.getByText("Not ready to merge: the tenant is not checked.")).toBeInTheDocument();
     const findings = within(screen.getByRole("list", { name: "Findings" })).getAllByRole("listitem");
     expect(findings).toHaveLength(2);
-    expect(findings[0]).toHaveTextContent("app.py · line 2First thing.");
-    expect(findings[1]).toHaveTextContent("app.py · line 3Second thing.");
+    expect(findings[0]).toHaveTextContent("app.py · line 2Export ignores filters");
+    expect(findings[1]).toHaveTextContent("app.py · line 3Tenant not checked");
     expect(screen.getByText("reviewer")).toBeInTheDocument();
     expect(screen.getByText(/repeat dropped/)).toHaveTextContent("1 repeat dropped");
     expect(screen.getByText(/dropped without proof/)).toBeInTheDocument();
@@ -299,8 +300,8 @@ describe("the model's run", () => {
     await waitFor(() => expect(sent(fetchMock, "POST", "/api/tasks/t1/review/model-run")).toBe(true));
   });
 
-  test("a finished run on an older commit is superseded and says which commit it read", async () => {
-    open({}, page({ runs: [run({ commit_sha: "1111111aaaa" })] }));
+  test("a run the server reports superseded says which commit it read", async () => {
+    open({}, page({ runs: [run({ status: "superseded", commit_sha: "1111111aaaa" })] }));
     expect(await screen.findByText(/This review read 1111111; the pull request is at abcdef1 now/)).toBeInTheDocument();
     expect(screen.getByText("superseded")).toBeInTheDocument();
   });
@@ -822,6 +823,20 @@ describe("asking the agent", () => {
     await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/consult")).toEqual({ path: "src/app.py", line: null, question: "What is this file for?" }));
   });
 
+  test("the header asks about the whole pull request without asking for a file", async () => {
+    const { fetchMock } = open(
+      { "POST /api/tasks/t1/review/consult": () => json(201, { session_id: "s9", message_id: "m1" }) },
+      page(),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Ask the agent" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Ask the agent" }));
+    expect(dialog.queryByLabelText("File")).not.toBeInTheDocument();
+    expect(dialog.getByText("About the whole pull request")).toBeInTheDocument();
+    await userEvent.type(dialog.getByRole("textbox", { name: "Question" }), "Why two commits?");
+    await userEvent.click(dialog.getByRole("button", { name: "Send question" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/consult")).toEqual({ question: "Why two commits?" }));
+  });
+
   test("a refusal of the question is shown and the question kept", async () => {
     open(
       { "POST /api/tasks/t1/review/consult": () => json(409, { detail: "no session has held this task yet" }) },
@@ -889,8 +904,8 @@ describe("fixes of the wave B review", () => {
     expect(box).not.toBeDisabled();
   });
 
-  test("the one-line band of a run on an older commit says so", async () => {
-    open({}, page({ runs: [run({ commit_sha: "1111111aaaa" })] }), "/tasks/t1/review?tab=files");
+  test("the one-line band of a run the server reports superseded says so", async () => {
+    open({}, page({ runs: [run({ status: "superseded", commit_sha: "1111111aaaa" })] }), "/tasks/t1/review?tab=files");
     expect(await screen.findByRole("heading", { name: /would not merge · on an older commit/ })).toBeInTheDocument();
   });
 

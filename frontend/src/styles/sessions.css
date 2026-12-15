@@ -456,6 +456,16 @@
 }
 
 /* --- The monitor -------------------------------------------------------------------------- */
+/* The machine the board is filtered to, with the way to remove it. */
+.sess-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  color: var(--color-ink-muted);
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+}
+
 .sess-monitor-bar {
   display: flex;
   align-items: center;
@@ -583,6 +593,10 @@
 }
 .sess-what-extra:empty {
   display: none;
+}
+/* What a session waits for is short and is the point: the task chip gives way, not it. */
+.sess-what-extra > .ui-tag {
+  flex: none;
 }
 .sess-actions {
   display: inline-flex;

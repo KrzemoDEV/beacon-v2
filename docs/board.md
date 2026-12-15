@@ -95,6 +95,16 @@ lease lapses, a foreign key just dangles. The lease history is also what `attemp
   and requeues the task or fails it when the attempts are used up. It uses
   `FOR UPDATE ... SKIP LOCKED`, so two sweepers release each lease once and a sweep never waits.
 - **Lock order.** Every writer locks the task row first, then touches the lease, grants and briefs.
+- **Deleting a task** (`DELETE /api/tasks/{task_id}`, the panel's "Delete task…") takes the same
+  lock first, so a delete and an assign at the same moment end one way or the other, never with a
+  lease on a deleted task. It is refused (409) while a session holds the task (`task_held`: release
+  or cancel it first), a model review of it is queued or running (`run_open`), a review is on its
+  way to GitHub (`submit_in_flight`), or another task depends on it (`task_has_dependents`). The
+  delete is hard: the task's attempts, briefs, tool grants, execution specs, review runs, drafts and
+  submit records and its search chunks go with it. A "task withdrawn" notice still waiting for the
+  session that held it stays, now saying the task was deleted, so that session's next hook tells
+  it. A new task that depends on it, or a review draft on it, written at the same moment gets a 404.
+  The audit log keeps its history and a `task.delete` row (status and attempts, never the text).
 - **Ownership on every write.** Delivering a brief, answering a permission request and
   `task_report` all re-check, under the task's lock, that the lease is still live and still this
   session's. A session that lost its lease cannot report.
@@ -157,11 +167,19 @@ An idle session that already stopped receives its brief only at its next `Sessio
 
 - **The list and its counts.** `GET /api/sessions` returns the newest 500 sessions that belong to a
   project; `?status=<status>` keeps one status (applied before the cap, so a "done" tab reaches past
-  the newest 500) and combines with `?project=`. `GET /api/sessions/stats` counts *every* such
+  the newest 500) and combines with `?project=`. `?machine=<name>` keeps one machine's sessions,
+  also before the cap and combined with the others; a name that is not a machine name is 422 and
+  one nothing knows (no enrolled machine, no session) is 404, so a typo is not an empty list.
+  `GET /api/sessions/stats` counts *every* such
   session in the database: `by_status`, `stale` (each project's own threshold, else the server's),
   `alerting` and `oldest_alert_at` (the earliest `last_event_received_at` among the alerting
-  sessions), and the same per project in `by_project`. A finished session counts as alerting until
+  sessions), and the same per project in `by_project` and per machine in `by_machine` (the counts
+  of `GET /api/sessions?machine=<name>`). A finished session counts as alerting until
   it is acknowledged, exactly as in the list.
+- **Live counts.** After a batch of `session` stream frames the server sends one `session_stats`
+  frame whose `stats` is what `GET /api/sessions/stats` answers. It is computed once per batch by
+  the app's listener (at most twice a second, not once per change or per open panel), so a panel
+  never has to ask for the counts; the stream's `hello` and `resync` are the cue to re-read them.
 - **History.** `GET /api/sessions/{id}` carries the newest 50 events, plus `event_count` and
   `turn_count` (the true totals). `GET /api/sessions/{id}/events?limit=<1..200, default 100>` pages
   through all of them, newest first; each page has a `next_cursor` to pass back as `before` (an
@@ -170,8 +188,14 @@ An idle session that already stopped receives its brief only at its next `Sessio
   event back to and including the N-th most recent prompt instead, so the open turn arrives whole;
   it is cut at 500 events, the rest following through `next_cursor`. A `UserPromptSubmit` event
   carries `turn_index`, its 1-based number among all the session's prompts.
-- **Can I reply?** The detail says whether a reply would be accepted: `can_reply`, and when not,
-  `reply_blocked` (`tool_unsupported` or `directives_off`, the codes a refused reply carries).
+- **Can I reply?** Every session (a list item, a stream frame, the detail) says whether a reply
+  would be accepted: `can_reply`, and when not, `reply_blocked` (`tool_unsupported` or
+  `directives_off`, the codes a refused reply carries).
+- **What is it waiting for?** `waiting_for` is `permission`, `input` or null. Only a waiting
+  session has one. It is `permission` when a `PermissionRequest` is among its newest events with
+  nothing but `Notification`s after it (its own notice follows it), or when a tool call
+  (`PreToolUse`) is its newest event; any other waiting session wants `input`. It comes from the
+  hook names alone, never from what the session wrote.
 
 ## Replying to a session
 
@@ -337,7 +361,7 @@ The rules:
 
 Every write is one `audit` row stamped with its principal: `task.create` (you, the orchestrator,
 or a session filing a task), `task.update`, `task.assign`, `task.claim` (the session),
-`task.release`, `task.status`, `task.grant`, `task.grant_revoke`, `task.criteria_check` (you),
+`task.release`, `task.status`, `task.grant`, `task.grant_revoke`, `task.criteria_check` and `task.delete` (you),
 `task.report` (the session), `task.deliver` and `task.sweep` (`system`). Replies: `session.message` and
 `session.message_cancel` (you), `session.message_deliver` (`system`), each naming the session and
 the message, never the text. Execution specs: `task.spec_generate`, `task.spec_edit`,

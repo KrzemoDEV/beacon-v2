@@ -8,6 +8,7 @@ from beacon.config import Settings
 from beacon.ledger.review import LedgerAction
 from tests.board_helpers import fetch
 from tests.conftest import post_event
+from tests.kb_helpers import seeded_kb, use_kb
 from tests.ledger_helpers import REMOTE, body, login, logout, s_headers, world
 
 URL = "/api/projects/demo/ledger/entries"
@@ -318,3 +319,66 @@ def test_without_a_kb_path_an_owner_decision_requests_nothing(
 
     assert response.status_code == 201
     assert fetch(settings, "SELECT count(*) FROM kb_adr_requests")[0][0] == 0
+
+
+def test_a_review_item_says_whether_its_adr_page_can_be_previewed(
+    client: TestClient, settings: Settings
+) -> None:
+    """The same answer the preview itself gives: KB link on, a KB path, and
+    a shared entry (a private decision never goes to the KB)."""
+    token = world(client)
+    shared = _propose(client, token)
+    private = _propose(client, token, subject="db/pool", visibility="private")
+    login(client)
+
+    def available() -> dict[int, bool]:
+        queue = client.get("/api/ledger/review").json()
+        return {i["proposal"]["seq"]: i["adr_preview_available"] for i in queue}
+
+    def previewable(seq: int) -> bool:
+        return client.get(f"/api/projects/demo/decisions/{seq}/adr-preview").status_code == 200
+
+    kb_off = available()
+    use_kb(client, seeded_kb().kb(writable=False))
+    no_path = available()
+    fetch(settings, "UPDATE projects SET kb_path = 'projects/demo' RETURNING project_id")
+    linked = available()
+
+    assert kb_off == no_path == {shared["seq"]: False, private["seq"]: False}
+    assert linked == {shared["seq"]: True, private["seq"]: False}
+    assert {seq: previewable(seq) for seq in linked} == linked
+
+
+def test_a_quarantined_entry_says_why_when_and_by_whom(client: TestClient) -> None:
+    token = world(client)
+    proposal = _propose(client, token)
+    finding = client.post(URL, json=body(summary="poisoned"), headers=s_headers(token)).json()
+    login(client)
+    quarantine = client.post(
+        "/api/ledger/quarantine",
+        json={
+            "project": "demo",
+            "source_kind": "session",
+            "source_id": "s-1",
+            "reason": "leaked a test password",
+        },
+    ).json()
+    note = {
+        "quarantined_reason": "leaked a test password",
+        "quarantined_at": quarantine["created_at"],
+        "quarantined_by": "human",
+    }
+
+    def notes(entry: dict[str, Any]) -> dict[str, Any]:
+        return {key: entry[key] for key in note}
+
+    listed = {e["id"]: e for e in client.get(URL, params={"limit": 200}).json()}
+    [item] = client.get("/api/ledger/review").json()
+    [current] = client.get("/api/projects/demo/ledger/current").json()
+
+    assert notes(listed[finding["id"]]) == notes(listed[proposal["id"]]) == note
+    assert notes(item["proposal"]) == notes(current["pending"]) == note
+
+    client.delete(f"/api/ledger/quarantine/{quarantine['quarantine_id']}")
+    lifted = client.get(f"{URL}/{finding['id']}").json()
+    assert notes(lifted) == dict.fromkeys(note)

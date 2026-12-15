@@ -57,5 +57,17 @@ class ProposalStatus(StrEnum):
     EXPIRED = "expired"
 
 
+class NoticeOutcome(StrEnum):
+    """How a proposal ended, as its chat notice (an ``action_result``
+    message) says it."""
+
+    EXECUTED = "executed"  # the action ran
+    SENT = "sent"  # queued for the machine's agent; another notice follows
+    REJECTED = "rejected"  # the operator rejected it; nothing ran
+    REFUSED = "refused"  # Beacon's rules or the machine's agent refused it; nothing ran
+    FAILED = "failed"  # it failed while running, or never finished
+    EXPIRED = "expired"  # the machine's agent did not run it in time
+
+
 MESSAGE_ROLES = ("user", "assistant", "tool", "action_result")
 MESSAGE_STATES = ("complete", "interrupted", "error")

@@ -67,9 +67,10 @@ MAX_LINKS = 20
 # Crockford base32 (no I, L, O, U), 26 characters: 48 bits of milliseconds
 # then 80 random bits. Sorts by creation time as plain text.
 ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
+# Both checked with `fullmatch`: a `$` anchor alone accepts a trailing newline.
+ULID = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 # A path-like key: "api/auth/access-token-ttl".
-SUBJECT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@+-]*$")
+SUBJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]*")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
@@ -87,7 +88,7 @@ def new_ulid(now: float | None = None) -> str:
 def _ulid(value: str) -> str:
     # Crockford ids are case-insensitive; store one spelling.
     value = value.strip().upper()
-    if not ULID.match(value):
+    if not ULID.fullmatch(value):
         raise ValueError("not a ULID (26 characters of Crockford base32)")
     return value
 
@@ -98,7 +99,7 @@ def _subject(value: str | None) -> str | None:
     value = value.strip()
     if not value:
         return None
-    if not SUBJECT.match(value):
+    if not SUBJECT.fullmatch(value):
         raise ValueError("subject: letters, digits and . _ / : @ + - only, e.g. api/auth/token-ttl")
     return value
 

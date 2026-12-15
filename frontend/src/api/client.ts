@@ -291,6 +291,7 @@ export const api = {
     }),
   releaseTask: (taskId: string) =>
     request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/release`, { method: "POST" }),
+  deleteTask: (taskId: string) => request<void>(`/api/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" }),
   grantTool: (taskId: string, tool: string) =>
     request<Grant>(`/api/tasks/${encodeURIComponent(taskId)}/grants`, {
       method: "POST",

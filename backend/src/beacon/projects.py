@@ -22,8 +22,7 @@ back.
 
 import re
 import secrets
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
@@ -45,6 +44,7 @@ from beacon.domain.status import (
 )
 from beacon.domain.tasks import TERMINAL_TASK_STATUSES
 from beacon.errors import Conflict, Invalid, NotFound, Unprocessable
+from beacon.kb import link, paths
 from beacon.models import (
     AgentSession,
     Event,
@@ -58,9 +58,8 @@ from beacon.models import (
 )
 from beacon.realtime.bus import notify, notify_ref
 
-SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-# Only a charset check here; the KB-link package validates the path itself.
-KB_PATH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
+# Checked with `fullmatch`: `$` alone also accepts a trailing newline.
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 # The review guidelines go into the review model's prompt whole, next to the
 # diff, so they are bounded (in characters).
 MAX_REVIEW_GUIDELINES = 20_000
@@ -114,7 +113,8 @@ async def _announce_sessions(db: AsyncSession, session_ids: list[str]) -> None:
 
 
 def _check_kb_path(kb_path: str | None) -> None:
-    if kb_path is not None and (not KB_PATH.match(kb_path) or ".." in kb_path):
+    # Only a charset check here; the KB-link package validates the path itself.
+    if kb_path is not None and (not paths.KB_PATH.fullmatch(kb_path) or ".." in kb_path):
         raise Invalid(f"kb_path {kb_path!r} is not a relative page path")
 
 
@@ -126,31 +126,24 @@ def _violated(err: IntegrityError) -> str | None:
     return getattr(driver_error, "constraint_name", None)
 
 
-@asynccontextmanager
-async def _kb_path_write(db: AsyncSession, kb_path: str | None) -> AsyncIterator[None]:
-    """Make the project change done in the ``async with`` block and write it
-    now, refusing a KB path that another project took since the route
-    checked it.
+async def _claim_kb_path(db: AsyncSession, kb_path: str, project_id: str) -> None:
+    """Refuse ``kb_path`` if it contains or sits in another project's, with
+    every other KB path change held off until commit.
 
-    The check is not enough on its own: two requests can both pass it before
-    either writes, and then the unique index refuses the second. The change
-    goes into a savepoint (``begin_nested``), which rolls back only this
-    write, so the session stays usable and the refusal is the one the check
-    gives. The change must be made inside the block: opening the savepoint
-    flushes what is pending, outside its protection. Any other integrity
-    error is a bug and stays a 500.
+    The route checked the same against the KB, but two requests can both
+    pass that check before either writes, and a unique index cannot see that
+    ``projects/a`` contains ``projects/a/b``. So every KB path change takes
+    this lock first and checks again under it: the second waits for the
+    first to commit and then sees its path. Take it before writing anything
+    to ``projects``: create's partition DDL waits for open writes there, and
+    a write made before waiting here could close a cycle with it.
     """
-    try:
-        async with db.begin_nested():
-            yield
-            await db.flush()
-    except IntegrityError as err:
-        if _violated(err) != "projects_kb_path_uq":
-            raise
-        raise Unprocessable(
-            f"{kb_path!r} overlaps the KB path of another project; "
-            "project spaces must not contain each other"
-        ) from None
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext('beacon.projects'), hashtext('kb_path'))")
+    )
+    overlaps = await link.overlapping(db, kb_path, except_project=project_id)
+    if overlaps:
+        raise link.overlap_refusal(kb_path, overlaps[0])
 
 
 async def get_by_slug(db: AsyncSession, slug: str) -> Project:
@@ -177,7 +170,7 @@ async def _lock_create_and_delete(db: AsyncSession) -> None:
 async def create_project(
     db: AsyncSession, actor: Principal, *, slug: str, name: str, kb_path: str | None = None
 ) -> Project:
-    if not SLUG.match(slug):
+    if not SLUG.fullmatch(slug):
         raise Invalid("slug must be lowercase letters, digits and '-', at most 63 characters")
     _check_kb_path(kb_path)
     await _lock_create_and_delete(db)
@@ -191,10 +184,13 @@ async def create_project(
         kb_path=kb_path,
         created_at=utcnow(),
     )
+    if kb_path is not None:
+        # After the lifecycle lock: every holder of both takes them in this order.
+        await _claim_kb_path(db, kb_path, project.project_id)
     # Written now (still uncommitted), so listeners that reference the new
     # row with a foreign key can see it.
-    async with _kb_path_write(db, kb_path):
-        db.add(project)
+    db.add(project)
+    await db.flush()
     audit.record(
         db,
         actor,
@@ -218,15 +214,15 @@ async def update_project(
 ) -> Project:
     project = await get_by_slug(db, slug)
     changes: dict[str, str | None] = {}
+    if kb_path is not None and kb_path != project.kb_path:
+        _check_kb_path(kb_path)
+        # Before any other change: nothing may be written while it waits.
+        await _claim_kb_path(db, kb_path, project.project_id)
+        project.kb_path = changes["kb_path"] = kb_path
+    elif clear_kb_path and project.kb_path is not None:
+        project.kb_path = changes["kb_path"] = None
     if name is not None and name != project.name:
         project.name = changes["name"] = name
-    if clear_kb_path and project.kb_path is not None:
-        project.kb_path = changes["kb_path"] = None
-    elif kb_path is not None and kb_path != project.kb_path:
-        _check_kb_path(kb_path)
-        # Written now, not at commit: a KB path taken meanwhile is a refusal.
-        async with _kb_path_write(db, kb_path):
-            project.kb_path = changes["kb_path"] = kb_path
     if changes:
         audit.record(
             db,

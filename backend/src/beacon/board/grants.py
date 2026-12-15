@@ -40,7 +40,8 @@ from beacon.models import Assignment, Task, ToolGrant
 # Anchored, so `*`, `Bash*`, `Bash(rm:*)`, `a b` and the empty string are all
 # refused. There is deliberately no pattern syntax: a pattern is how "allow
 # everything" gets in.
-TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,127}$")
+MAX_TOOL_NAME = 128
+TOOL_NAME = re.compile(rf"^[A-Za-z][A-Za-z0-9_-]{{0,{MAX_TOOL_NAME - 1}}}$")
 
 # Refused by name, so the error says what was tried rather than "malformed".
 _BLANKET = frozenset({"*", "all", "any", "everything"})

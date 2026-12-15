@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from openai.types.chat import ChatCompletionChunk
 from pydantic import ValidationError
 
+from beacon import config as ai_config
 from beacon.ai import client as ai_client
 from beacon.config import Settings
 from beacon.main import create_app
@@ -117,6 +118,51 @@ def test_model_list_puts_the_default_first() -> None:
     settings = Settings(ai_base_url="http://x/v1", ai_model="a", ai_models="b, a ,c")
     assert settings.ai_model_list == ["a", "b", "c"]
     assert settings.ai_fast == "a"
+
+
+def test_status_describes_every_offered_model(ai_settings: Settings, fake_ai: FakeOpenAI) -> None:
+    settings = ai_settings.model_copy(
+        update={"ai_model_notes": "test-strong=Slow, careful: for reviews"}
+    )
+    with TestClient(create_app(settings)) as c:
+        c.post("/api/auth/login", json={"password": PASSWORD})
+        body = c.get("/api/ai/status").json()
+    assert body["model_descriptions"] == {
+        "test-orchestrator": ai_config.DEFAULT_MODEL_NOTE,
+        "test-strong": "Slow, careful: for reviews",
+    }
+
+
+def test_a_configured_note_replaces_a_roles_default() -> None:
+    settings = Settings(
+        ai_base_url="http://x/v1",
+        ai_model="a",
+        ai_models="b,f",
+        ai_fast_model="f",
+        ai_model_notes="a=Local, fast enough;",
+    )
+    assert settings.ai_model_descriptions == {
+        "a": "Local, fast enough",
+        "b": None,
+        "f": ai_config.FAST_MODEL_NOTE,
+    }
+
+
+@pytest.mark.parametrize(
+    ("notes", "problem"),
+    [
+        ("nobody=Not offered", "not one of the offered models"),
+        ("a", "is not model=description"),
+        ("a=", "is not model=description"),
+        ("a=one;a=two", "named twice"),
+        ("a=" + "x" * 121, "at most 120"),
+        ("a=line\nbreak", "control character"),
+    ],
+    ids=["unknown-model", "no-separator", "empty", "twice", "too-long", "control-char"],
+)
+def test_bad_model_notes_are_refused_at_start(notes: str, problem: str) -> None:
+    with pytest.raises(ValidationError, match=problem):
+        Settings(ai_base_url="http://x/v1", ai_model="a", ai_model_notes=notes)
 
 
 def test_unconfigured_client_raises_unavailable() -> None:

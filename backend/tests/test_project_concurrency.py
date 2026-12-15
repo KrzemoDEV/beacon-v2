@@ -211,7 +211,7 @@ def test_two_projects_linking_one_kb_path_at_once_link_it_once(
         app.state.kb = seeded_kb().kb(writable=False)
         for slug in ("a", "b"):
             assert (await create(client, slug)).status_code == 201
-        hold_writes_until_both_arrive(monkeypatch, Project)
+        enter_together(monkeypatch, "update_project")
 
         responses = await asyncio.gather(
             *(
@@ -273,5 +273,58 @@ def test_one_project_attaching_one_repo_twice_at_once_adds_it_once(
         assert [r.status_code for r in responses] == [200, 200]
         assert all(r.json()["repos"] == [REMOTE] for r in responses)
         assert await audit_targets(app, "project.repo_add") == [project_id]
+
+    run(settings, scenario)
+
+
+def test_two_creates_with_nested_kb_paths_link_one_of_them(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Different paths, so the unique index lets both in; one space inside
+    the other is still refused, as it is one request later."""
+    enter_together(monkeypatch, "create_project")
+
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        app.state.kb = seeded_kb().kb(writable=False)
+        requests = {"outer": "projects/demo", "inner": "projects/demo/20-Research"}
+        responses = await asyncio.gather(
+            *(create(client, slug, kb_path=path) for slug, path in requests.items())
+        )
+
+        assert sorted(r.status_code for r in responses) == [201, 422]
+        winner = next(r for r in responses if r.status_code == 201).json()
+        loser = next(r for r in responses if r.status_code == 422).json()
+        # The same refusal as the losing request sent after the winner committed.
+        (late,) = (slug for slug in requests if slug != winner["slug"])
+        sequential = await create(client, late, kb_path=requests[late])
+        assert loser == sequential.json()
+        async with app.state.session_factory() as db:
+            linked = list(await db.scalars(select(Project.slug)))
+        assert linked == [winner["slug"]]
+
+    run(settings, scenario)
+
+
+def test_two_projects_linking_nested_kb_paths_at_once_link_one_of_them(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        app.state.kb = seeded_kb().kb(writable=False)
+        for slug in ("a", "b"):
+            assert (await create(client, slug)).status_code == 201
+        enter_together(monkeypatch, "update_project")
+
+        responses = await asyncio.gather(
+            client.patch("/api/projects/a", json={"kb_path": "projects/demo"}),
+            client.patch("/api/projects/b", json={"kb_path": "projects/demo/20-Research"}),
+        )
+
+        assert sorted(r.status_code for r in responses) == [200, 422]
+        winner = next(r for r in responses if r.status_code == 200).json()
+        async with app.state.session_factory() as db:
+            linked = list(
+                await db.scalars(select(Project.slug).where(Project.kb_path.is_not(None)))
+            )
+        assert linked == [winner["slug"]]
 
     run(settings, scenario)

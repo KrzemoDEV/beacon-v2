@@ -19,6 +19,7 @@ from beacon.ledger.digest import (
     DigestLine,
     layout_digest,
     render_digest,
+    render_line,
 )
 from beacon.main import create_app
 from beacon.models import Project
@@ -160,6 +161,35 @@ def test_the_sections_are_exactly_what_the_fence_holds(budget: int, tail_size: i
     assert _fenced(text) == expected
     assert layout.shown == sum(len(s.lines) for s in layout.sections)
     assert f"{layout.omitted} older entries omitted" in text
+
+
+def test_each_section_holds_its_entries_as_the_text_shows_them() -> None:
+    layout = layout_digest(_inputs())
+
+    assert [(s.key, [e.seq for e in s.entries], s.left_out) for s in layout.sections] == [
+        ("current", [1700], 0),
+        ("open", [1840, 1838], 0),
+        # #1840 is shown once, among the open questions.
+        ("new", [1842, 1841], 0),
+    ]
+    assert [render_line(e) for s in layout.sections for e in s.entries] == [
+        line for s in layout.sections for line in s.lines
+    ]
+    # Cleaned as the text has it: no tab, line break or control character.
+    assert layout.sections[2].entries[1].summary == "The cache key ignores the locale"
+    assert (layout.current, layout.proposed) == (1, 1)
+
+
+def test_a_section_counts_the_entries_it_left_out() -> None:
+    tail = tuple(_line(seq, summary="x" * 120) for seq in range(400, 0, -1))
+
+    layout = layout_digest(_inputs(budget=2_500, tail=tail, tail_total=450))
+
+    current, open_, new = layout.sections
+    assert (current.left_out, open_.left_out) == (0, 0)
+    # What did not fit, and the 50 entries that were never loaded.
+    assert new.left_out == 450 - len(new.entries)
+    assert layout.omitted == new.left_out
 
 
 def test_a_thousand_entries_from_the_database(settings: Settings) -> None:
@@ -317,6 +347,7 @@ def test_the_preview_is_the_agents_digest_in_sections(client: TestClient) -> Non
         {"summary": "shared one"},
         {"summary": "hidden one", "visibility": "private"},
         {"type": "question", "summary": "Who owns the cron job?"},
+        {"type": "decision", "subject": "db/pool", "summary": "Pool size 8"},
     ]:
         client.post(URL, json=body(**fields), headers=s_headers(token))
     login(client)
@@ -325,14 +356,26 @@ def test_the_preview_is_the_agents_digest_in_sections(client: TestClient) -> Non
     plain = client.get("/api/projects/demo/ledger/digest?budget_chars=2000")
 
     assert preview["text"] == plain.text
-    assert (preview["as_of_seq"], preview["budget"], preview["chars"]) == (3, 2000, len(plain.text))
-    assert [s["title"] for s in preview["sections"]] == [
-        "Open questions and proposed decisions:",
-        "New since your last read, newest first:",
+    assert preview["header"] == plain.text.split("\n", 1)[0]
+    assert preview["header"].startswith("Beacon ledger · project demo · as of seq 4")
+    assert (preview["as_of_seq"], preview["budget"], preview["chars"]) == (4, 2000, len(plain.text))
+    assert [(s["key"], s["title"], s["shown"], s["left_out"]) for s in preview["sections"]] == [
+        ("open", "Open questions and proposed decisions:", 2, 0),
+        ("new", "New since your last read, newest first:", 1, 0),
     ]
     fenced = [line for s in preview["sections"] for line in (s["title"], *s["lines"])]
     assert fenced == _fenced(plain.text)
-    assert (preview["shown"], preview["omitted"], preview["private_withheld"]) == (2, 0, 1)
+    assert preview["sections"][0]["entries"][0] == {
+        "seq": 4,
+        "type": "decision",
+        "status": "proposed",
+        "trust": "agent",
+        "who": "claude-code@mac-mini",
+        "subject": "db/pool",
+        "summary": "Pool size 8",
+    }
+    assert (preview["current"], preview["proposed"]) == (0, 1)
+    assert (preview["shown"], preview["omitted"], preview["private_withheld"]) == (3, 0, 1)
     assert "hidden one" not in preview["text"]
 
 

@@ -1,14 +1,25 @@
-"""Asking the session that did the work about a file of its pull request.
+"""Asking the session that did the work about its pull request.
 
 The question is an operator reply (``board/messages.py``, with every rule
 of it: directives on, a session Beacon can answer, no secret, a short
 queue) to the session of the task's most recent assignment, prefixed with
-the file, the line, the branch and the pull request. Nothing here commits.
+the file and the line it is about (none: the whole pull request), the
+branch and the pull request. Only the question and that one-line prefix
+go: no diff or file content, so a question about the whole pull request
+is as small as one about a line (``MAX_QUESTION_CHARS``). Nothing here
+commits.
 """
 
-from typing import Annotated, Final
+from typing import Annotated, Final, Self
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
@@ -26,23 +37,31 @@ MAX_QUESTION_CHARS: Final = 4_000
 
 
 class ConsultIn(BaseModel):
-    """A question about a file (and a line of it) for the session that did the work."""
+    """A question for the session that did the work: about a file (and a
+    line of it), or, without a path, about the whole pull request."""
 
     model_config = ConfigDict(extra="forbid")
 
-    path: FilePath
+    path: FilePath | None = None
     line: LineNumber | None = None
     question: Annotated[
         str, Field(min_length=1, max_length=MAX_QUESTION_CHARS), AfterValidator(clean_message_text)
     ]
 
+    @model_validator(mode="after")
+    def _line_needs_a_path(self) -> Self:
+        if self.line is not None and self.path is None:
+            raise ValueError("a line needs the path of its file")
+        return self
+
 
 async def consult(
     db: AsyncSession, actor: Principal, task_id: str, request: ConsultIn, *, settings: Settings
 ) -> Directive:
-    """Ask the session that last held the task about a file: an operator
-    reply (``board/messages.py``, with its rules) naming the file, the line,
-    the branch and the pull request.
+    """Ask the session that last held the task about a file, or about the
+    whole pull request: an operator reply (``board/messages.py``, with its
+    rules) naming the file and the line if any, the branch and the pull
+    request.
 
     Raises:
         NotFound: no such task.
@@ -79,6 +98,8 @@ async def consult(
 
 
 def _question(task: Task, request: ConsultIn) -> str:
-    where = request.path if request.line is None else f"{request.path}:{request.line}"
     pull = "" if task.pr_number is None else f" (PR #{task.pr_number})"
+    if request.path is None:
+        return f"About the pull request{pull} on branch {task.work_branch}: {request.question}"
+    where = request.path if request.line is None else f"{request.path}:{request.line}"
     return f"About {where} on branch {task.work_branch}{pull}: {request.question}"

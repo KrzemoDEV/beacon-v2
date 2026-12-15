@@ -1,7 +1,9 @@
 import {
   ago,
   applySessionUpdate,
+  countsFor,
   describeMessage,
+  machineSessionsPath,
   messageLine,
   needsYou,
   projectRows,
@@ -123,6 +125,31 @@ test("session counts become the segments of a bar, one per status", () => {
   ]);
 });
 
+test("counts for a machine filter are that machine's share, zero for a machine with no linked session", () => {
+  const zero = { working: 0, waiting: 0, error: 0, idle: 0, done: 0 };
+  const stats = {
+    alerting: 3,
+    oldest_alert_at: null,
+    stale: 1,
+    by_status: { ...zero, working: 2, waiting: 3 },
+    by_project: [],
+    by_machine: [
+      { machine: "alpha", stale: 0, alerting: 0, oldest_alert_at: null, by_status: { ...zero, working: 2 } },
+      { machine: "beta", stale: 1, alerting: 3, oldest_alert_at: "2026-11-21T12:00:00Z", by_status: { ...zero, waiting: 3 } },
+    ],
+  };
+
+  expect(countsFor(stats, null)).toBe(stats);
+  expect(countsFor(stats, "beta")).toMatchObject({ alerting: 3, stale: 1, by_status: { waiting: 3, working: 0 } });
+  expect(countsFor(stats, "ghost")).toEqual({ by_status: zero, stale: 0, alerting: 0, oldest_alert_at: null });
+  expect(countsFor(undefined, "beta")).toBeUndefined();
+});
+
+test("the board's address for a machine encodes its name", () => {
+  expect(machineSessionsPath("studio")).toBe("/sessions?machine=studio");
+  expect(machineSessionsPath("a&b=c#d")).toBe("/sessions?machine=a%26b%3Dc%23d");
+});
+
 test("the projects tile lists projects with sessions, the busiest first, named when they are known", () => {
   const zero = { working: 0, waiting: 0, error: 0, idle: 0, done: 0 };
   const stats = {
@@ -135,6 +162,7 @@ test("the projects tile lists projects with sessions, the busiest first, named w
       { project_id: "empty", stale: 0, by_status: zero },
       { project_id: "big", stale: 0, by_status: { ...zero, working: 1, done: 3 } },
     ],
+    by_machine: [],
   };
   const rows = projectRows(stats, [project({ project_id: "big", name: "billing-api" })]);
   // A project that is not loaded yet shows its id; one with no session is left out.

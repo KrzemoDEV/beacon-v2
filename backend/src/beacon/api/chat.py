@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from beacon.ai import store
 from beacon.ai.runner import ChatRunner, TurnHandle, is_answering
-from beacon.ai.schemas import ProposalOut
+from beacon.ai.schemas import ActionNotice, ProposalOut, cards
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.stream import sse_frame
 from beacon.clock import utcnow
@@ -73,6 +73,10 @@ class MessageOut(BaseModel):
     # None on other roles and on tool messages stored before they existed.
     preview: str | None
     tool_ok: bool | None
+    # An action_result message: the proposal's outcome as Beacon wrote it
+    # (never model output). None on other roles and on notices stored before
+    # it existed; the content is what the model was told.
+    notice: ActionNotice | None
     created_at: datetime
 
     @classmethod
@@ -92,6 +96,7 @@ class MessageOut(BaseModel):
             state=row.state,
             preview=row.preview,
             tool_ok=row.tool_ok,
+            notice=None if row.notice is None else ActionNotice.model_validate(row.notice),
             created_at=row.created_at,
         )
 
@@ -158,7 +163,7 @@ async def detail(db: Db, conversation_id: str) -> ConversationDetail:
         **ConversationOut.build(row, await _pending(db, conversation_id)).model_dump(),
         answering=await is_answering(db, conversation_id),
         messages=[MessageOut.build(m) for m in messages],
-        proposals=[ProposalOut.build(p) for p in proposals],
+        proposals=await cards(db, proposals),
     )
 
 

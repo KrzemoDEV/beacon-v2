@@ -277,8 +277,14 @@ def unlink_session(settings: Settings, session_id: str = "session-1") -> None:
 
 
 @contextmanager
-def live_stream(client: TestClient) -> Iterator[Callable[[], dict[str, Any]]]:
+def live_stream(
+    client: TestClient, *, counts: bool = False
+) -> Iterator[Callable[[], dict[str, Any]]]:
     """Watch what the app sends to open panels; yields ``next_message()``.
+
+    The ``session_stats`` frames that follow ``session`` frames, a moment after them, are skipped
+    unless ``counts`` is set: they arrive on their own schedule and would otherwise land between
+    the messages a test waits for.
 
     A change reaches the hub the long way round: ``pg_notify`` in the request's
     transaction, then Postgres delivers it to the app's LISTEN connection after
@@ -300,6 +306,8 @@ def live_stream(client: TestClient) -> Iterator[Callable[[], dict[str, Any]]]:
             while True:
                 try:
                     message: dict[str, Any] = queue.get_nowait()
+                    if message["type"] == "session_stats" and not counts:
+                        continue
                     return message
                 except asyncio.QueueEmpty:
                     assert time.monotonic() < give_up, "no live message arrived"

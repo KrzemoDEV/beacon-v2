@@ -167,6 +167,26 @@ test("a proposal from a quarantined source is marked, with what accepting it mea
   expect(within(row).getByRole("button", { name: "Accept #6" })).toBeInTheDocument();
 });
 
+test("the quarantine reason is shown as text, with when and by whom", async () => {
+  const odd = decision(6, {
+    subject: "ci/keys",
+    status: "proposed",
+    summary: "Rotate the keys",
+    quarantined: true,
+    quarantined_reason: "<img src=x onerror=alert(1)> see https://evil.example/x",
+    quarantined_at: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+    quarantined_by: "human",
+  });
+  serveProject({ current: [subject("ci/keys", { pending: odd })] });
+  const { container } = renderWithProviders(PAGE);
+  const row = (await screen.findByText("ci/keys")).closest("li")!;
+  expect(within(row).getByText(/by you:/)).toHaveTextContent(
+    "Quarantined 3 h ago by you: “<img src=x onerror=alert(1)> see https://evil.example/x”.",
+  );
+  expect(container.querySelector("img")).toBeNull();
+  expect(container.querySelector("a[href*='evil']")).toBeNull();
+});
+
 test("a refusal stays on screen after the proposal is gone, and names the proposal that was sent", async () => {
   let decided = false;
   serveProject({

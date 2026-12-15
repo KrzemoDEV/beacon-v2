@@ -73,6 +73,31 @@ export function ago(iso: string, now: number = Date.now()): string {
 /** The statuses in the order the board's bars, legends and tabs show them. */
 export const STATUS_ORDER: SessionStatus[] = ["working", "waiting", "error", "idle", "done"];
 
+/** What the board needs of the counts: the fleet's (`SessionStats`) or one machine's. */
+export type SessionCounts = Pick<SessionStats, "by_status" | "stale" | "alerting" | "oldest_alert_at">;
+
+/**
+ * The counts the board shows for a machine filter: that machine's share of the server's counts (a
+ * machine with no linked session has none: all zero), or the fleet's when there is no filter.
+ */
+export function countsFor(stats: SessionStats | undefined, machine: string | null): SessionCounts | undefined {
+  if (!stats || machine === null) return stats;
+  const share = stats.by_machine.find((entry) => entry.machine === machine);
+  return (
+    share ?? {
+      by_status: { working: 0, waiting: 0, error: 0, idle: 0, done: 0 },
+      stale: 0,
+      alerting: 0,
+      oldest_alert_at: null,
+    }
+  );
+}
+
+/** The board's address filtered to one machine's sessions. */
+export function machineSessionsPath(machine: string): string {
+  return `/sessions?${new URLSearchParams({ machine })}`;
+}
+
 /** The session counts as the segments of a stacked bar, in `STATUS_ORDER`. */
 export function statusSegments(counts: SessionStats["by_status"]): BarSegment[] {
   return STATUS_ORDER.map((status) => ({ label: status, count: counts[status], tone: status }));

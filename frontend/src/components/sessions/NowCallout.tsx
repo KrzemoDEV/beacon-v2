@@ -17,22 +17,6 @@ type Words = {
   extra?: ReactNode;
 };
 
-/**
- * Whether the session waits on a permission prompt, from the hooks it sent and nothing it wrote: a
- * `PermissionRequest` among the newest events (its notice follows it), or a tool call that is the
- * newest event of a waiting session. The text of a message never decides: a session could use the
- * word "permission", or avoid it, to make a prompt look like something else.
- */
-function asksPermission(session: Pick<SessionDetail, "status" | "recent_events">): boolean {
-  const [newest] = session.recent_events;
-  if (newest?.hook_event_name === "PreToolUse") return session.status === "waiting";
-  for (const event of session.recent_events) {
-    if (event.hook_event_name === "PermissionRequest") return true;
-    if (event.hook_event_name !== "Notification") return false;
-  }
-  return false;
-}
-
 function wordsFor(s: SessionDetail, age: string): Words | null {
   const line = messageLine(s);
   const text = (
@@ -55,7 +39,8 @@ function wordsFor(s: SessionDetail, age: string): Words | null {
   }
   switch (s.status) {
     case "waiting": {
-      const permission = asksPermission(s);
+      // The server says what it waits for, from the hooks it sent (never from its text).
+      const permission = s.waiting_for === "permission";
       return {
         tone: "waiting",
         icon: permission ? <LockIcon /> : <PauseIcon />,

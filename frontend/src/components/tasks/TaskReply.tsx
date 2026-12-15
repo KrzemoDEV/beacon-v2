@@ -1,5 +1,8 @@
+import { useId } from "react";
 import { Link } from "react-router";
 import type { SessionStatus, SessionSummary, TaskDetail } from "../../api/client";
+import type { ReplyBlocked } from "../../api/sessions";
+import { blockedReason } from "../../sessionMessages";
 import { shortId } from "../../tasks";
 import { ReplyCard } from "../sessions/ReplyCard";
 import { ReplySheet } from "../sessions/ReplySheet";
@@ -14,6 +17,12 @@ export type ReplyTarget = {
   live: boolean;
   status: SessionStatus | undefined;
   tool: string;
+  /**
+   * Why a reply would be refused, as the session's list item says (`reply_blocked`), so Reply is
+   * off before anything is sent. None when it would be accepted, or when the session is not in the
+   * list the page holds (the server's refusal then says it).
+   */
+  blocked: ReplyBlocked | null;
   /** "studio · billing-api": names the phone's sheet. */
   where: string;
 };
@@ -33,6 +42,7 @@ export function replyTarget(task: Pick<TaskDetail, "assignment">, sessions: Sess
     live: live !== undefined,
     status: session?.status,
     tool: session?.tool ?? "",
+    blocked: session?.reply_blocked ?? null,
     where: session ? whereLabel(session) : shortId(sessionId),
   };
 }
@@ -45,6 +55,7 @@ export function TaskReplyCard({ target }: { target: ReplyTarget }) {
       sessionId={target.sessionId}
       status={target.status}
       tool={target.tool}
+      blocked={target.blocked}
       context={
         target.live ? (
           <>Goes to {id}, the session holding the task.</>
@@ -58,15 +69,33 @@ export function TaskReplyCard({ target }: { target: ReplyTarget }) {
   );
 }
 
-/** The phone's Reply button: it opens the composer as a sheet, so the page stays in view. */
+/**
+ * The phone's Reply button: it opens the composer as a sheet, so the page stays in view. When the
+ * session cannot be replied to, the button is unavailable and the reason is its description.
+ */
 export function TaskReplyButton({ target }: { target: ReplyTarget }) {
+  const reasonId = useId();
   return (
-    <ReplySheet sessionId={target.sessionId} where={target.where} status={target.status ?? "idle"} tool={target.tool} blocked={null}>
-      {(props) => (
-        <Button {...props} size="lg" icon={<ReplyIcon />}>
-          Reply
-        </Button>
+    <>
+      <ReplySheet
+        sessionId={target.sessionId}
+        where={target.where}
+        status={target.status ?? "idle"}
+        tool={target.tool}
+        blocked={target.blocked}
+        reasonId={reasonId}
+      >
+        {(props) => (
+          <Button {...props} size="lg" icon={<ReplyIcon />}>
+            Reply
+          </Button>
+        )}
+      </ReplySheet>
+      {target.blocked && (
+        <span id={reasonId} className="visually-hidden">
+          {blockedReason(target.blocked, target.tool)}
+        </span>
       )}
-    </ReplySheet>
+    </>
   );
 }

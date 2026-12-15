@@ -3,6 +3,7 @@
 * ``service.py``: every write (create, assign, release, status, report,
   answer_permission), with its rules and audit rows. HTTP routes, the MCP
   tool, the worker and (later) chat actions all call it.
+* ``deletion.py``: deleting a task, refused while anything still works on it.
 * ``directives.py``: the outbox, how a brief reaches a running session.
 * ``branches.py``: a task's repository, base branch and own branch.
 * ``messages.py``: the operator's replies to a session, through the outbox.

@@ -40,7 +40,6 @@ export function ReviewQueue({ project }: { project?: string }) {
   const all = queue.data;
   const items = useMemo(() => inProject(all ?? [], filter), [all, filter]);
   const options = useMemo(() => projectOptions(all ?? [], projects.data ?? [], filter), [all, projects.data, filter]);
-  const kbPath = new Map((projects.data ?? []).map((p) => [p.slug, p.kb_path]));
 
   function chooseProject(slug: string) {
     const next = new URLSearchParams(params);
@@ -177,7 +176,6 @@ export function ReviewQueue({ project }: { project?: string }) {
           key={item.proposal.id}
           item={item}
           showProject={!project}
-          canPreview={Boolean(kbPath.get(item.project)) && item.proposal.visibility !== "private"}
           phone={phone}
           onDecided={onDecided}
         />

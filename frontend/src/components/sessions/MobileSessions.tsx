@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
 import type { SessionSummary, TaskSummary } from "../../api/client";
-import type { SessionStats } from "../../api/sessions";
-import { useSessionsWithStatus } from "../../sessionQueries";
-import { STATUS_ORDER, needsYou } from "../../sessions";
+import { useFilteredSessions } from "../../sessionQueries";
+import { STATUS_ORDER, needsYou, type SessionCounts } from "../../sessions";
 import { BellIcon, PulseIcon } from "../icons";
 import { EmptyState, SectionCount, SectionHeader, SegmentedTabs } from "../ui";
 import { ReviewBand } from "./NeedsYouCard";
@@ -19,11 +18,15 @@ type Filter = "needs" | "working" | "all";
 export function MobileSessions({
   sessions,
   stats,
+  machine,
   tasks,
   now,
 }: {
   sessions: SessionSummary[];
-  stats: SessionStats | undefined;
+  /** The counts of the sessions shown: the fleet's, or the machine filter's. */
+  stats: SessionCounts | undefined;
+  /** The machine the sessions are filtered to, if any. */
+  machine: string | null;
   /** session_id -> the task it holds. */
   tasks: Map<string, TaskSummary>;
   now: number;
@@ -33,8 +36,10 @@ export function MobileSessions({
   const total = stats ? STATUS_ORDER.reduce((sum, status) => sum + stats.by_status[status], 0) : sessions.length;
   // The page's list is the newest page of sessions: when the server has more, Working asks for itself.
   const capped = total > sessions.length;
-  const remoteWorking = useSessionsWithStatus("working", capped && filter !== "all");
+  const remoteWorking = useFilteredSessions({ status: "working", machine: machine ?? undefined }, capped && filter !== "all");
   const working = capped && remoteWorking.data ? remoteWorking.data : sessions.filter((s) => s.status === "working");
+  const remoteAll = useFilteredSessions({ machine: machine ?? undefined }, capped && machine !== null && filter === "all");
+  const all = capped && remoteAll.data ? remoteAll.data : sessions;
   const counts = {
     needs: stats?.alerting ?? needs.length,
     working: stats?.by_status.working ?? working.length,
@@ -80,10 +85,16 @@ export function MobileSessions({
         </Section>
       )}
       {filter === "all" && (
-        <Section title="All sessions" icon={<PulseIcon />} tone="sessions" count={counts.all} sessions={sessions} tasks={tasks} now={now}>
-          <EmptyState size="sm" title="No sessions yet">
-            Connect a machine and start Claude Code or omp: its sessions appear here.
-          </EmptyState>
+        <Section title="All sessions" icon={<PulseIcon />} tone="sessions" count={counts.all} sessions={all} tasks={tasks} now={now}>
+          {machine === null ? (
+            <EmptyState size="sm" title="No sessions yet">
+              Connect a machine and start Claude Code or omp: its sessions appear here.
+            </EmptyState>
+          ) : (
+            <EmptyState size="sm" title={`No sessions on ${machine}`}>
+              A session on this machine shows here once it reports from a project&rsquo;s repository.
+            </EmptyState>
+          )}
         </Section>
       )}
     </>

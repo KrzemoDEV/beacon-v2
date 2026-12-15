@@ -45,6 +45,22 @@ capped at 64 KiB), kind and ADR status:
 A project's `kb_path` must exist in the KB, must not nest inside (or contain) another project's,
 and cannot be under `Library/`. The panel's **Check** shows what is there before saving.
 
+### Re-read now
+
+The KB tab's connection card has a **Re-read now** button, backed by
+`POST /api/projects/{slug}/kb/refresh` (owner only). It does not read anything itself: it pulls the
+next scheduled `kb.poll` forward to now and answers 202 with `{queued, requested_at}`. Clicking again
+before the poll has run, or while the worker's own schedule fires, still ends in one poll. The poll
+cannot be limited to one project, so it re-reads the pages of every linked project, not only this one.
+Each click is audited as `kb.refresh`.
+
+The panel treats the read as pending until the project's `last_poll_at` reaches `requested_at`
+(it reads the KB status again every couple of seconds meanwhile), then says it is done; if the poll
+has not run after 90 s it stops asking and says it is still waiting. The route refuses with 409 and
+a code: `kb_off` (the integration is off), `kb_no_path` (the project has no KB path, so there is
+nothing to read) or `project_archived` (the poller skips archived projects). The panel tells each in
+its own words.
+
 ### ADR status changes
 
 When an ADR Beacon has already seen moves **to** `superseded` or `rejected`, the poller appends a

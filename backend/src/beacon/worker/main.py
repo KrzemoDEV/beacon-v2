@@ -38,7 +38,7 @@ from beacon import logs, plugins
 from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
 from beacon.worker import jobs, presence
-from beacon.worker.registry import Handler, handlers, schedule, timeouts
+from beacon.worker.registry import Handler, handlers, periodic_key, schedule, timeouts
 
 log = logging.getLogger("beacon.worker")
 
@@ -116,7 +116,7 @@ class Worker:
                 slot = int(now // item.every_seconds)
                 if self._scheduled.get(item.name) == slot:
                     continue
-                await jobs.enqueue(db, item.name, dedupe_key=f"periodic:{item.name}:{slot}")
+                await jobs.enqueue(db, item.name, dedupe_key=periodic_key(item.name, slot))
                 added[item.name] = slot
             await db.commit()
         # Remembered only after the commit: if it fails, the rows do not exist

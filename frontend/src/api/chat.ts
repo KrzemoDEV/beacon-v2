@@ -8,6 +8,7 @@ export type Conversation = components["schemas"]["ConversationOut"];
 export type ConversationDetail = components["schemas"]["ConversationDetail"];
 export type ChatMessage = components["schemas"]["MessageOut"];
 export type Proposal = components["schemas"]["ProposalOut"];
+export type ActionNotice = components["schemas"]["ActionNotice"];
 export type ActionPolicy = components["schemas"]["ActionPolicyOut"];
 export type Policy = ActionPolicy["policy"];
 

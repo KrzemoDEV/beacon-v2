@@ -28,6 +28,15 @@ chat (`max_retries=0`, so a retry cannot hide it), and Beacon never quietly asks
 when in `checked_at`; `?fresh=true` (the panel's "Check again") asks again unless the last check
 is under 2 s old.
 
+A conversation can switch to any model of `BEACON_AI_MODELS` (the default first). The picker shows
+one line about each, from `BEACON_AI_MODEL_NOTES`: `model=description` entries separated by `;`
+(a description may hold commas), for example
+`BEACON_AI_MODEL_NOTES="qwen3-32b=Local, private; gpt-5=Strongest, for hard questions"`. Without a
+note the default model says it is the default and the fast model says what it does; any other says
+nothing. A note for a model that is not offered, a description longer than 120 characters, or one
+with a control character stops the server at start. `GET /api/ai/status` returns them as
+`model_descriptions` (model → line or `null`).
+
 Every request names its purpose in the OpenAI `user` field: `beacon.chat` (the chat),
 `beacon.alert` (alert one-liners), `beacon.summary` (chat summaries), `beacon.kb-index` (embedding
 the backlog), `beacon.search` (embedding a search query), `beacon.spec` (an execution spec, see
@@ -92,6 +101,22 @@ expire after `BEACON_AI_PROPOSAL_TTL_SECONDS` (24 h; `answer_permission` uses
 orchestrator, then `approved` / `rejected` / `executed` / `failed` by the human or the policy,
 `denied` by the policy, `expired` by the system, and `policy.changed` by the human.
 
+The outcome reaches the conversation as an `action_result` message. Its `content` is what the model
+reads (a "[Beacon] ..." sentence and the outcome as JSON); its `notice` is the same outcome as
+fields, for the panel: `action`, `outcome` (`executed`, `sent` to a machine's agent, `rejected` by
+the operator, `refused` by Beacon's rules or the agent, `failed`, `expired` before the agent ran
+it), `proposal_id`, `target` (the task, session or machine it touched, from Beacon's own result)
+and `error_code` (the refusal's stable code, the agent's code, or `invalid_payload`, `unexpected`,
+`did_not_finish`). Only the executor writes `notice`, never from model output, and the panel draws
+notices from it alone: a model answer in Beacon's words is just an answer. Notices stored before
+migration 0038 have none and show as a neutral line.
+
+An `answer_permission` card also says what the session asks for: `asks_for` holds the tool name and
+the input summary of the newest `PermissionRequest` of the session the payload names, received
+before the proposal was made, with its time. It is the hook event's message as stored (redacted at
+ingest) and session text: the panel shows it as plain text with the session-text mark, next to the
+tool the model wants to allow.
+
 ## The chat loop
 
 `POST /api/chat/conversations/{id}/messages` streams server-sent events (`status`, `delta`,
@@ -100,7 +125,10 @@ Postgres advisory lock; a second request gets 409). At most 8 model rounds and 3
 After 3 s without a first token the panel shows "loading model…"; after 120 s the model is offline.
 Every message is stored as it is written; an answer cut short (closed tab, restart) is kept as
 `interrupted`. A tool message keeps the one-line `preview` its `tool_result` event sent and
-`tool_ok`, so a reloaded conversation shows the same summary.
+`tool_ok`, so a reloaded conversation shows the same summary. A tool call's name is the model's
+output: one longer than 128 characters (the limit of tool names, as in a task's tool grants) is
+cut, with `…`, before it is stored, streamed or echoed; the cut name matches no tool, so the call is
+refused.
 
 `GET /api/chat/conversations/{id}` says `answering: true` while a turn holds that lock, in any
 tab or process (also the follow-up turn after an Approve click); the panel then shows the answer as

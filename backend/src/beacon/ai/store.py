@@ -6,9 +6,10 @@ at most the message being written).
 """
 
 from collections.abc import Collection, Sequence
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.clock import utcnow
@@ -16,7 +17,7 @@ from beacon.config import Settings
 from beacon.domain.actions import ProposalStatus
 from beacon.errors import NotFound
 from beacon.ids import new_id
-from beacon.models import ChatMessage, Conversation, Proposal
+from beacon.models import ChatMessage, Conversation, Event, Proposal
 from beacon.realtime.bus import notify
 
 DEFAULT_TITLE = "New conversation"
@@ -125,6 +126,39 @@ async def pending_counts(db: AsyncSession, conversation_ids: Collection[str]) ->
         .group_by(Proposal.conversation_id)
     )
     return {conversation_id: count for conversation_id, count in rows}
+
+
+async def permission_requests(
+    db: AsyncSession, proposal_ids: Collection[str]
+) -> dict[str, tuple[str, datetime]]:
+    """For each of these (answer_permission) proposals, the message and
+    receive time of the newest ``PermissionRequest`` of the session its
+    payload names, received before the proposal was made: what it answers.
+    One query; proposals with none are left out of the dict.
+
+    The message is the event's as stored, so already redacted at ingest."""
+    if not proposal_ids:
+        return {}
+    # A LATERAL subquery runs once per proposal row and may refer to it:
+    # "the newest such event for this row's session and time".
+    asked = (
+        select(Event.message, Event.received_at)
+        .where(
+            Event.session_id == Proposal.payload["session_id"].astext,
+            Event.hook_event_name == "PermissionRequest",
+            Event.message.is_not(None),
+            Event.received_at <= Proposal.created_at,
+        )
+        .order_by(Event.received_at.desc())
+        .limit(1)
+        .lateral()
+    )
+    rows = await db.execute(
+        select(Proposal.proposal_id, asked.c.message, asked.c.received_at)
+        .join(asked, true())
+        .where(Proposal.proposal_id.in_(proposal_ids))
+    )
+    return {proposal_id: (message, at) for proposal_id, message, at in rows}
 
 
 async def announce(db: AsyncSession, conversation_id: str, message_id: str | None = None) -> None:

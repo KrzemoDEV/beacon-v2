@@ -29,6 +29,51 @@
         "title": "ActionName",
         "type": "string"
       },
+      "ActionNotice": {
+        "description": "An ``action_result`` message's outcome as fields (``messages.notice``).\n\nBuilt by the executor from the proposal row and what it saw happen, never\nfrom model output: the panel draws its notices from these fields alone,\nso a model answer in Beacon's words draws none.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ActionName"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NoticeOutcome"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoticeTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "outcome",
+          "proposal_id",
+          "target",
+          "error_code"
+        ],
+        "title": "ActionNotice",
+        "type": "object"
+      },
       "ActionPolicyOut": {
         "properties": {
           "action": {
@@ -613,6 +658,21 @@
             ],
             "title": "Fast Model"
           },
+          "model_descriptions": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "default": {},
+            "title": "Model Descriptions",
+            "type": "object"
+          },
           "models": {
             "default": [],
             "items": {
@@ -751,6 +811,40 @@
             "title": "Quarantined",
             "type": "boolean"
           },
+          "quarantined_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined At"
+          },
+          "quarantined_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined By"
+          },
+          "quarantined_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined Reason"
+          },
           "refs": {
             "items": {
               "type": "string"
@@ -888,6 +982,9 @@
           "expires_at",
           "retracted",
           "quarantined",
+          "quarantined_reason",
+          "quarantined_at",
+          "quarantined_by",
           "retracted_by_seq",
           "answered_by_seqs",
           "decided_by_seq",
@@ -1202,6 +1299,40 @@
             "title": "Kind",
             "type": "string"
           },
+          "quarantined_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined At"
+          },
+          "quarantined_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined By"
+          },
+          "quarantined_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined Reason"
+          },
           "session_id": {
             "anyOf": [
               {
@@ -1260,7 +1391,10 @@
           "excluded",
           "content",
           "truncated",
-          "source"
+          "source",
+          "quarantined_reason",
+          "quarantined_at",
+          "quarantined_by"
         ],
         "title": "ChunkDetail",
         "type": "object"
@@ -1325,6 +1459,40 @@
             "title": "Preview",
             "type": "string"
           },
+          "quarantined_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined At"
+          },
+          "quarantined_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined By"
+          },
+          "quarantined_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined Reason"
+          },
           "session_id": {
             "anyOf": [
               {
@@ -1367,7 +1535,10 @@
           "source_at",
           "embedded",
           "preview",
-          "excluded"
+          "excluded",
+          "quarantined_reason",
+          "quarantined_at",
+          "quarantined_by"
         ],
         "title": "ChunkSummary",
         "type": "object"
@@ -1469,6 +1640,17 @@
             ],
             "title": "Submitted At"
           },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -1491,7 +1673,8 @@
           "created_at",
           "updated_at",
           "submitted_at",
-          "outdated"
+          "outdated",
+          "title"
         ],
         "title": "CommentOut",
         "type": "object"
@@ -1541,7 +1724,7 @@
       },
       "ConsultIn": {
         "additionalProperties": false,
-        "description": "A question about a file (and a line of it) for the session that did the work.",
+        "description": "A question for the session that did the work: about a file (and a\nline of it), or, without a path, about the whole pull request.",
         "properties": {
           "line": {
             "anyOf": [
@@ -1557,10 +1740,17 @@
             "title": "Line"
           },
           "path": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "title": "Path",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
           },
           "question": {
             "maxLength": 4000,
@@ -1570,7 +1760,6 @@
           }
         },
         "required": [
-          "path",
           "question"
         ],
         "title": "ConsultIn",
@@ -1922,6 +2111,64 @@
         "title": "DataPart",
         "type": "object"
       },
+      "DigestEntryOut": {
+        "description": "One entry line of the digest in its parts, cleaned as the text has\nthem (still agent-written text: show it as text).",
+        "properties": {
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "trust": {
+            "title": "Trust",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "who": {
+            "title": "Who",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "type",
+          "status",
+          "trust",
+          "who",
+          "subject",
+          "summary"
+        ],
+        "title": "DigestEntryOut",
+        "type": "object"
+      },
       "DigestPreviewOut": {
         "properties": {
           "as_of_seq": {
@@ -1936,12 +2183,31 @@
             "title": "Chars",
             "type": "integer"
           },
+          "current": {
+            "title": "Current",
+            "type": "integer"
+          },
+          "header": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header"
+          },
           "omitted": {
             "title": "Omitted",
             "type": "integer"
           },
           "private_withheld": {
             "title": "Private Withheld",
+            "type": "integer"
+          },
+          "proposed": {
+            "title": "Proposed",
             "type": "integer"
           },
           "sections": {
@@ -1962,12 +2228,15 @@
         },
         "required": [
           "text",
+          "header",
           "as_of_seq",
           "budget",
           "chars",
           "sections",
           "shown",
           "omitted",
+          "current",
+          "proposed",
           "private_withheld"
         ],
         "title": "DigestPreviewOut",
@@ -1975,6 +2244,26 @@
       },
       "DigestSectionOut": {
         "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/DigestEntryOut"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "key": {
+            "enum": [
+              "current",
+              "open",
+              "new"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "left_out": {
+            "title": "Left Out",
+            "type": "integer"
+          },
           "lines": {
             "items": {
               "type": "string"
@@ -1982,14 +2271,22 @@
             "title": "Lines",
             "type": "array"
           },
+          "shown": {
+            "title": "Shown",
+            "type": "integer"
+          },
           "title": {
             "title": "Title",
             "type": "string"
           }
         },
         "required": [
+          "key",
           "title",
-          "lines"
+          "lines",
+          "entries",
+          "shown",
+          "left_out"
         ],
         "title": "DigestSectionOut",
         "type": "object"
@@ -2569,6 +2866,40 @@
             "title": "Quarantined",
             "type": "boolean"
           },
+          "quarantined_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined At"
+          },
+          "quarantined_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined By"
+          },
+          "quarantined_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quarantined Reason"
+          },
           "refs": {
             "items": {
               "type": "string"
@@ -2706,6 +3037,9 @@
           "expires_at",
           "retracted",
           "quarantined",
+          "quarantined_reason",
+          "quarantined_at",
+          "quarantined_by",
           "retracted_by_seq",
           "answered_by_seqs",
           "decided_by_seq"
@@ -3511,6 +3845,25 @@
           "not_shared"
         ],
         "title": "KbPagesOut",
+        "type": "object"
+      },
+      "KbRefreshOut": {
+        "properties": {
+          "queued": {
+            "title": "Queued",
+            "type": "boolean"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queued",
+          "requested_at"
+        ],
+        "title": "KbRefreshOut",
         "type": "object"
       },
       "KbStatus": {
@@ -4623,6 +4976,47 @@
         "title": "MachineIdentity",
         "type": "object"
       },
+      "MachineSessionStats": {
+        "description": "One machine's share of ``SessionStats``: what the board shows when filtered to it.",
+        "properties": {
+          "alerting": {
+            "title": "Alerting",
+            "type": "integer"
+          },
+          "by_status": {
+            "$ref": "#/components/schemas/beacon__api__schemas__StatusCounts"
+          },
+          "machine": {
+            "title": "Machine",
+            "type": "string"
+          },
+          "oldest_alert_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Alert At"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "machine",
+          "by_status",
+          "stale",
+          "alerting",
+          "oldest_alert_at"
+        ],
+        "title": "MachineSessionStats",
+        "type": "object"
+      },
       "MachineSummary": {
         "properties": {
           "agent": {
@@ -5006,6 +5400,16 @@
             ],
             "title": "Model"
           },
+          "notice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionNotice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "preview": {
             "anyOf": [
               {
@@ -5108,6 +5512,7 @@
           "state",
           "preview",
           "tool_ok",
+          "notice",
           "created_at"
         ],
         "title": "MessageOut",
@@ -5148,6 +5553,43 @@
           "reason"
         ],
         "title": "ModelReviewOut",
+        "type": "object"
+      },
+      "NoticeOutcome": {
+        "description": "How a proposal ended, as its chat notice (an ``action_result``\nmessage) says it.",
+        "enum": [
+          "executed",
+          "sent",
+          "rejected",
+          "refused",
+          "failed",
+          "expired"
+        ],
+        "title": "NoticeOutcome",
+        "type": "string"
+      },
+      "NoticeTarget": {
+        "description": "What an action touched, by Beacon's own id.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "task",
+              "session",
+              "machine"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "NoticeTarget",
         "type": "object"
       },
       "PageOut": {
@@ -5252,6 +5694,38 @@
           "overlaps"
         ],
         "title": "PathCheckOut",
+        "type": "object"
+      },
+      "PermissionAsk": {
+        "description": "What the session's permission request asked for, as its hook event\nstored it: session text (redacted at ingest, like every event message).",
+        "properties": {
+          "asked_at": {
+            "format": "date-time",
+            "title": "Asked At",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "tool_name": {
+            "title": "Tool Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_name",
+          "summary",
+          "asked_at"
+        ],
+        "title": "PermissionAsk",
         "type": "object"
       },
       "Policy": {
@@ -5737,6 +6211,16 @@
             "title": "Action",
             "type": "string"
           },
+          "asks_for": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PermissionAsk"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "conversation_id": {
             "title": "Conversation Id",
             "type": "string"
@@ -5869,7 +6353,8 @@
           "expires_at",
           "result",
           "error",
-          "created_at"
+          "created_at",
+          "asks_for"
         ],
         "title": "ProposalOut",
         "type": "object"
@@ -6185,6 +6670,10 @@
               }
             ]
           },
+          "adr_preview_available": {
+            "title": "Adr Preview Available",
+            "type": "boolean"
+          },
           "kb_ref": {
             "anyOf": [
               {
@@ -6213,7 +6702,8 @@
           "subject",
           "proposal",
           "accepted",
-          "kb_ref"
+          "kb_ref",
+          "adr_preview_available"
         ],
         "title": "ReviewItemOut",
         "type": "object"
@@ -6517,7 +7007,7 @@
             "title": "Started At"
           },
           "status": {
-            "$ref": "#/components/schemas/RunStatus"
+            "$ref": "#/components/schemas/RunState"
           },
           "summary": {
             "anyOf": [
@@ -6581,15 +7071,16 @@
         "title": "RunOut",
         "type": "object"
       },
-      "RunStatus": {
-        "description": "A review model's run over one pull request.",
+      "RunState": {
+        "description": "How the API reports a run: its stored ``RunStatus``, or ``superseded``\nfor a done run that read an older commit than the pull request's head\n(its drafts are outdated). Computed when shown, never stored.",
         "enum": [
           "queued",
           "running",
           "done",
-          "failed"
+          "failed",
+          "superseded"
         ],
-        "title": "RunStatus",
+        "title": "RunState",
         "type": "string"
       },
       "SessionCounts": {
@@ -6819,6 +7310,21 @@
           "turn_count": {
             "title": "Turn Count",
             "type": "integer"
+          },
+          "waiting_for": {
+            "anyOf": [
+              {
+                "enum": [
+                  "permission",
+                  "input"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting For"
           }
         },
         "required": [
@@ -6843,11 +7349,12 @@
           "stale",
           "alerting",
           "started_by_beacon",
+          "waiting_for",
+          "can_reply",
+          "reply_blocked",
           "recent_events",
           "event_count",
-          "turn_count",
-          "can_reply",
-          "reply_blocked"
+          "turn_count"
         ],
         "title": "SessionDetail",
         "type": "object"
@@ -6933,6 +7440,13 @@
             "title": "Alerting",
             "type": "integer"
           },
+          "by_machine": {
+            "items": {
+              "$ref": "#/components/schemas/MachineSessionStats"
+            },
+            "title": "By Machine",
+            "type": "array"
+          },
           "by_project": {
             "items": {
               "$ref": "#/components/schemas/ProjectSessionStats"
@@ -6965,7 +7479,8 @@
           "stale",
           "alerting",
           "oldest_alert_at",
-          "by_project"
+          "by_project",
+          "by_machine"
         ],
         "title": "SessionStats",
         "type": "object"
@@ -6997,6 +7512,10 @@
           },
           "alerting": {
             "title": "Alerting",
+            "type": "boolean"
+          },
+          "can_reply": {
+            "title": "Can Reply",
             "type": "boolean"
           },
           "cwd": {
@@ -7133,6 +7652,21 @@
             ],
             "title": "Project Id"
           },
+          "reply_blocked": {
+            "anyOf": [
+              {
+                "enum": [
+                  "directives_off",
+                  "tool_unsupported"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply Blocked"
+          },
           "session_id": {
             "title": "Session Id",
             "type": "string"
@@ -7151,6 +7685,21 @@
           "tool": {
             "title": "Tool",
             "type": "string"
+          },
+          "waiting_for": {
+            "anyOf": [
+              {
+                "enum": [
+                  "permission",
+                  "input"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting For"
           }
         },
         "required": [
@@ -7174,7 +7723,10 @@
           "git_head",
           "stale",
           "alerting",
-          "started_by_beacon"
+          "started_by_beacon",
+          "waiting_for",
+          "can_reply",
+          "reply_blocked"
         ],
         "title": "SessionSummary",
         "type": "object"
@@ -11528,6 +12080,49 @@
         ]
       }
     },
+    "/api/projects/{slug}/kb/refresh": {
+      "post": {
+        "description": "Re-read the KB now instead of at the next minute (409 `kb_off`,\n`kb_no_path` or `project_archived`). Clicking again before it ran adds\nnothing, so polls never stack.",
+        "operationId": "refresh_kb_api_projects__slug__kb_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbRefreshOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Kb",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
     "/api/projects/{slug}/knowledge": {
       "get": {
         "operationId": "overview_api_projects__slug__knowledge_get",
@@ -12066,7 +12661,7 @@
     },
     "/api/projects/{slug}/ledger/counts": {
       "get": {
-        "description": "Type \u00d7 status counts over the whole ledger, for the panel's tabs. Each\nequals the length of the list `?types=<type>&status=<bucket>` returns.\nPanel only: they count private and hidden entries.",
+        "description": "Type \u00d7 status counts over the whole ledger, for the panel's tabs, or\nover what the search `q` finds. Each equals the length of the list\n`?types=<type>&status=<bucket>[&q=<q>]` returns. Panel only: they count\nprivate and hidden entries.",
         "operationId": "ledger_counts_api_projects__slug__ledger_counts_get",
         "parameters": [
           {
@@ -12076,6 +12671,26 @@
             "schema": {
               "title": "Slug",
               "type": "string"
+            }
+          },
+          {
+            "description": "full text",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "full text",
+              "title": "Q"
             }
           }
         ],
@@ -12388,7 +13003,7 @@
     },
     "/api/projects/{slug}/ledger/entries": {
       "get": {
-        "description": "Entries between `after_seq` and `before_seq` (both the permanent log\nand live status entries), filtered by type, status bucket, id, machine\nand session. `status=hidden` is for the panel user only (403).",
+        "description": "Entries between `after_seq` and `before_seq` (both the permanent log\nand live status entries), filtered by type, status bucket, id, machine,\nsession and full text (`q`: the permanent log only, so no live status\nentries). `status=hidden` is for the panel user only (403).",
         "operationId": "tail_api_projects__slug__ledger_entries_get",
         "parameters": [
           {
@@ -12561,6 +13176,26 @@
               ],
               "title": "Order",
               "type": "string"
+            }
+          },
+          {
+            "description": "full text",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "full text",
+              "title": "Q"
             }
           },
           {
@@ -13542,7 +14177,7 @@
     },
     "/api/sessions": {
       "get": {
-        "description": "Newest activity first; ``?project=<slug>`` keeps one project's sessions and\n``?status=<status>`` one status, filtered before the cap of ``LIST_LIMIT``\nso a tab can reach sessions beyond the newest page.\n\nOnly sessions that belong to a project are listed, unless\n``?include_unlinked=true`` (a repo removed from its project leaves\nsessions behind with no project).",
+        "description": "Newest activity first; ``?project=<slug>`` keeps one project's sessions,\n``?machine=<name>`` one machine's and ``?status=<status>`` one status, all filtered\nbefore the cap of ``LIST_LIMIT`` so a tab can reach sessions beyond the newest page.\n\nOnly sessions that belong to a project are listed, unless\n``?include_unlinked=true`` (a repo removed from its project leaves\nsessions behind with no project).",
         "operationId": "list_sessions_api_sessions_get",
         "parameters": [
           {
@@ -13559,6 +14194,23 @@
                 }
               ],
               "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "machine",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,99}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Machine"
             }
           },
           {
@@ -13622,7 +14274,7 @@
     },
     "/api/sessions/stats": {
       "get": {
-        "description": "True counts over every linked session (the ones the list shows, without its cap of\n``LIST_LIMIT``), grouped in the database.",
+        "description": "The same counts a ``session_stats`` frame carries (see ``compute_stats``).",
         "operationId": "session_stats_api_sessions_stats_get",
         "responses": {
           "200": {
@@ -14448,6 +15100,40 @@
       }
     },
     "/api/tasks/{task_id}": {
+      "delete": {
+        "description": "Delete the task with its attempts, grants, specs and review records\n(the audit log keeps its history). 409 while a session holds it\n(``task_held``), a model review of it is open (``run_open``), a review is\non its way to GitHub (``submit_in_flight``), or another task depends on\nit (``task_has_dependents``).",
+        "operationId": "delete_task_api_tasks__task_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Task",
+        "tags": [
+          "tasks"
+        ]
+      },
       "get": {
         "operationId": "get_task_api_tasks__task_id__get",
         "parameters": [
@@ -15086,7 +15772,7 @@
     },
     "/api/tasks/{task_id}/review/consult": {
       "post": {
-        "description": "Ask the session that last held the task about a file (and a line):\nan operator reply, delivered with the session's next hook. 409 when no\nsession ever held the task or replies are switched off.",
+        "description": "Ask the session that last held the task about a file (and a line),\nor, without a path, about the whole pull request: an operator reply,\ndelivered with the session's next hook. 409 when no session ever held the\ntask or replies are switched off.",
         "operationId": "ask_session_api_tasks__task_id__review_consult_post",
         "parameters": [
           {
