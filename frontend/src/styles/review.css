@@ -52,8 +52,8 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--color-ink);
-  border-color: var(--color-ink-faint);
+  color: var(--fg);
+  border-color: var(--line-strong);
 }
 .review-kind::before {
   content: "";
@@ -64,7 +64,7 @@
 .review-id {
   margin-left: auto;
   font-size: 0.8125rem;
-  color: var(--color-ink-muted);
+  color: var(--muted);
 }
 
 .review-title {
@@ -76,7 +76,7 @@
   font-weight: 650;
 }
 .review-key {
-  color: var(--color-ink-muted);
+  color: var(--muted);
   font-weight: 600;
 }
 
@@ -97,8 +97,8 @@
   margin: 0;
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
-  background: var(--color-raised);
-  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
 }
 
 /* Footer: the reason field grows; Preview sits at the far right. */
@@ -132,7 +132,7 @@
 .review-aside h3 {
   padding: 0.85rem 1rem;
   font-size: 1rem;
-  border-bottom: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--line);
 }
 .review-steps {
   display: grid;
@@ -147,14 +147,14 @@
   padding: 0.85rem 1rem;
   font-size: 0.875rem;
   line-height: 1.45;
-  border-top: 1px solid var(--color-line);
+  border-top: 1px solid var(--line-soft);
 }
 .review-steps li:first-child {
   border-top: 0;
 }
 .review-steps .icon {
   margin-top: 0.15rem;
-  color: var(--color-ink-muted);
+  color: var(--muted);
 }
 
 /* --- Code review of a task's pull request (views/ReviewView) ---------------- */
@@ -177,7 +177,7 @@
   flex-wrap: wrap;
   gap: 0.25rem 1rem;
   margin: 0;
-  color: var(--color-ink-muted);
+  color: var(--muted);
   font-size: 0.8125rem;
 }
 .cr-facts dt {
@@ -243,22 +243,22 @@
   text-align: left;
   padding: 0.45rem 0.5rem;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: none;
 }
 .cr-files .cr-file > * {
   max-width: 100%;
 }
 .cr-files .cr-file:hover {
-  background: var(--color-raised);
+  background: var(--surface-2);
 }
 .cr-files .cr-file.active {
-  background: var(--color-overlay);
-  box-shadow: inset 3px 0 0 var(--color-accent);
+  background: var(--surface-3);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .cr-dir {
   font-size: 0.6875rem;
-  color: var(--color-ink-faint);
+  color: var(--faint);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -273,25 +273,25 @@
   align-items: center;
   gap: 0.4rem;
   font-size: 0.75rem;
-  color: var(--color-ink-muted);
+  color: var(--muted);
 }
 /* Counts carry a sign as well as a colour. */
 .cr-plus {
-  color: var(--color-done);
+  color: var(--ok);
 }
 .cr-minus {
-  color: var(--color-error);
+  color: var(--bad);
 }
 .cr-count {
   padding: 0 0.4rem;
   border-radius: var(--radius-pill);
-  background: var(--color-overlay);
-  color: var(--color-ink);
+  background: var(--surface-3);
+  color: var(--fg);
   font-weight: 600;
   font-size: 0.6875rem;
 }
 .cr-count-model {
-  color: var(--color-working);
+  color: var(--working);
   background: rgb(110 164 237 / 0.14);
 }
 
@@ -311,8 +311,8 @@
   align-items: center;
   gap: 0.6rem;
   padding: 0.6rem 0.9rem;
-  background: var(--color-raised);
-  border-bottom: 1px solid var(--color-line);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
 }
 .cr-pane-head h3 {
   margin: 0;
@@ -326,11 +326,11 @@
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.35rem 0.9rem;
-  border-bottom: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--line-soft);
 }
 .cr-pane-tools .hint {
   margin: 0;
-  color: var(--color-ink-faint);
+  color: var(--faint);
 }
 .cr-diff-wrap {
   overflow-x: auto;
@@ -338,7 +338,7 @@
 .cr-diff {
   border-collapse: collapse;
   width: 100%;
-  font-family: var(--font-mono);
+  font-family: var(--mono);
   font-size: 0.8125rem;
   line-height: 1.55;
 }
@@ -348,7 +348,7 @@
   border: 0;
 }
 .cr-no {
-  color: var(--color-ink-faint);
+  color: var(--faint);
   text-align: right;
   user-select: none;
   width: 3rem;
@@ -389,18 +389,18 @@ tr.cr-del {
 }
 tr.cr-hunk {
   background: rgb(110 164 237 / 0.07);
-  color: var(--color-working);
+  color: var(--working);
 }
 tr.cr-note {
-  color: var(--color-ink-faint);
+  color: var(--faint);
 }
 /* A line with comments under it. On the first cell: WebKit draws no shadow on a row. */
 tr.cr-hot > td:first-child {
-  box-shadow: inset 3px 0 0 var(--color-accent);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .cr-inline td {
-  font-family: var(--font-sans);
-  background: var(--color-ground);
+  font-family: var(--sans);
+  background: var(--bg);
   padding: 0.5rem 0.75rem 0.6rem 4.5rem;
 }
 .cr-box {
@@ -414,16 +414,16 @@ tr.cr-hot > td:first-child {
   display: grid;
   gap: 0.3rem;
   padding: 0.55rem 0.7rem;
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-left: 3px solid var(--color-ink-faint);
-  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: var(--radius-sm);
 }
 .cr-comment + .cr-comment {
   margin-top: 0.5rem;
 }
 .cr-comment-model {
-  border-left-color: var(--color-working);
+  border-left-color: var(--working);
 }
 .cr-labels {
   display: inline-flex;
@@ -435,7 +435,7 @@ tr.cr-hot > td:first-child {
   font-size: 0.75rem;
 }
 .chip.cr-by-model {
-  color: var(--color-working);
+  color: var(--working);
   border-color: rgb(110 164 237 / 0.45);
 }
 .cr-body {
@@ -447,11 +447,11 @@ tr.cr-hot > td:first-child {
 .cr-quote {
   margin: 0;
   padding: 0.25rem 0.5rem;
-  border-left: 2px solid var(--color-ink-faint);
+  border-left: 2px solid var(--line-strong);
   border-radius: 0 4px 4px 0;
-  background: var(--color-ground);
-  color: var(--color-ink-muted);
-  font-family: var(--font-mono);
+  background: var(--bg);
+  color: var(--muted);
+  font-family: var(--mono);
   font-size: 0.75rem;
 }
 
@@ -473,7 +473,7 @@ tr.cr-hot > td:first-child {
 }
 .cr-run-line {
   margin: 0;
-  color: var(--color-ink-faint);
+  color: var(--faint);
 }
 .cr-stats {
   display: grid;
@@ -485,9 +485,9 @@ tr.cr-hot > td:first-child {
   display: flex;
   flex-direction: column-reverse; /* the number above its label */
   padding: 0.4rem 0.5rem;
-  background: var(--color-ground);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
 }
 .cr-stats dd {
   margin: 0;
@@ -496,12 +496,12 @@ tr.cr-hot > td:first-child {
 }
 .cr-stats dt {
   font-size: 0.6875rem;
-  color: var(--color-ink-muted);
+  color: var(--muted);
 }
 .cr-more summary,
 .cr-earlier summary {
   cursor: pointer;
-  color: var(--color-working);
+  color: var(--working);
   font-size: 0.8125rem;
 }
 .cr-more[open],
@@ -523,7 +523,7 @@ tr.cr-hot > td:first-child {
 }
 .cr-place {
   margin: 0 0 0.25rem;
-  color: var(--color-ink-muted);
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
@@ -541,16 +541,16 @@ tr.cr-hot > td:first-child {
   justify-self: start;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--color-control);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 .cr-verdict label {
   padding: 0.3rem 0.7rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--color-ink-muted);
-  border-left: 1px solid var(--color-line);
+  color: var(--muted);
+  border-left: 1px solid var(--line);
   cursor: pointer;
 }
 .cr-verdict label:first-of-type {
@@ -563,20 +563,20 @@ tr.cr-hot > td:first-child {
   pointer-events: none;
 }
 .cr-verdict label:has(input:checked) {
-  background: var(--color-overlay);
-  color: var(--color-ink);
+  background: var(--surface-3);
+  color: var(--fg);
 }
 .cr-verdict label:has(input:focus-visible) {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .cr-verdict .cr-verdict-request_changes:has(input:checked) {
   background: rgb(242 114 136 / 0.16);
-  color: var(--color-error);
+  color: var(--error);
 }
 .cr-verdict .cr-verdict-approve:has(input:checked) {
   background: rgb(114 213 185 / 0.16);
-  color: var(--color-done);
+  color: var(--done);
 }
 .cr-submit > .btn-primary {
   justify-self: stretch;

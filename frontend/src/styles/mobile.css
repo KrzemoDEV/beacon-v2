@@ -19,8 +19,8 @@
   gap: 0.6rem;
   min-height: 3.25rem;
   padding: env(safe-area-inset-top) 1rem 0;
-  background: var(--color-ground);
-  border-bottom: 1px solid var(--color-line);
+  background: var(--bg);
+  border-bottom: 1px solid var(--line-soft);
 }
 .m-title {
   margin: 0;
@@ -32,13 +32,13 @@
   width: 0.6rem;
   height: 0.6rem;
   border-radius: 50%;
-  background: var(--color-ink-faint);
+  background: var(--faint);
 }
 .live-dot-live {
-  background: var(--color-done);
+  background: var(--ok);
 }
 .live-dot-reconnecting {
-  background: var(--color-waiting);
+  background: var(--warn);
 }
 .shell-mobile .content {
   padding: 1rem 1rem calc(5.5rem + env(safe-area-inset-bottom));
@@ -52,8 +52,8 @@
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   padding-bottom: env(safe-area-inset-bottom);
-  background: var(--color-rail);
-  border-top: 1px solid var(--color-line);
+  background: var(--sidebar);
+  border-top: 1px solid var(--line-soft);
 }
 .tab-item {
   position: relative;
@@ -69,7 +69,7 @@
   background: transparent;
   font-size: 0.6875rem;
   font-weight: 600;
-  color: var(--color-ink-muted);
+  color: var(--muted);
   text-decoration: none;
 }
 .tab-item:hover {
@@ -80,7 +80,7 @@
 }
 .tab-item[aria-current="page"],
 .tab-item.active {
-  color: var(--color-ink);
+  color: var(--fg);
 }
 /* The yellow bar on the active tab, as on the sidebar's active item. */
 .tab-item[aria-current="page"]::before,
@@ -92,7 +92,7 @@
   right: 28%;
   height: 3px;
   border-radius: 0 0 3px 3px;
-  background: var(--color-accent);
+  background: var(--accent);
 }
 .tab-icon {
   position: relative;
@@ -128,8 +128,8 @@
   max-height: 85dvh;
   overflow-y: auto;
   padding: 0.5rem 0 calc(1rem + env(safe-area-inset-bottom));
-  background: var(--color-surface);
-  border-top: 1px solid var(--color-line);
+  background: var(--surface);
+  border-top: 1px solid var(--line);
   border-radius: 1rem 1rem 0 0;
   animation: sheet-up 0.18s ease-out;
 }
@@ -162,15 +162,15 @@
   padding: 0.5rem 0.75rem;
   border-radius: 0.65rem;
   font-size: 1.0625rem;
-  color: var(--color-ink);
+  color: var(--fg);
   text-decoration: none;
 }
 .sheet-item .icon {
   font-size: 1.2rem;
-  color: var(--color-ink-muted);
+  color: var(--muted);
 }
 .sheet-item[aria-current="page"] {
-  background: var(--color-raised);
+  background: var(--surface-2);
   font-weight: 650;
 }
 .sheet .sys-status {
@@ -221,23 +221,23 @@
   gap: 0.4rem;
   padding-inline: 0.6rem;
   border-radius: var(--radius-pill);
-  background: var(--color-surface);
+  background: var(--surface);
 }
 .filter-chip .count {
   min-width: 1.4rem;
   padding: 0 0.4rem;
   border-radius: var(--radius-pill);
-  background: var(--color-overlay);
+  background: var(--surface-3);
   font-size: 0.8125rem;
   text-align: center;
 }
 .filter-chip.active {
-  color: var(--color-accent-ink);
-  background: var(--color-accent);
-  border-color: var(--color-accent);
+  color: var(--accent-fg);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 .filter-chip.active .count {
-  background: color-mix(in srgb, var(--color-accent-ink) 18%, transparent);
+  background: color-mix(in srgb, var(--accent-fg) 18%, transparent);
 }
 .scards {
   display: grid;
@@ -251,19 +251,19 @@
   display: grid;
   gap: 0.5rem;
   padding: 0.9rem 1rem;
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-left-width: 4px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
 }
 .scard.alerting.st-waiting {
-  border-left-color: var(--color-waiting);
+  border-left-color: var(--waiting);
 }
 .scard.alerting.st-done {
-  border-left-color: var(--color-done);
+  border-left-color: var(--done);
 }
 .scard.alerting.st-error {
-  border-left-color: var(--color-error);
+  border-left-color: var(--error);
 }
 .scard.stale {
   opacity: 0.75;
@@ -315,7 +315,7 @@
     align-items: center;
     gap: 0.3rem 0.9rem;
     padding: 0.85rem 1rem;
-    border-bottom: 1px solid var(--color-line);
+    border-bottom: 1px solid var(--line-soft);
   }
   table.stack tr:last-child {
     border-bottom: 0;
@@ -345,7 +345,7 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--color-ink-muted);
+    color: var(--muted);
   }
   table.stack td.head {
     order: -1;
@@ -368,7 +368,7 @@
     justify-content: flex-start;
     gap: 0.35rem;
     font-size: 0.875rem;
-    color: var(--color-ink-muted);
+    color: var(--muted);
   }
   table.stack td.full {
     display: block;
@@ -421,7 +421,7 @@
   min-width: 10rem;
   max-width: 14rem;
   border-bottom: 0;
-  border-left: 1px solid var(--color-line);
+  border-left: 1px solid var(--line-soft);
 }
 .shell-mobile .chat-log {
   max-height: none;
