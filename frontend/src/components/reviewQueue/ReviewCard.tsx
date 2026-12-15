@@ -177,17 +177,49 @@ export function ReviewCard({
         >
           Accept
         </Button>
-        <Button
-          variant="danger"
-          size={size}
-          icon={<XIcon />}
-          aria-label={`Reject ${item.subject}`}
-          loading={pending && decide.variables === "reject"}
-          aria-disabled={(pending && decide.variables !== "reject") || undefined}
-          onClick={() => decide.mutate("reject")}
+        <ResponsiveOverlay
+          title={`Reject #${proposal.seq}?`}
+          width={380}
+          trigger={(props) => (
+            <Button
+              {...props}
+              variant="danger"
+              size={size}
+              icon={<XIcon />}
+              aria-label={`Reject ${item.subject}`}
+              aria-disabled={(pending && decide.variables !== "reject") || undefined}
+            >
+              Reject
+            </Button>
+          )}
+          footer={({ close }) => (
+            <div className="rq-preview-actions">
+              <Button variant="ghost" size={size} block={phone} onClick={close}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                size={size}
+                block={phone}
+                icon={<XIcon />}
+                loading={pending && decide.variables === "reject"}
+                onClick={() => decide.mutate("reject")}
+              >
+                Reject
+              </Button>
+            </div>
+          )}
         >
-          Reject
-        </Button>
+          {() => (
+            <div className="rq-confirm">
+              <p>The proposal is not added to the ledger. The session can propose it again.</p>
+              <p className="rq-confirm-reason">
+                {reason.trim() ? `Your reason: ${reason.trim()}` : "No reason given. A reason typed in the card is kept with the rejection."}
+              </p>
+              {cardError && decide.variables === "reject" && <p className="rq-error">{failureSentence(cardError)}</p>}
+            </div>
+          )}
+        </ResponsiveOverlay>
         {canPreview && (
           <ResponsiveOverlay
             title={`ADR page preview · #${proposal.seq}`}

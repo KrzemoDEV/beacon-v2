@@ -582,14 +582,16 @@
   color: var(--color-ink-muted);
   background: var(--color-raised);
 }
-/* The selected segment is a raised fill (the guide's "active segment" tone) with ink text, as in the
-   frames: no outline, which would read as the focus ring. The focus ring below stays yellow. */
+/* The selected segment is a raised fill (the guide's "active segment" tone) with ink text, and a 1 px
+   line in the faint-ink token: the fill alone is 1.15:1 against the track, the line is 3:1 against
+   both the track and the fill (contrast.test.ts). It is grey and thin; the focus ring below is the
+   2 px yellow one, so the two are never mistaken. */
 .ui-tab[aria-checked="true"],
 .ui-tab[aria-checked="true"]:hover {
   background: var(--color-overlay);
   color: var(--color-ink);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.04),
+    inset 0 0 0 1px var(--color-ink-faint),
     0 2px 8px rgb(0 0 0 / 0.25);
 }
 /* The count is in ink: a status hue on this tone is under 4.5:1 for some hues. The dot and the

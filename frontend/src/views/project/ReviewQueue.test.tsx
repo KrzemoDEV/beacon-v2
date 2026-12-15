@@ -283,7 +283,22 @@ describe("deciding", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Accepted #9 invoices/rounding.");
   });
 
-  test("rejecting sends no reason when none is typed", async () => {
+  test("Reject asks first: nothing is sent until the confirm, and Cancel returns the focus to Reject", async () => {
+    const fetchMock = routeFetch({ "GET /api/ledger/review": () => json(200, [retries]) });
+    renderQueue();
+    const trigger = await screen.findByRole("button", { name: "Reject workers/retries" });
+    await userEvent.click(trigger);
+    const confirm = within(await screen.findByRole("dialog", { name: "Reject #12?" }));
+    expect(confirm.getByText(/The proposal is not added to the ledger\. The session can propose it again\./)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/reject"), expect.anything());
+
+    await userEvent.click(confirm.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Reject #12?" })).toBeNull());
+    expect(trigger).toHaveFocus();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/reject"), expect.anything());
+  });
+
+  test("confirming rejects with the reason typed in the card, and the focus lands on the section after the last card", async () => {
     let queue = [retries];
     const fetchMock = routeFetch({
       "GET /api/ledger/review": () => json(200, queue),
@@ -293,14 +308,63 @@ describe("deciding", () => {
       },
     });
     renderQueue();
-    await userEvent.click(await screen.findByRole("button", { name: "Reject workers/retries" }));
+    await userEvent.type(await screen.findByLabelText("Reason for workers/retries"), "too noisy");
+    await userEvent.click(screen.getByRole("button", { name: "Reject workers/retries" }));
+    const confirm = within(await screen.findByRole("dialog", { name: "Reject #12?" }));
+    await userEvent.click(confirm.getByRole("button", { name: "Reject" }));
     expect(fetchMock).toHaveBeenCalledWith(
       `/api/projects/billing-api/ledger/entries/${retries.proposal.id}/reject`,
-      expect.objectContaining({ body: JSON.stringify({ reason: null }) }),
+      expect.objectContaining({ body: JSON.stringify({ reason: "too noisy" }) }),
     );
-    // The last card went: the focus lands on the section, where the keyboard user was.
     expect(await screen.findByText("Nothing waits for review")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("heading", { name: "Waiting for you" }).closest("section")).toHaveFocus());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("a confirmed reject moves the focus to the next card", async () => {
+    let queue = [billing, retries];
+    routeFetch({
+      "GET /api/ledger/review": () => json(200, queue),
+      [acceptUrl(billing, "reject")]: () => {
+        queue = [retries];
+        return json(200, proposal);
+      },
+    });
+    renderQueue();
+    await userEvent.click(await screen.findByRole("button", { name: "Reject invoices/rounding" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Reject #9?" })).getByRole("button", { name: "Reject" }));
+    const next = (await screen.findByText("Back off webhook retries exponentially")).closest("li")!;
+    await waitFor(() => expect(next).toHaveFocus());
+  });
+
+  test("a reject someone else got to first (409 already_decided) leaves with the page notice and the confirm closes", async () => {
+    let queue = [billing, retries];
+    routeFetch({
+      "GET /api/ledger/review": () => json(200, queue),
+      [acceptUrl(billing, "reject")]: () => {
+        queue = [retries];
+        return json(409, { detail: "#9 was already decided", code: "already_decided" });
+      },
+    });
+    renderQueue();
+    await userEvent.click(await screen.findByRole("button", { name: "Reject invoices/rounding" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Reject #9?" })).getByRole("button", { name: "Reject" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("#9 was already decided");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Round tax once per invoice, not per line")).toBeNull();
+  });
+
+  test("any other refusal of a reject is shown in the confirm and stays", async () => {
+    routeFetch({
+      "GET /api/ledger/review": () => json(200, [billing]),
+      [acceptUrl(billing, "reject")]: () => json(409, { detail: "project 'billing-api' is archived", code: "project_archived" }),
+    });
+    renderQueue();
+    await userEvent.click(await screen.findByRole("button", { name: "Reject invoices/rounding" }));
+    const confirm = within(await screen.findByRole("dialog", { name: "Reject #9?" }));
+    await userEvent.click(confirm.getByRole("button", { name: "Reject" }));
+    expect(await confirm.findByText(/is archived/)).toBeInTheDocument();
+    expect(screen.getByText("Round tax once per invoice, not per line")).toBeInTheDocument();
   });
 
   test("while one verdict runs the other stays focusable but does nothing (aria-disabled, not disabled)", async () => {

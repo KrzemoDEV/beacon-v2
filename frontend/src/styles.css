@@ -80,19 +80,19 @@
     --color-accent-ink: #1a1505; /* text on the accent */
 
     /* Status hues (session and task statuses, results). Always with a word. */
-    --color-working: #5aa2ff; /* working, assigned, in progress, running */
+    --color-working: #66a9ff; /* working, assigned, in progress, running */
     --color-waiting: #ffa24c; /* waiting, blocked, warning */
-    --color-error: #ff5d6e; /* error, failed, negative */
+    --color-error: #ff7c8a; /* error, failed, negative */
     --color-done: #3ddc97; /* done, merged, passed, positive */
-    --color-idle: #8e98aa; /* idle, queued, cancelled, unknown */
+    --color-idle: #9fa7b7; /* idle, queued, cancelled, unknown */
     --color-review: #c3a6ff; /* task in review */
 
     /* Section hues: the active nav item, section headers, KPI chips, category tags. */
     --color-sessions: #3fd0e6;
-    --color-tasks: #a78bfa;
+    --color-tasks: #b097fb;
     --color-machines: #34d3b4;
     --color-projects: #e879f9;
-    --color-chat: #818cf8;
+    --color-chat: #96a0f9;
 
     /* Type: the system fonts, no web font. */
     --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
