@@ -508,7 +508,7 @@ async def main() -> None:
             # The worker's own periodic jobs also scan and embed, so how much THIS call queued
             # or embedded depends on who got there first. What must hold either way: nothing
             # waits for a vector, and the history is found by a hybrid search.
-            await enqueue.scan(db, settings)
+            await enqueue.scan(db)
             await embed_job.drain(db, ai, settings, max_batches=50)
             await db.commit()
             found = await search.search(db, ai, settings, "smoke chat task")
