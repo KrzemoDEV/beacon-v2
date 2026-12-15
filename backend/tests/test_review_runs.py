@@ -12,12 +12,15 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from beacon.ai import budget
 from beacon.config import Settings
 from beacon.github.client import GitHubClient
 from beacon.review_model import client as review_client
 from beacon.review_model.client import ReviewModelClient
+from beacon.review_model.review import TokenBudget, unit_room
 from beacon.reviews import jobs
 from beacon.reviews.run_rows import CONTEXT_MISSING
+from beacon.reviews.service import PULL_MERGED
 from beacon.worker.registry import handlers
 from tests.board_helpers import fetch, run_db
 from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, make_key_pair
@@ -109,7 +112,7 @@ def add_util(fake: FakeGitHub, pull: FakePull) -> None:
 def run_rows(settings: Settings) -> list[Any]:
     return fetch(
         settings,
-        "SELECT run_id, status, model, commit_sha, summary, error, comment_count, "
+        "SELECT run_id, status, model, commit_sha, summary, verdict, plan, error, comment_count, "
         "units_total, units_done, unverified_count, repeat_count, created_at, started_at, "
         "finished_at FROM review_runs ORDER BY created_at",
     )
@@ -394,6 +397,22 @@ def test_a_finished_run_replaces_the_untouched_drafts_of_earlier_runs(
     ]
 
 
+def test_a_pull_request_merged_since_the_last_poll_fails_the_run_before_any_model_call(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI, pull: FakePull
+) -> None:
+    run = start(client)  # the task still stores the pull request as open
+    pull.merged = True
+
+    run_step(on, 0)
+
+    (row,) = run_rows(on)
+    assert (row.run_id, row.status, row.error) == (run["run_id"], "failed", PULL_MERGED)
+    assert row.verdict is None and row.plan is None
+    assert fake_model.chat_requests == []
+    assert draft_rows(on) == []
+    assert len(queued_steps(on)) == 1
+
+
 def test_a_pull_request_that_changes_mid_run_fails_the_run_and_keeps_the_drafts(
     client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
 ) -> None:
@@ -465,6 +484,268 @@ def test_with_no_file_the_model_can_read_the_run_is_done_in_one_step(
     assert row.summary.startswith("Nothing was reviewed")
     assert fake_model.chat_requests == []
     assert len(queued_steps(on)) == 1
+
+
+# --- the verdict --------------------------------------------------------------------------
+
+
+def run_page(client: TestClient) -> dict[str, Any]:
+    run: dict[str, Any] = client.get(f"/api/tasks/{TASK}/review").json()["runs"][0]
+    return run
+
+
+def test_the_verdict_is_stored_by_the_last_step_and_shown_once_the_run_is_done(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI
+) -> None:
+    start(client)
+    fake_model.script.extend([answer("app.", []), answer("Fine.", [], verdict="changes")])
+
+    run_step(on, 0)
+
+    # Open: no verdict yet, however the model's notes are stored.
+    assert run_rows(on)[0].verdict is None
+    assert run_page(client)["verdict"] is None
+
+    run_step(on, 1)
+
+    assert run_rows(on)[0].verdict == "changes"
+    assert run_page(client)["verdict"] == "changes"
+
+
+@pytest.mark.parametrize("extra", [{}, {"verdict": "approve"}], ids=["missing", "unknown"])
+def test_a_missing_or_unknown_verdict_is_stored_as_unclear(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI, extra: dict[str, Any]
+) -> None:
+    start(client)
+    fake_model.script.extend([answer("app.", []), answer("Fine.", [], **extra)])
+
+    run_chain(on)
+
+    assert run_rows(on)[0].verdict == "unclear"
+    assert run_page(client)["verdict"] == "unclear"
+
+
+def test_a_run_that_never_called_the_model_has_no_verdict(
+    client: TestClient, fake: FakeGitHub, pull: FakePull, on: Settings
+) -> None:
+    fake.repo(SLUG).files[pull.number] = [
+        FakeFile("logo.png", status="added", additions=0, deletions=0, patch=None)
+    ]
+    start(client)
+
+    run_chain(on)
+
+    assert run_rows(on)[0].status == "done"
+    assert run_page(client)["verdict"] is None
+
+
+def test_a_failed_run_has_no_verdict(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI
+) -> None:
+    start(client)
+    fake_model.down = True
+
+    run_chain(on)
+
+    assert run_page(client)["status"] == "failed"
+    assert run_page(client)["verdict"] is None
+
+
+def test_a_run_from_before_verdicts_shows_none(client: TestClient, on: Settings) -> None:
+    run = start(client)
+    fetch(
+        on,
+        "UPDATE review_runs SET status = 'done', summary = 'Old.', verdict = NULL, plan = NULL "
+        "WHERE run_id = :id RETURNING 1",
+        id=run["run_id"],
+    )
+
+    page = run_page(client)
+
+    assert (page["summary"], page["verdict"], page["skipped"], page["current_path"]) == (
+        "Old.",
+        None,
+        [],
+        None,
+    )
+
+
+# --- the plan: skipped files and the file being read ------------------------------------------
+
+
+def test_the_first_step_stores_the_plan_and_the_current_path_follows_the_steps(
+    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
+) -> None:
+    # The file the model cannot read sits between the two it reads: the step
+    # number is no index into the changed files.
+    add_util(fake, pull)
+    start(client)
+    assert (run_page(client)["current_path"], run_page(client)["skipped"]) == (None, [])
+    fake_model.script.extend([answer("app.", []), answer("util.", []), answer("Fine.", [])])
+    plan = {
+        "planned": ["src/app.py", "src/util.py"],
+        "skipped": [{"path": "logo.png", "reason": "no_diff"}],
+    }
+
+    run_step(on, 0)
+
+    assert run_rows(on)[0].plan == plan
+    page = run_page(client)
+    assert (page["status"], page["units_done"], page["units_total"]) == ("running", 1, 3)
+    assert page["current_path"] == "src/util.py"
+    assert page["skipped"] == plan["skipped"]
+
+    run_step(on, 1)
+
+    page = run_page(client)
+    # Both files are read: the next step is the one over the whole pull request.
+    assert (page["units_done"], page["current_path"]) == (2, None)
+
+
+def set_guidelines(settings: Settings, text: str) -> None:
+    fetch(
+        settings,
+        "UPDATE projects SET review_guidelines = :text WHERE project_id = 'p1' RETURNING 1",
+        text=text,
+    )
+
+
+def test_guidelines_edited_mid_run_do_not_change_which_files_the_steps_read(
+    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
+) -> None:
+    add_util(fake, pull)
+    # A diff that fits the room only while the guidelines are short.
+    long_guidelines = "Review with care. " * 1000
+    tokens = TokenBudget.of(on)
+    short_room = unit_room(tokens, GUIDELINES)
+    long_room = unit_room(tokens, long_guidelines)
+    assert long_room < short_room
+    chars = (short_room + long_room) // 2 * budget.CHARS_PER_TOKEN
+    big = FakeFile("src/big.py", status="added", patch="@@ -0,0 +1,1 @@\n+" + "x" * chars)
+    fake.repo(SLUG).files[pull.number].append(big)
+    set_guidelines(on, long_guidelines)
+    start(client)
+    fake_model.script.extend([answer("app.", []), answer("util.", []), answer("Fine.", [])])
+    plan = {
+        "planned": ["src/app.py", "src/util.py"],
+        "skipped": [
+            {"path": "logo.png", "reason": "no_diff"},
+            {"path": "src/big.py", "reason": "too_large_for_model"},
+        ],
+    }
+
+    run_step(on, 0)
+    # Now big.py would fit: a plan derived again would read it as the 3rd file.
+    set_guidelines(on, GUIDELINES)
+    run_chain(on)
+
+    (row,) = run_rows(on)
+    assert (row.status, row.error, row.units_total, row.units_done) == ("done", None, 3, 3)
+    assert row.plan == plan
+    reads = [r["messages"][1]["content"] for r in fake_model.chat_requests]
+    assert len(reads) == 3
+    assert "=== diff: src/app.py ===" in reads[0]
+    assert "=== diff: src/util.py ===" in reads[1]
+    assert "src/big.py" not in reads[1]
+    # The summary names what the plan skipped, as shown on the run.
+    assert "logo.png, src/big.py" in row.summary
+    assert run_page(client)["skipped"] == plan["skipped"]
+
+
+def test_a_file_of_the_plan_that_no_longer_fits_fails_the_run_and_says_why(
+    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
+) -> None:
+    long_guidelines = "Review with care. " * 1000
+    tokens = TokenBudget.of(on)
+    # A diff that fits with the short guidelines and not with the long ones.
+    chars = (unit_room(tokens, GUIDELINES) + unit_room(tokens, long_guidelines)) // 2
+    big = FakeFile(
+        "src/big.py",
+        status="added",
+        patch="@@ -0,0 +1,1 @@\n+" + "x" * chars * budget.CHARS_PER_TOKEN,
+    )
+    app, logo = fake.repo(SLUG).files[pull.number]
+    fake.repo(SLUG).files[pull.number] = [app, big, logo]
+    start(client)
+    fake_model.script.append(answer("app.", []))
+    run_step(on, 0)
+    set_guidelines(on, long_guidelines)
+
+    run_step(on, 1)
+
+    (row,) = run_rows(on)
+    assert (row.status, row.error) == ("failed", jobs.GUIDELINES_CHANGED)
+    # Only step 0 called the model.
+    assert len(fake_model.chat_requests) == 1
+
+
+def test_a_run_queued_before_plans_were_stored_fails_at_its_second_step(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI
+) -> None:
+    start(client)
+    fake_model.script.append(answer("app.", []))
+    run_step(on, 0)
+    fetch(on, "UPDATE review_runs SET plan = NULL RETURNING 1")
+
+    run_step(on, 1)
+
+    (row,) = run_rows(on)
+    assert (row.status, row.error) == ("failed", jobs.NO_PLAN)
+    assert len(fake_model.chat_requests) == 1
+
+
+def test_a_finished_run_has_no_current_path_but_keeps_what_it_skipped(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI
+) -> None:
+    start(client)
+    fake_model.script.extend([answer("app.", []), answer("Fine.", [])])
+
+    run_chain(on)
+
+    page = run_page(client)
+    assert page["status"] == "done"
+    assert (page["current_path"], page["skipped"]) == (
+        None,
+        [{"path": "logo.png", "reason": "no_diff"}],
+    )
+
+
+def test_a_failed_run_has_no_current_path_but_keeps_what_it_skipped(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI
+) -> None:
+    start(client)
+    fake_model.script.append(answer("app.", []))
+    run_step(on, 0)
+    assert run_page(client)["current_path"] is None  # the last step is the one that is next
+    fake_model.down = True
+
+    run_step(on, 1)
+
+    page = run_page(client)
+    assert page["status"] == "failed"
+    assert (page["current_path"], page["skipped"]) == (
+        None,
+        [{"path": "logo.png", "reason": "no_diff"}],
+    )
+
+
+def test_the_plan_says_why_each_skipped_file_is_skipped(
+    client: TestClient, on: Settings, fake: FakeGitHub, pull: FakePull
+) -> None:
+    key = "-----BEGIN " + "PRIVATE KEY-----"
+    fake.repo(SLUG).files[pull.number] += [
+        FakeFile("deploy/key.pem", status="added", patch=f"@@ -0,0 +2,2 @@\n+{key}\n+MIIEvQ"),
+        FakeFile("data/huge.json", status="added", patch="@@ -0,0 +1,1 @@\n+" + "x" * 400_000),
+    ]
+    start(client)
+
+    run_step(on, 0)
+
+    assert run_page(client)["skipped"] == [
+        {"path": "logo.png", "reason": "no_diff"},
+        {"path": "deploy/key.pem", "reason": "secret"},
+        {"path": "data/huge.json", "reason": "too_large_for_model"},
+    ]
 
 
 # --- failures -----------------------------------------------------------------------------

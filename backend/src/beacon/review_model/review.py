@@ -30,7 +30,7 @@ from typing import Any, Final, Self
 from beacon import secret_scan
 from beacon.ai import budget, fence
 from beacon.config import Settings
-from beacon.domain.reviews import CommentSide
+from beacon.domain.reviews import CommentSide, Verdict
 from beacon.github.client import PrFile, ReviewCommentIn
 from beacon.review_model.answer import (
     Evidence,
@@ -40,6 +40,7 @@ from beacon.review_model.answer import (
     checked,
     clean,
     parse,
+    verdict_of,
 )
 from beacon.review_model.client import NOT_CONFIGURED, ReviewModelClient, ReviewModelUnavailable
 from beacon.review_model.context import ReviewUnit, material_text
@@ -152,10 +153,12 @@ R12" names the line it is on.
 {_UNTRUSTED}
 
 Your answer is one JSON object and nothing else, no code fence around it:
-{{"summary": "...", "duplicates": [2], "comments": [{{"path": "...", "line": 12, \
-"side": "RIGHT", "body": "...", "evidence": ["..."]}}]}}
+{{"summary": "...", "verdict": "changes", "duplicates": [2], \
+"comments": [{{"path": "...", "line": 12, "side": "RIGHT", "body": "...", "evidence": ["..."]}}]}}
 - "summary": at most {MAX_SUMMARY_CHARS} characters of plain text: what the pull request \
 does, its most important problems across all files, and whether it can be merged.
+- "verdict": one of "merge" (it can be merged as it is), "changes" (it needs changes \
+first) or "unclear" (you cannot tell from what you were shown).
 - "duplicates": the numbers of the comments that say again what another comment says; \
 of each group keep the clearest one and list only the others. An empty list when none.
 - "comments": at most {MAX_EXTRA_COMMENTS} new comments about problems that only show \
@@ -207,6 +210,8 @@ class FinalReview:
     comments_to_drop: frozenset[int]
     extra_comments: list[ModelComment]
     dropped_unverified: int
+    # None when the model was not called (nothing was reviewed).
+    verdict: Verdict | None = None
 
 
 def unit_room(tokens: TokenBudget, guidelines: str) -> int:
@@ -303,6 +308,7 @@ async def consolidate(
         comments_to_drop=_duplicates(answer.duplicates, numbered),
         extra_comments=extra.comments,
         dropped_unverified=extra.unverified,
+        verdict=verdict_of(answer.verdict),
     )
 
 

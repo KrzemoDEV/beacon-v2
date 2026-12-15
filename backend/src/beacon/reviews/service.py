@@ -43,6 +43,7 @@ MAX_LISTED_COMMENTS: Final = 1_000
 GITHUB_OFF: Final = "GitHub is off (BEACON_GITHUB_ENABLED): there is no pull request to review"
 NO_PULL: Final = "this task has no pull request yet: it appears once its branch is pushed"
 NO_BRANCH: Final = "this task has no branch: it was created without a repository"
+PULL_MERGED: Final = "the pull request is merged: there is nothing left to review"
 
 # Control characters (line breaks included) have no place in a file path.
 _PATH_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -92,6 +93,16 @@ class ReviewPage:
     runs: list[ReviewRun]
     # The session that last held the task: the one a question goes to.
     consult_session_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewActivity:
+    """What Beacon holds of a task's review: no GitHub involved."""
+
+    task: Task
+    comments: list[ReviewComment]
+    reviews: list[CodeReview]
+    runs: list[ReviewRun]
 
 
 def check_human(actor: Principal) -> None:
@@ -178,6 +189,23 @@ async def page(
         reviews=await _reviews(db, task_id),
         runs=await _runs(db, task_id),
         consult_session_id=await last_session(db, task_id),
+    )
+
+
+async def activity(db: AsyncSession, task_id: str) -> ReviewActivity:
+    """The task's comments, reviews and model runs, from the database alone.
+
+    Raises:
+        NotFound: no such task.
+    """
+    task = await db.get(Task, task_id)
+    if task is None:
+        raise NotFound(f"no task {task_id!r}")
+    return ReviewActivity(
+        task=task,
+        comments=await _comments(db, task_id),
+        reviews=await _reviews(db, task_id),
+        runs=await _runs(db, task_id),
     )
 
 

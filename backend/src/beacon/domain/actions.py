@@ -31,9 +31,16 @@ class Policy(StrEnum):
 
 # ADR-037's hard floor: the actions through which session text could steer
 # machines. They can never be `auto` without a new ADR; the API, the code
-# and a database CHECK each refuse it.
+# and a database CHECK each refuse it. `stop_session` joined it (owner
+# decision D15): stopping a session reaches into it like starting one, and
+# text a session wrote must never be able to end another session unseen.
 HARD_FLOOR = frozenset(
-    {ActionName.START_SESSION, ActionName.SEND_TO_SESSION, ActionName.ANSWER_PERMISSION}
+    {
+        ActionName.START_SESSION,
+        ActionName.SEND_TO_SESSION,
+        ActionName.ANSWER_PERMISSION,
+        ActionName.STOP_SESSION,
+    }
 )
 
 # A missing policy row means this (ADR-037: confirm for every action).

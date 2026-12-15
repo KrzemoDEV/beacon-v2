@@ -44,7 +44,7 @@ about code the model never saw is recognised (``review_model/review.py``).
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Final, Literal
 
 from beacon import secret_scan
 from beacon.ai import budget, fence
@@ -111,12 +111,26 @@ class ReviewUnit:
     dropped: list[str]
 
 
+# Why a changed file is not reviewed: it has no readable diff (binary, too
+# large for GitHub to show, or not a diff), its diff holds a private key, or
+# its diff does not fit the model's room.
+SkipReason = Literal["no_diff", "secret", "too_large_for_model"]
+
+
+@dataclass(frozen=True, slots=True)
+class Skipped:
+    """A changed file the model does not read, and why."""
+
+    path: str
+    reason: SkipReason
+
+
 def build_units(
     files: list[PrFile], snapshot: RepoSnapshot | None, room_tokens: int
-) -> tuple[list[ReviewUnit], list[str]]:
+) -> tuple[list[ReviewUnit], list[Skipped]]:
     """One unit per changed file that can be reviewed, in the order of
-    ``files``, and the paths of the files that cannot: no patch (binary, or
-    too large for GitHub), not a readable diff, a private key in it, or a
+    ``files``, and the files that cannot (with the reason): no patch (binary,
+    or too large for GitHub), not a readable diff, a private key in it, or a
     diff larger than ``room_tokens``.
 
     ``snapshot`` is the repository at the pull request's head; without one
@@ -124,13 +138,13 @@ def build_units(
     arguments always give the same units.
     """
     units: list[ReviewUnit] = []
-    skipped: list[str] = []
+    skipped: list[Skipped] = []
     for file in files:
-        unit = build_unit(file, files, snapshot, room_tokens)
-        if unit is None:
-            skipped.append(file.path)
+        built = _build(file, files, snapshot, room_tokens)
+        if isinstance(built, ReviewUnit):
+            units.append(built)
         else:
-            units.append(unit)
+            skipped.append(Skipped(file.path, built))
     return units, skipped
 
 
@@ -145,10 +159,20 @@ def build_unit(
     is searched for the file's users: a caller that needs one unit of many
     builds only that one here.
     """
+    built = _build(file, files, snapshot, room_tokens)
+    return built if isinstance(built, ReviewUnit) else None
+
+
+def _build(
+    file: PrFile, files: list[PrFile], snapshot: RepoSnapshot | None, room_tokens: int
+) -> ReviewUnit | SkipReason:
+    """The unit of ``file``, or the reason it cannot be reviewed."""
     lines = _reviewable_lines(file, room_tokens)
+    if isinstance(lines, str):
+        return lines
     pack = _Pack(room_tokens)
-    if not lines or not pack.add(_diff_section(file, lines)):
-        return None
+    if not pack.add(_diff_section(file, lines)):
+        return "too_large_for_model"
     if snapshot is not None:
         code = snapshot.files
         subject = related.subject_of(file.path, lines)
@@ -239,16 +263,18 @@ class _Pack:
         return len(text) // budget.CHARS_PER_TOKEN <= self.room
 
 
-def _reviewable_lines(file: PrFile, room_tokens: int) -> list[DiffLine]:
-    """The lines of the file's diff; ``[]`` when it has none that can be sent."""
+def _reviewable_lines(file: PrFile, room_tokens: int) -> list[DiffLine] | SkipReason:
+    """The lines of the file's diff, or the reason there are none that can be sent."""
     patch = file.patch
+    if patch is None:
+        return "no_diff"
     # The size first: a lock file of megabytes is not parsed just to find
     # out that it does not fit.
-    if patch is None or len(patch) // budget.CHARS_PER_TOKEN > room_tokens:
-        return []
+    if len(patch) // budget.CHARS_PER_TOKEN > room_tokens:
+        return "too_large_for_model"
     if holds_private_key(patch):
-        return []
-    return diff_lines(patch)
+        return "secret"
+    return diff_lines(patch) or "no_diff"
 
 
 def _add_note(pack: _Pack, subject: related.Subject, code: Mapping[str, str]) -> None:

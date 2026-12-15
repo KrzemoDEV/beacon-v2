@@ -28,6 +28,7 @@ ErrorCode = Literal[
     "review_model_off",  # no model is set up to review code
     "run_open",  # a model review of this task is already queued or running
     "submit_in_flight",  # a review of this task is being submitted right now
+    "pull_request_merged",  # the pull request is merged: nothing is left to review
     # Ledger
     "already_decided",  # the proposal already has a verdict
     "entry_retracted",  # the entry was retracted

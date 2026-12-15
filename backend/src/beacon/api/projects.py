@@ -10,14 +10,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, select
 
 from beacon import projects
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal
 from beacon.api.kb import Kb
+from beacon.api.schemas import StatusCounts
 from beacon.domain.status import MAX_STALE_AFTER_SECONDS, MIN_STALE_AFTER_SECONDS
 from beacon.kb import link
-from beacon.models import AgentSession, Project, ProjectRepo, SeenRemote
+from beacon.models import Project, ProjectRepo, SeenRemote
 
 router = APIRouter(tags=["projects"], dependencies=[CurrentUser])
 
@@ -28,6 +29,13 @@ class ProjectCreate(BaseModel):
     slug: str = Field(max_length=200)
     name: str = Field(min_length=1, max_length=200)
     kb_path: str | None = Field(default=None, max_length=200)
+    # Settings and repositories join the create, so one request makes a
+    # complete project (or, if anything is refused, none at all).
+    repos: list[Annotated[str, Field(max_length=500)]] = Field(default_factory=list, max_length=50)
+    review_guidelines: str | None = Field(default=None, max_length=projects.MAX_REVIEW_GUIDELINES)
+    stale_after_seconds: int | None = Field(
+        default=None, ge=MIN_STALE_AFTER_SECONDS, le=MAX_STALE_AFTER_SECONDS
+    )
 
 
 class ProjectPatch(BaseModel):
@@ -62,7 +70,20 @@ class ProjectOut(BaseModel):
     # None means Beacon's built-in guidelines.
     review_guidelines: str | None
     repos: list[str]
+    # Every session ever mapped to the project: the sum of sessions_by_status.
     session_count: int
+    # The counts below are for the panel (this router needs the panel login);
+    # they include private and quarantined proposals.
+    # Always all five statuses, done sessions included.
+    sessions_by_status: StatusCounts
+    # Tasks not done or cancelled.
+    open_tasks: int
+    # Proposals waiting for a verdict, as in the review queue (an archived
+    # project has none), and when the oldest of them was recorded.
+    pending_proposals: int
+    oldest_pending_at: datetime | None
+    # KB pages marked shared: what the Knowledge tab's KB pages tile calls shared.
+    kb_shared: int
 
 
 class UnassignedRepo(BaseModel):
@@ -80,13 +101,11 @@ async def _out(db: Db, project: Project) -> ProjectOut:
         .where(ProjectRepo.project_id == project.project_id)
         .order_by(ProjectRepo.remote_url_normalized)
     )
-    count = await db.scalar(
-        select(func.count()).where(AgentSession.project_id == project.project_id)
-    )
-    return _build(project, list(repos), count or 0)
+    counts = await projects.counts_by_project(db, project.project_id)
+    return _build(project, list(repos), counts.get(project.project_id, projects.ProjectCounts()))
 
 
-def _build(project: Project, repos: list[str], session_count: int) -> ProjectOut:
+def _build(project: Project, repos: list[str], counts: projects.ProjectCounts) -> ProjectOut:
     return ProjectOut(
         project_id=project.project_id,
         slug=project.slug,
@@ -97,24 +116,33 @@ def _build(project: Project, repos: list[str], session_count: int) -> ProjectOut
         stale_after_seconds=project.stale_after_seconds,
         review_guidelines=project.review_guidelines,
         repos=repos,
-        session_count=session_count,
+        session_count=counts.session_count,
+        sessions_by_status=StatusCounts.build(counts.sessions_by_status),
+        open_tasks=counts.open_tasks,
+        pending_proposals=counts.pending_proposals,
+        oldest_pending_at=counts.oldest_pending_at,
+        kb_shared=counts.kb_shared,
     )
 
 
 @router.get("/projects", response_model=list[ProjectOut])
 async def list_projects(db: Db) -> list[ProjectOut]:
-    """Live projects first, then archived; alphabetical by slug. Three
+    """Live projects first, then archived; alphabetical by slug. Six
     queries in total, however many projects there are."""
     rows = await db.scalars(
         select(Project).order_by(Project.archived_at.is_not(None), Project.slug)
     )
     repos = await projects.repos_by_project(db)
-    counts = await projects.session_counts(db)
-    return [_build(p, repos.get(p.project_id, []), counts.get(p.project_id, 0)) for p in rows]
+    counts = await projects.counts_by_project(db)
+    empty = projects.ProjectCounts()
+    return [_build(p, repos.get(p.project_id, []), counts.get(p.project_id, empty)) for p in rows]
 
 
 @router.post("/projects", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
 async def create_project(body: ProjectCreate, db: Db, actor: HumanPrincipal, kb: Kb) -> ProjectOut:
+    """One transaction: the project, its settings and its repositories. A
+    refusal at any step (a repository another project owns, a bad remote)
+    rolls all of it back, so nothing half-made is left to clean up."""
     kb_path = None
     if body.kb_path is not None:
         # Checked against the KB itself: 409 when the KB link is off, 422
@@ -123,6 +151,12 @@ async def create_project(body: ProjectCreate, db: Db, actor: HumanPrincipal, kb:
     project = await projects.create_project(
         db, actor, slug=body.slug, name=body.name, kb_path=kb_path
     )
+    if body.stale_after_seconds is not None:
+        await projects.set_stale_after(db, actor, body.slug, body.stale_after_seconds)
+    if body.review_guidelines is not None:
+        await projects.set_review_guidelines(db, actor, body.slug, body.review_guidelines)
+    for remote in body.repos:
+        await projects.add_repo(db, actor, body.slug, remote)
     await db.commit()
     return await _out(db, project)
 

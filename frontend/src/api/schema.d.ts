@@ -230,6 +230,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/enrollments/{enrollment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Enrollment
+         * @description Has the install command been run, and has its machine reported yet?
+         *     The "Add machine" dialog polls this (and also hears `machine` frames).
+         */
+        get: operations["get_enrollment_api_enrollments__enrollment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -698,12 +719,17 @@ export interface paths {
         };
         /**
          * List Projects
-         * @description Live projects first, then archived; alphabetical by slug. Three
+         * @description Live projects first, then archived; alphabetical by slug. Six
          *     queries in total, however many projects there are.
          */
         get: operations["list_projects_api_projects_get"];
         put?: never;
-        /** Create Project */
+        /**
+         * Create Project
+         * @description One transaction: the project, its settings and its repositories. A
+         *     refusal at any step (a repository another project owns, a bad remote)
+         *     rolls all of it back, so nothing half-made is left to clean up.
+         */
         post: operations["create_project_api_projects_post"];
         delete?: never;
         options?: never;
@@ -1268,13 +1294,36 @@ export interface paths {
         };
         /**
          * List Sessions
-         * @description Newest activity first; ``?project=<slug>`` keeps one project's sessions.
+         * @description Newest activity first; ``?project=<slug>`` keeps one project's sessions and
+         *     ``?status=<status>`` one status, filtered before the cap of ``LIST_LIMIT``
+         *     so a tab can reach sessions beyond the newest page.
          *
          *     Only sessions that belong to a project are listed, unless
          *     ``?include_unlinked=true`` (a repo removed from its project leaves
          *     sessions behind with no project).
          */
         get: operations["list_sessions_api_sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Session Stats
+         * @description True counts over every linked session (the ones the list shows, without its cap of
+         *     ``LIST_LIMIT``), grouped in the database.
+         */
+        get: operations["session_stats_api_sessions_stats_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1315,6 +1364,35 @@ export interface paths {
          *     user saw. Idempotent.
          */
         post: operations["acknowledge_api_sessions__session_id__ack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Events
+         * @description A session's events, newest first, ``limit`` at a time. Pass the last page's
+         *     ``next_cursor`` as ``before`` for the next, older page; it is null on the last.
+         *
+         *     ``turns=N`` returns every event back to and including the N-th most recent
+         *     ``UserPromptSubmit`` instead (``limit`` is then ignored), so the open turn
+         *     arrives whole however many tool calls it holds. A turn longer than
+         *     ``TURNS_ROW_CAP`` (500) events is cut there: its oldest events follow through
+         *     ``next_cursor``. With ``before``, the turns are counted from the cursor back.
+         *
+         *     Messages are untrusted text, as everywhere on the board.
+         */
+        get: operations["list_events_api_sessions__session_id__events_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1644,6 +1722,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/{task_id}/review/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Activity
+         * @description The comments, submitted reviews and model runs of the task, from
+         *     Beacon's database only: cheap enough to poll while a run is open (the
+         *     page reads GitHub on every view). A comment is ``outdated`` against the
+         *     head commit the task last saw; the page's view refreshes it. 404 for an
+         *     unknown task.
+         */
+        get: operations["get_activity_api_tasks__task_id__review_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/{task_id}/review/comments": {
         parameters: {
             query?: never;
@@ -1808,6 +1910,19 @@ export interface components {
             updated_at: string | null;
             /** Updated By */
             updated_by: string | null;
+        };
+        /**
+         * ActivityOut
+         * @description What Beacon itself holds of the review, read from the database alone
+         *     (no call to GitHub): for polling while a model run is open.
+         */
+        ActivityOut: {
+            /** Comments */
+            comments: components["schemas"]["CommentOut"][];
+            /** Reviews */
+            reviews: components["schemas"]["ReviewOut"][];
+            /** Runs */
+            runs: components["schemas"]["RunOut"][];
         };
         /** AdrPreview */
         AdrPreview: {
@@ -2430,8 +2545,12 @@ export interface components {
         };
         /** EnrollmentCreated */
         EnrollmentCreated: {
+            /** Base Url */
+            base_url: string;
             /** Command */
             command: string;
+            /** Enrollment Id */
+            enrollment_id: string;
             /**
              * Expires At
              * Format: date-time
@@ -2439,6 +2558,20 @@ export interface components {
             expires_at: string;
             /** Token */
             token: string;
+        };
+        /**
+         * EnrollmentStatus
+         * @description Where an enrollment stands. Never the token or its hash.
+         */
+        EnrollmentStatus: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            machine: components["schemas"]["MachineSummary"] | null;
+            /** Used At */
+            used_at: string | null;
         };
         /**
          * EntryIn
@@ -2549,6 +2682,17 @@ export interface components {
             visibility: string;
         };
         /**
+         * EventPage
+         * @description One page of a session's events, newest first. ``next_cursor`` is the
+         *     ``before`` for the next (older) page, None on the last one.
+         */
+        EventPage: {
+            /** Events */
+            events: components["schemas"]["EventSummary"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
          * EventSummary
          * @description An event as the panel shows it. tmux captures and transcripts are left
          *     out: they can be large and the board has no use for them yet.
@@ -2571,6 +2715,8 @@ export interface components {
              */
             received_at: string;
             status: components["schemas"]["SessionStatus"];
+            /** Turn Index */
+            turn_index: number | null;
         };
         /** FileOut */
         FileOut: {
@@ -2579,6 +2725,8 @@ export interface components {
             commentable: components["schemas"]["CommentableLines"];
             /** Deletions */
             deletions: number;
+            /** No Patch */
+            no_patch: ("binary" | "too_large") | null;
             /** Patch */
             patch: string | null;
             /** Path */
@@ -3091,6 +3239,9 @@ export interface components {
             name: string;
             /** Revoked At */
             revoked_at: string | null;
+            sessions: components["schemas"]["SessionCounts"];
+            /** Tools */
+            tools: string[];
         };
         /** MemoryCountOut */
         MemoryCountOut: {
@@ -3209,6 +3360,16 @@ export interface components {
          * @enum {string}
          */
         MessageStatus: "pending" | "delivered" | "expired" | "cancelled";
+        /**
+         * ModelReviewOut
+         * @description Whether a model review can be started now.
+         */
+        ModelReviewOut: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+        };
         /** PageOut */
         PageOut: {
             /** Body */
@@ -3278,8 +3439,14 @@ export interface components {
             kb_path?: string | null;
             /** Name */
             name: string;
+            /** Repos */
+            repos?: string[];
+            /** Review Guidelines */
+            review_guidelines?: string | null;
             /** Slug */
             slug: string;
+            /** Stale After Seconds */
+            stale_after_seconds?: number | null;
         };
         /** ProjectKb */
         ProjectKb: {
@@ -3315,8 +3482,16 @@ export interface components {
             created_at: string;
             /** Kb Path */
             kb_path: string | null;
+            /** Kb Shared */
+            kb_shared: number;
             /** Name */
             name: string;
+            /** Oldest Pending At */
+            oldest_pending_at: string | null;
+            /** Open Tasks */
+            open_tasks: number;
+            /** Pending Proposals */
+            pending_proposals: number;
             /** Project Id */
             project_id: string;
             /** Repos */
@@ -3325,6 +3500,7 @@ export interface components {
             review_guidelines: string | null;
             /** Session Count */
             session_count: number;
+            sessions_by_status: components["schemas"]["beacon__api__schemas__StatusCounts"];
             /** Slug */
             slug: string;
             /** Stale After Seconds */
@@ -3347,9 +3523,17 @@ export interface components {
             /** Stale After Seconds */
             stale_after_seconds?: number | null;
         };
+        /** ProjectSessionStats */
+        ProjectSessionStats: {
+            by_status: components["schemas"]["beacon__api__schemas__StatusCounts"];
+            /** Project Id */
+            project_id: string;
+            /** Stale */
+            stale: number;
+        };
         /** ProjectTaskCounts */
         ProjectTaskCounts: {
-            by_status: components["schemas"]["StatusCounts"];
+            by_status: components["schemas"]["beacon__api__tasks__StatusCounts"];
             /** Project Id */
             project_id: string | null;
         };
@@ -3432,6 +3616,8 @@ export interface components {
         PullOut: {
             /** Head Sha */
             head_sha: string;
+            /** Merged At */
+            merged_at: string | null;
             /** Number */
             number: number;
             state: components["schemas"]["PrState"];
@@ -3548,6 +3734,7 @@ export interface components {
             files: components["schemas"]["FileOut"][];
             /** Files Cut */
             files_cut: boolean;
+            model_review: components["schemas"]["ModelReviewOut"];
             pr: components["schemas"]["PullOut"];
             /** Repo */
             repo: string | null;
@@ -3576,6 +3763,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Current Path */
+            current_path?: string | null;
             /** Error */
             error: string | null;
             /** Finished At */
@@ -3588,6 +3777,11 @@ export interface components {
             repeat_count: number;
             /** Run Id */
             run_id: string;
+            /**
+             * Skipped
+             * @default []
+             */
+            skipped: components["schemas"]["SkippedFile"][];
             /** Started At */
             started_at: string | null;
             status: components["schemas"]["RunStatus"];
@@ -3599,6 +3793,7 @@ export interface components {
             units_total: number | null;
             /** Unverified Count */
             unverified_count: number;
+            verdict: components["schemas"]["Verdict"] | null;
         };
         /**
          * RunStatus
@@ -3606,14 +3801,29 @@ export interface components {
          * @enum {string}
          */
         RunStatus: "queued" | "running" | "done" | "failed";
+        /**
+         * SessionCounts
+         * @description What a machine's sessions are doing now.
+         */
+        SessionCounts: {
+            by_status: components["schemas"]["beacon__api__schemas__StatusCounts"];
+            /** Live */
+            live: number;
+            /** Stale */
+            stale: number;
+        };
         /** SessionDetail */
         SessionDetail: {
             /** Acked At */
             acked_at: string | null;
             /** Alerting */
             alerting: boolean;
+            /** Can Reply */
+            can_reply: boolean;
             /** Cwd */
             cwd: string | null;
+            /** Event Count */
+            event_count: number;
             /**
              * First Seen At
              * Format: date-time
@@ -3651,6 +3861,8 @@ export interface components {
             project_id: string | null;
             /** Recent Events */
             recent_events: components["schemas"]["EventSummary"][];
+            /** Reply Blocked */
+            reply_blocked: ("directives_off" | "tool_unsupported") | null;
             /** Session Id */
             session_id: string;
             /** Stale */
@@ -3660,6 +3872,8 @@ export interface components {
             status: components["schemas"]["SessionStatus"];
             /** Tool */
             tool: string;
+            /** Turn Count */
+            turn_count: number;
         };
         /** SessionMessage */
         SessionMessage: {
@@ -3692,6 +3906,25 @@ export interface components {
         SessionMessageIn: {
             /** Text */
             text: string;
+        };
+        /**
+         * SessionStats
+         * @description True counts over every linked session, not just the newest page of the list.
+         *
+         *     ``alerting`` counts what the list flags ``alerting`` (a finished session
+         *     counts until acknowledged); ``oldest_alert_at`` is the earliest
+         *     ``last_event_received_at`` among them.
+         */
+        SessionStats: {
+            /** Alerting */
+            alerting: number;
+            /** By Project */
+            by_project: components["schemas"]["ProjectSessionStats"][];
+            by_status: components["schemas"]["beacon__api__schemas__StatusCounts"];
+            /** Oldest Alert At */
+            oldest_alert_at: string | null;
+            /** Stale */
+            stale: number;
         };
         /**
          * SessionStatus
@@ -3777,6 +4010,16 @@ export interface components {
             /** Title */
             title: string | null;
         };
+        /** SkippedFile */
+        SkippedFile: {
+            /** Path */
+            path: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_diff" | "secret" | "too_large_for_model";
+        };
         /** SourceOut */
         SourceOut: {
             /**
@@ -3793,25 +4036,6 @@ export interface components {
             result?: string | null;
             status: components["schemas"]["TaskStatus"];
         };
-        /** StatusCounts */
-        StatusCounts: {
-            /** Assigned */
-            assigned: number;
-            /** Blocked */
-            blocked: number;
-            /** Cancelled */
-            cancelled: number;
-            /** Done */
-            done: number;
-            /** Failed */
-            failed: number;
-            /** In Progress */
-            in_progress: number;
-            /** Queued */
-            queued: number;
-            /** Review */
-            review: number;
-        };
         /** SubmitIn */
         SubmitIn: {
             /** Body */
@@ -3822,7 +4046,7 @@ export interface components {
         TaskCounts: {
             /** By Project */
             by_project: components["schemas"]["ProjectTaskCounts"][];
-            by_status: components["schemas"]["StatusCounts"];
+            by_status: components["schemas"]["beacon__api__tasks__StatusCounts"];
         };
         /** TaskDetail */
         TaskDetail: {
@@ -4094,10 +4318,52 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /**
+         * Verdict
+         * @description What the review model says about merging the pull request.
+         * @enum {string}
+         */
+        Verdict: "merge" | "changes" | "unclear";
         /** WaitingReplies */
         WaitingReplies: {
             /** Message Ids */
             message_ids: string[];
+        };
+        /**
+         * StatusCounts
+         * @description A count per session status. A field per status, so the panel reads
+         *     ``by_status.waiting`` without a lookup that can miss.
+         */
+        beacon__api__schemas__StatusCounts: {
+            /** Done */
+            done: number;
+            /** Error */
+            error: number;
+            /** Idle */
+            idle: number;
+            /** Waiting */
+            waiting: number;
+            /** Working */
+            working: number;
+        };
+        /** StatusCounts */
+        beacon__api__tasks__StatusCounts: {
+            /** Assigned */
+            assigned: number;
+            /** Blocked */
+            blocked: number;
+            /** Cancelled */
+            cancelled: number;
+            /** Done */
+            done: number;
+            /** Failed */
+            failed: number;
+            /** In Progress */
+            in_progress: number;
+            /** Queued */
+            queued: number;
+            /** Review */
+            review: number;
         };
     };
     responses: never;
@@ -4529,6 +4795,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnrollmentCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_enrollment_api_enrollments__enrollment_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                enrollment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollmentStatus"];
                 };
             };
             /** @description Validation Error */
@@ -6516,6 +6813,7 @@ export interface operations {
             query?: {
                 project?: string | null;
                 include_unlinked?: boolean;
+                status?: components["schemas"]["SessionStatus"] | null;
             };
             header?: never;
             path?: never;
@@ -6539,6 +6837,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    session_stats_api_sessions_stats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionStats"];
                 };
             };
         };
@@ -6596,6 +6914,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_events_api_sessions__session_id__events_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+                turns?: number | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventPage"];
                 };
             };
             /** @description Validation Error */
@@ -7187,6 +7540,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_activity_api_tasks__task_id__review_activity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityOut"];
                 };
             };
             /** @description Validation Error */

@@ -3,7 +3,7 @@
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -169,6 +169,7 @@ def test_find_pull_asks_for_the_newest_pull_of_the_branch_in_any_state(
         head_ref=BRANCH,
         base_ref="main",
         title="second go",
+        merged_at=None,
     )
     (request,) = fake.api_requests()
     assert request.path == "/repos/acme/widgets/pulls"
@@ -197,6 +198,8 @@ def test_get_pull_maps_the_state(
     got = run(gh_settings, fake, lambda c: c.get_pull(REPO, pull.number))
 
     assert got.state is expected
+    # Only a merged pull request has a merge time.
+    assert got.merged_at == (datetime(2026, 1, 1, tzinfo=UTC) if merged else None)
 
 
 def test_branch_exists_asks_for_the_exact_ref(gh_settings: Settings, fake: FakeGitHub) -> None:

@@ -93,6 +93,39 @@
         "title": "ActionPolicyOut",
         "type": "object"
       },
+      "ActivityOut": {
+        "description": "What Beacon itself holds of the review, read from the database alone\n(no call to GitHub): for polling while a model run is open.",
+        "properties": {
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/CommentOut"
+            },
+            "title": "Comments",
+            "type": "array"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewOut"
+            },
+            "title": "Reviews",
+            "type": "array"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunOut"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "comments",
+          "reviews",
+          "runs"
+        ],
+        "title": "ActivityOut",
+        "type": "object"
+      },
       "AdrPreview": {
         "properties": {
           "markdown": {
@@ -2055,8 +2088,16 @@
       },
       "EnrollmentCreated": {
         "properties": {
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
           "command": {
             "title": "Command",
+            "type": "string"
+          },
+          "enrollment_id": {
+            "title": "Enrollment Id",
             "type": "string"
           },
           "expires_at": {
@@ -2070,11 +2111,52 @@
           }
         },
         "required": [
+          "enrollment_id",
           "token",
           "expires_at",
+          "base_url",
           "command"
         ],
         "title": "EnrollmentCreated",
+        "type": "object"
+      },
+      "EnrollmentStatus": {
+        "description": "Where an enrollment stands. Never the token or its hash.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "machine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used At"
+          }
+        },
+        "required": [
+          "expires_at",
+          "used_at",
+          "machine"
+        ],
+        "title": "EnrollmentStatus",
         "type": "object"
       },
       "EntryIn": {
@@ -2527,6 +2609,35 @@
         "title": "EntryOut",
         "type": "object"
       },
+      "EventPage": {
+        "description": "One page of a session's events, newest first. ``next_cursor`` is the\n``before`` for the next (older) page, None on the last one.",
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/EventSummary"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "events",
+          "next_cursor"
+        ],
+        "title": "EventPage",
+        "type": "object"
+      },
       "EventSummary": {
         "description": "An event as the panel shows it. tmux captures and transcripts are left\nout: they can be large and the board has no use for them yet.",
         "properties": {
@@ -2568,6 +2679,17 @@
           },
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
+          },
+          "turn_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Index"
           }
         },
         "required": [
@@ -2576,7 +2698,8 @@
           "status",
           "message",
           "event_at",
-          "received_at"
+          "received_at",
+          "turn_index"
         ],
         "title": "EventSummary",
         "type": "object"
@@ -2593,6 +2716,21 @@
           "deletions": {
             "title": "Deletions",
             "type": "integer"
+          },
+          "no_patch": {
+            "anyOf": [
+              {
+                "enum": [
+                  "binary",
+                  "too_large"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Patch"
           },
           "patch": {
             "anyOf": [
@@ -2632,6 +2770,7 @@
           "additions",
           "deletions",
           "patch",
+          "no_patch",
           "commentable"
         ],
         "title": "FileOut",
@@ -4367,6 +4506,16 @@
               }
             ],
             "title": "Revoked At"
+          },
+          "sessions": {
+            "$ref": "#/components/schemas/SessionCounts"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
           }
         },
         "required": [
@@ -4376,7 +4525,9 @@
           "enrolled_at",
           "last_seen_at",
           "revoked_at",
-          "agent"
+          "agent",
+          "tools",
+          "sessions"
         ],
         "title": "MachineSummary",
         "type": "object"
@@ -4780,6 +4931,32 @@
         "title": "MessageStatus",
         "type": "string"
       },
+      "ModelReviewOut": {
+        "description": "Whether a model review can be started now.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "ModelReviewOut",
+        "type": "object"
+      },
       "PageOut": {
         "properties": {
           "body": {
@@ -4983,10 +5160,44 @@
             "title": "Name",
             "type": "string"
           },
+          "repos": {
+            "items": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Repos",
+            "type": "array"
+          },
+          "review_guidelines": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Guidelines"
+          },
           "slug": {
             "maxLength": 200,
             "title": "Slug",
             "type": "string"
+          },
+          "stale_after_seconds": {
+            "anyOf": [
+              {
+                "maximum": 604800.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale After Seconds"
           }
         },
         "required": [
@@ -5118,9 +5329,33 @@
             ],
             "title": "Kb Path"
           },
+          "kb_shared": {
+            "title": "Kb Shared",
+            "type": "integer"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "oldest_pending_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Pending At"
+          },
+          "open_tasks": {
+            "title": "Open Tasks",
+            "type": "integer"
+          },
+          "pending_proposals": {
+            "title": "Pending Proposals",
+            "type": "integer"
           },
           "project_id": {
             "title": "Project Id",
@@ -5148,6 +5383,9 @@
             "title": "Session Count",
             "type": "integer"
           },
+          "sessions_by_status": {
+            "$ref": "#/components/schemas/beacon__api__schemas__StatusCounts"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -5174,7 +5412,12 @@
           "stale_after_seconds",
           "review_guidelines",
           "repos",
-          "session_count"
+          "session_count",
+          "sessions_by_status",
+          "open_tasks",
+          "pending_proposals",
+          "oldest_pending_at",
+          "kb_shared"
         ],
         "title": "ProjectOut",
         "type": "object"
@@ -5236,10 +5479,32 @@
         "title": "ProjectPatch",
         "type": "object"
       },
+      "ProjectSessionStats": {
+        "properties": {
+          "by_status": {
+            "$ref": "#/components/schemas/beacon__api__schemas__StatusCounts"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id",
+          "by_status",
+          "stale"
+        ],
+        "title": "ProjectSessionStats",
+        "type": "object"
+      },
       "ProjectTaskCounts": {
         "properties": {
           "by_status": {
-            "$ref": "#/components/schemas/StatusCounts"
+            "$ref": "#/components/schemas/beacon__api__tasks__StatusCounts"
           },
           "project_id": {
             "anyOf": [
@@ -5507,6 +5772,18 @@
             "title": "Head Sha",
             "type": "string"
           },
+          "merged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged At"
+          },
           "number": {
             "title": "Number",
             "type": "integer"
@@ -5523,7 +5800,8 @@
           "number",
           "url",
           "state",
-          "head_sha"
+          "head_sha",
+          "merged_at"
         ],
         "title": "PullOut",
         "type": "object"
@@ -5874,6 +6152,9 @@
             "title": "Files Cut",
             "type": "boolean"
           },
+          "model_review": {
+            "$ref": "#/components/schemas/ModelReviewOut"
+          },
           "pr": {
             "$ref": "#/components/schemas/PullOut"
           },
@@ -5929,6 +6210,7 @@
           "comments",
           "reviews",
           "runs",
+          "model_review",
           "consult_session_id"
         ],
         "title": "ReviewPageOut",
@@ -5957,6 +6239,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "current_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Path"
           },
           "error": {
             "anyOf": [
@@ -5996,6 +6289,14 @@
           "run_id": {
             "title": "Run Id",
             "type": "string"
+          },
+          "skipped": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SkippedFile"
+            },
+            "title": "Skipped",
+            "type": "array"
           },
           "started_at": {
             "anyOf": [
@@ -6041,6 +6342,16 @@
           "unverified_count": {
             "title": "Unverified Count",
             "type": "integer"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Verdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6050,6 +6361,7 @@
           "model",
           "status",
           "summary",
+          "verdict",
           "error",
           "comment_count",
           "units_total",
@@ -6074,6 +6386,29 @@
         "title": "RunStatus",
         "type": "string"
       },
+      "SessionCounts": {
+        "description": "What a machine's sessions are doing now.",
+        "properties": {
+          "by_status": {
+            "$ref": "#/components/schemas/beacon__api__schemas__StatusCounts"
+          },
+          "live": {
+            "title": "Live",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "by_status",
+          "live",
+          "stale"
+        ],
+        "title": "SessionCounts",
+        "type": "object"
+      },
       "SessionDetail": {
         "properties": {
           "acked_at": {
@@ -6092,6 +6427,10 @@
             "title": "Alerting",
             "type": "boolean"
           },
+          "can_reply": {
+            "title": "Can Reply",
+            "type": "boolean"
+          },
           "cwd": {
             "anyOf": [
               {
@@ -6102,6 +6441,10 @@
               }
             ],
             "title": "Cwd"
+          },
+          "event_count": {
+            "title": "Event Count",
+            "type": "integer"
           },
           "first_seen_at": {
             "format": "date-time",
@@ -6233,6 +6576,21 @@
             "title": "Recent Events",
             "type": "array"
           },
+          "reply_blocked": {
+            "anyOf": [
+              {
+                "enum": [
+                  "directives_off",
+                  "tool_unsupported"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply Blocked"
+          },
           "session_id": {
             "title": "Session Id",
             "type": "string"
@@ -6251,6 +6609,10 @@
           "tool": {
             "title": "Tool",
             "type": "string"
+          },
+          "turn_count": {
+            "title": "Turn Count",
+            "type": "integer"
           }
         },
         "required": [
@@ -6275,7 +6637,11 @@
           "stale",
           "alerting",
           "started_by_beacon",
-          "recent_events"
+          "recent_events",
+          "event_count",
+          "turn_count",
+          "can_reply",
+          "reply_blocked"
         ],
         "title": "SessionDetail",
         "type": "object"
@@ -6352,6 +6718,50 @@
           "text"
         ],
         "title": "SessionMessageIn",
+        "type": "object"
+      },
+      "SessionStats": {
+        "description": "True counts over every linked session, not just the newest page of the list.\n\n``alerting`` counts what the list flags ``alerting`` (a finished session\ncounts until acknowledged); ``oldest_alert_at`` is the earliest\n``last_event_received_at`` among them.",
+        "properties": {
+          "alerting": {
+            "title": "Alerting",
+            "type": "integer"
+          },
+          "by_project": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectSessionStats"
+            },
+            "title": "By Project",
+            "type": "array"
+          },
+          "by_status": {
+            "$ref": "#/components/schemas/beacon__api__schemas__StatusCounts"
+          },
+          "oldest_alert_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Alert At"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "by_status",
+          "stale",
+          "alerting",
+          "oldest_alert_at",
+          "by_project"
+        ],
+        "title": "SessionStats",
         "type": "object"
       },
       "SessionStatus": {
@@ -6659,6 +7069,29 @@
         "title": "SharedPageOut",
         "type": "object"
       },
+      "SkippedFile": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_diff",
+              "secret",
+              "too_large_for_model"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "reason"
+        ],
+        "title": "SkippedFile",
+        "type": "object"
+      },
       "SourceOut": {
         "properties": {
           "kind": {
@@ -6707,54 +7140,6 @@
         "title": "StatusChange",
         "type": "object"
       },
-      "StatusCounts": {
-        "properties": {
-          "assigned": {
-            "title": "Assigned",
-            "type": "integer"
-          },
-          "blocked": {
-            "title": "Blocked",
-            "type": "integer"
-          },
-          "cancelled": {
-            "title": "Cancelled",
-            "type": "integer"
-          },
-          "done": {
-            "title": "Done",
-            "type": "integer"
-          },
-          "failed": {
-            "title": "Failed",
-            "type": "integer"
-          },
-          "in_progress": {
-            "title": "In Progress",
-            "type": "integer"
-          },
-          "queued": {
-            "title": "Queued",
-            "type": "integer"
-          },
-          "review": {
-            "title": "Review",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "queued",
-          "assigned",
-          "in_progress",
-          "blocked",
-          "review",
-          "done",
-          "failed",
-          "cancelled"
-        ],
-        "title": "StatusCounts",
-        "type": "object"
-      },
       "SubmitIn": {
         "additionalProperties": false,
         "properties": {
@@ -6791,7 +7176,7 @@
             "type": "array"
           },
           "by_status": {
-            "$ref": "#/components/schemas/StatusCounts"
+            "$ref": "#/components/schemas/beacon__api__tasks__StatusCounts"
           }
         },
         "required": [
@@ -7789,6 +8174,16 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "Verdict": {
+        "description": "What the review model says about merging the pull request.",
+        "enum": [
+          "merge",
+          "changes",
+          "unclear"
+        ],
+        "title": "Verdict",
+        "type": "string"
+      },
       "WaitingReplies": {
         "additionalProperties": false,
         "properties": {
@@ -7805,6 +8200,89 @@
           "message_ids"
         ],
         "title": "WaitingReplies",
+        "type": "object"
+      },
+      "beacon__api__schemas__StatusCounts": {
+        "additionalProperties": false,
+        "description": "A count per session status. A field per status, so the panel reads\n``by_status.waiting`` without a lookup that can miss.",
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "integer"
+          },
+          "idle": {
+            "title": "Idle",
+            "type": "integer"
+          },
+          "waiting": {
+            "title": "Waiting",
+            "type": "integer"
+          },
+          "working": {
+            "title": "Working",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "working",
+          "idle",
+          "waiting",
+          "error",
+          "done"
+        ],
+        "title": "StatusCounts",
+        "type": "object"
+      },
+      "beacon__api__tasks__StatusCounts": {
+        "properties": {
+          "assigned": {
+            "title": "Assigned",
+            "type": "integer"
+          },
+          "blocked": {
+            "title": "Blocked",
+            "type": "integer"
+          },
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "in_progress": {
+            "title": "In Progress",
+            "type": "integer"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "review": {
+            "title": "Review",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued",
+          "assigned",
+          "in_progress",
+          "blocked",
+          "review",
+          "done",
+          "failed",
+          "cancelled"
+        ],
+        "title": "StatusCounts",
         "type": "object"
       }
     }
@@ -8506,6 +8984,49 @@
           }
         },
         "summary": "Create Enrollment",
+        "tags": [
+          "machines"
+        ]
+      }
+    },
+    "/api/enrollments/{enrollment_id}": {
+      "get": {
+        "description": "Has the install command been run, and has its machine reported yet?\nThe \"Add machine\" dialog polls this (and also hears `machine` frames).",
+        "operationId": "get_enrollment_api_enrollments__enrollment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "enrollment_id",
+            "required": true,
+            "schema": {
+              "title": "Enrollment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Enrollment",
         "tags": [
           "machines"
         ]
@@ -9965,7 +10486,7 @@
     },
     "/api/projects": {
       "get": {
-        "description": "Live projects first, then archived; alphabetical by slug. Three\nqueries in total, however many projects there are.",
+        "description": "Live projects first, then archived; alphabetical by slug. Six\nqueries in total, however many projects there are.",
         "operationId": "list_projects_api_projects_get",
         "responses": {
           "200": {
@@ -9989,6 +10510,7 @@
         ]
       },
       "post": {
+        "description": "One transaction: the project, its settings and its repositories. A\nrefusal at any step (a repository another project owns, a bad remote)\nrolls all of it back, so nothing half-made is left to clean up.",
         "operationId": "create_project_api_projects_post",
         "requestBody": {
           "content": {
@@ -12313,7 +12835,7 @@
     },
     "/api/sessions": {
       "get": {
-        "description": "Newest activity first; ``?project=<slug>`` keeps one project's sessions.\n\nOnly sessions that belong to a project are listed, unless\n``?include_unlinked=true`` (a repo removed from its project leaves\nsessions behind with no project).",
+        "description": "Newest activity first; ``?project=<slug>`` keeps one project's sessions and\n``?status=<status>`` one status, filtered before the cap of ``LIST_LIMIT``\nso a tab can reach sessions beyond the newest page.\n\nOnly sessions that belong to a project are listed, unless\n``?include_unlinked=true`` (a repo removed from its project leaves\nsessions behind with no project).",
         "operationId": "list_sessions_api_sessions_get",
         "parameters": [
           {
@@ -12340,6 +12862,22 @@
               "default": false,
               "title": "Include Unlinked",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SessionStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
             }
           }
         ],
@@ -12370,6 +12908,28 @@
           }
         },
         "summary": "List Sessions",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/stats": {
+      "get": {
+        "description": "True counts over every linked session (the ones the list shows, without its cap of\n``LIST_LIMIT``), grouped in the database.",
+        "operationId": "session_stats_api_sessions_stats_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionStats"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Session Stats",
         "tags": [
           "sessions"
         ]
@@ -12465,6 +13025,95 @@
           }
         },
         "summary": "Acknowledge",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{session_id}/events": {
+      "get": {
+        "description": "A session's events, newest first, ``limit`` at a time. Pass the last page's\n``next_cursor`` as ``before`` for the next, older page; it is null on the last.\n\n``turns=N`` returns every event back to and including the N-th most recent\n``UserPromptSubmit`` instead (``limit`` is then ignored), so the open turn\narrives whole however many tool calls it holds. A turn longer than\n``TURNS_ROW_CAP`` (500) events is cut there: its oldest events follow through\n``next_cursor``. With ``before``, the turns are counted from the cursor back.\n\nMessages are untrusted text, as everywhere on the board.",
+        "operationId": "list_events_api_sessions__session_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "turns",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 50,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Turns"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Events",
         "tags": [
           "sessions"
         ]
@@ -13387,6 +14036,49 @@
           }
         },
         "summary": "Get Review",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/review/activity": {
+      "get": {
+        "description": "The comments, submitted reviews and model runs of the task, from\nBeacon's database only: cheap enough to poll while a run is open (the\npage reads GitHub on every view). A comment is ``outdated`` against the\nhead commit the task last saw; the page's view refreshes it. 404 for an\nunknown task.",
+        "operationId": "get_activity_api_tasks__task_id__review_activity_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Activity",
         "tags": [
           "reviews"
         ]

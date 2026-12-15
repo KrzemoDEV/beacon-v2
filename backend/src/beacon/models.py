@@ -49,6 +49,7 @@ from beacon.domain.reviews import (
     ReviewEvent,
     ReviewState,
     RunStatus,
+    Verdict,
 )
 from beacon.domain.status import (
     MAX_STALE_AFTER_SECONDS,
@@ -1374,12 +1375,20 @@ class ReviewRun(Base):
     status: Mapped[str] = mapped_column(Text)
     # The model's overall verdict, as data (never markup).
     summary: Mapped[str | None] = mapped_column(Text)
+    # Whether to merge, in the model's words (domain/reviews.py Verdict); set
+    # by the last step. NULL: the run is open or failed, the model was not
+    # called, or the run is older than the column.
+    verdict: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
     comment_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     # Progress: the run reviews one changed file per job, then the whole pull
     # request once. units_total is set when the run knows its files.
     units_total: Mapped[int | None] = mapped_column(Integer)
     units_done: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    # The run's step plan, stored by its first step: {"planned": [paths, in
+    # the order of the steps], "skipped": [{"path", "reason"}]} (run_rows.Plan).
+    # NULL until then, and for runs older than the column.
+    plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # Comments dropped because their quotes were not in the code, and drafts
     # the last step discarded as repeats: shown as numbers on the review page.
     unverified_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
@@ -1391,6 +1400,9 @@ class ReviewRun(Base):
     __table_args__ = (
         Index("ix_review_runs_task_created", "task_id", "created_at"),
         CheckConstraint(f"status IN {_in([s.value for s in RunStatus])}", name="status"),
+        CheckConstraint(
+            f"verdict IS NULL OR verdict IN {_in([v.value for v in Verdict])}", name="verdict"
+        ),
     )
 
 

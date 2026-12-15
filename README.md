@@ -136,6 +136,8 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
 - **Live.** Each change is announced with Postgres `NOTIFY` inside the transaction that made it
   and reaches open panels over one server-sent-events stream. A panel that falls behind gets one
   `resync` message and reloads.
+  Machines announce a `machine` message (`{machine_id, change}`, with `change` one of `enrolled`,
+  `first_report` and `revoked`).
 - **Redacted.** The text each event carries (a command, a path, a notification, an answer) has
   credential-shaped text replaced by `[withheld: possible secret]` before it is stored.
 - **Where the panel differs from the picture:** a waiting tool call reads `wants to run` /
@@ -296,8 +298,8 @@ Set under **Settings → Actions**
 - **Three policies per action:** `auto` (runs as soon as it is proposed), `confirm` (a card with
   Approve and Reject) and `deny` (refused; the model is told not to retry). No setting means
   `confirm`.
-- **A hard floor.** `start_session`, `send_to_session` and `answer_permission` can never be
-  `auto`: the API refuses it with 422, the executor reads such a row as `confirm`, and a database
+- **A hard floor.** `start_session`, `send_to_session`, `stop_session` and `answer_permission` can
+  never be `auto`: the API refuses it with 422, the executor reads such a row as `confirm`, and a database
   CHECK keeps it out of the table.
 - **Only the logged-in human changes a policy**, and each change is an audit row.
 - **`auto` is audited like a click**, with the policy as the actor.
@@ -354,7 +356,11 @@ Machines are added and listed on the **Machines** page
 ([the page](#other-views)).
 
 - **Add machine** shows one command. Its token is single use and expires after 30 minutes; the
-  machine trades it for its own token, of which Beacon stores only the SHA-256.
+  machine trades it for its own token, of which Beacon stores only the SHA-256. The dialog follows
+  the enrollment (`GET /api/enrollments/{id}`: used or not, and the machine once it exists, with
+  its `last_seen_at` once it has reported), and `GET /api/machines` lists each machine's `tools`
+  (the tools its sessions reported) and its `sessions` (counts by status, how many are live, i.e.
+  not done, and how many of those are stale). Sessions belong to a machine by name.
 - **The reporter** ([`reporter/`](reporter/README.md)) is one standard-library Python script
   (3.9+). It never breaks the session it reports on: errors are swallowed, the exit code is 0 and
   Beacon gets at most 2 seconds. Adding `--omp` to the install command also sets up omp, through
@@ -379,7 +385,7 @@ sample data (see [About the images](#about-the-images)).
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/images/panel-action-policies.webp" alt="Settings, Actions: a table of the seven chat actions, each with Auto, Confirm and Deny; Auto is disabled for answer_permission, send_to_session and start_session">
+      <img src="docs/images/panel-action-policies.webp" alt="Settings, Actions: a table of the seven chat actions, each with Auto, Confirm and Deny; Auto is disabled for answer_permission, send_to_session, start_session and stop_session">
       <br><sub><strong>Settings → Actions.</strong> Capture of the panel on sample data; the design has no mock-up for this page</sub>
     </td>
     <td width="50%" align="center" valign="top">
@@ -637,7 +643,7 @@ flowchart TD
   broken up, and sizes are capped.
 - **The hard floor** (`HARD_FLOOR` in
   [`domain/actions.py`](backend/src/beacon/domain/actions.py)): `start_session`,
-  `send_to_session` and `answer_permission` always wait for a click.
+  `send_to_session`, `stop_session` and `answer_permission` always wait for a click.
 - **Approve and Reject are atomic claims** (`UPDATE ... WHERE status = 'pending'`): of two
   clicks one wins and the other gets 409, so nothing runs twice. A pending proposal expires after
   `BEACON_AI_PROPOSAL_TTL_SECONDS` (24 h).
@@ -916,6 +922,13 @@ is not recovered: it appears with its next event after the mapping. Sessions wit
 an older Beacon stored are removed when the database is migrated. `GET /api/sessions` lists only
 sessions with a project; `?include_unlinked=true` also returns sessions whose repository was later
 removed from its project.
+
+`POST /api/projects` also takes `repos` (up to 50 remotes), `review_guidelines` and
+`stale_after_seconds`, so one request makes a complete project; if any of it is refused (a repository
+another project owns: 409 `repo_taken`; a remote Beacon cannot read: 400) nothing is created. An
+archived project takes no new repository (409 `project_archived`). The project routes also carry the
+panel's counts: `open_tasks`, `pending_proposals` (as in the review queue, so none in an archived
+project), `oldest_pending_at`, `sessions_by_status` (all five statuses, done included) and `kb_shared`.
 
 **Check the worker.** The second service, `worker`, runs background jobs from the same image
 (`beacon-worker`). It waits for the app and refuses to run against an older schema.

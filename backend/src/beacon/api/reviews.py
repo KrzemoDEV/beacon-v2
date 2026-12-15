@@ -8,10 +8,10 @@ login cookie; a machine's token is refused like no credential at all.
 """
 
 from datetime import datetime
-from typing import Self
+from typing import Literal
 
 from fastapi import APIRouter, status
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict
 
 from beacon.api.deps import CurrentUser, Db, GitHubDep, HumanPrincipal, SettingsDep
 from beacon.domain.reviews import (
@@ -22,6 +22,7 @@ from beacon.domain.reviews import (
     ReviewEvent,
     ReviewState,
     RunStatus,
+    Verdict,
 )
 from beacon.errors import BadGateway
 from beacon.github.client import MAX_PR_FILES, PrFile, PullRequest
@@ -29,6 +30,7 @@ from beacon.models import CodeReview, ReviewComment, ReviewRun
 from beacon.reviews import consult, drafts, jobs, service, submit
 from beacon.reviews.consult import ConsultIn
 from beacon.reviews.drafts import DraftEdit, DraftIn, DraftView
+from beacon.reviews.run_rows import Plan, SkippedFile
 from beacon.reviews.submit import SubmitIn
 
 router = APIRouter(prefix="/tasks", tags=["reviews"], dependencies=[CurrentUser])
@@ -39,10 +41,18 @@ class PullOut(BaseModel):
     url: str
     state: PrState
     head_sha: str
+    # When it was merged; None unless the state is merged.
+    merged_at: datetime | None
 
     @classmethod
     def build(cls, pull: PullRequest) -> "PullOut":
-        return cls(number=pull.number, url=pull.url, state=pull.state, head_sha=pull.head_sha)
+        return cls(
+            number=pull.number,
+            url=pull.url,
+            state=pull.state,
+            head_sha=pull.head_sha,
+            merged_at=pull.merged_at,
+        )
 
 
 class CommentableLines(BaseModel):
@@ -62,6 +72,10 @@ class FileOut(BaseModel):
     # The file's unified diff, shown as text; None for a binary file or a
     # diff too large for GitHub to show.
     patch: str | None
+    # Why there is no patch: "binary" or "too_large" (GitHub does not show
+    # the diff). None when there is a patch, and for a change without a diff
+    # (a pure rename).
+    no_patch: Literal["binary", "too_large"] | None
     commentable: CommentableLines
 
     @classmethod
@@ -74,10 +88,24 @@ class FileOut(BaseModel):
             additions=file.additions,
             deletions=file.deletions,
             patch=file.patch,
+            no_patch=_no_patch(file),
             commentable=CommentableLines(
                 LEFT=sorted(lines[CommentSide.LEFT]), RIGHT=sorted(lines[CommentSide.RIGHT])
             ),
         )
+
+
+def _no_patch(file: PrFile) -> Literal["binary", "too_large"] | None:
+    """GitHub sends no patch for a binary file (it counts no lines for it) and
+    for a diff too large to show (it counts lines). GitHub gives no sure sign
+    of a binary file, so "binary" is a guess from the counts: an empty added
+    or removed file and a pure mode change look the same. A pure rename is
+    left out (``None``)."""
+    if file.patch is not None:
+        return None
+    if file.additions + file.deletions > 0:
+        return "too_large"
+    return "binary" if file.status in ("added", "modified", "removed") else None
 
 
 class CommentOut(BaseModel):
@@ -155,15 +183,24 @@ class RunOut(BaseModel):
     commit_sha: str
     model: str
     status: RunStatus
-    # The model's verdict, shown as text; None while the run is open (the
+    # The model's summary, shown as text; None while the run is open (the
     # column then holds the steps' notes for the last one: reviews/jobs.py).
     summary: str | None
+    # Whether the model would merge; None while the run is open, for a failed
+    # run, a run where the model was not called, and runs from before verdicts.
+    verdict: Verdict | None
     error: str | None
     comment_count: int
     # Progress: one step per changed file the model reviews, plus one over
     # the whole pull request. None until the run has read its files.
     units_total: int | None
     units_done: int
+    # The file the running step reads; None when the run is not running, has
+    # not read its files yet, or is on its last step (the whole pull request).
+    current_path: str | None = None
+    # The changed files the model does not read, and why; empty until the run
+    # has read its files.
+    skipped: list[SkippedFile] = []
     # Comments dropped because their quotes were not in the code, and drafts
     # the last step discarded as repeats.
     unverified_count: int
@@ -173,11 +210,27 @@ class RunOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
 
-    @model_validator(mode="after")
-    def _no_summary_while_open(self) -> Self:
-        if self.status in (RunStatus.QUEUED, RunStatus.RUNNING):
-            self.summary = None
-        return self
+    @classmethod
+    def build(cls, run: ReviewRun) -> "RunOut":
+        out = cls.model_validate(run)
+        if out.status in (RunStatus.QUEUED, RunStatus.RUNNING):
+            # The columns hold the steps' notes, and no verdict yet.
+            out.summary = None
+            out.verdict = None
+        plan = Plan.of(run)
+        if plan is not None:
+            out.skipped = plan.skipped
+            if out.status is RunStatus.RUNNING:
+                out.current_path = plan.current_path(run.units_done)
+        return out
+
+
+class ModelReviewOut(BaseModel):
+    """Whether a model review can be started now."""
+
+    available: bool
+    # Why not: the words a start would be refused with (409). None when available.
+    reason: str | None
 
 
 class ReviewPageOut(BaseModel):
@@ -194,8 +247,20 @@ class ReviewPageOut(BaseModel):
     # Newest first, the last 20.
     reviews: list[ReviewOut]
     runs: list[RunOut]
+    model_review: ModelReviewOut
     # The session a question goes to (the last one that held the task).
     consult_session_id: str | None
+
+
+class ActivityOut(BaseModel):
+    """What Beacon itself holds of the review, read from the database alone
+    (no call to GitHub): for polling while a model run is open."""
+
+    # Same lists as on the page; ``outdated`` is judged against the head
+    # commit the task last saw.
+    comments: list[CommentOut]
+    reviews: list[ReviewOut]
+    runs: list[RunOut]
 
 
 class ConsultOut(BaseModel):
@@ -218,6 +283,7 @@ async def get_review(
     page = await service.page(db, settings, github, task_id)
     await db.commit()
     head = page.pull.head_sha
+    reason = jobs.refusal(settings, page.pull.state, page.runs)
     return ReviewPageOut(
         task_id=page.task.task_id,
         repo=page.task.repo,
@@ -228,8 +294,25 @@ async def get_review(
         files_cut=len(page.files) >= MAX_PR_FILES,
         comments=[CommentOut.build(c, head) for c in page.comments],
         reviews=[ReviewOut.model_validate(r) for r in page.reviews],
-        runs=[RunOut.model_validate(r) for r in page.runs],
+        runs=[RunOut.build(r) for r in page.runs],
+        model_review=ModelReviewOut(available=reason is None, reason=reason),
         consult_session_id=page.consult_session_id,
+    )
+
+
+@router.get("/{task_id}/review/activity")
+async def get_activity(task_id: str, db: Db) -> ActivityOut:
+    """The comments, submitted reviews and model runs of the task, from
+    Beacon's database only: cheap enough to poll while a run is open (the
+    page reads GitHub on every view). A comment is ``outdated`` against the
+    head commit the task last saw; the page's view refreshes it. 404 for an
+    unknown task."""
+    found = await service.activity(db, task_id)
+    head = found.task.pr_head_sha
+    return ActivityOut(
+        comments=[CommentOut.build(c, head) for c in found.comments],
+        reviews=[ReviewOut.model_validate(r) for r in found.reviews],
+        runs=[RunOut.build(r) for r in found.runs],
     )
 
 
@@ -306,4 +389,4 @@ async def start_model_run(
     or GitHub is off, there is no pull request, or a run is already open."""
     run: ReviewRun = await jobs.start_run(db, actor, task_id, settings=settings)
     await db.commit()
-    return RunOut.model_validate(run)
+    return RunOut.build(run)

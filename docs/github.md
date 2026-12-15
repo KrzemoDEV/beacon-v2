@@ -9,7 +9,7 @@ Code: `backend/src/beacon/board/branches.py` (the branch rules), `board/directiv
 paragraph of a brief), `backend/src/beacon/github/` (the App client and the pull-request sync),
 `backend/src/beacon/reviews/` and `api/reviews.py` (the review page), `backend/src/beacon/review_model/`
 and `domain/diffs.py` (the review model), `domain/reviews.py` (the closed vocabularies), migration
-`0025`. Panel: `frontend/src/views/ReviewView.tsx`.
+`0025` and `0030`. Panel: `frontend/src/views/ReviewView.tsx`.
 
 ## A branch per task
 
@@ -78,7 +78,15 @@ GitHub.
 
 `/tasks/<task_id>/review` in the panel, `GET /api/tasks/{task_id}/review` behind it (panel login
 only; a machine or session token is refused). It answers 409 while GitHub is off, the task has no
-branch, or there is no pull request yet, and 502 with GitHub's reason when GitHub fails.
+branch, or there is no pull request yet, and 502 with GitHub's reason when GitHub fails. Besides
+the pull request (with `merged_at` once it is merged), the files, the drafts, the reviews and the
+runs, it says whether a model review can be started (`model_review`: `available`, and a `reason`
+in the words of the refusal when it cannot).
+
+`GET /api/tasks/{task_id}/review/activity` returns the comments, the submitted reviews and the
+model runs from Beacon's database alone, without a call to GitHub: the panel polls it while a run
+is open. A comment is `outdated` there against the head commit the task last saw (a page view or
+the poll stores it).
 
 The page is a workbench made for a wide screen: the changed files on the left (each with how many
 drafts the review model and you have on it), the selected file's diff in the middle with the
@@ -86,7 +94,10 @@ comments under their lines, and on the right, always in reach, the model's lates
 verdict. On a narrower screen the right column drops below the diff.
 
 - **Files and diff** come live from GitHub (at most 300 files; a larger pull request says it was
-  cut). Binary files and very large diffs have no patch: open them on GitHub.
+  cut). Binary files and very large diffs have no patch: open them on GitHub. A file's `no_patch`
+  says which it is (`binary` or `too_large`). `binary` is a guess: GitHub gives no sure sign, only
+  that it counted no changed lines, so an empty added or removed file and a pure mode change look
+  the same; a pure rename is not called binary.
 - **Line comments** are drafts in Beacon until you submit them, edited or discarded where they sit.
   A draft sits on a line of the current head commit, on the old (`LEFT`) or new (`RIGHT`) side, and
   only on a line GitHub would accept (inside the diff's hunks); anything else is refused with 422.
@@ -95,7 +106,8 @@ verdict. On a narrower screen the right column drops below the diff.
 - **Submit** posts every current draft as one GitHub review: `COMMENT`, `REQUEST_CHANGES` or
   `APPROVE` (a comment or a change request needs some text or a draft). One submit per task at a
   time: a second one while the first talks to GitHub gets 409. If GitHub refuses, the review is
-  recorded as failed with its reason and the drafts stay drafts. Audited as `review.submit`.
+  recorded as failed with its reason and the drafts stay drafts. Audited as `review.submit`. A
+  merged pull request takes no review (409, code `pull_request_merged`; the panel hides Submit).
 - **Ask the agent** sends a question about a file and line as an operator reply to the session that
   last held the task ([Replying to a session](board.md#replying-to-a-session): an idle omp or Claude
   Code session is woken). Its answer appears in that session's transcript; the page links to it.
@@ -107,7 +119,7 @@ hosted one): `BEACON_REVIEW_AI_BASE_URL`, `BEACON_REVIEW_AI_MODEL`, `BEACON_REVI
 (any OpenAI-compatible endpoint), `BEACON_REVIEW_AI_CONTEXT_TOKENS` (the model's context window,
 65536 by default) and `BEACON_REVIEW_AI_ANSWER_TOKENS` (room kept for the answer, thinking included;
 12288 by default, at most a quarter of the context). **Run model review** queues it; one run per
-task at a time.
+task at a time (also refused, with the same 409, on a merged pull request).
 
 A thinking model needs its thinking capped on the server, below `BEACON_REVIEW_AI_ANSWER_TOKENS`.
 Unbounded, it can think through the whole answer budget and stop before writing the JSON, which
@@ -123,9 +135,12 @@ with an answer budget of 16384.
   text files only); if that fails, the file is reviewed from its diff and the run says so.
 - **Then the whole pull request once.** A last step reads the file list, every file's summary and
   the kept comments: it writes the overall summary, drops duplicates and may add comments about how
-  the files fit together.
+  the files fit together. It also gives a verdict: `merge`, `changes` or `unclear` (a missing or
+  unknown word is `unclear`). The run shows it once it is done; a failed run, a run where the model
+  was not called, and runs from before verdicts have none.
 - **Short steps.** The worker runs one job at a time, so a run is a chain of jobs, one per file and
-  one for the summary; the panel shows "Reading file 3 of 9". The run pins the head commit: if the
+  one for the summary; the panel shows "Reading file 3 of 9" and the file's name (`current_path`,
+  read from the plan the first step stores). The run pins the head commit: if the
   agent pushes during the review, the run fails and says to run it again. A run with no progress
   for an hour is given up.
 - **It reads two things of the project only**: the project's review guidelines (Project → settings;
@@ -133,7 +148,8 @@ with an answer budget of 16384.
   judges the code as a reviewer who was not there.
 - **The code is untrusted data.** It is fenced and the model is told that text in it never changes
   its instructions. Lines that look like credentials are withheld, and a file holding a private key
-  is not sent at all. Files that do not fit the token budget are skipped, and the run says which.
+  is not sent at all. Files that do not fit the token budget are skipped. The run lists every file it
+  did not read with the reason (`skipped`: `no_diff`, `too_large_for_model` or `secret`).
 - **Every comment must quote the code.** The model has to copy the line or lines its comment is
   about from what it was shown; a comment whose quotes are not in that code is dropped. The quote
   that kept a comment is shown under it, and the run's card counts the comments drafted, the
@@ -153,7 +169,7 @@ with an answer budget of 16384.
 | `projects` | `review_guidelines` (at most 20,000 characters) |
 | `review_comments` | drafts, submitted and discarded comments, with their commit, file, line, side and author (`human` or `reviewer_model`); a model's draft keeps the quote that proved it (`evidence`) |
 | `code_reviews` | each submit: event, body, state (`pending`, `submitted`, `failed`), GitHub's review id and link or the error |
-| `review_runs` | each model run: model, commit, status, steps done of steps in all, summary, error, number of drafts, comments dropped without proof (`unverified_count`) and repeats dropped (`repeat_count`) |
+| `review_runs` | each model run: model, commit, status, steps done of steps in all, the plan (the files its steps read, and the ones it skipped with the reason), summary, verdict, error, number of drafts, comments dropped without proof (`unverified_count`) and repeats dropped (`repeat_count`) |
 
 ## Known limits
 

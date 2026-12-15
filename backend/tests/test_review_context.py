@@ -17,6 +17,7 @@ from beacon.review_model.context import (
     REMOVED_NAMES_NOTE,
     Material,
     ReviewUnit,
+    Skipped,
     build_units,
     material_text,
     normalise,
@@ -328,7 +329,11 @@ def test_files_that_cannot_be_shown_are_skipped_and_the_rest_are_units() -> None
     units, skipped = build_units(files, snapshot_of(PYTHON.code), ROOMY)
 
     assert [unit.path for unit in units] == [PYTHON.path]
-    assert skipped == ["logo.png", "broken.py", "deploy/key.pem"]
+    assert skipped == [
+        Skipped("logo.png", "no_diff"),
+        Skipped("broken.py", "no_diff"),
+        Skipped("deploy/key.pem", "secret"),
+    ]
 
 
 def test_a_file_whose_diff_does_not_fit_is_skipped_never_cut() -> None:
@@ -340,7 +345,7 @@ def test_a_file_whose_diff_does_not_fit_is_skipped_never_cut() -> None:
 
     # A file that is too large does not stop the smaller one after it.
     assert [unit.path for unit in units] == ["src/shop/small.py"]
-    assert skipped == [PYTHON.path]
+    assert skipped == [Skipped(PYTHON.path, "too_large_for_model")]
 
 
 # --- tests ----------------------------------------------------------------------------

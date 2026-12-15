@@ -32,13 +32,22 @@ function event(overrides: Partial<SessionEvent> = {}): SessionEvent {
     received_at: "2026-11-21T12:00:00Z",
     hook_event_name: "PreToolUse",
     message: "Bash: uv run pytest",
+    turn_index: null,
     status: "working",
     ...overrides,
   };
 }
 
 function detail(overrides: Partial<SessionDetail> = {}): SessionDetail {
-  return { ...session(), recent_events: [event()], ...overrides };
+  return {
+    ...session(),
+    recent_events: [event()],
+    can_reply: false,
+    event_count: 0,
+    reply_blocked: null,
+    turn_count: 0,
+    ...overrides,
+  };
 }
 
 /** The queries the layout and the page make, unless a test overrides them. */

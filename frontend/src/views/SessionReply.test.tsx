@@ -27,7 +27,15 @@ afterEach(() => {
 });
 
 function detail(overrides: Partial<SessionDetail> = {}): SessionDetail {
-  return { ...session(), recent_events: [], ...overrides };
+  return {
+    ...session(),
+    recent_events: [],
+    can_reply: false,
+    event_count: 0,
+    reply_blocked: null,
+    turn_count: 0,
+    ...overrides,
+  };
 }
 
 /**

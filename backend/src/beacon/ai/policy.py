@@ -2,7 +2,7 @@
 
 Only the human principal changes a policy, through the Settings page. The
 hard floor (``start_session``, ``send_to_session``, ``answer_permission``
-are never ``auto``) is enforced three times: the API refuses it (422),
+and ``stop_session`` are never ``auto``) is enforced three times: the API refuses it (422),
 ``effective_policy`` reads such a row as ``confirm`` whatever the table
 says, and a CHECK constraint keeps it out of the table in the first place.
 """

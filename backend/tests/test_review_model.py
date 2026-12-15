@@ -13,7 +13,7 @@ import pytest
 
 from beacon.ai import budget
 from beacon.config import Settings
-from beacon.domain.reviews import CommentSide
+from beacon.domain.reviews import CommentSide, Verdict
 from beacon.github.client import PrFile, ReviewCommentIn
 from beacon.github.snapshot import RepoSnapshot
 from beacon.review_model import client as review_client
@@ -711,9 +711,11 @@ def two_reviews() -> list[UnitReview]:
     ]
 
 
-def final_answer(summary: str, duplicates: Any, comments: list[Any]) -> Reply:
+def final_answer(summary: str, duplicates: Any, comments: list[Any], **extra: Any) -> Reply:
     return Reply(
-        content=json.dumps({"summary": summary, "duplicates": duplicates, "comments": comments})
+        content=json.dumps(
+            {"summary": summary, "duplicates": duplicates, "comments": comments, **extra}
+        )
     )
 
 
@@ -763,7 +765,58 @@ def test_the_consolidation_drops_a_duplicate_and_adds_a_comment_across_files(
         comments_to_drop=frozenset({1}),
         extra_comments=[ModelComment(across, "LOG.info(message)")],
         dropped_unverified=1,
+        # The answer named none: the model did not say.
+        verdict=Verdict.UNCLEAR,
     )
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("merge", Verdict.MERGE),
+        ("changes", Verdict.CHANGES),
+        ("unclear", Verdict.UNCLEAR),
+        (" Merge\n", Verdict.MERGE),
+        ("approve", Verdict.UNCLEAR),
+        ("", Verdict.UNCLEAR),
+        (None, Verdict.UNCLEAR),
+        (True, Verdict.UNCLEAR),
+        (["merge"], Verdict.UNCLEAR),
+        ({"merge": 1}, Verdict.UNCLEAR),
+    ],
+    ids=[
+        "merge",
+        "changes",
+        "unclear",
+        "case-and-spacing",
+        "unknown-word",
+        "empty",
+        "null",
+        "boolean",
+        "list",
+        "object",
+    ],
+)
+def test_the_verdict_is_one_of_three_words_and_anything_else_is_unclear(
+    fake: FakeOpenAI, review_settings: Settings, given: Any, expected: Verdict
+) -> None:
+    fake.script.append(final_answer("Fine.", [], [], verdict=given))
+
+    result = run_consolidation(review_settings, [GREETING, MAIN], two_reviews())
+
+    assert result.verdict is expected
+
+
+def test_a_consolidation_without_a_verdict_key_is_unclear_and_the_prompt_asks_for_one(
+    fake: FakeOpenAI, review_settings: Settings
+) -> None:
+    fake.script.append(final_answer("Fine.", [], []))
+
+    result = run_consolidation(review_settings, [GREETING, MAIN], two_reviews())
+
+    system, _ = prompt(fake)
+    assert result.verdict is Verdict.UNCLEAR
+    assert all(f'"{word}"' in system for word in ("verdict", "merge", "changes", "unclear"))
 
 
 @pytest.mark.parametrize(
@@ -807,7 +860,8 @@ def test_with_nothing_reviewed_the_consolidation_does_not_call_the_model(
 ) -> None:
     result = run_consolidation(review_settings, [], [])
 
-    assert result == FinalReview(NOTHING_READ, frozenset(), [], 0)
+    # No call, so no verdict (not even "unclear").
+    assert result == FinalReview(NOTHING_READ, frozenset(), [], 0, verdict=None)
     assert fake.chat_requests == []
 
 

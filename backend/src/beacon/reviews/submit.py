@@ -43,6 +43,7 @@ from beacon.domain.reviews import (
     CommentAuthor,
     CommentSide,
     CommentState,
+    PrState,
     ReviewEvent,
     ReviewState,
 )
@@ -57,7 +58,15 @@ from beacon.github.client import (
 from beacon.github.sync import neutralise
 from beacon.ids import new_id
 from beacon.models import CodeReview, ReviewComment
-from beacon.reviews.service import CommentBody, PrRef, check_human, from_github, pr_ref, refresh
+from beacon.reviews.service import (
+    PULL_MERGED,
+    CommentBody,
+    PrRef,
+    check_human,
+    from_github,
+    pr_ref,
+    refresh,
+)
 
 # Far longer than one call to GitHub may take (its deadline is 20 s): a
 # pending review this old belongs to a submit that died.
@@ -105,13 +114,15 @@ async def submit(
 
     Raises:
         Unprocessable: a comment or a request for changes with nothing to say.
-        Conflict: another submit of this task is in flight (nothing is sent);
-            or as ``page``.
+        Conflict: another submit of this task is in flight (nothing is sent),
+            or the pull request is merged; or as ``page``.
         NotFound, BadGateway: as ``page`` (reading the pull request).
     """
     check_human(actor)
     ref = await pr_ref(db, settings, task_id)
     pull = await from_github(client.get_pull(ref.repo, ref.number))
+    if pull.state is PrState.MERGED:
+        raise Conflict(PULL_MERGED, code="pull_request_merged")
     claim = await _claim(db, actor, ref, pull, request)
     try:
         outcome: SubmittedReview | GitHubError = await client.submit_review(

@@ -87,3 +87,11 @@ class RunStatus(StrEnum):
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
+
+
+class Verdict(StrEnum):
+    """What the review model says about merging the pull request."""
+
+    MERGE = "merge"  # it can be merged as it is
+    CHANGES = "changes"  # it needs changes first
+    UNCLEAR = "unclear"  # the model did not say, or could not tell

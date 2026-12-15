@@ -175,6 +175,8 @@ export function machine(overrides: Partial<MachineSummary> = {}): MachineSummary
     last_seen_at: null,
     revoked_at: null,
     agent: { enabled: false, available: true, state: "not_installed" },
+    sessions: { by_status: { idle: 0, working: 0, waiting: 0, error: 0, done: 0 }, live: 0, stale: 0 },
+    tools: [],
     ...overrides,
   };
 }
@@ -203,6 +205,11 @@ export function project(overrides: Partial<Project> = {}): Project {
     review_guidelines: null,
     repos: [],
     session_count: 0,
+    sessions_by_status: { idle: 0, working: 0, waiting: 0, error: 0, done: 0 },
+    kb_shared: 0,
+    oldest_pending_at: null,
+    open_tasks: 0,
+    pending_proposals: 0,
     ...overrides,
   };
 }

@@ -31,6 +31,15 @@ def test_list_shows_every_action_with_its_default(user_client: TestClient) -> No
         assert row["description"]
 
 
+def test_stop_session_is_on_the_hard_floor(user_client: TestClient) -> None:
+    rows = {r["action"]: r for r in user_client.get("/api/settings/action-policies").json()}
+    assert rows["stop_session"]["hard_floor"] is True
+    assert rows["stop_session"]["allowed"] == ["confirm", "deny"]
+    # ack_session is not: the floor is not everything.
+    assert rows["ack_session"]["hard_floor"] is False
+    assert "auto" in rows["ack_session"]["allowed"]
+
+
 def test_needs_a_login(client: TestClient) -> None:
     assert client.get("/api/settings/action-policies").status_code == 401
     response = client.put("/api/settings/action-policies/ack_session", json={"policy": "auto"})
@@ -126,6 +135,7 @@ def test_the_code_floors_a_row_forced_past_the_check(settings: Settings) -> None
 
     assert asyncio.run(go()) is Policy.CONFIRM
     assert policy.floor(ActionName.SEND_TO_SESSION, Policy.AUTO) is Policy.CONFIRM
+    assert policy.floor(ActionName.STOP_SESSION, Policy.AUTO) is Policy.CONFIRM
     assert policy.floor(ActionName.ACK_SESSION, Policy.AUTO) is Policy.AUTO
 
 

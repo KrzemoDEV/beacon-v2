@@ -72,9 +72,10 @@ A write tool call becomes a **proposal** under the action's policy (Settings →
 * `confirm` (the default for every action): a card with Approve / Reject.
 * `auto`: runs in the turn, done by the `policy` principal.
 
-`start_session`, `send_to_session` and `answer_permission` can never be `auto` (the hard floor): the
-API refuses it (422), the executor reads such a row as `confirm`, and a database CHECK keeps it out
-of the table.
+`start_session`, `send_to_session`, `stop_session` and `answer_permission` can never be `auto` (the
+hard floor; stopping a session reaches into it like starting one): the API refuses it (422), the
+executor reads such a row as `confirm`, and a database CHECK keeps it out of the table. A stored
+`auto` for `stop_session` from before it joined the floor became `confirm` in migration 0033.
 
 Approve and Reject are atomic claims (`UPDATE ... WHERE status = 'pending' RETURNING`): of two clicks
 one wins and the other gets 409, so nothing runs twice. A handler calls the same board service the

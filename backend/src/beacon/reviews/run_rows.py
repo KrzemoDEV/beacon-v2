@@ -29,6 +29,7 @@ from beacon.github.client import ReviewCommentIn
 from beacon.ids import new_id
 from beacon.models import ReviewComment, ReviewRun, Task
 from beacon.review_model.answer import ModelComment
+from beacon.review_model.context import Skipped, SkipReason
 from beacon.review_model.review import FinalReview, UnitReview
 
 # The run's summary names at most this many files the model did not read.
@@ -37,6 +38,34 @@ CONTEXT_MISSING: Final = (
     "The repository could not be read from GitHub, so some files were reviewed from their "
     "diff alone, without the code around them."
 )
+
+
+class SkippedFile(BaseModel):
+    path: str
+    reason: SkipReason
+
+
+class Plan(BaseModel):
+    """The steps of a run, stored in ``ReviewRun.plan`` by its first step: the
+    files the steps read, in order, and the files the model will not read."""
+
+    planned: list[str]
+    skipped: list[SkippedFile]
+
+    @classmethod
+    def of(cls, run: ReviewRun) -> Self | None:
+        """The run's plan; None before its first step (and for old runs)."""
+        return None if run.plan is None else cls.model_validate(run.plan)
+
+    @classmethod
+    def build(cls, planned: list[str], skipped: list[Skipped]) -> Self:
+        return cls(
+            planned=planned, skipped=[SkippedFile(path=s.path, reason=s.reason) for s in skipped]
+        )
+
+    def current_path(self, units_done: int) -> str | None:
+        """The file the next step reads; None for the last step (the whole pull request)."""
+        return self.planned[units_done] if units_done < len(self.planned) else None
 
 
 class FileNote(BaseModel):
@@ -144,7 +173,7 @@ async def drafted(db: AsyncSession, run_id: str) -> Drafted:
 
 
 async def complete(
-    db: AsyncSession, run_id: str, final: FinalReview, drafted: Drafted, skipped: list[str]
+    db: AsyncSession, run_id: str, final: FinalReview, drafted: Drafted, skipped: list[SkippedFile]
 ) -> None:
     """The consolidation's outcome: duplicates discarded, comments across
     files added, the final summary, the run ``done``. The drafts of earlier
@@ -192,7 +221,8 @@ async def complete(
         )
     )
     run.comment_count = kept or 0
-    run.summary = summary(final, drafted.progress, skipped)
+    run.summary = summary(final, drafted.progress, [file.path for file in skipped])
+    run.verdict = None if final.verdict is None else final.verdict.value
     run.unverified_count = _unverified(drafted.progress) + final.dropped_unverified
     run.repeat_count = repeats
     run.units_done += 1

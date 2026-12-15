@@ -2,20 +2,24 @@
 
 import asyncio
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import event, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, projects
 from beacon.config import Settings
 from beacon.db import create_engine
-from beacon.models import Project
-from tests.board_helpers import add_project
+from beacon.domain.status import SessionStatus
+from beacon.domain.tasks import TaskStatus
+from beacon.models import KbPage, Project, Task
+from tests.board_helpers import add_project, add_session, create, run_db
 from tests.conftest import post_event
+from tests.ledger_helpers import REMOTE, body, login, s_headers, world
 
 TOKEN_URL = "https://user:tok_SECRET@github.com/Example/Demo.git"
 
@@ -379,3 +383,331 @@ def test_review_guidelines_need_the_login(client: TestClient) -> None:
     response = client.patch("/api/projects/demo", json={"review_guidelines": "x"})
 
     assert response.status_code == 401
+
+
+# --- counts on every project ---------------------------------------------------------
+
+ALL_STATUSES = {"idle", "working", "waiting", "error", "done"}
+
+
+def _set_task_status(settings: Settings, task_id: str, status: TaskStatus) -> None:
+    async def go(db: AsyncSession) -> None:
+        await db.execute(update(Task).where(Task.task_id == task_id).values(status=status))
+
+    run_db(settings, go)
+
+
+def _add_kb_page(
+    settings: Settings,
+    project_id: str | None,
+    path: str,
+    *,
+    shared: bool,
+    deleted: bool = False,
+) -> None:
+    at = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+
+    async def go(db: AsyncSession) -> None:
+        db.add(
+            KbPage(
+                path=path,
+                project_id=project_id,
+                last_modified=1,
+                size=1,
+                seen_at=at,
+                shared_body="Shared text." if shared else None,
+                deleted_at=at if deleted else None,
+            )
+        )
+
+    run_db(settings, go)
+
+
+def _propose(client: TestClient, token: str, subject: str) -> dict[str, Any]:
+    response = client.post(
+        "/api/projects/demo/ledger/entries",
+        json=body(type="decision", subject=subject, status="accepted", summary=f"Use {subject}"),
+        headers=s_headers(token),
+    )
+    assert response.status_code == 201, response.text
+    entry: dict[str, Any] = response.json()
+    return entry
+
+
+def test_a_project_with_nothing_in_it_counts_zero(user_client: TestClient) -> None:
+    created = _create(user_client)
+
+    for project in (created, user_client.get("/api/projects/demo").json()):
+        assert project["sessions_by_status"] == dict.fromkeys(ALL_STATUSES, 0)
+        assert project["session_count"] == 0
+        assert (project["open_tasks"], project["pending_proposals"], project["kb_shared"]) == (
+            0,
+            0,
+            0,
+        )
+        assert project["oldest_pending_at"] is None
+    assert user_client.get("/api/projects").json()[0]["sessions_by_status"] == dict.fromkeys(
+        ALL_STATUSES, 0
+    )
+
+
+def test_sessions_are_counted_by_status_done_included(
+    user_client: TestClient, settings: Settings
+) -> None:
+    project_id = _create(user_client)["project_id"]
+    _create(user_client, "other")
+    for name, status in [
+        ("a", SessionStatus.WORKING),
+        ("b", SessionStatus.WORKING),
+        ("c", SessionStatus.DONE),
+        ("d", SessionStatus.ERROR),
+    ]:
+        add_session(settings, name, status=status, project_id=project_id)
+    add_session(settings, "elsewhere", status=SessionStatus.WAITING)  # no project
+
+    expected = {"idle": 0, "working": 2, "waiting": 0, "error": 1, "done": 1}
+    listed = {p["slug"]: p for p in user_client.get("/api/projects").json()}
+    assert listed["demo"]["sessions_by_status"] == expected
+    assert listed["demo"]["session_count"] == 4
+    assert listed["other"]["sessions_by_status"] == dict.fromkeys(ALL_STATUSES, 0)
+    assert user_client.get("/api/projects/demo").json()["sessions_by_status"] == expected
+
+
+def test_open_tasks_leave_out_done_and_cancelled(
+    user_client: TestClient, settings: Settings
+) -> None:
+    project_id = _create(user_client)["project_id"]
+    other = _create(user_client, "other")["project_id"]
+    for status in (
+        TaskStatus.QUEUED,
+        TaskStatus.REVIEW,
+        TaskStatus.FAILED,
+        TaskStatus.DONE,
+        TaskStatus.CANCELLED,
+    ):
+        _set_task_status(settings, create(settings, project_id=project_id), status)
+    create(settings, project_id=other)
+    create(settings)  # on no project
+
+    listed = {p["slug"]: p["open_tasks"] for p in user_client.get("/api/projects").json()}
+    assert listed == {"demo": 3, "other": 1}
+    assert user_client.get("/api/projects/demo").json()["open_tasks"] == 3
+
+
+def test_pending_proposals_follow_the_review_queue(client: TestClient) -> None:
+    token = world(client)
+    first = _propose(client, token, "api/ttl")
+    _propose(client, token, "api/retries")
+    login(client)
+
+    project = client.get("/api/projects").json()[0]
+    assert project["pending_proposals"] == 2
+    # The oldest waiting proposal, the same time the review queue shows.
+    assert project["oldest_pending_at"] == first["provenance"]["time"]
+    assert len(client.get("/api/ledger/review").json()) == 2
+    assert client.get("/api/ledger/health").json()["pending_reviews"] == 2
+
+    assert client.post(
+        f"/api/projects/demo/ledger/entries/{first['id']}/accept", json={}
+    ).is_success
+    after = client.get("/api/projects/demo").json()
+    assert after["pending_proposals"] == 1
+    assert after["oldest_pending_at"] is not None
+    assert after["oldest_pending_at"] > first["provenance"]["time"]
+
+
+def test_an_archived_project_has_no_pending_proposals(client: TestClient) -> None:
+    token = world(client)
+    _propose(client, token, "api/ttl")
+    login(client)
+    assert client.get("/api/projects/demo").json()["pending_proposals"] == 1
+
+    archived = client.post("/api/projects/demo/archive").json()
+
+    # Like the review queue: an archived ledger is read-only, nobody waits on it.
+    assert (archived["pending_proposals"], archived["oldest_pending_at"]) == (0, None)
+    assert client.get("/api/ledger/review").json() == []
+    assert client.get("/api/projects").json()[0]["pending_proposals"] == 0
+    # The other counts do not change with archiving.
+    assert archived["session_count"] == 1
+
+
+def test_kb_shared_counts_live_shared_pages_of_the_project(
+    user_client: TestClient, settings: Settings
+) -> None:
+    project_id = _create(user_client, kb_path=None)["project_id"]
+    other = _create(user_client, "other")["project_id"]
+    _create(user_client, "no-kb")
+    _add_kb_page(settings, project_id, "demo/a", shared=True)
+    _add_kb_page(settings, project_id, "demo/b", shared=True)
+    _add_kb_page(settings, project_id, "demo/private", shared=False)
+    _add_kb_page(settings, project_id, "demo/gone", shared=True, deleted=True)
+    _add_kb_page(settings, other, "other/a", shared=True)
+    _add_kb_page(settings, None, "unowned/a", shared=True)
+
+    listed = {p["slug"]: p["kb_shared"] for p in user_client.get("/api/projects").json()}
+    # A project without a KB, and one whose pages are all private, count 0.
+    assert listed == {"demo": 2, "no-kb": 0, "other": 1}
+    # The Knowledge tab's tile says the same.
+    tile = user_client.get("/api/projects/demo/knowledge/inventory").json()["kb_pages"]
+    assert tile["shared"] == 2
+    assert user_client.get("/api/projects/demo").json()["kb_shared"] == 2
+
+
+def test_the_list_runs_a_fixed_number_of_queries(
+    user_client: TestClient, settings: Settings
+) -> None:
+    statements: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        statements.append(statement)
+
+    engine = user_client.app.state.engine.sync_engine  # type: ignore[attr-defined]
+    event.listen(engine, "before_cursor_execute", record)
+
+    def queries_for_list() -> int:
+        statements.clear()
+        assert user_client.get("/api/projects").status_code == 200
+        return len(statements)
+
+    def fill(slug: str) -> None:
+        project_id = _create(user_client, slug)["project_id"]
+        add_session(settings, f"s-{slug}", project_id=project_id)
+        _set_task_status(settings, create(settings, project_id=project_id), TaskStatus.REVIEW)
+        _add_kb_page(settings, project_id, f"{slug}/page", shared=True)
+        user_client.post(f"/api/projects/{slug}/repos", json={"remote_url": f"github.com/x/{slug}"})
+
+    try:
+        fill("p1")
+        one = queries_for_list()
+        for n in range(2, 6):
+            fill(f"p{n}")
+        five = queries_for_list()
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    assert len(user_client.get("/api/projects").json()) == 5
+    assert one == five
+
+
+# --- create in one request -----------------------------------------------------------
+
+
+def _slugs(client: TestClient) -> list[str]:
+    return [p["slug"] for p in client.get("/api/projects").json()]
+
+
+def test_create_takes_repos_guidelines_and_threshold(user_client: TestClient) -> None:
+    created = _create(
+        user_client,
+        repos=["git@github.com:example/api.git", TOKEN_URL],
+        review_guidelines="Flag missing tests.",
+        stale_after_seconds=900,
+    )
+
+    assert created["repos"] == ["github.com/example/api", "github.com/example/demo"]
+    assert created["review_guidelines"] == "Flag missing tests."
+    assert created["stale_after_seconds"] == 900
+    assert user_client.get("/api/projects/demo").json() == created
+    assert user_client.get("/api/repos/unassigned").json() == []
+    actions = [r["action"] for r in user_client.get("/api/audit").json()]
+    assert actions.count("project.repo_add") == 2
+
+
+def test_create_without_the_new_fields_is_unchanged(user_client: TestClient) -> None:
+    created = _create(user_client)
+
+    assert (created["repos"], created["review_guidelines"], created["stale_after_seconds"]) == (
+        [],
+        None,
+        None,
+    )
+
+
+def test_a_taken_repo_refuses_the_whole_create(user_client: TestClient) -> None:
+    _create(user_client, "one", repos=["github.com/example/api"])
+
+    response = user_client.post(
+        "/api/projects",
+        json={
+            "slug": "two",
+            "name": "Two",
+            "repos": ["github.com/example/free", "github.com/example/api"],
+            "review_guidelines": "Be strict.",
+            "stale_after_seconds": 900,
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "repo_taken"
+    # Nothing of it was kept: no project, and the free repo is not taken.
+    assert _slugs(user_client) == ["one"]
+    assert user_client.post(
+        "/api/projects",
+        json={"slug": "three", "name": "Three", "repos": ["github.com/example/free"]},
+    ).is_success
+
+
+def test_a_bad_remote_refuses_the_whole_create(user_client: TestClient) -> None:
+    response = user_client.post(
+        "/api/projects",
+        json={"slug": "demo", "name": "Demo", "repos": ["github.com/example/api", "not a remote"]},
+    )
+
+    assert response.status_code == 400
+    assert _slugs(user_client) == []
+    assert user_client.get("/api/repos/unassigned").json() == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"stale_after_seconds": 59},
+        {"stale_after_seconds": 604_801},
+        {"review_guidelines": "x" * (projects.MAX_REVIEW_GUIDELINES + 1)},
+        {"repos": [f"github.com/example/r{n}" for n in range(51)]},
+        {"repos": ["github.com/example/" + "r" * 500]},
+    ],
+    ids=["stale-low", "stale-high", "guidelines-long", "too-many-repos", "long-remote"],
+)
+def test_out_of_range_create_values_are_refused(
+    user_client: TestClient, extra: dict[str, Any]
+) -> None:
+    response = user_client.post("/api/projects", json={"slug": "demo", "name": "Demo", **extra})
+
+    assert response.status_code == 422
+    assert _slugs(user_client) == []
+
+
+def test_the_create_limits_are_inclusive(user_client: TestClient) -> None:
+    created = _create(
+        user_client,
+        repos=[f"github.com/example/r{n}" for n in range(50)],
+        review_guidelines="x" * projects.MAX_REVIEW_GUIDELINES,
+        stale_after_seconds=60,
+    )
+
+    assert len(created["repos"]) == 50
+    assert _create(user_client, "other", stale_after_seconds=604_800)["stale_after_seconds"] == (
+        604_800
+    )
+
+
+# --- archived projects ---------------------------------------------------------------
+
+
+def test_an_archived_project_takes_no_new_repository(user_client: TestClient) -> None:
+    _create(user_client, repos=["github.com/example/api"])
+    user_client.post("/api/projects/demo/archive")
+
+    response = user_client.post("/api/projects/demo/repos", json={"remote_url": REMOTE})
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "project_archived"
+    assert user_client.get("/api/projects/demo").json()["repos"] == ["github.com/example/api"]
+    # Taking a repository away still works, and unarchiving lets it take one again.
+    assert user_client.delete(
+        "/api/projects/demo/repos", params={"remote": "github.com/example/api"}
+    ).is_success
+    user_client.post("/api/projects/demo/unarchive")
+    assert user_client.post("/api/projects/demo/repos", json={"remote_url": REMOTE}).is_success

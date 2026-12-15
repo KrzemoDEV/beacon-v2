@@ -6,10 +6,13 @@ The worker runs one job at a time, so a run is a chain of short jobs, one
 per step, each queueing the next:
 
 * **Step 0** claims the run, reads the pull request's head and files from
-  GitHub, and pins both: the head in ``commit_sha``, the number of steps in
-  ``units_total`` (one per changed file that can be reviewed, plus one).
-  Then it goes on as any step *k*.
-* **Step k** (one per file) reviews the k-th file with the code around it
+  GitHub, and pins what it read: the head in ``commit_sha``, the number of
+  steps in ``units_total`` (one per changed file that can be reviewed, plus
+  one) and the plan in ``plan`` (those files in order, and the files left
+  out with the reason). Then it goes on as any step *k*.
+* **Step k** (one per file) reviews the k-th file of the stored plan (never
+  a list derived again: the guidelines, which decide what fits, may have
+  been edited since) with the code around it
   (``review_model.context``, read from a snapshot of the repository at the
   pinned head) and stores the comments that survived as drafts of the
   ``reviewer_model`` author at once. The file's summary waits for the last
@@ -42,6 +45,7 @@ result in a new transaction.
 
 import asyncio
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any, Final
@@ -55,7 +59,7 @@ from beacon.auth.principals import Principal
 from beacon.board import service as board
 from beacon.clock import utcnow
 from beacon.config import Settings, get_settings
-from beacon.domain.reviews import RunStatus
+from beacon.domain.reviews import PrState, RunStatus
 from beacon.errors import Conflict
 from beacon.github.client import GitHubClient, GitHubError, PrFile
 from beacon.github.client import shared as shared_github
@@ -64,7 +68,7 @@ from beacon.ids import new_id
 from beacon.models import Project, ReviewRun, Task
 from beacon.review_model.client import ReviewModelClient, ReviewModelError
 from beacon.review_model.client import shared as shared_model
-from beacon.review_model.context import ReviewUnit, build_unit, build_units
+from beacon.review_model.context import build_unit, build_units
 from beacon.review_model.review import (
     TokenBudget,
     UnitReview,
@@ -73,7 +77,7 @@ from beacon.review_model.review import (
     unit_room,
 )
 from beacon.reviews import run_rows
-from beacon.reviews.service import GITHUB_OFF, NO_PULL, check_human
+from beacon.reviews.service import GITHUB_OFF, NO_PULL, PULL_MERGED, check_human
 from beacon.worker.jobs import enqueue
 from beacon.worker.registry import handler
 
@@ -88,7 +92,12 @@ RUN_TIMEOUT_SECONDS: Final = 1200
 STALE_AFTER: Final = timedelta(hours=1)
 
 MODEL_OFF: Final = "the review model is off (BEACON_REVIEW_AI_BASE_URL is not set)"
+RUN_OPEN: Final = "a model review of this task is already queued or running"
 HEAD_MOVED: Final = "the pull request changed during the review; run it again"
+GUIDELINES_CHANGED: Final = (
+    "the review guidelines changed during the review and a file no longer fits; run it again"
+)
+NO_PLAN: Final = "the run began before its plan was stored; run it again"
 _OPEN: Final = (RunStatus.QUEUED.value, RunStatus.RUNNING.value)
 
 
@@ -111,16 +120,18 @@ class _Target:
     guidelines: str
     # The head the run reads; step 0 pins it.
     commit_sha: str
+    # The run's plan: stored by step 0, so None only before it (and for a
+    # run queued before plans were stored).
+    plan: run_rows.Plan | None
 
 
 @dataclass(frozen=True, slots=True)
 class _Pull:
-    """The pull request as one step reads it: its files, and the ones that
-    can be reviewed, in order (the same on every step: same files, same head)."""
+    """The pull request as one step reads it: its files (the same on every
+    step: same head), the run's plan, and the room for one file's material."""
 
     files: list[PrFile]
-    planned: list[ReviewUnit]
-    skipped: list[str]
+    plan: run_rows.Plan
     room: int
 
 
@@ -146,9 +157,12 @@ async def start_run(
     task = await board.lock_task(db, task_id)
     if task.pr_number is None or task.pr_head_sha is None:
         raise Conflict(NO_PULL, code="no_pull_request")
+    # The state the task last saw (the page and the poll keep it current).
+    if task.pr_state == PrState.MERGED.value:
+        raise Conflict(PULL_MERGED, code="pull_request_merged")
     await _fail_stale(db, task_id)
     if await db.scalar(select(exists().where(ReviewRun.task_id == task_id, _is_open()))):
-        raise Conflict("a model review of this task is already queued or running", code="run_open")
+        raise Conflict(RUN_OPEN, code="run_open")
     run = ReviewRun(
         run_id=new_id(),
         task_id=task_id,
@@ -173,6 +187,24 @@ async def start_run(
 
 def _is_open() -> ColumnElement[bool]:
     return ReviewRun.status.in_(_OPEN)
+
+
+def refusal(settings: Settings, pull_state: PrState, runs: Iterable[ReviewRun]) -> str | None:
+    """Why a model review cannot be started on this pull request now, in the
+    words ``start_run`` refuses with; None when it can. For the review page,
+    so the panel knows before the click (GitHub and the pull request are known
+    to be there: the page would not exist without them)."""
+    if not settings.review_ai_enabled:
+        return MODEL_OFF
+    if pull_state is PrState.MERGED:
+        return PULL_MERGED
+    now = utcnow()
+    for run in runs:
+        # A run without progress for STALE_AFTER is given up by the next start.
+        last_progress = run.started_at or run.created_at
+        if run.status in _OPEN and last_progress >= now - STALE_AFTER:
+            return RUN_OPEN
+    return None
 
 
 async def _fail_stale(db: AsyncSession, task_id: str) -> None:
@@ -234,6 +266,7 @@ async def _begin(db: AsyncSession, run_id: str, step: int) -> _Target | None:
         pr_number=run.pr_number,
         guidelines=(project.review_guidelines if project else None) or "",
         commit_sha=run.commit_sha,
+        plan=run_rows.Plan.of(run),
     )
     run.status = RunStatus.RUNNING.value
     # The stale sweep measures from here.
@@ -248,42 +281,57 @@ async def _begin(db: AsyncSession, run_id: str, step: int) -> _Target | None:
 async def _step(db: AsyncSession, settings: Settings, target: _Target, step: int) -> None:
     github = shared_github(settings)
     pull = await github.get_pull(target.repo, target.pr_number)
+    # start_run saw the stored state, which the poll may not have updated yet.
+    if step == 0 and pull.state is PrState.MERGED:
+        await run_rows.fail(db, target.run_id, PULL_MERGED)
+        return
     if step > 0 and pull.head_sha != target.commit_sha:
         await run_rows.fail(db, target.run_id, HEAD_MOVED)
         return
     tokens = TokenBudget.of(settings)
-    read = await _read_pull(github, target, unit_room(tokens, target.guidelines))
+    files = await github.pull_files(target.repo, target.pr_number)
+    room = unit_room(tokens, target.guidelines)
     if step == 0:
-        pinned = await _pin(db, target, pull.head_sha, len(read.planned) + 1)
+        # Without the repository: which files can be reviewed does not depend
+        # on it, and the list costs next to nothing.
+        planned, skipped = build_units(files, None, room)
+        plan = run_rows.Plan.build([unit.path for unit in planned], skipped)
+        pinned = await _pin(db, target, pull.head_sha, plan)
         if pinned is None:
             return
         target = pinned
+    elif target.plan is None:
+        await run_rows.fail(db, target.run_id, NO_PLAN)
+        return
+    else:
+        plan = target.plan
+    read = _Pull(files, plan, room)
     model = shared_model(settings)
-    if step < len(read.planned):
-        reviewed, context_missing = await _review_file(github, model, target, read, step, tokens)
-        await _store_file(db, target, step, reviewed, context_missing=context_missing)
+    if step < len(plan.planned):
+        reviewed = await _review_file(github, model, target, read, step, tokens)
+        if reviewed is None:
+            await run_rows.fail(db, target.run_id, GUIDELINES_CHANGED)
+            return
+        await _store_file(db, target, step, reviewed[0], context_missing=reviewed[1])
     else:
         await _finish(db, github, model, target, read, tokens)
 
 
-async def _read_pull(github: GitHubClient, target: _Target, room: int) -> _Pull:
-    files = await github.pull_files(target.repo, target.pr_number)
-    # Without the repository: which files can be reviewed does not depend on
-    # it, and the list costs next to nothing.
-    planned, skipped = build_units(files, None, room)
-    return _Pull(files, planned, skipped, room)
-
-
-async def _pin(db: AsyncSession, target: _Target, head_sha: str, steps: int) -> _Target | None:
-    """Pin the head the run reads and its number of steps, and commit."""
+async def _pin(
+    db: AsyncSession, target: _Target, head_sha: str, plan: run_rows.Plan
+) -> _Target | None:
+    """Pin the head the run reads, its steps and its plan, and commit."""
     run = await run_rows.running(db, target.run_id)
     if run is None:
         return None
     run.commit_sha = head_sha
-    run.units_total = steps
+    # One step per file, plus the one over the whole pull request.
+    run.units_total = len(plan.planned) + 1
+    # Stored once: the files the steps read, in order, and those left out.
+    run.plan = plan.model_dump()
     await run_rows.announce(db, run.task_id)
     await db.commit()
-    return replace(target, commit_sha=head_sha)
+    return replace(target, commit_sha=head_sha, plan=plan)
 
 
 async def _review_file(
@@ -293,19 +341,18 @@ async def _review_file(
     read: _Pull,
     step: int,
     tokens: TokenBudget,
-) -> tuple[UnitReview, bool]:
-    """The review of the step's file, and whether it lacked the repository."""
-    planned = read.planned[step]
+) -> tuple[UnitReview, bool] | None:
+    """The review of the step's file (the plan's), and whether it lacked the
+    repository. None when the file no longer fits the room: the guidelines
+    grew since the plan was made."""
+    path = read.plan.planned[step]
+    file = next(file for file in read.files if file.path == path)
     repository = await _repository(github, target)
-    unit = planned
-    if repository is not None:
-        file = next(file for file in read.files if file.path == planned.path)
-        # CPU-bound (a search of the whole repository): off the event loop,
-        # so the worker keeps renewing the job's lease meanwhile.
-        found = await asyncio.to_thread(build_unit, file, read.files, repository, read.room)
-        # The same file with the same room: reviewable with or without the repository.
-        assert found is not None
-        unit = found
+    # CPU-bound with a repository (a search of the whole repository): off the
+    # event loop, so the worker keeps renewing the job's lease meanwhile.
+    unit = await asyncio.to_thread(build_unit, file, read.files, repository, read.room)
+    if unit is None:
+        return None
     reviewed = await review_unit(model, guidelines=target.guidelines, unit=unit, tokens=tokens)
     return reviewed, repository is None
 
@@ -355,4 +402,4 @@ async def _finish(
         reviews=drafted.reviews,
         tokens=tokens,
     )
-    await run_rows.complete(db, target.run_id, final, drafted, read.skipped)
+    await run_rows.complete(db, target.run_id, final, drafted, read.plan.skipped)

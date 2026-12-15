@@ -1,9 +1,11 @@
 """Response models shared by several routes, and how to build them."""
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
+from beacon.board.messages import ReplyBlocked
 from beacon.domain.status import SessionStatus, TurnKind, is_alerting, is_stale
 from beacon.ingest.redaction import LIST_MESSAGE_LIMIT, cut
 from beacon.models import AgentSession, Event
@@ -90,9 +92,12 @@ class EventSummary(BaseModel):
     message: str | None
     event_at: datetime
     received_at: datetime
+    # Only on a UserPromptSubmit: its 1-based number among all the session's
+    # prompts, so the panel can say "Turn 7" without having loaded turns 1-6.
+    turn_index: int | None
 
     @classmethod
-    def build(cls, row: Event) -> "EventSummary":
+    def build(cls, row: Event, turn_index: int | None = None) -> "EventSummary":
         return cls(
             event_id=row.event_id,
             hook_event_name=row.hook_event_name,
@@ -100,8 +105,62 @@ class EventSummary(BaseModel):
             message=row.message,
             event_at=row.event_at,
             received_at=row.received_at,
+            turn_index=turn_index,
         )
+
+
+class EventPage(BaseModel):
+    """One page of a session's events, newest first. ``next_cursor`` is the
+    ``before`` for the next (older) page, None on the last one."""
+
+    events: list[EventSummary]
+    next_cursor: str | None
 
 
 class SessionDetail(SessionSummary):
     recent_events: list[EventSummary]
+    # True totals: ``recent_events`` is only the newest few.
+    event_count: int
+    turn_count: int
+    # Whether a reply would be accepted now, and if not, why (the codes a
+    # refused reply carries as well).
+    can_reply: bool
+    reply_blocked: ReplyBlocked | None
+
+
+class StatusCounts(BaseModel):
+    """A count per session status. A field per status, so the panel reads
+    ``by_status.waiting`` without a lookup that can miss."""
+
+    # forbid: a new SessionStatus fails loudly here instead of vanishing from the counts.
+    model_config = ConfigDict(extra="forbid")
+
+    working: int
+    idle: int
+    waiting: int
+    error: int
+    done: int
+
+    @classmethod
+    def build(cls, counts: Mapping[SessionStatus, int]) -> "StatusCounts":
+        return cls(**{status.value: counts.get(status, 0) for status in SessionStatus})
+
+
+class ProjectSessionStats(BaseModel):
+    project_id: str
+    by_status: StatusCounts
+    stale: int
+
+
+class SessionStats(BaseModel):
+    """True counts over every linked session, not just the newest page of the list.
+
+    ``alerting`` counts what the list flags ``alerting`` (a finished session
+    counts until acknowledged); ``oldest_alert_at`` is the earliest
+    ``last_event_received_at`` among them."""
+
+    by_status: StatusCounts
+    stale: int
+    alerting: int
+    oldest_alert_at: datetime | None
+    by_project: list[ProjectSessionStats]

@@ -1,12 +1,12 @@
 """Machines: enrollment from the panel, redemption from the machine, revocation."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, func, literal, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,12 +16,15 @@ from beacon.agents.presence import AgentStatus
 from beacon.agents.protocol import CLOSE_REVOKED
 from beacon.agents.wake import request_close
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
+from beacon.api.schemas import StatusCounts
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
+from beacon.domain.status import SessionStatus
 from beacon.errors import Invalid
 from beacon.ids import new_id
-from beacon.models import AgentConnection, Enrollment, Machine
+from beacon.models import AgentConnection, AgentSession, Enrollment, Machine, Project, Timestamp
+from beacon.realtime.bus import notify
 
 # Panel routes (cookie) and machine routes (token or nothing) are separate
 # routers so the login requirement cannot be forgotten on one panel route.
@@ -66,9 +69,26 @@ def _install_command(url: str, token: str, *, custom: bool) -> str:
 
 
 class EnrollmentCreated(BaseModel):
+    # Follow the enrollment with GET /api/enrollments/{enrollment_id}.
+    enrollment_id: str
     token: str
     expires_at: datetime
+    # The address the command uses: the typed one, else BEACON_PUBLIC_URL or
+    # the one this request came in on.
+    base_url: str
     command: str
+
+
+class SessionCounts(BaseModel):
+    """What a machine's sessions are doing now."""
+
+    # A field per status, zero when none.
+    by_status: StatusCounts
+    # Sessions that are not done.
+    live: int
+    # Live sessions quiet for longer than their project's threshold (the
+    # server default when they have no project), as the sessions list says.
+    stale: int
 
 
 class MachineSummary(BaseModel):
@@ -80,11 +100,91 @@ class MachineSummary(BaseModel):
     revoked_at: datetime | None
     # The machine agent (PLAN-009): opt-in, presence, what it can do.
     agent: AgentStatus
+    # The distinct `tool` values this machine's sessions reported, sorted.
+    # Sessions belong to a machine by *name* (the one their events carry), so a
+    # revoked machine and the machine that re-enrolled under its name share them.
+    tools: list[str]
+    sessions: SessionCounts
+
+
+class EnrollmentStatus(BaseModel):
+    """Where an enrollment stands. Never the token or its hash."""
+
+    expires_at: datetime
+    # When the install command was run; None while it still can be.
+    used_at: datetime | None
+    # The machine it created: present from redemption on, and its
+    # `last_seen_at` is set once it has reported.
+    machine: MachineSummary | None
+
+
+class _Rollup(BaseModel):
+    tools: list[str] = []
+    sessions: SessionCounts
+
+
+def _empty_rollup() -> _Rollup:
+    return _Rollup(sessions=SessionCounts(by_status=StatusCounts.build({}), live=0, stale=0))
+
+
+async def _session_rollups(
+    db: AsyncSession, names: list[str], default_stale: timedelta
+) -> dict[str, _Rollup]:
+    """Tools and session counts for machines, by machine name, in one query
+    however many machines there are."""
+    if not names:
+        return {}
+    # The same rule as `domain.status.is_stale`, written in SQL so the database
+    # counts instead of sending every session: a project's own threshold, else
+    # the default; a done session is never stale.
+    threshold = func.coalesce(Project.stale_after_seconds * timedelta(seconds=1), default_stale)
+    stale = and_(
+        AgentSession.status != SessionStatus.DONE,
+        AgentSession.last_event_received_at < literal(utcnow(), Timestamp) - threshold,
+    )
+    rows = await db.execute(
+        select(
+            AgentSession.machine,
+            AgentSession.tool,
+            AgentSession.status,
+            func.count(),
+            func.count().filter(stale),
+        )
+        # LEFT JOIN: a session without a project still counts.
+        .outerjoin(Project, Project.project_id == AgentSession.project_id)
+        .where(AgentSession.machine.in_(names))
+        .group_by(AgentSession.machine, AgentSession.tool, AgentSession.status)
+    )
+    tools: dict[str, set[str]] = {}
+    by_status: dict[str, dict[SessionStatus, int]] = {}
+    stale_counts: dict[str, int] = {}
+    for machine, tool, session_status, count, stale_count in rows:
+        tools.setdefault(machine, set()).add(tool)
+        by_status.setdefault(machine, {})[session_status] = (
+            by_status.get(machine, {}).get(session_status, 0) + count
+        )
+        stale_counts[machine] = stale_counts.get(machine, 0) + stale_count
+    return {
+        machine: _Rollup(
+            tools=sorted(tools[machine]),
+            sessions=SessionCounts(
+                by_status=StatusCounts.build(counts),
+                live=sum(n for st, n in counts.items() if st is not SessionStatus.DONE),
+                stale=stale_counts[machine],
+            ),
+        )
+        for machine, counts in by_status.items()
+    }
 
 
 def _summary(
-    row: Machine, conn: AgentConnection | None, settings: Settings, now: datetime
+    row: Machine,
+    conn: AgentConnection | None,
+    settings: Settings,
+    now: datetime,
+    rollup: _Rollup | None = None,
 ) -> MachineSummary:
+    rollup = rollup or _empty_rollup()
     return MachineSummary(
         machine_id=row.machine_id,
         name=row.name,
@@ -93,12 +193,15 @@ def _summary(
         last_seen_at=row.last_seen_at,
         revoked_at=row.revoked_at,
         agent=AgentStatus.build(row, conn, now, settings.agent_enabled),
+        tools=rollup.tools,
+        sessions=rollup.sessions,
     )
 
 
 async def machine_summary(db: AsyncSession, row: Machine, settings: Settings) -> MachineSummary:
     conns = await presence.connections(db, [row.machine_id])
-    return _summary(row, conns.get(row.machine_id), settings, utcnow())
+    rollups = await _session_rollups(db, [row.name], settings.stale_after)
+    return _summary(row, conns.get(row.machine_id), settings, utcnow(), rollups.get(row.name))
 
 
 @panel.post("/enrollments", response_model=EnrollmentCreated, status_code=201)
@@ -133,9 +236,30 @@ async def create_enrollment(
     audit.record(db, actor, "machine.enrollment_create", target=enrollment.enrollment_id)
     await db.commit()
     return EnrollmentCreated(
+        enrollment_id=enrollment.enrollment_id,
         token=token,
         expires_at=enrollment.expires_at,
+        base_url=url,
         command=_install_command(url, token, custom=bool(custom)),
+    )
+
+
+@panel.get("/enrollments/{enrollment_id}", response_model=EnrollmentStatus)
+async def get_enrollment(
+    enrollment_id: str, db: Db, settings: SettingsDep, _actor: HumanPrincipal
+) -> EnrollmentStatus:
+    """Has the install command been run, and has its machine reported yet?
+    The "Add machine" dialog polls this (and also hears `machine` frames)."""
+    enrollment = await db.get(Enrollment, enrollment_id)
+    if enrollment is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown enrollment")
+    machine = None
+    if enrollment.machine_id is not None:
+        row = await db.get(Machine, enrollment.machine_id)
+        if row is not None:
+            machine = await machine_summary(db, row, settings)
+    return EnrollmentStatus(
+        expires_at=enrollment.expires_at, used_at=enrollment.used_at, machine=machine
     )
 
 
@@ -148,8 +272,12 @@ async def list_machines(db: Db, settings: SettingsDep) -> list[MachineSummary]:
         )
     )
     conns = await presence.connections(db, [row.machine_id for row in rows])
+    rollups = await _session_rollups(db, [row.name for row in rows], settings.stale_after)
     now = utcnow()
-    return [_summary(row, conns.get(row.machine_id), settings, now) for row in rows]
+    return [
+        _summary(row, conns.get(row.machine_id), settings, now, rollups.get(row.name))
+        for row in rows
+    ]
 
 
 @panel.post("/machines/{machine_id}/revoke", response_model=MachineSummary)
@@ -168,6 +296,7 @@ async def revoke_machine(
         # any, closes when this commits (4401).
         await dispatch.refuse_open_for_machine(db, machine_id, row.revoked_at)
         await request_close(db, machine_id, CLOSE_REVOKED)
+        await notify(db, "machine", {"machine_id": machine_id, "change": "revoked"})
         await db.commit()
     return await machine_summary(db, row, settings)
 
@@ -210,6 +339,7 @@ async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
             audit.record(db, actor, "machine.revoke", target=old_id, payload={"name": machine.name})
             await dispatch.refuse_open_for_machine(db, old_id, machine.enrolled_at)
             await request_close(db, old_id, CLOSE_REVOKED)
+            await notify(db, "machine", {"machine_id": old_id, "change": "revoked"})
         audit.record(
             db,
             actor,
@@ -217,6 +347,7 @@ async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
             target=machine.machine_id,
             payload={"name": machine.name, "hostname": machine.hostname},
         )
+        await notify(db, "machine", {"machine_id": machine.machine_id, "change": "enrolled"})
         await db.commit()
     except IntegrityError:
         # Another enrollment took the same name at the same moment (partial

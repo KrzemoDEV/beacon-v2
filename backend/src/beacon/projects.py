@@ -23,10 +23,11 @@ back.
 import re
 import secrets
 from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import and_, case, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,8 +41,19 @@ from beacon.domain.status import (
     SessionStatus,
     StaleThresholds,
 )
+from beacon.domain.tasks import TERMINAL_TASK_STATUSES
 from beacon.errors import Conflict, Invalid, NotFound, Unprocessable
-from beacon.models import AgentSession, Event, Project, ProjectRepo, SeenRemote
+from beacon.models import (
+    AgentSession,
+    Event,
+    KbPage,
+    LedgerCurrent,
+    LedgerEntry,
+    Project,
+    ProjectRepo,
+    SeenRemote,
+    Task,
+)
 from beacon.realtime.bus import notify, notify_ref
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -275,6 +287,11 @@ async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: st
     if remote is None:
         raise Invalid("not a git remote URL Beacon understands (e.g. github.com/owner/repo)")
     project = await get_by_slug(db, slug)
+    if project.archived_at is not None:
+        raise Conflict(
+            f"project {slug!r} is archived and takes no new repositories",
+            code="project_archived",
+        )
     owner = await db.scalar(
         select(ProjectRepo.project_id).where(ProjectRepo.remote_url_normalized == remote)
     )
@@ -413,15 +430,97 @@ async def repos_by_project(db: AsyncSession) -> dict[str, list[str]]:
     return repos
 
 
-async def session_counts(db: AsyncSession) -> dict[str, int]:
-    rows = await db.execute(
-        select(AgentSession.project_id, func.count())
-        .where(AgentSession.project_id.is_not(None))
-        .group_by(AgentSession.project_id)
+def _no_sessions() -> dict[SessionStatus, int]:
+    return {status: 0 for status in SessionStatus}
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectCounts:
+    """What the panel's project cards and headers show. The defaults are the
+    numbers of a project with nothing in it."""
+
+    # Every status is a key, done sessions included (a session that ended is
+    # still part of the project's history).
+    sessions_by_status: dict[SessionStatus, int] = field(default_factory=_no_sessions)
+    # Tasks that are not done or cancelled (failed and review still need someone).
+    open_tasks: int = 0
+    # Proposals waiting for a verdict: the review queue's rule, so an archived
+    # project (whose ledger is read-only) has none.
+    pending_proposals: int = 0
+    oldest_pending_at: datetime | None = None
+    # KB pages the owner marked shared: the Knowledge tab's "shared" tile.
+    kb_shared: int = 0
+
+    @property
+    def session_count(self) -> int:
+        return sum(self.sessions_by_status.values())
+
+
+async def counts_by_project(
+    db: AsyncSession, project_id: str | None = None
+) -> dict[str, ProjectCounts]:
+    """The panel's counts per project: four grouped queries however many
+    projects there are, or for just ``project_id``. A project with nothing to
+    count has no key; use ``ProjectCounts()`` for it."""
+    sessions: dict[str, dict[SessionStatus, int]] = {}
+    session_rows = select(AgentSession.project_id, AgentSession.status, func.count()).group_by(
+        AgentSession.project_id, AgentSession.status
     )
-    # The WHERE excludes NULL, but the column's type says `str | None`; the
-    # `if` tells mypy what the query already guarantees.
-    return {project_id: count for project_id, count in rows if project_id is not None}
+    task_rows = select(Task.project_id, func.count()).group_by(Task.project_id)
+    # One row per subject with a proposal waiting; the left join to the ledger
+    # brings that proposal's time, and min() picks the oldest of them.
+    pending_rows = (
+        select(LedgerCurrent.project_id, func.count(), func.min(LedgerEntry.recorded_at))
+        .join(Project, Project.project_id == LedgerCurrent.project_id)
+        .outerjoin(
+            LedgerEntry,
+            and_(
+                LedgerEntry.project_id == LedgerCurrent.project_id,
+                LedgerEntry.seq == LedgerCurrent.pending_seq,
+            ),
+        )
+        .where(LedgerCurrent.pending_seq.is_not(None), Project.archived_at.is_(None))
+        .group_by(LedgerCurrent.project_id)
+    )
+    # Same predicate as retrieval/inventory.py's shared count.
+    kb_rows = (
+        select(KbPage.project_id, func.count())
+        .where(KbPage.deleted_at.is_(None), KbPage.shared_body.is_not(None))
+        .group_by(KbPage.project_id)
+    )
+    if project_id is not None:
+        session_rows = session_rows.where(AgentSession.project_id == project_id)
+        task_rows = task_rows.where(Task.project_id == project_id)
+        pending_rows = pending_rows.where(LedgerCurrent.project_id == project_id)
+        kb_rows = kb_rows.where(KbPage.project_id == project_id)
+    else:
+        # NULL project ids (unassigned) are not a project's.
+        session_rows = session_rows.where(AgentSession.project_id.is_not(None))
+        task_rows = task_rows.where(Task.project_id.is_not(None))
+        kb_rows = kb_rows.where(KbPage.project_id.is_not(None))
+
+    for pid, status, n in await db.execute(session_rows):
+        if pid is not None:  # the WHERE excludes NULL; this tells mypy
+            sessions.setdefault(pid, _no_sessions())[status] = n
+    open_tasks = {
+        pid: n
+        for pid, n in await db.execute(task_rows.where(Task.status.not_in(TERMINAL_TASK_STATUSES)))
+        if pid is not None
+    }
+    pending = {pid: (n, oldest) for pid, n, oldest in await db.execute(pending_rows)}
+    kb_shared = {pid: n for pid, n in await db.execute(kb_rows) if pid is not None}
+
+    ids = sessions.keys() | open_tasks.keys() | pending.keys() | kb_shared.keys()
+    return {
+        pid: ProjectCounts(
+            sessions_by_status=sessions.get(pid) or _no_sessions(),
+            open_tasks=open_tasks.get(pid, 0),
+            pending_proposals=pending.get(pid, (0, None))[0],
+            oldest_pending_at=pending.get(pid, (0, None))[1],
+            kb_shared=kb_shared.get(pid, 0),
+        )
+        for pid in ids
+    }
 
 
 async def stale_thresholds(

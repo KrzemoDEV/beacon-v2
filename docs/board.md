@@ -148,6 +148,26 @@ An idle session that already stopped receives its brief only at its next `Sessio
 `BEACON_DIRECTIVE_TTL_SECONDS`, or the session goes quiet first, the sweep releases the task as
 `undelivered` and refunds the attempt.
 
+## Reading sessions
+
+- **The list and its counts.** `GET /api/sessions` returns the newest 500 sessions that belong to a
+  project; `?status=<status>` keeps one status (applied before the cap, so a "done" tab reaches past
+  the newest 500) and combines with `?project=`. `GET /api/sessions/stats` counts *every* such
+  session in the database: `by_status`, `stale` (each project's own threshold, else the server's),
+  `alerting` and `oldest_alert_at` (the earliest `last_event_received_at` among the alerting
+  sessions), and the same per project in `by_project`. A finished session counts as alerting until
+  it is acknowledged, exactly as in the list.
+- **History.** `GET /api/sessions/{id}` carries the newest 50 events, plus `event_count` and
+  `turn_count` (the true totals). `GET /api/sessions/{id}/events?limit=<1..200, default 100>` pages
+  through all of them, newest first; each page has a `next_cursor` to pass back as `before` (an
+  opaque keyset cursor over `(received_at, event_id)`, so events with equal timestamps are never
+  repeated or skipped; a malformed one is 422), null on the last page. `?turns=N` returns every
+  event back to and including the N-th most recent prompt instead, so the open turn arrives whole;
+  it is cut at 500 events, the rest following through `next_cursor`. A `UserPromptSubmit` event
+  carries `turn_index`, its 1-based number among all the session's prompts.
+- **Can I reply?** The detail says whether a reply would be accepted: `can_reply`, and when not,
+  `reply_blocked` (`tool_unsupported` or `directives_off`, the codes a refused reply carries).
+
 ## Replying to a session
 
 Beacon can pass a reply from you to a session (`POST /api/sessions/{id}/messages`). It cannot type

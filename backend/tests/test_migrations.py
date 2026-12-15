@@ -904,6 +904,40 @@ def test_downgrading_past_tool_previews_keeps_the_messages(settings: Settings) -
     assert [(r.preview, r.tool_ok) for r in rows] == [(None, None)]
 
 
+# --- 0033: stop_session joins the hard floor --------------------------------------
+
+
+def test_a_stored_auto_stop_session_becomes_confirm(settings: Settings) -> None:
+    """0033 turns a stored ``auto`` for stop_session into ``confirm`` before the
+    CHECK is tightened; the downgrade loosens the CHECK and leaves the row."""
+    run_migrations(settings.database_url, "0032", downgrade=True)
+    try:
+        for action in ("stop_session", "ack_session"):
+            execute(
+                settings,
+                "INSERT INTO action_policies (action, policy, updated_at, updated_by) "
+                "VALUES (:action, 'auto', now(), 'owner')",
+                action=action,
+            )
+
+        run_migrations(settings.database_url, "0033")
+        rows = fetch(settings, "SELECT action, policy FROM action_policies ORDER BY action")
+        # Only the floored action changed.
+        assert [tuple(r) for r in rows] == [("ack_session", "auto"), ("stop_session", "confirm")]
+        with pytest.raises(DBAPIError, match="ck_action_policies_hard_floor"):
+            execute(settings, "UPDATE action_policies SET policy = 'auto'")
+
+        run_migrations(settings.database_url, "0032", downgrade=True)
+        rows = fetch(settings, "SELECT action, policy FROM action_policies ORDER BY action")
+        assert [tuple(r) for r in rows] == [("ack_session", "auto"), ("stop_session", "confirm")]
+        # The old CHECK floors three actions only.
+        execute(settings, "UPDATE action_policies SET policy = 'auto'")
+    finally:
+        run_migrations(settings.database_url, "head")
+    rows = fetch(settings, "SELECT action, policy FROM action_policies ORDER BY action")
+    assert [tuple(r) for r in rows] == [("ack_session", "auto"), ("stop_session", "confirm")]
+
+
 def test_kb_writes_in_conflict_get_their_reason_and_state_time(settings: Settings) -> None:
     """0031: a stored conflict keeps its cause (read from the old error text)
     and its time; the downgrade drops the new columns again."""
@@ -988,5 +1022,49 @@ def test_tasks_from_before_the_criteria_column_start_with_no_ticks(settings: Set
         )
         assert columns == []
         assert [r.task_id for r in fetch(settings, "SELECT task_id FROM tasks")] == ["t1"]
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+def test_review_runs_from_before_the_verdict_and_plan_columns_have_neither(
+    settings: Settings,
+) -> None:
+    """0030 adds ``review_runs.verdict`` (a closed set) and ``plan``: a run that
+    exists already has NULL in both, and the downgrade drops the columns but
+    keeps the run."""
+    run_migrations(settings.database_url, "0029", downgrade=True)
+    try:
+        execute(
+            settings,
+            "INSERT INTO tasks (task_id, title, brief, status, created_at, updated_at, "
+            "created_by_kind, created_by_id) VALUES ('t1', 't', 'b', 'review', now(), now(), "
+            "'human', 'owner')",
+        )
+        execute(
+            settings,
+            "INSERT INTO review_runs (run_id, task_id, pr_number, commit_sha, model, status, "
+            "summary, created_at) VALUES ('r1', 't1', 1, 'abc', 'm', 'done', 'Old.', now())",
+        )
+
+        run_migrations(settings.database_url, "0030")
+
+        (row,) = fetch(settings, "SELECT summary, verdict, plan FROM review_runs")
+        assert (row.summary, row.verdict, row.plan) == ("Old.", None, None)
+        execute(
+            settings,
+            "UPDATE review_runs SET verdict = 'changes', "
+            'plan = \'{"planned": ["a.py"], "skipped": []}\'::jsonb',
+        )
+        with pytest.raises(DBAPIError, match="verdict"):
+            execute(settings, "UPDATE review_runs SET verdict = 'approve'")
+
+        run_migrations(settings.database_url, "0029", downgrade=True)
+        columns = fetch(
+            settings,
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'review_runs' AND column_name IN ('verdict', 'plan')",
+        )
+        assert columns == []
+        assert [r.run_id for r in fetch(settings, "SELECT run_id FROM review_runs")] == ["r1"]
     finally:
         run_migrations(settings.database_url, "head")

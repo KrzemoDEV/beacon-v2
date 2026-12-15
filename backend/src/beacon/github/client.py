@@ -104,6 +104,8 @@ class PullRequest:
     head_ref: str
     base_ref: str
     title: str
+    # When it was merged; None unless the state is MERGED.
+    merged_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,7 +154,7 @@ class _Pull(BaseModel):
     html_url: str
     state: Literal["open", "closed"]
     title: str
-    merged_at: str | None = None
+    merged_at: AwareDatetime | None = None
     head: _Ref
     base: _Ref
 
@@ -368,6 +370,7 @@ class GitHubClient:
             head_ref=pull.head.ref,
             base_ref=pull.base.ref,
             title=pull.title,
+            merged_at=pull.merged_at,
         )
 
     def _html_url(self, url: str) -> str:

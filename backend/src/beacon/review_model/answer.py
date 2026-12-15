@@ -17,13 +17,14 @@ which were the false ones in practice. Counts and lengths are capped.
 import json
 import re
 from collections.abc import Collection, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from beacon.domain.diffs import commentable
-from beacon.domain.reviews import CommentSide
+from beacon.domain.reviews import CommentSide, Verdict
 from beacon.github.client import ReviewCommentIn
 from beacon.review_model.client import ReviewModelFailed
 from beacon.review_model.context import ReviewUnit, evidence_keys, quotable_lines
@@ -60,6 +61,8 @@ class FinalAnswer(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     summary: str = ""
+    # Checked afterwards (``verdict_of``): an unknown word costs nothing else.
+    verdict: Any = None
     # Checked afterwards, like the comments: a bad list costs nothing else.
     duplicates: Any = None
     comments: list[Any] = Field(default_factory=list)
@@ -193,6 +196,15 @@ def checked(
         if len(accepted) == limit:
             break
     return Checked(accepted, unverified)
+
+
+def verdict_of(given: Any) -> Verdict:
+    """The model's verdict; ``unclear`` when it is missing or not one of the
+    three words (the model's answer is untrusted data)."""
+    if isinstance(given, str):
+        with suppress(ValueError):
+            return Verdict(given.strip().lower())
+    return Verdict.UNCLEAR
 
 
 def clean(text: str, limit: int) -> str:

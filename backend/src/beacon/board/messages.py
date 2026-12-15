@@ -28,7 +28,7 @@ and a ``session_message`` notification so open panels re-read the list.
 """
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy import ColumnElement, and_, case, func, select, update
@@ -74,6 +74,24 @@ class SessionMessageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: MessageText
+
+
+ReplyBlocked = Literal["directives_off", "tool_unsupported"]
+
+
+def reply_blocked(tool: str, settings: Settings) -> ReplyBlocked | None:
+    """Why a reply to a session of this ``tool`` cannot be sent right now, or
+    None when it can. The one definition: ``send`` refuses on it and the
+    session page shows it, so the panel never offers a reply that is refused.
+
+    A tool Beacon cannot answer comes first: it stays true when the
+    ``BEACON_DIRECTIVES_ENABLED`` switch is flipped, so it is the more useful
+    reason to show."""
+    if not can_answer(tool, "Stop"):
+        return "tool_unsupported"
+    if not settings.directives_enabled:
+        return "directives_off"
+    return None
 
 
 def _pending(now: datetime) -> ColumnElement[bool]:
@@ -124,9 +142,12 @@ async def send(
     """
     _check_human(actor)
     session = await _session(db, session_id)
-    if not can_answer(session.tool, "Stop"):
+    blocked = reply_blocked(session.tool, settings)
+    if blocked == "tool_unsupported":
+        raise Conflict(f"Beacon cannot send text to a {session.tool!r} session", code=blocked)
+    if blocked == "directives_off":
         raise Conflict(
-            f"Beacon cannot send text to a {session.tool!r} session", code="tool_unsupported"
+            "replies to sessions are switched off (BEACON_DIRECTIVES_ENABLED)", code=blocked
         )
     # Before any write: a refused secret leaves no trace (not even in a log).
     rule = secret_scan.scan([message.text], secret_scan.OUTBOUND_RULES)
@@ -161,12 +182,8 @@ async def send(
         settings=settings,
         now=now,
     )
-    if queued is None:
-        # queue stores nothing while the switch is off.
-        raise Conflict(
-            "replies to sessions are switched off (BEACON_DIRECTIVES_ENABLED)",
-            code="directives_off",
-        )
+    # queue returns None only while directives are off, which reply_blocked refused above.
+    assert queued is not None
     audit.record(
         db, actor, "session.message", target=session_id, payload={"message_id": queued.directive_id}
     )

@@ -23,11 +23,12 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ids import new_id
 from beacon.models import Enrollment, Machine
+from beacon.realtime.bus import notify
 
 ENROLLMENT_TTL = timedelta(minutes=30)
 # last_seen_at is written at most this often per machine, so a busy machine
@@ -112,12 +113,35 @@ async def authenticate(db: AsyncSession, token: str) -> Machine | None:
 
 
 async def touch(db: AsyncSession, machine_id: str, now: datetime) -> None:
-    """Record that the machine reported, at most once per LAST_SEEN_RESOLUTION."""
-    await db.execute(
-        update(Machine)
-        .where(
-            Machine.machine_id == machine_id,
-            (Machine.last_seen_at.is_(None)) | (Machine.last_seen_at < now - LAST_SEEN_RESOLUTION),
-        )
-        .values(last_seen_at=now)
+    """Record that the machine reported, at most once per LAST_SEEN_RESOLUTION.
+
+    The very first report also tells open panels (a ``machine`` frame, sent
+    when the caller commits), so an "Add machine" dialog can move on at once.
+    """
+    # One UPDATE does both jobs, on the hot path of every event. The subquery
+    # reads the previous `last_seen_at` and locks the row (FOR UPDATE), so two
+    # simultaneous first reports queue up: the second sees the first's write
+    # and updates nothing, which means exactly one "first report".
+    previous = (
+        select(Machine.machine_id, Machine.last_seen_at.label("previous"))
+        .where(Machine.machine_id == machine_id)
+        .with_for_update()
+        .subquery()
     )
+    updated = (
+        await db.execute(
+            update(Machine)
+            .where(
+                Machine.machine_id == previous.c.machine_id,
+                or_(
+                    previous.c.previous.is_(None), previous.c.previous < now - LAST_SEEN_RESOLUTION
+                ),
+            )
+            .values(last_seen_at=now)
+            .returning(previous.c.previous)
+        )
+    ).one_or_none()
+    # `updated` is None when nothing was written (reported recently); a row
+    # whose previous value is NULL is the first report.
+    if updated is not None and updated.previous is None:
+        await notify(db, "machine", {"machine_id": machine_id, "change": "first_report"})

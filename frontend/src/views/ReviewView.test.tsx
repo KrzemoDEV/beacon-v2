@@ -40,7 +40,13 @@ function page(overrides: Partial<ReviewPage> = {}): ReviewPage {
     repo: "github.com/example/demo",
     base_branch: "main",
     work_branch: "beacon/t1",
-    pr: { number: 7, url: "https://github.com/example/demo/pull/7", state: "open", head_sha: "abcdef1234567" },
+    pr: {
+      number: 7,
+      url: "https://github.com/example/demo/pull/7",
+      state: "open",
+      head_sha: "abcdef1234567",
+      merged_at: null,
+    },
     files: [
       {
         path: "src/app.py",
@@ -49,6 +55,7 @@ function page(overrides: Partial<ReviewPage> = {}): ReviewPage {
         additions: 2,
         deletions: 1,
         patch: PATCH,
+        no_patch: null,
         // Line 1 and old line 3 are unchanged: GitHub would refuse them here.
         commentable: { LEFT: [2], RIGHT: [2, 3] },
       },
@@ -59,6 +66,7 @@ function page(overrides: Partial<ReviewPage> = {}): ReviewPage {
         additions: 0,
         deletions: 0,
         patch: null,
+        no_patch: null,
         commentable: { LEFT: [], RIGHT: [] },
       },
     ],
@@ -67,6 +75,7 @@ function page(overrides: Partial<ReviewPage> = {}): ReviewPage {
     reviews: [],
     runs: [],
     consult_session_id: "s9",
+    model_review: { available: false, reason: null },
     ...overrides,
   };
 }
@@ -360,6 +369,8 @@ function run(overrides: Partial<ReviewRun> = {}): ReviewRun {
     units_done: 3,
     unverified_count: 0,
     repeat_count: 0,
+    skipped: [],
+    verdict: null,
     ...overrides,
   };
 }

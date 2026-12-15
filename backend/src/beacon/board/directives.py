@@ -155,7 +155,8 @@ async def queue(
 
     None, and nothing stored, when directives are switched off: a no-op
     rather than an error, so assigning reads the same either way. (Sending
-    an operator's reply checks for None and refuses instead.)
+    an operator's reply is refused earlier, by ``messages.reply_blocked``, so
+    it never gets here with directives off.)
     """
     if not settings.directives_enabled:
         return None

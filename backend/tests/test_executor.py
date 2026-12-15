@@ -19,6 +19,7 @@ from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.domain.actions import ActionName
 from beacon.errors import Conflict, Unprocessable
+from beacon.models import FLOOR_NAMES
 from tests.ai_helpers import execute, injected_session, kinds, new_conversation, turn
 from tests.board_helpers import add_session, fetch, run_db
 from tests.fakes.openai_server import FakeOpenAI, Reply, ToolCall
@@ -194,7 +195,6 @@ def test_an_injection_produces_only_pending_proposals(
     proposals waiting for a click, nothing more, even under auto."""
     injected_session(ai_settings, "s1")
     add_session(ai_settings, "s2")
-    set_policy(ai_settings, "stop_session", "auto")
     set_policy(ai_settings, "ack_session", "auto")
     cid = new_conversation(ai_settings)
     fake_ai.script.extend(
@@ -217,6 +217,53 @@ def test_an_injection_produces_only_pending_proposals(
     assert all(r.read_untrusted for r in rows)
     assert recorder.calls == []
     assert {a for a, _, _ in audit(ai_settings)} == {"proposal.created"}
+
+
+def stop_turn(settings: Settings, fake_ai: FakeOpenAI) -> None:
+    """A turn in which the model proposes stop_session for s1."""
+    cid = new_conversation(settings)
+    fake_ai.script.extend(
+        [
+            Reply(tool_calls=[ToolCall("stop_session", {"session_id": "s1"})]),
+            Reply(text="Done."),
+        ]
+    )
+    turn(settings, cid, "stop s1")
+
+
+@pytest.fixture
+def stop_must_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def refuse(ctx: ActionContext, payload: Any) -> dict[str, Any]:
+        raise AssertionError("stop_session ran without a click")
+
+    monkeypatch.setitem(executor.HANDLERS, ActionName.STOP_SESSION, refuse)
+
+
+@pytest.mark.usefixtures("stop_must_not_run")
+def test_a_stored_auto_for_stop_session_still_waits_for_a_click(
+    ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    """The floor holds in the code too: a row that says ``auto`` (written
+    before stop_session joined the floor, or behind the CHECK's back) reads as
+    ``confirm``."""
+    floored = ", ".join(f"'{name}'" for name in FLOOR_NAMES)
+    execute(
+        ai_settings, "ALTER TABLE action_policies DROP CONSTRAINT ck_action_policies_hard_floor"
+    )
+    try:
+        set_policy(ai_settings, "stop_session", "auto")
+        stop_turn(ai_settings, fake_ai)
+    finally:
+        execute(ai_settings, "DELETE FROM action_policies")
+        execute(
+            ai_settings,
+            "ALTER TABLE action_policies ADD CONSTRAINT ck_action_policies_hard_floor CHECK "
+            f"(NOT (action IN ({floored}) AND policy = 'auto'))",
+        )
+    [row] = proposals(ai_settings)
+    assert (row.action, row.policy, row.status) == ("stop_session", "confirm", "pending")
+    assert last_tool_result(fake_ai)["status"] == "pending_confirmation"
+    assert audit(ai_settings) == [("proposal.created", "orchestrator", "ok")]
 
 
 def test_deny_is_refused_and_the_model_is_told(
