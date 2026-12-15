@@ -186,6 +186,7 @@ async def attach_draft(db: AsyncSession, actor: Principal, task: Task, spec_id: 
         "task.spec_attach",
         target=task.task_id,
         payload={"spec_id": spec.spec_id, "model": spec.model, **counts(spec)},
+        detail=audit.detail(spec=spec.spec_id, model=spec.model, complexity=spec.complexity),
     )
 
 

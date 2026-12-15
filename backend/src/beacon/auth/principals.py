@@ -16,8 +16,10 @@ Kinds (PLAN-004 §2.3):
   (ingest only).
 * ``session``: a machine token **plus** a session id the server has seen on
   that same machine. Derived, never a credential of its own.
-* ``orchestrator``, ``policy``, ``system``: internal actors, never an HTTP
-  credential.
+* ``orchestrator`` (the chat), ``kb`` (the KB writer and poller),
+  ``policy``, ``system``: internal actors, never an HTTP credential. ``kb``
+  is kept apart from ``orchestrator`` so the log tells the KB link from the
+  chat, and so no right given to the chat reaches the KB link.
 * ``agent_conn``: the machine agent's WebSocket (a later package).
 """
 

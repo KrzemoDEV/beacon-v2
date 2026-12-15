@@ -37,9 +37,6 @@ public = APIRouter(tags=["machines"])
 SAFE_URL = re.compile(
     r"https?://(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?(?:/[A-Za-z0-9._~\-/]*)?"
 )
-# Machine names end up in event payloads, tokens (`|` is the HMAC separator)
-# and the reporter's env file.
-MACHINE_NAME = r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,99}$"
 
 
 def base_url(request: Request, settings: Settings) -> str:
@@ -240,7 +237,13 @@ async def create_enrollment(
         expires_at=now + machines.ENROLLMENT_TTL,
     )
     db.add(enrollment)
-    audit.record(db, actor, "machine.enrollment_create", target=enrollment.enrollment_id)
+    audit.record(
+        db,
+        actor,
+        "machine.enrollment_create",
+        target=enrollment.enrollment_id,
+        detail=audit.detail(valid_minutes=int(machines.ENROLLMENT_TTL.total_seconds() // 60)),
+    )
     await db.commit()
     return EnrollmentCreated(
         enrollment_id=enrollment.enrollment_id,
@@ -298,7 +301,14 @@ async def revoke_machine(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown machine")
     if row.revoked_at is None:
         row.revoked_at = utcnow()
-        audit.record(db, actor, "machine.revoke", target=machine_id, payload={"name": row.name})
+        audit.record(
+            db,
+            actor,
+            "machine.revoke",
+            target=machine_id,
+            payload={"name": row.name},
+            detail=audit.detail(name=row.name),
+        )
         # Nothing queued for it is sent any more, and its agent socket, if
         # any, closes when this commits (4401).
         await dispatch.refuse_open_for_machine(db, machine_id, row.revoked_at)
@@ -310,7 +320,7 @@ async def revoke_machine(
 
 class EnrollRequest(BaseModel):
     token: str = Field(max_length=200)
-    machine: str = Field(pattern=MACHINE_NAME)
+    machine: str = Field(pattern=machines.MACHINE_NAME)
     hostname: str | None = Field(default=None, max_length=255)
     # Sent by newer reporters. Extra fields are allowed, so an older server ignores these
     # (as every server ignores the "tool" v1 reporters send). Cleaned and cut, never refused.
@@ -352,7 +362,14 @@ async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
             machine_name=machine.name,
         )
         for old_id in retired:
-            audit.record(db, actor, "machine.revoke", target=old_id, payload={"name": machine.name})
+            audit.record(
+                db,
+                actor,
+                "machine.revoke",
+                target=old_id,
+                payload={"name": machine.name},
+                detail=audit.detail("replaced by a new enrollment", name=machine.name),
+            )
             await dispatch.refuse_open_for_machine(db, old_id, machine.enrolled_at)
             await request_close(db, old_id, CLOSE_REVOKED)
             await notify(db, "machine", {"machine_id": old_id, "change": "revoked"})
@@ -362,6 +379,8 @@ async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
             "machine.enroll",
             target=machine.machine_id,
             payload={"name": machine.name, "hostname": machine.hostname},
+            # Not the hostname: the machine reports it, free text.
+            detail=audit.detail(name=machine.name, replaced=len(retired) or None),
         )
         await notify(db, "machine", {"machine_id": machine.machine_id, "change": "enrolled"})
         await db.commit()

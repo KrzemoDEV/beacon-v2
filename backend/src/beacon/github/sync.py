@@ -191,7 +191,12 @@ async def _store(db: AsyncSession, task_id: str, found: _Found) -> None:
     if found.opened or newly_linked:
         action = "task.pr_opened" if found.opened else "task.pr_linked"
         audit.record(
-            db, SYSTEM, action, target=task_id, payload={"number": pull.number, "url": pull.url}
+            db,
+            SYSTEM,
+            action,
+            target=task_id,
+            payload={"number": pull.number, "url": pull.url},
+            detail=audit.detail(pr=pull.number, state=pull.state.value),
         )
     await service.announce(db, task)
 

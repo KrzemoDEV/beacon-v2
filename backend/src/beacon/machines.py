@@ -20,6 +20,7 @@ keeps working alongside this, for machines wired to Beacon v1.
 """
 
 import hashlib
+import re
 import secrets
 from datetime import datetime, timedelta
 from typing import Annotated
@@ -40,6 +41,12 @@ LAST_SEEN_RESOLUTION = timedelta(seconds=60)
 
 ENROLLMENT_PREFIX = "be_"
 MACHINE_PREFIX = "bm_"
+
+# Machine names end up in event payloads, tokens (`|` is the HMAC separator)
+# and the reporter's env file. Enrollment enforces it; the audit log names a
+# machine someone typed (a task's pin) only when it matches.
+MACHINE_NAME = r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,99}$"
+MACHINE_NAME_RE = re.compile(MACHINE_NAME)
 
 # The longest OS ("Ubuntu 24.04") and architecture ("arm64") stored for a machine. Both are
 # shown on the Machines page as one plain line (``one_line``), whatever the machine sent.

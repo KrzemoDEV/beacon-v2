@@ -601,6 +601,11 @@ async def run_request(
         target=path,
         payload={"adopted": path} if digest is None else None,
         payload_sha256=digest,
+        detail=audit.detail(
+            "adopted an existing page" if digest is None else None,
+            adr=number,
+            entry=request.entry_id,
+        ),
     )
     await events.announce(db, events.ADR_CREATED, project_id=request.project_id, path=path)
     return request
@@ -631,5 +636,12 @@ async def retry(
     request.done_at = None
     # A dedupe key of its own: the earlier attempts' keys are used up.
     await enqueue(db, request.id, f"retry-{int(now.timestamp() * 1000)}")
-    audit.record(db, actor, writes.RESOLVE, target=f"adr-request:{request.id}", payload="retry")
+    audit.record(
+        db,
+        actor,
+        writes.RESOLVE,
+        target=f"adr-request:{request.id}",
+        payload="retry",
+        detail=audit.detail(action="retry", entry=request.entry_id),
+    )
     return request

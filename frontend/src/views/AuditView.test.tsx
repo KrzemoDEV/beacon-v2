@@ -19,6 +19,7 @@ function row(id: number): AuditRow {
     action: `action.${id}`,
     target: "p1",
     payload_digest: "abc123",
+    detail: null,
     outcome: "ok",
   };
 }

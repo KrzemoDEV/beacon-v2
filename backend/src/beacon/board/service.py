@@ -28,7 +28,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import audit, projects
+from beacon import audit, machines, projects
 from beacon.auth.principals import SYSTEM, Principal
 from beacon.board import branches, directives, grants, messages
 from beacon.clock import utcnow
@@ -72,7 +72,8 @@ MAX_FILED_BRIEF = MAX_BRIEF - 500
 
 # Who may change the board. Machines and sessions may not: a session's only
 # writes are reporting on its own task (report_result) and filing a new one
-# for the operator to judge (file_task), each with its own narrow rules.
+# for the operator to judge (file_task), each with its own narrow rules. The
+# KB link (``kb``) may not either: it writes pages, never tasks.
 BOARD_ACTORS = frozenset({"human", "orchestrator", "policy", "system"})
 
 
@@ -283,7 +284,14 @@ async def create_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Tas
     task = await _insert_task(db, actor, spec)
     if spec.spec_id is not None:
         await specs_store.attach_draft(db, actor, task, spec.spec_id)
-    audit.record(db, actor, "task.create", target=task.task_id, payload=spec.model_dump())
+    audit.record(
+        db,
+        actor,
+        "task.create",
+        target=task.task_id,
+        payload=spec.model_dump(),
+        detail=_create_detail(spec),
+    )
     await announce(db, task)
     return task
 
@@ -356,9 +364,27 @@ async def file_task(
         "task.create",
         target=task.task_id,
         payload={**spec.model_dump(), "origin_task_id": origin},
+        detail=audit.detail("filed by a session", project=spec.project_id, origin=origin),
     )
     await announce(db, task)
     return task
+
+
+def _create_detail(spec: TaskSpec) -> str | None:
+    """Where a new task goes, never what it says (title, brief, acceptance).
+
+    The project, dependency and spec were checked to exist, so they are
+    Beacon's ids. The machine is any text the owner or the model typed:
+    named only when it is shaped like a machine name, else just "pinned"."""
+    machine = audit.if_matches(spec.machine, machines.MACHINE_NAME_RE)
+    return audit.detail(
+        project=spec.project_id,
+        machine=machine,
+        priority=spec.priority,
+        depends_on=spec.depends_on,
+        spec=spec.spec_id,
+        pinned=True if spec.machine is not None and machine is None else None,
+    )
 
 
 def _filed_note(session_id: str, origin: str | None) -> str:
@@ -485,7 +511,15 @@ async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: T
         setattr(task, name, value)
     task.updated_at = utcnow()
     await db.flush()
-    audit.record(db, actor, "task.update", target=task_id, payload=changes)
+    audit.record(
+        db,
+        actor,
+        "task.update",
+        target=task_id,
+        payload=changes,
+        # Which fields, never their new text.
+        detail=audit.detail(changed=",".join(sorted(changes))),
+    )
     await announce(db, task)
     return task
 
@@ -661,6 +695,8 @@ async def _assign(
         "task.claim" if claimed_by_session else "task.assign",
         target=task_id,
         payload={"session_id": session_id},
+        # Session ids are the reporter's choice: named only when id-shaped.
+        detail=audit.detail(session=audit.if_matches(session_id)),
     )
     await announce(db, task)
     return task, directive
@@ -927,6 +963,9 @@ async def set_task_status(
             "task.status",
             target=task_id,
             payload={"from": previous.value, "to": status.value, "result": result},
+            detail=audit.detail(
+                "result given" if result else None, from_=previous.value, to=status.value
+            ),
         )
         await announce(db, task)
     return task
@@ -1019,6 +1058,14 @@ async def report_result(
             "result": result,
             "criteria_met": criteria_met,
         },
+        # The session's words stay out: only that it wrote some.
+        detail=audit.detail(
+            "result given" if result else None,
+            outcome=outcome,
+            from_=previous.value,
+            criteria_met=None if criteria_met is None else len(criteria_met),
+            pr=task.pr_number,
+        ),
     )
     await announce(db, task)
     return task
@@ -1122,6 +1169,7 @@ async def check_criterion(
         "task.criteria_check",
         target=task_id,
         payload={"n": n, "checked": checked, "text": criterion.text},
+        detail=audit.detail(n=n, checked=checked),
     )
     await announce(db, task)
     return task
@@ -1235,6 +1283,7 @@ async def deliver_next_directive(
             "task.deliver",
             target=task.task_id,
             payload={"session_id": session_id, "event_id": event_id},
+            detail=audit.detail(session=audit.if_matches(session_id)),
         )
         await announce(db, task)
     if directive.kind == DirectiveKind.OPERATOR_MESSAGE:
@@ -1305,6 +1354,12 @@ async def answer_permission(
         "task.grant",
         target=task.task_id,
         payload={"session_id": session_id, "tool": tool, "ttl_seconds": ttl.total_seconds()},
+        # ``tool`` passed the task's permitted_tools, which only the owner sets.
+        detail=audit.detail(
+            tool=tool,
+            ttl_seconds=int(ttl.total_seconds()),
+            session=audit.if_matches(session_id),
+        ),
     )
     await announce(db, task)
     return grant
@@ -1325,5 +1380,12 @@ async def revoke_grant(db: AsyncSession, actor: Principal, task_id: str, grant_i
         return
     grant.revoked_at = utcnow()
     await db.flush()
-    audit.record(db, actor, "task.grant_revoke", target=task_id, payload={"grant_id": grant_id})
+    audit.record(
+        db,
+        actor,
+        "task.grant_revoke",
+        target=task_id,
+        payload={"grant_id": grant_id},
+        detail=audit.detail(grant=grant_id),
+    )
     await announce(db, task)

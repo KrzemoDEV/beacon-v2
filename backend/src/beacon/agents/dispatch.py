@@ -164,6 +164,8 @@ async def dispatch(
         "agent.dispatch",
         target=row.action_id,
         payload={"machine_id": machine_id, "kind": kind.value, "params": clean},
+        # Not the params: a prompt or a message is in them.
+        detail=audit.detail(kind=kind.value, machine=machine.name),
     )
     await wake_for_action(db, row.action_id)
     await _announce(db, row)
@@ -300,6 +302,11 @@ async def apply_result(
                 target=row.action_id,
                 payload={"ok": message.ok, "error": message.error and message.error.code},
                 outcome="ok" if message.ok else "error",
+                detail=audit.detail(
+                    "after the action expired",
+                    ok=message.ok,
+                    error=message.error.code if message.error else None,
+                ),
             )
             await db.commit()
             return
@@ -331,6 +338,8 @@ async def apply_result(
             target=row.action_id,
             payload={"state": row.state, "result": row.result, "error": row.error_code},
             outcome="ok" if message.ok else "error",
+            # The error code only: the agent's message and result are session text.
+            detail=audit.detail(state=row.state, error=row.error_code),
         )
         await _announce(db, row)
         await executor.finish_agent_action(db, row, machine_principal(conn))
@@ -370,6 +379,7 @@ async def apply_exit(
             "agent.session_exited",
             target=row.action_id,
             payload={"session_id": message.session_id, "exit_code": message.exit_code},
+            detail=audit.detail(session=message.session_id, exit_code=message.exit_code),
         )
         await _announce(db, row)
         await db.commit()
@@ -395,6 +405,8 @@ async def _expire(
         target=row.action_id,
         payload={"machine_id": row.machine_id, "kind": row.kind},
         outcome="error",
+        # ``reason`` is one of Beacon's own sentences, never the agent's.
+        detail=audit.detail(reason, kind=row.kind),
     )
     await _announce(db, row)
     await executor.finish_agent_action(db, row, SYSTEM)

@@ -103,6 +103,11 @@ def _one_line(text: str | None) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
 
+def _reason_given(reason: str | None) -> str | None:
+    """What an audit detail says about a human's reason: that there was one."""
+    return "reason given" if _one_line(reason) else None
+
+
 def _require_human(actor: Principal) -> None:
     if actor.kind != "human":
         raise Forbidden("only the panel user can decide about the ledger")
@@ -178,6 +183,8 @@ async def _decide(
         action,
         target=f"{project.project_id}:{proposal.id}",
         payload={"proposal": proposal.id, "entry": result.entry.id, "reason": _one_line(reason)},
+        # Never the reason itself: it is free text, and audit rows outlive it.
+        detail=audit.detail(_reason_given(reason), seq=proposal.seq, type=proposal.type),
     )
     if status == "accepted":
         await _accepted(db, project, result.entry)
@@ -241,6 +248,7 @@ async def retract(
         LedgerAction.RETRACT,
         target=f"{project.project_id}:{target.id}",
         payload={"entry": target.id, "retraction": result.entry.id, "reason": reason},
+        detail=audit.detail(_reason_given(reason), seq=target.seq),
     )
     return result
 
@@ -285,6 +293,7 @@ async def quarantine(
         LedgerAction.QUARANTINE,
         target=row.quarantine_id,
         payload={"project_id": project_id, "source_kind": source_kind, "source_id": source_id},
+        detail=audit.detail(_reason_given(reason), source_kind=source_kind),
     )
     await events.announce(db, project_id, None, events.QUARANTINE)
     return row

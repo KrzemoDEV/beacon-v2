@@ -118,12 +118,18 @@ async def sweep_leases(db: AsyncSession, now: datetime, *, settings: Settings) -
         task.status = TaskStatus.FAILED if task.attempts >= task.max_attempts else TaskStatus.QUEUED
         task.updated_at = now
         await db.flush()
+        failed = task.status is TaskStatus.FAILED
         audit.record(
             db,
             SYSTEM,
             "task.sweep",
             target=task.task_id,
             payload={"outcome": outcome.value, "status": task.status.value},
+            detail=audit.detail(
+                f"max attempts reached ({task.attempts}/{task.max_attempts})" if failed else None,
+                outcome=outcome.value,
+                status=task.status.value,
+            ),
         )
         await service.announce(db, task)
         report.released.append((task.task_id, outcome.value, task.status.value))

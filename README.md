@@ -717,8 +717,9 @@ the limits that come with them.
 - **Sessions:** an enrolled machine's token narrowed to one of that machine's own sessions. This
   is what the MCP tools require. `/mcp` refuses requests that carry an `Origin` header
   (browsers).
-- **The worker and the policy** are principals too, so the audit log says whether a human, a
-  session, the system or an `auto` policy did something.
+- **The worker, the policy, the chat and the KB link** are principals too, so the audit log says
+  whether a human, a session, a machine, the chat, the KB link, the system or an `auto` policy did
+  something.
 
 **What sessions cannot do**
 
@@ -742,6 +743,20 @@ the limits that come with them.
 **What is written down**
 
 - The `audit` table is append-only by trigger, and so is the ledger. Corrections are new rows.
+- Every audit row names its actor kind: `human` (you; `cli` for the dispatch command, `anonymous`
+  for a failed login), `machine` (an enrolled machine or its agent), `session`, `orchestrator`
+  (the chat), `kb` (the knowledge-base link: `kb-writer` and `kb-poller`), `policy` (an `auto` or
+  `deny` policy), `system` (the worker and Beacon itself) and `agent_conn` (reserved, not written
+  yet). The KB link has none of the chat's rights: it cannot change the board, a policy or the
+  ledger's verdicts.
+- An audit row keeps the SHA-256 of what was written, never a copy, plus a short **detail** in
+  Beacon's own words (`wrong password`, `from=queued to=done`, `policy=deny`,
+  `kb conflict: page edited`, `max attempts reached (3/3)`): one line of at most 200 characters,
+  built only from ids, slugs, fixed values, counts and yes/no facts. It never holds a password, a
+  token, a payload, a ledger entry, session or prompt text, or a reason someone typed (it says
+  `reason given` instead); a detail the secret scanner flags is left out and the row is written
+  without it. A failed login keeps the client address as its target. Rows written before details
+  existed have none.
 
 **Limits worth knowing**
 

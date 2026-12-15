@@ -71,6 +71,8 @@ async def consult(
         "review.consult",
         target=task_id,
         payload={"session_id": session_id, "message_id": reply.directive_id, "path": request.path},
+        # The ids only: the question is the owner's text.
+        detail=audit.detail(session=audit.if_matches(session_id), message=reply.directive_id),
     )
     await board.announce(db, task)
     return reply

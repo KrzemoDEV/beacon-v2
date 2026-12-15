@@ -180,7 +180,14 @@ async def start_run(
     db.add(run)
     await db.flush()
     await _enqueue_step(db, run.run_id, 0)
-    audit.record(db, actor, "review.model_run", target=run.run_id, payload={"task_id": task_id})
+    audit.record(
+        db,
+        actor,
+        "review.model_run",
+        target=run.run_id,
+        payload={"task_id": task_id},
+        detail=audit.detail(task=task_id, pr=run.pr_number, model=run.model),
+    )
     await board.announce(db, task)
     return run
 

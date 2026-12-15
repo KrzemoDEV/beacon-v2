@@ -44,7 +44,12 @@ async def set_agent_enabled(
         row.agent_enabled = body.enabled
         verb = "enable" if body.enabled else "disable"
         audit.record(
-            db, actor, f"machine.agent_{verb}", target=machine_id, payload={"name": row.name}
+            db,
+            actor,
+            f"machine.agent_{verb}",
+            target=machine_id,
+            payload={"name": row.name},
+            detail=audit.detail(name=row.name),
         )
         await notify(db, "agent", {"machine_id": machine_id, "change": f"agent_{verb}d"})
         if not body.enabled:

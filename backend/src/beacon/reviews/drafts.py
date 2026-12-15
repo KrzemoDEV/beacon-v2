@@ -180,6 +180,11 @@ def _audit_comment(db: AsyncSession, actor: Principal, comment: ReviewComment, c
             "line": comment.line,
             "side": comment.side,
         },
+        # Not the path either: a file name in a pull request is the
+        # repository's text, not Beacon's.
+        detail=audit.detail(
+            change=change, task=comment.task_id, line=comment.line, side=comment.side
+        ),
     )
 
 

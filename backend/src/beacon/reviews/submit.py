@@ -252,13 +252,21 @@ async def _record(
     else:
         review.state = ReviewState.FAILED.value
         review.error = outcome.message
+    submitted = review.state == ReviewState.SUBMITTED.value
     audit.record(
         db,
         actor,
         "review.submit",
         target=review.review_id,
         payload={"task_id": ref.task_id, "event": review.event, "state": review.state},
-        outcome="ok" if review.state == ReviewState.SUBMITTED.value else "error",
+        outcome="ok" if submitted else "error",
+        # Not GitHub's error text: Beacon's words for what happened.
+        detail=audit.detail(
+            None if submitted else "github did not take the review",
+            task=ref.task_id,
+            event=review.event,
+            state=review.state,
+        ),
     )
     await board.announce(db, task)
     return review

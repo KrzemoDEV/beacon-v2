@@ -184,8 +184,14 @@ async def send(
     )
     # queue returns None only while directives are off, which reply_blocked refused above.
     assert queued is not None
+    # The message's id, never its text.
     audit.record(
-        db, actor, "session.message", target=session_id, payload={"message_id": queued.directive_id}
+        db,
+        actor,
+        "session.message",
+        target=session_id,
+        payload={"message_id": queued.directive_id},
+        detail=audit.detail(message=queued.directive_id),
     )
     await _announce(db, queued)
     return queued
@@ -279,7 +285,12 @@ async def cancel(db: AsyncSession, actor: Principal, session_id: str, message_id
             code="reply_not_pending",
         )
     audit.record(
-        db, actor, "session.message_cancel", target=session_id, payload={"message_id": message_id}
+        db,
+        actor,
+        "session.message_cancel",
+        target=session_id,
+        payload={"message_id": message_id},
+        detail=audit.detail(message=message_id),
     )
     await _announce(db, row)
     return row
@@ -293,5 +304,6 @@ async def record_delivery(db: AsyncSession, message: Directive, event_id: str) -
         "session.message_deliver",
         target=message.session_id,
         payload={"message_id": message.directive_id, "event_id": event_id},
+        detail=audit.detail(message=message.directive_id),
     )
     await _announce(db, message)

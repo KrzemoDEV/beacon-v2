@@ -80,5 +80,6 @@ async def set_policy(
         "policy.changed",
         target=action.value,
         payload={"action": action.value, "from": old, "to": policy.value},
+        detail=audit.detail(from_=old, to=policy.value),
     )
     return row

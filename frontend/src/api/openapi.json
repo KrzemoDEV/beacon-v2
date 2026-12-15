@@ -1030,6 +1030,7 @@
                 "machine",
                 "session",
                 "orchestrator",
+                "kb",
                 "policy",
                 "agent_conn",
                 "system"
@@ -1085,6 +1086,17 @@
             "title": "At",
             "type": "string"
           },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -1124,7 +1136,8 @@
           "action",
           "target",
           "payload_digest",
-          "outcome"
+          "outcome",
+          "detail"
         ],
         "title": "AuditRow",
         "type": "object"
@@ -9073,6 +9086,7 @@
                       "machine",
                       "session",
                       "orchestrator",
+                      "kb",
                       "policy",
                       "agent_conn",
                       "system"
@@ -9193,6 +9207,7 @@
                       "machine",
                       "session",
                       "orchestrator",
+                      "kb",
                       "policy",
                       "agent_conn",
                       "system"

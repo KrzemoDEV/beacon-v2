@@ -148,6 +148,7 @@ async def request_draft(
         GENERATE_ACTION,
         target=spec.spec_id,
         payload={"project_id": request.project_id, "model": request.model, "draft": True},
+        detail=audit.detail(model=request.model, draft=True),
     )
     await announce(db, spec, None)
     return spec
@@ -201,6 +202,7 @@ async def request_generation(
         GENERATE_ACTION,
         target=task_id,
         payload={"spec_id": spec.spec_id, "model": model, "replace_edits": replace_edits},
+        detail=audit.detail(model=model, replace_edits=replace_edits),
     )
     await board.announce(db, task)
     return spec
@@ -346,6 +348,8 @@ async def edit_spec(
             "model": spec.model,
             **store.counts(spec),
         },
+        # Sizes, never the spec's text.
+        detail=audit.detail(complexity=spec.complexity, **store.counts(spec)),
     )
     await announce(db, spec, task)
     return spec
@@ -393,7 +397,12 @@ async def delete_task_spec(db: AsyncSession, actor: Principal, task_id: str) -> 
     if not deleted:
         return
     audit.record(
-        db, actor, "task.spec_delete", target=task_id, payload={"generations": len(deleted)}
+        db,
+        actor,
+        "task.spec_delete",
+        target=task_id,
+        payload={"generations": len(deleted)},
+        detail=audit.detail(generations=len(deleted)),
     )
     await board.announce(db, task)
 

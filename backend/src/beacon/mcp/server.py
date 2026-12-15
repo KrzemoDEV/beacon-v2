@@ -215,12 +215,19 @@ async def _run(spec: ToolSpec, session_id: str | None, arguments: dict[str, Any]
                 ToolCall(principal=principal, db=db, settings=caller.settings), **arguments
             )
         except (ToolRefused, SessionNotOnMachine) as exc:
-            await _audit_failure(db, principal, action, payload, "denied")
+            # Beacon's words for the audit detail: the refusal message may
+            # repeat the tool's arguments, which the agent wrote.
+            reason = (
+                "session not seen on this machine"
+                if isinstance(exc, SessionNotOnMachine)
+                else "refused by the tool"
+            )
+            await _audit_failure(db, principal, action, payload, "denied", reason)
             # ToolError is the SDK's "expected" failure: the client gets the
             # message as a tool error, without a traceback in the server log.
             raise ToolError(str(exc)) from None
         except Exception:
-            await _audit_failure(db, principal, action, payload, "error")
+            await _audit_failure(db, principal, action, payload, "error", "unexpected error")
             raise
         audit.record(db, principal, action, target=principal.session_id, payload=payload)
         await db.commit()
@@ -244,10 +251,17 @@ async def _audit_failure(
     action: str,
     payload: dict[str, Any],
     outcome: audit.Outcome,
+    reason: str,
 ) -> None:
     # Drop whatever the tool wrote before failing; keep only the audit row.
     await db.rollback()
     audit.record(
-        db, principal, action, target=principal.session_id, payload=payload, outcome=outcome
+        db,
+        principal,
+        action,
+        target=principal.session_id,
+        payload=payload,
+        outcome=outcome,
+        detail=audit.detail(reason),
     )
     await db.commit()

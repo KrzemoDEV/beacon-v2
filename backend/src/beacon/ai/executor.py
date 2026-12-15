@@ -35,6 +35,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
+from http import HTTPStatus
 from typing import Any
 
 from pydantic import ValidationError
@@ -138,6 +139,24 @@ def _audit_payload(row: Proposal) -> dict[str, Any]:
     return {"action": row.action, "payload": row.payload}
 
 
+def _audit_detail(row: Proposal, note: str | None = None) -> str | None:
+    """The action and its policy, never the payload (the model wrote it)."""
+    return audit.detail(
+        note, action=row.action, policy=row.policy, read_untrusted=row.read_untrusted or None
+    )
+
+
+def _refusal(exc: Exception) -> str:
+    """Why a handler refused, for the audit detail: the refusal's code or
+    kind, never its message (it may quote the payload or a session)."""
+    if isinstance(exc, DomainError):
+        # HTTPStatus(404).phrase is "Not Found".
+        return f"refused: {exc.code or HTTPStatus(exc.status_code).phrase.lower()}"
+    if isinstance(exc, ActionFailed):
+        return "the action failed"
+    return "invalid payload"
+
+
 async def propose(
     db: AsyncSession,
     *,
@@ -175,7 +194,14 @@ async def propose(
         row.decided_at = now
     db.add(row)
     await db.flush()
-    audit.record(db, ORCHESTRATOR, "proposal.created", target=row.proposal_id, payload=data)
+    audit.record(
+        db,
+        ORCHESTRATOR,
+        "proposal.created",
+        target=row.proposal_id,
+        payload=data,
+        detail=_audit_detail(row),
+    )
     if policy is Policy.DENY:
         audit.record(
             db,
@@ -184,6 +210,7 @@ async def propose(
             target=row.proposal_id,
             payload=_audit_payload(row),
             outcome="denied",
+            detail=_audit_detail(row),
         )
     await announce(db, row)
     return row
@@ -210,7 +237,12 @@ async def claim(
     if claimed is not None:
         verb = "approved" if to is ProposalStatus.APPROVED else "rejected"
         audit.record(
-            db, actor, f"proposal.{verb}", target=proposal_id, payload=_audit_payload(claimed)
+            db,
+            actor,
+            f"proposal.{verb}",
+            target=proposal_id,
+            payload=_audit_payload(claimed),
+            detail=_audit_detail(claimed),
         )
         await announce(db, claimed)
         return claimed
@@ -234,7 +266,12 @@ async def expire(db: AsyncSession, row: Proposal) -> None:
     row.decided_by_kind = SYSTEM.kind
     await db.flush()
     audit.record(
-        db, SYSTEM, "proposal.expired", target=row.proposal_id, payload=_audit_payload(row)
+        db,
+        SYSTEM,
+        "proposal.expired",
+        target=row.proposal_id,
+        payload=_audit_payload(row),
+        detail=_audit_detail(row),
     )
     await announce(db, row)
 
@@ -258,6 +295,8 @@ async def execute(
     action = ActionName(row.action)
     handler = HANDLERS.get(action)
     failure: str | None = None
+    # The same failure in Beacon's own words, for the audit detail.
+    reason = ""
     result: dict[str, Any] = {}
     try:
         payload = actions.parse(action, row.payload)
@@ -269,6 +308,7 @@ async def execute(
             result = await handler(ctx, payload)
     except (DomainError, ActionFailed, ValidationError, ValueError) as exc:
         failure = exc.message if isinstance(exc, DomainError) else str(exc)
+        reason = _refusal(exc)
     except Exception:
         # The claim already committed "approved". The worker's sweep would end
         # it as failed after ten minutes, but only with "it may or may not have
@@ -277,8 +317,9 @@ async def execute(
         # The savepoint above already undid the handler's writes.
         log.exception("action %s of proposal %s failed unexpectedly", action, row.proposal_id)
         failure = UNEXPECTED_FAILURE
+        reason = "unexpected failure"
     if failure is not None:
-        await _mark_failed(db, row, actor, failure)
+        await _mark_failed(db, row, actor, failure, reason)
     elif action in AGENT_ACTIONS:
         # Queued for the machine's agent: it stays approved (running) until
         # the agent answers. The result names the queued action meanwhile.
@@ -290,14 +331,25 @@ async def execute(
         row.executed_at = utcnow()
         await db.flush()
         audit.record(
-            db, actor, "proposal.executed", target=row.proposal_id, payload=_audit_payload(row)
+            db,
+            actor,
+            "proposal.executed",
+            target=row.proposal_id,
+            payload=_audit_payload(row),
+            detail=_audit_detail(row),
         )
     await announce(db, row)
     return row
 
 
-async def _mark_failed(db: AsyncSession, row: Proposal, actor: Principal, error: str) -> None:
-    """The one way a proposal ends as failed: status, message, audit row."""
+async def _mark_failed(
+    db: AsyncSession, row: Proposal, actor: Principal, error: str, reason: str
+) -> None:
+    """The one way a proposal ends as failed: status, message, audit row.
+
+    ``error`` is what the operator and the model are told (it may quote a
+    session); ``reason`` says the same in Beacon's own words, for the audit
+    detail."""
     row.status = ProposalStatus.FAILED.value
     row.error = error[:2000]
     row.executed_at = utcnow()
@@ -309,6 +361,7 @@ async def _mark_failed(db: AsyncSession, row: Proposal, actor: Principal, error:
         target=row.proposal_id,
         payload=_audit_payload(row),
         outcome="error",
+        detail=_audit_detail(row, reason),
     )
 
 
@@ -318,7 +371,7 @@ async def fail_stranded(db: AsyncSession, row: Proposal) -> None:
     Never re-run: the action may already have happened (a message sent to a
     session), so the operator and the model are told to check first.
     """
-    await _mark_failed(db, row, SYSTEM, STRANDED_FAILURE)
+    await _mark_failed(db, row, SYSTEM, STRANDED_FAILURE, "did not finish")
     await announce(db, row)
     await store.append_message(
         db,
@@ -355,16 +408,24 @@ async def finish_agent_action(db: AsyncSession, action: AgentAction, actor: Prin
         row.executed_at = utcnow()
         await db.flush()
         audit.record(
-            db, actor, "proposal.executed", target=row.proposal_id, payload=_audit_payload(row)
+            db,
+            actor,
+            "proposal.executed",
+            target=row.proposal_id,
+            payload=_audit_payload(row),
+            detail=_audit_detail(row),
         )
     else:
         row.result = None
         if state is AgentActionState.EXPIRED:
             error = f"the machine's agent did not run it: {action.error_message}"
+            reason = "the agent did not run it"
         else:
             verb = "refused" if state is AgentActionState.REJECTED else "failed"
             error = f"the machine's agent {verb} it ({action.error_code}): {action.error_message}"
-        await _mark_failed(db, row, actor, error)
+            # The code is a closed list (agents/protocol.py); the message is the agent's.
+            reason = f"the agent {verb} it ({action.error_code})"
+        await _mark_failed(db, row, actor, error, reason)
     await announce(db, row)
     await store.append_message(
         db,

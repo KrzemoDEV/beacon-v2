@@ -323,8 +323,11 @@ class HookOutput(Base):
 # Who an audited write was made by (PLAN-004 §2.3; ``auth/principals.py``)
 # and how it ended. The CHECK constraints are built from these lists and the
 # audit API validates its filters against them, so a new kind is added here
-# (plus a migration for the constraints), nowhere else.
-ActorKind = Literal["human", "machine", "session", "orchestrator", "policy", "agent_conn", "system"]
+# (plus a migration for the constraints), nowhere else. ``kb`` is the KB link
+# (the writer and the poller), kept apart from ``orchestrator`` (the chat).
+ActorKind = Literal[
+    "human", "machine", "session", "orchestrator", "kb", "policy", "agent_conn", "system"
+]
 # refused: the KB link declined a write (a conflict or a secret).
 AuditOutcome = Literal["ok", "denied", "error", "refused"]
 # get_args() turns a Literal into the tuple of its values.
@@ -333,6 +336,9 @@ AUDIT_OUTCOMES: tuple[AuditOutcome, ...] = get_args(AuditOutcome)
 
 # The same list as the audit table's CHECK, for every table that records an actor.
 ACTOR_KINDS_SQL = _in(ACTOR_KINDS)
+
+# The longest ``audit.detail`` (``audit.detail()`` builds it, one line).
+AUDIT_DETAIL_MAX = 200
 
 
 class AuditEntry(Base):
@@ -356,10 +362,19 @@ class AuditEntry(Base):
     # keeping a copy of it.
     payload_digest: Mapped[str | None] = mapped_column(Text)
     outcome: Mapped[str] = mapped_column(Text)
+    # A short readable line in Beacon's own words ("wrong password",
+    # "from=queued to=done"); never a payload, a secret or session text.
+    # NULL on rows written before it existed: the panel shows the digest.
+    detail: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         CheckConstraint(f"actor_kind IN {ACTOR_KINDS_SQL}", name="actor_kind"),
         CheckConstraint(f"outcome IN {_in(AUDIT_OUTCOMES)}", name="outcome"),
+        CheckConstraint(
+            f"detail IS NULL OR (char_length(detail) <= {AUDIT_DETAIL_MAX} "
+            "AND detail !~ '[[:cntrl:]]')",
+            name="detail",
+        ),
     )
 
 

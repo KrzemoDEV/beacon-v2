@@ -2292,6 +2292,8 @@ export interface components {
              * Format: date-time
              */
             at: string;
+            /** Detail */
+            detail: string | null;
             /** Id */
             id: number;
             /** Outcome */
@@ -4670,7 +4672,7 @@ export interface operations {
         parameters: {
             query?: {
                 outcome?: ("ok" | "denied" | "error" | "refused")[] | null;
-                actor_kind?: ("human" | "machine" | "session" | "orchestrator" | "policy" | "agent_conn" | "system")[] | null;
+                actor_kind?: ("human" | "machine" | "session" | "orchestrator" | "kb" | "policy" | "agent_conn" | "system")[] | null;
                 before_id?: number | null;
                 limit?: number;
             };
@@ -4704,7 +4706,7 @@ export interface operations {
         parameters: {
             query?: {
                 outcome?: ("ok" | "denied" | "error" | "refused")[] | null;
-                actor_kind?: ("human" | "machine" | "session" | "orchestrator" | "policy" | "agent_conn" | "system")[] | null;
+                actor_kind?: ("human" | "machine" | "session" | "orchestrator" | "kb" | "policy" | "agent_conn" | "system")[] | null;
             };
             header?: never;
             path?: never;

@@ -76,7 +76,14 @@ async def login(
         # Who tried is unknown, so the actor is "anonymous" and the target is
         # the client address. Throttled attempts (429 above) are not logged:
         # a password-guessing loop would otherwise fill the table.
-        audit.record(db, ANONYMOUS, "auth.login", target=client, outcome="denied")
+        audit.record(
+            db,
+            ANONYMOUS,
+            "auth.login",
+            target=client,
+            outcome="denied",
+            detail=audit.detail("wrong password"),
+        )
         await db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "wrong password")
     throttle.succeeded(client)

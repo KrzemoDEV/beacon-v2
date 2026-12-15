@@ -34,6 +34,9 @@ class AuditRow(BaseModel):
     target: str | None
     payload_digest: str | None
     outcome: str
+    # A short line in Beacon's words ("wrong password"); None on rows
+    # written before details existed (the panel shows the digest then).
+    detail: str | None
 
 
 class AuditCounts(BaseModel):

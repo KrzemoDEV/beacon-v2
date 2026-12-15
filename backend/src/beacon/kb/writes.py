@@ -1,9 +1,10 @@
 """State changes of Beacon-owned KB pages (``kb_writes`` rows), each with
 its audit row and ``kb`` event.
 
-The KB jobs act as internal principals (PLAN-004 §2.3):
-``orchestrator/kb-writer`` writes, ``orchestrator/kb-poller`` notices
-human edits between writes.
+The KB jobs act as internal principals of their own kind, ``kb`` (PLAN-004
+§2.3): ``kb/kb-writer`` writes, ``kb/kb-poller`` notices human edits
+between writes. They are not the chat (``orchestrator``): the audit log
+tells them apart, and none of the chat's rights reach them.
 """
 
 from datetime import datetime
@@ -16,8 +17,8 @@ from beacon.auth.principals import Principal
 from beacon.kb import events
 from beacon.models import KbWrite
 
-WRITER = Principal(kind="orchestrator", id="kb-writer")
-POLLER = Principal(kind="orchestrator", id="kb-poller")
+WRITER = Principal(kind="kb", id="kb-writer")
+POLLER = Principal(kind="kb", id="kb-poller")
 
 # Audit actions (PLAN-004 §2.4).
 WRITE = "kb.write"
@@ -55,6 +56,13 @@ async def mark_conflict(
     write.conflict_at = now
     write.last_error = detail
     audit.record(
-        db, actor, WRITE, target=write.path, payload={"refused": detail}, outcome="refused"
+        db,
+        actor,
+        WRITE,
+        target=write.path,
+        payload={"refused": detail},
+        outcome="refused",
+        # The reason word only: ``detail`` may quote what the KB answered.
+        detail=f"kb conflict: page {reason}",
     )
     await events.announce(db, events.CONFLICT, project_id=write.project_id, path=write.path)

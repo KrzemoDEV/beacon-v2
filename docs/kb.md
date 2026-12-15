@@ -237,4 +237,9 @@ assignment does.
 Changes publish a `kb` stream frame (`sync`, `conflict`, `written`, `adr_created`, `adr_failed`,
 `resolved`) with ids and paths only; the panel re-reads its KB queries. Writes are audited as
 `kb.write` / `kb.create` with the SHA-256 of the page, conflicts and refusals with outcome
-`refused`, a human's choice as `kb.resolve`.
+`refused`, a human's choice as `kb.resolve`. The writer and the poller act as actor kind `kb`
+(`kb-writer`, `kb-poller`), not as the chat (`orchestrator`), and get none of the chat's rights;
+the status-change entries the poller writes to the ledger carry actor kind `kb` too. Their audit
+details say what happened in Beacon's words (`kb conflict: page edited`,
+`refused: matched secret rule github-token`, `kb error, retried next cycle`), never the page or
+the KB's answer.

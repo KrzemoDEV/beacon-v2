@@ -22,6 +22,7 @@ slow or stuck agent can hold up only itself.
 import asyncio
 import contextlib
 import logging
+import re
 import uuid
 from collections.abc import Awaitable
 from datetime import datetime
@@ -55,6 +56,13 @@ HELLO_TIMEOUT_SECONDS = 10.0
 # per action, an exit per session); more than this is a broken or hostile
 # agent, and its socket is closed (4429) rather than let it load the database.
 MAX_MESSAGES_PER_MINUTE = 600
+# What an agent version must look like ("0.4.0", "1.2.0rc1+abc") to be named
+# in an audit detail: the agent reports it, so anything else is left out.
+_VERSION = re.compile(r"[0-9A-Za-z.+-]{1,50}")
+
+
+def _version_or_none(version: str) -> str | None:
+    return version if _VERSION.fullmatch(version) else None
 
 
 class AgentGateway:
@@ -292,6 +300,9 @@ class AgentGateway:
                     "agent_version": hello.agent_version,
                     "platform": hello.platform,
                 },
+                detail=audit.detail(
+                    platform=hello.platform, version=_version_or_none(hello.agent_version)
+                ),
             )
             if superseded is not None:
                 audit.record(
@@ -300,6 +311,7 @@ class AgentGateway:
                     "agent.superseded",
                     target=conn.machine_id,
                     payload={"conn_id": superseded.conn_id, "by": conn.conn_id},
+                    detail=audit.detail("replaced by a newer connection"),
                 )
             await notify(db, "agent", {"machine_id": conn.machine_id, "change": "connected"})
             await db.commit()

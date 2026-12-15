@@ -99,6 +99,7 @@ async def resolve(
         writes.RESOLVE,
         target=row.path,
         payload={"action": action, "from": previous, "write": outcome},
+        detail=audit.detail(action=action, from_=previous, write=outcome),
     )
     await events.announce(db, events.RESOLVED, project_id=row.project_id, path=row.path)
     return row

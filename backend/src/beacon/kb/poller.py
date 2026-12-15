@@ -364,7 +364,7 @@ async def _append_ending(
         # an edit there is not proof of a click in the panel, so it gets its
         # own trust level instead of "human".
         trust="kb",
-        actor_kind="orchestrator",
+        actor_kind=writes.POLLER.kind,
         now=now,
     )
     if current is not None:

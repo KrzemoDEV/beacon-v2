@@ -117,6 +117,7 @@ async def redact_stored_events(db: AsyncSession, payload: dict[str, Any]) -> Non
         AUDIT_ACTION,
         target=f"{cursor.table}: " + ", ".join(f"{name} {n}" for name, n in tallies.items()),
         payload={"table": cursor.table, **tallies},
+        detail=audit.detail(table=cursor.table, **tallies),
     )
 
     following = _following(cursor, batch.keys)

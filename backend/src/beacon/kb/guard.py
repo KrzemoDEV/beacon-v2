@@ -119,6 +119,7 @@ async def write_owned_page(
             target=path,
             payload={"refused": reason},
             outcome="refused",
+            detail=audit.detail(f"refused: matched secret rule {rule.name}"),
         )
         return GuardResult("refused", reason, row)
 
@@ -166,6 +167,8 @@ async def write_owned_page(
             target=path,
             payload={"error": row.last_error},
             outcome="error",
+            # Not the error text: it can carry the KB's address or its answer.
+            detail=audit.detail("kb error, retried next cycle"),
         )
         return GuardResult("error", row.last_error, row)
 

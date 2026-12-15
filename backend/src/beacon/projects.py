@@ -143,7 +143,14 @@ async def create_project(
     # flush: send the INSERT now (still uncommitted), so listeners that
     # reference the new row with a foreign key can see it.
     await db.flush()
-    audit.record(db, actor, "project.create", target=project.project_id, payload={"slug": slug})
+    audit.record(
+        db,
+        actor,
+        "project.create",
+        target=project.project_id,
+        payload={"slug": slug},
+        detail=audit.detail(slug=slug),
+    )
     await _fire("created", db, project)
     return project
 
@@ -167,7 +174,15 @@ async def update_project(
         _check_kb_path(kb_path)
         project.kb_path = changes["kb_path"] = kb_path
     if changes:
-        audit.record(db, actor, "project.update", target=project.project_id, payload=changes)
+        audit.record(
+            db,
+            actor,
+            "project.update",
+            target=project.project_id,
+            payload=changes,
+            # Which fields, never the name or path typed.
+            detail=audit.detail(changed=",".join(sorted(changes))),
+        )
     return project
 
 
@@ -199,6 +214,7 @@ async def set_stale_after(
         "project.update",
         target=project.project_id,
         payload={"stale_after_seconds": seconds},
+        detail=audit.detail(stale_after_seconds="default" if seconds is None else seconds),
     )
     # One more than the limit is enough to know a resync is due.
     live = await db.scalars(
@@ -246,6 +262,7 @@ async def set_review_guidelines(
         "project.update",
         target=project.project_id,
         payload={"review_guidelines": guidelines},
+        detail=audit.detail(changed="review_guidelines"),
     )
     return project
 
@@ -254,7 +271,13 @@ async def archive_project(db: AsyncSession, actor: Principal, slug: str) -> Proj
     project = await get_by_slug(db, slug)
     if project.archived_at is None:
         project.archived_at = utcnow()
-        audit.record(db, actor, "project.archive", target=project.project_id)
+        audit.record(
+            db,
+            actor,
+            "project.archive",
+            target=project.project_id,
+            detail=audit.detail(slug=project.slug),
+        )
         await _fire("archived", db, project)
     return project
 
@@ -263,7 +286,13 @@ async def unarchive_project(db: AsyncSession, actor: Principal, slug: str) -> Pr
     project = await get_by_slug(db, slug)
     if project.archived_at is not None:
         project.archived_at = None
-        audit.record(db, actor, "project.unarchive", target=project.project_id)
+        audit.record(
+            db,
+            actor,
+            "project.unarchive",
+            target=project.project_id,
+            detail=audit.detail(slug=project.slug),
+        )
         await _fire("unarchived", db, project)
     return project
 
@@ -275,7 +304,14 @@ async def delete_project(db: AsyncSession, actor: Principal, slug: str, *, confi
         raise Invalid("to delete a project, pass its slug again as `confirm`")
     project = await get_by_slug(db, slug)
     await _fire("deleted", db, project)
-    audit.record(db, actor, "project.delete", target=project.project_id, payload={"slug": slug})
+    audit.record(
+        db,
+        actor,
+        "project.delete",
+        target=project.project_id,
+        payload={"slug": slug},
+        detail=audit.detail(slug=slug),
+    )
     # Repos go with it (ON DELETE CASCADE); sessions keep existing with
     # project_id set to NULL (ON DELETE SET NULL).
     await db.delete(project)
@@ -319,8 +355,14 @@ async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: st
     await _announce_sessions(db, list(changed))
     if owner is not None:
         return remote  # already here: nothing to audit
+    # ``remote`` is normalised: host and path, no user or token in it.
     audit.record(
-        db, actor, "project.repo_add", target=project.project_id, payload={"remote": remote}
+        db,
+        actor,
+        "project.repo_add",
+        target=project.project_id,
+        payload={"remote": remote},
+        detail=audit.detail(remote=remote),
     )
     return remote
 
@@ -367,7 +409,13 @@ async def remove_repo(db: AsyncSession, actor: Principal, slug: str, remote_url:
         .on_conflict_do_nothing(index_elements=[SeenRemote.remote_url_normalized])
     )
     audit.record(
-        db, actor, "project.repo_remove", target=project.project_id, payload={"remote": remote}
+        db,
+        actor,
+        "project.repo_remove",
+        target=project.project_id,
+        payload={"remote": remote},
+        # The stored key, which is normalised (no user or token in it).
+        detail=audit.detail(remote=repo.remote_url_normalized),
     )
 
 

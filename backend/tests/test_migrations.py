@@ -1068,3 +1068,113 @@ def test_review_runs_from_before_the_verdict_and_plan_columns_have_neither(
         assert [r.run_id for r in fetch(settings, "SELECT run_id FROM review_runs")] == ["r1"]
     finally:
         run_migrations(settings.database_url, "head")
+
+
+def _audit_actors(settings: Settings) -> list[tuple[str, str]]:
+    rows = fetch(
+        settings, "SELECT actor_kind, actor_id FROM audit WHERE action = 'kb.write' ORDER BY id"
+    )
+    return [(r.actor_kind, r.actor_id) for r in rows]
+
+
+def _ledger_actors(settings: Settings) -> list[tuple[str, str]]:
+    rows = fetch(settings, "SELECT summary, actor_kind FROM ledger ORDER BY seq")
+    return [(r.summary, r.actor_kind) for r in rows]
+
+
+def test_the_kb_link_gets_its_own_actor_kind_and_gives_it_back(settings: Settings) -> None:
+    """0036: rows the KB writer and poller wrote as ``orchestrator`` become
+    ``kb`` (the audit log and the ledger, around their append-only
+    triggers); the chat's rows stay ``orchestrator``. The downgrade maps
+    ``kb`` back and drops ``audit.detail``."""
+    project_id = make_project(settings)
+    run_migrations(settings.database_url, "0035", downgrade=True)
+    try:
+        for actor_id in ("kb-writer", "orchestrator", "kb-poller"):
+            execute(
+                settings,
+                "INSERT INTO audit (at, actor_kind, actor_id, action, outcome) "
+                "VALUES (now(), 'orchestrator', :id, 'kb.write', 'ok')",
+                id=actor_id,
+            )
+
+        async def write(db: AsyncSession) -> None:
+            for summary, source, trust in [
+                ("ended in the kb", "beacon://kb", "kb"),
+                ("not from the kb", "beacon://panel", "system"),
+            ]:
+                await append.append_system(
+                    db,
+                    project_id,
+                    type="finding",
+                    summary=summary,
+                    source=source,
+                    trust=trust,
+                    actor_kind="orchestrator",
+                )
+
+        run_db(settings, write)
+
+        run_migrations(settings.database_url, "head")
+        assert _audit_actors(settings) == [
+            ("kb", "kb-writer"),
+            ("orchestrator", "orchestrator"),
+            ("kb", "kb-poller"),
+        ]
+        assert _ledger_actors(settings) == [
+            ("ended in the kb", "kb"),
+            ("not from the kb", "orchestrator"),
+        ]
+        execute(
+            settings,
+            "INSERT INTO audit (at, actor_kind, actor_id, action, outcome, detail) "
+            "VALUES (now(), 'kb', 'kb-writer', 'kb.write', 'refused', 'kb conflict: page edited')",
+        )
+        with pytest.raises(DBAPIError, match="ck_audit_detail"):
+            execute(
+                settings,
+                "INSERT INTO audit (at, actor_kind, actor_id, action, outcome, detail) "
+                "VALUES (now(), 'human', 'owner', 'x', 'ok', E'two\\nlines')",
+            )
+
+        run_migrations(settings.database_url, "0035", downgrade=True)
+        assert _audit_actors(settings) == [
+            ("orchestrator", "kb-writer"),
+            ("orchestrator", "orchestrator"),
+            ("orchestrator", "kb-poller"),
+            ("orchestrator", "kb-writer"),
+        ]
+        assert _ledger_actors(settings) == [
+            ("ended in the kb", "orchestrator"),
+            ("not from the kb", "orchestrator"),
+        ]
+        columns = fetch(
+            settings,
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'audit' AND column_name = 'detail'",
+        )
+        assert columns == []
+        # The append-only triggers the relabelling lifted are back.
+        triggers = fetch(
+            settings,
+            "SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgname IN "
+            "('audit_append_only', 'ledger_append_only', 'ephemeral_append_only') "
+            "AND tgrelid IN ('audit'::regclass, 'ledger'::regclass, 'ephemeral'::regclass) "
+            "ORDER BY tgname",
+        )
+        assert [t.tgname for t in triggers] == [
+            "audit_append_only",
+            "ephemeral_append_only",
+            "ledger_append_only",
+        ]
+        for statement in ("UPDATE audit SET outcome = 'error'", "DELETE FROM ledger"):
+            with pytest.raises(DBAPIError, match="append-only"):
+                execute(settings, statement)
+        with pytest.raises(DBAPIError, match="ck_audit_actor_kind"):
+            execute(
+                settings,
+                "INSERT INTO audit (at, actor_kind, actor_id, action, outcome) "
+                "VALUES (now(), 'kb', 'kb-writer', 'kb.write', 'ok')",
+            )
+    finally:
+        run_migrations(settings.database_url, "head")
