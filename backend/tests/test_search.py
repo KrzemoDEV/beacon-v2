@@ -35,7 +35,7 @@ def index(settings: Settings) -> None:
     """Queue every source and embed the whole backlog."""
 
     async def go(db: AsyncSession) -> None:
-        await enqueue.scan(db, settings)
+        await enqueue.scan(db)
         client = AiClient(settings)
         try:
             await embed_job.drain(db, client, settings, max_batches=50)
@@ -126,14 +126,26 @@ def test_filters(history: Settings) -> None:
     assert find(history, "acme-widget-api", since=future).hits == []
 
 
-def test_ledger_entries_are_rechecked_for_the_audience(ai: Settings, fake_ai: FakeOpenAI) -> None:
-    lan = ai.model_copy(update={"ai_ledger_audience": "lan"})
-    project_id = make_project(lan, "demo")
-    add(lan, agent(lan, project_id), project_id, summary="zebra lan secret", visibility="lan-only")
-    index(lan)
-    assert find(lan, "zebra").hits
-    # The same index read by a cloud-audience chat: the entry is not shown.
-    assert find(ai, "zebra").hits == []
+def test_a_private_entry_is_rechecked_at_search_time(ai: Settings, fake_ai: FakeOpenAI) -> None:
+    project_id = make_project(ai, "demo")
+    writer = agent(ai, project_id)
+    shown = add(ai, writer, project_id, summary="zebra shared note")
+    hidden = add(ai, writer, project_id, summary="zebra private secret", visibility="private")
+    # A chunk of the private entry in the index anyway (the chat of an older
+    # install read it), even labelled shared: the ledger decides, not the label.
+    execute(
+        ai,
+        "INSERT INTO embeddings (source_kind, source_id, chunk_no, project_id, visibility, "
+        "content, content_sha256, source_at, created_at) VALUES ('ledger_entry', :id, 0, :pid, "
+        "'shared', 'zebra private secret', 'stale', now(), now())",
+        id=hidden.entry.id,
+        pid=project_id,
+    )
+    index(ai)
+
+    hits = find(ai, "zebra").hits
+
+    assert [h.source_id for h in hits] == [shown.entry.id]
 
 
 def run_history_tool(settings: Settings, arguments: dict[str, Any]) -> read.ToolOutput:
@@ -175,7 +187,7 @@ def test_injected_transcripts_come_back_fenced(ai: Settings, fake_ai: FakeOpenAI
 def test_status_shows_the_backlog(ai_client_app: TestClient, ai_settings: Settings) -> None:
     add_session(ai_settings, "s1")
     add_event(ai_settings, "s1", "x", transcript=[{"role": "user", "text": "hello there"}])
-    run_db(ai_settings, lambda db: enqueue.scan(db, ai_settings))
+    run_db(ai_settings, lambda db: enqueue.scan(db))
     assert ai_client_app.get("/api/ai/status").json()["embed_backlog"] == 1
 
 

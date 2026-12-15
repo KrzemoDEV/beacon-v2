@@ -151,7 +151,6 @@ def test_digest_page_from_the_ledger(settings: Settings, fake: FakeKb, demo: str
     add(settings, session, demo, type="question", summary="Who owns the cron job?")
     add(settings, session, demo, type="decision", subject="db/pool", summary="Pool size 8")
     add(settings, session, demo, type="status", summary="running the tests")
-    add(settings, session, demo, summary="lan finding", visibility="lan-only")
     add(settings, session, demo, summary="very private finding", visibility="private")
 
     results = cycle(settings, fake.kb())
@@ -165,7 +164,6 @@ def test_digest_page_from_the_ledger(settings: Settings, fake: FakeKb, demo: str
     assert "The cache ignores the locale" in page
     assert "Who owns the cron job?" in page
     assert "db/pool: Pool size 8" in page
-    assert "lan finding" in page
     assert "very private" not in page
     assert "running the tests" not in page
     log = fake.text(TODAY_LOG) or ""

@@ -103,23 +103,21 @@ class Seed:
 @pytest.fixture
 def seed(settings: Settings) -> Seed:
     """Project ``demo`` with two sessions, a task, four ledger entries (one
-    retracted, one from a quarantined session, one ``lan-only`` that a cloud
-    chat may not read), a shared and a no-longer-shared KB page, and a chunk of
+    retracted, one from a quarantined session, one ``private`` that the chat
+    may not read), a shared and a no-longer-shared KB page, and a chunk of
     each; plus a chunk of another project and a chat summary of none."""
     demo = make_project(settings, "demo")
     other = make_project(settings, "other")
-    # Entries of every visibility need a reader that may write them all.
-    lan = settings.model_copy(update={"ai_ledger_audience": "lan"})
-    s1 = agent(lan, demo, "s1")
-    quarantined = agent(lan, demo, "s-q", machine_id="m2")
+    s1 = agent(settings, demo, "s1")
+    quarantined = agent(settings, demo, "s-q", machine_id="m2")
     add_session(settings, "s-other", project_id=other)
     task_id = create(settings, project_id=demo)
 
-    ledger_ids = {name: new_ulid() for name in ("plain", "retracted", "quarantined", "lan")}
-    add(lan, s1, demo, id=ledger_ids["plain"], summary="plain finding", visibility="shared")
-    add(lan, s1, demo, id=ledger_ids["retracted"], summary="withdrawn", visibility="shared")
-    add(lan, quarantined, demo, id=ledger_ids["quarantined"], summary="from s-q")
-    add(lan, s1, demo, id=ledger_ids["lan"], summary="lan only", visibility="lan-only")
+    ledger_ids = {name: new_ulid() for name in ("plain", "retracted", "quarantined", "hidden")}
+    add(settings, s1, demo, id=ledger_ids["plain"], summary="plain finding", visibility="shared")
+    add(settings, s1, demo, id=ledger_ids["retracted"], summary="withdrawn", visibility="shared")
+    add(settings, quarantined, demo, id=ledger_ids["quarantined"], summary="from s-q")
+    add(settings, s1, demo, id=ledger_ids["hidden"], summary="private", visibility="private")
     execute(
         settings,
         "INSERT INTO ledger_retracted (project_id, entry_id, retraction_seq, by_actor_kind) "
@@ -158,7 +156,8 @@ def seed(settings: Settings) -> Seed:
         ("plain", "shared"),
         ("retracted", "shared"),
         ("quarantined", "shared"),
-        ("lan", "lan-only"),
+        # Never queued today; an older install's chat could embed it.
+        ("hidden", "private"),
     ]:
         ids[name] = chunk(
             settings,
@@ -199,7 +198,7 @@ def test_the_inventory_counts_what_beacon_keeps_for_the_project(panel: TestClien
     assert data["sessions"]["total"] == 2
     assert data["sessions"]["last_seen_at"] is not None
     assert data["tasks"] == {"by_status": {"queued": 1}}
-    assert data["ledger"] == {"by_visibility": {"shared": 3, "lan-only": 1}, "retracted": 1}
+    assert data["ledger"] == {"by_visibility": {"shared": 3, "private": 1}, "retracted": 1}
     assert data["kb_pages"] == {"shared": 1, "not_shared": 1}
     by_kind = {row["kind"]: row for row in data["memory"]}
     # The other project's chunk and the chat summary (no project) are not here.
@@ -208,7 +207,7 @@ def test_the_inventory_counts_what_beacon_keeps_for_the_project(panel: TestClien
     } == {
         "transcript_window": (1, 1, 0, 0),
         "task_result": (1, 0, 1, 0),
-        # Retracted, quarantined and outside the cloud audience.
+        # Retracted, quarantined and private.
         "ledger_entry": (4, 0, 4, 3),
         # The page that is no longer shared.
         "kb_page": (2, 0, 2, 1),
@@ -267,7 +266,7 @@ def test_the_memory_is_paged_by_id(
 def test_the_memory_can_be_filtered_by_kind(panel: TestClient, seed: Seed) -> None:
     chunks = all_chunks(panel, kind="ledger_entry")
     assert {c["id"] for c in chunks} == {seed.ids[n] for n in seed.ledger_ids}
-    assert {c["visibility"] for c in chunks} == {"shared", "lan-only"}
+    assert {c["visibility"] for c in chunks} == {"shared", "private"}
 
 
 def test_the_memory_can_be_filtered_by_several_kinds(panel: TestClient, seed: Seed) -> None:
@@ -291,7 +290,7 @@ def test_at_most_five_kinds_can_be_asked_for(panel: TestClient) -> None:
 
 
 def test_the_memory_can_be_filtered_by_what_search_skips(panel: TestClient, seed: Seed) -> None:
-    skipped = {seed.ids[n] for n in ("private_page", "retracted", "quarantined", "lan")}
+    skipped = {seed.ids[n] for n in ("private_page", "retracted", "quarantined", "hidden")}
     assert {c["id"] for c in all_chunks(panel, skipped=True)} == skipped
     found = {c["id"] for c in all_chunks(panel, skipped=False)}
     assert found == {seed.ids[n] for n in ("transcript", "task", "shared_page", "plain")}
@@ -338,7 +337,9 @@ def test_the_filters_combine_with_paging(
     assert second["next_before"] is None
     shown = [c["id"] for c in first["chunks"] + second["chunks"]]
     assert shown == sorted(shown, reverse=True)
-    assert set(shown) == {seed.ids[n] for n in ("private_page", "retracted", "quarantined", "lan")}
+    assert set(shown) == {
+        seed.ids[n] for n in ("private_page", "retracted", "quarantined", "hidden")
+    }
 
 
 def test_each_chunk_says_why_search_would_skip_it(panel: TestClient, seed: Seed) -> None:
@@ -351,8 +352,8 @@ def test_each_chunk_says_why_search_would_skip_it(panel: TestClient, seed: Seed)
         seed.ids["plain"]: [],
         seed.ids["retracted"]: ["retracted"],
         seed.ids["quarantined"]: ["quarantined"],
-        # The default audience is the cloud one: it reads shared entries only.
-        seed.ids["lan"]: ["audience"],
+        # The chat reads shared entries only, like every agent.
+        seed.ids["hidden"]: ["private"],
     }
 
 
@@ -445,7 +446,7 @@ def test_the_search_skips_what_the_chat_would_not_see(panel: TestClient, seed: S
     hits = panel.post(f"{BASE}/memory/search", json={"q": WORD}).json()["hits"]
     shown = {h["id"] for h in hits}
     assert seed.ids["other"] not in shown
-    assert seed.ids["lan"] not in shown and seed.ids["private_page"] not in shown
+    assert seed.ids["hidden"] not in shown and seed.ids["private_page"] not in shown
 
 
 def test_the_search_can_be_limited_to_kinds(panel: TestClient, seed: Seed) -> None:

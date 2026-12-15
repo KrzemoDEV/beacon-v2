@@ -67,7 +67,12 @@ async def ledger_append(
     confidence: Confidence | None = None,
     visibility: Annotated[
         Visibility,
-        Field(description="`shared` (default); `lan-only` / `private` stay off cloud digests."),
+        Field(
+            description=(
+                "`shared` (default): every agent on this project reads it. `private`: only the "
+                "human in the Beacon panel; never in any model's digest, search or context."
+            )
+        ),
     ] = "shared",
     answers: Annotated[
         str | None, Field(description="For an `answer`: the id of the question.")
@@ -142,7 +147,6 @@ async def ledger_digest(
             call.db,
             call.principal,
             budget_chars=budget_chars,
-            audience=None,
             advance=advance,
         )
     except DomainError as exc:

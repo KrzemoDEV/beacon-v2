@@ -8,10 +8,11 @@ sessions. Like the ledger digest, two halves:
 * ``render`` is a pure function of ``DigestPage``: no database, no clock.
   **No timestamp in the body**, so an unchanged project renders the same
   bytes and the write guard skips the write (no KB traffic, no autocommit).
-* ``build`` reads the database. Entries come through the ledger queries
-  with ``audience="kb"``, so ``private`` entries are never loaded, and
-  retracted or quarantined ones are left out like for any agent. Each
-  entry is secret-scanned on its own; a hit leaves it out and is counted.
+* ``build`` reads the database. Entries come through the ledger queries as
+  an agent reads them (``include_private=False``), so ``private`` entries
+  are never loaded, and retracted or quarantined ones are left out like for
+  any agent. Each entry is secret-scanned on its own; a hit leaves it out
+  and is counted.
 
 Every agent string goes through ``sanitize.inline``.
 """
@@ -28,7 +29,7 @@ from beacon.domain.status import SessionStatus, effective_stale_after
 from beacon.kb import frontmatter, paths, sanitize
 from beacon.kb import panel_url as kb_panel_url
 from beacon.ledger import queries
-from beacon.ledger.queries import Entry, ReadAudience
+from beacon.ledger.queries import Entry
 from beacon.models import AgentSession, KbPage, Project
 
 # Each generated page stays under this many bytes; the oldest findings go
@@ -36,7 +37,6 @@ from beacon.models import AgentSession, KbPage, Project
 MAX_PAGE_BYTES = 64 * 1024
 FINDINGS_DAYS = 7
 FINDINGS_LOAD = 500
-KB_AUDIENCE: ReadAudience = "kb"
 
 FRONT_MATTER = {"generated-by": "beacon", "tags": ["beacon-generated"]}
 BANNER = (
@@ -221,7 +221,7 @@ async def build(
     known = {a.path for a in adrs}
 
     accepted: list[Entry] = []
-    for item in await queries.current(db, pid, audience=KB_AUDIENCE, subjects_with="accepted"):
+    for item in await queries.current(db, pid, include_private=False, subjects_with="accepted"):
         if item.accepted is None:
             continue
         if item.kb_ref is not None:
@@ -233,10 +233,10 @@ async def build(
         accepted.append(item.accepted)
     pending = [
         item.pending
-        for item in await queries.current(db, pid, audience=KB_AUDIENCE, subjects_with="pending")
+        for item in await queries.current(db, pid, include_private=False, subjects_with="pending")
         if item.pending is not None
     ]
-    questions = await queries.open_questions(db, pid, audience=KB_AUDIENCE)
+    questions = await queries.open_questions(db, pid, include_private=False)
     since = now - timedelta(days=FINDINGS_DAYS)
     findings = [
         e
@@ -246,7 +246,7 @@ async def build(
             now=now,
             types=["finding"],
             limit=FINDINGS_LOAD,
-            audience=KB_AUDIENCE,
+            include_private=False,
             newest_first=True,
         )
         if e.recorded_at >= since

@@ -1,18 +1,15 @@
 """Reading the ledger: tail, one entry, the compacted view, search, the
 review queue.
 
-Every read takes an ``audience``:
+Every read says whether ``private`` entries may come back
+(``include_private``):
 
-* ``"cloud"``: the reader's prompt leaves the network, so only ``shared``
-  entries;
-* ``"lan"``: a model inside the network, so ``shared``, ``lan-only`` and
-  ``private``;
-* ``"kb"``: the knowledge-base export (the KB link): ``shared`` and
-  ``lan-only``, never ``private``. The KB sits inside the network, so
-  ``lan-only`` may go there (a constant below, easy to change); ``private``
-  never leaves Beacon. Filtered here, in the query, so a private entry is
-  never even loaded by the renderer;
-* ``None``: the panel (the human), which sees everything.
+* ``True``: the panel (the human) and Beacon's own bookkeeping (an append's
+  duplicate check, a review), which see everything;
+* ``False``: every other reader (a session and its machine, MCP, the hook
+  digest, Beacon's chat and its embedder, checkpoints, the knowledge-base
+  export), which reads ``shared`` entries only. Filtered here, in the query,
+  so a private entry is never even loaded for a model or a KB page.
 
 Agent-facing reads (``include_hidden=False``) also leave out entries that
 were retracted or whose source is quarantined. The panel passes
@@ -30,15 +27,10 @@ every other project's partition.
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from beacon.domain.audience import Audience
-
-# Who reads: an agent's audience, or the KB export.
-ReadAudience = Audience | Literal["kb"]
 
 ENTRY_COLUMNS = (
     "project_id",
@@ -72,19 +64,15 @@ ENTRY_COLUMNS = (
     "recorded_at",
 )
 
-ALL_VISIBILITIES = ("shared", "lan-only", "private")
-# What the KB export includes (PLAN-007 open question 6: lan-only goes to
-# the KB, which is LAN-only itself).
-KB_VISIBILITIES = ("shared", "lan-only")
-VISIBLE_TO: dict[ReadAudience, tuple[str, ...]] = {
-    "cloud": ("shared",),
-    "lan": ALL_VISIBILITIES,
-    "kb": KB_VISIBILITIES,
-}
+# What a non-human reader may load: agents, models, embeddings, checkpoints
+# and the KB export.
+AGENT_VISIBILITIES = ("shared",)
+# What the panel may load.
+ALL_VISIBILITIES = ("shared", "private")
 
 
-def visibilities(audience: ReadAudience | None) -> list[str]:
-    return list(VISIBLE_TO[audience] if audience is not None else ALL_VISIBILITIES)
+def visibilities(*, include_private: bool) -> list[str]:
+    return list(ALL_VISIBILITIES if include_private else AGENT_VISIBILITIES)
 
 
 @dataclass(frozen=True)
@@ -186,7 +174,7 @@ async def tail(
     after_seq: int = 0,
     limit: int = 200,
     types: Sequence[str] | None = None,
-    audience: ReadAudience | None,
+    include_private: bool,
     include_hidden: bool = False,
     machine_id: str | None = None,
     session_id: str | None = None,
@@ -197,7 +185,7 @@ async def tail(
     where = ["e.seq > :after"]
     params: dict[str, Any] = {
         "pid": project_id,
-        "vis": visibilities(audience),
+        "vis": visibilities(include_private=include_private),
         "now": now,
         "after": after_seq,
         "limit": limit,
@@ -226,7 +214,7 @@ async def recorded_between(
     start: datetime,
     end: datetime,
     types: Sequence[str],
-    audience: ReadAudience | None,
+    include_private: bool,
     limit: int = 2_000,
 ) -> list[Entry]:
     """Permanent entries of ``types`` recorded in ``[start, end)``, oldest
@@ -238,7 +226,7 @@ async def recorded_between(
     )
     params = {
         "pid": project_id,
-        "vis": visibilities(audience),
+        "vis": visibilities(include_private=include_private),
         "types": list(types),
         "start": start,
         "end": end,
@@ -252,7 +240,7 @@ async def verdicts(
     project_id: str,
     proposal_ids: Sequence[str],
     *,
-    audience: ReadAudience | None,
+    include_private: bool,
     up_to_seq: int,
     include_hidden: bool = False,
 ) -> dict[str, Entry]:
@@ -276,7 +264,7 @@ async def verdicts(
     )
     params = {
         "pid": project_id,
-        "vis": visibilities(audience),
+        "vis": visibilities(include_private=include_private),
         "ids": list(proposal_ids),
         "upto": up_to_seq,
     }
@@ -294,12 +282,17 @@ async def count_after(
     *,
     now: datetime,
     after_seq: int,
-    audience: ReadAudience | None,
+    include_private: bool,
 ) -> int:
     """How many visible entries there are after ``after_seq`` (for the
     digest's "K older entries omitted")."""
     sql = f"SELECT count(*) FROM ({_entries_sql('e.seq > :after')}) t WHERE {_hidden_filter(False)}"
-    params = {"pid": project_id, "vis": visibilities(audience), "now": now, "after": after_seq}
+    params = {
+        "pid": project_id,
+        "vis": visibilities(include_private=include_private),
+        "now": now,
+        "after": after_seq,
+    }
     return int((await db.execute(text(sql), params)).scalar_one())
 
 
@@ -309,7 +302,7 @@ async def get_entry(
     entry_id: str,
     *,
     now: datetime,
-    audience: ReadAudience | None = None,
+    include_private: bool,
     include_hidden: bool = True,
 ) -> Entry | None:
     sql = (
@@ -317,19 +310,32 @@ async def get_entry(
         f"WHERE {_hidden_filter(include_hidden)} LIMIT 1"
     )
     entries = await _fetch(
-        db, sql, {"pid": project_id, "vis": visibilities(audience), "now": now, "id": entry_id}
+        db,
+        sql,
+        {
+            "pid": project_id,
+            "vis": visibilities(include_private=include_private),
+            "now": now,
+            "id": entry_id,
+        },
     )
     return entries[0] if entries else None
 
 
 async def entries_by_seq(
-    db: AsyncSession, project_id: str, seqs: Sequence[int], *, audience: ReadAudience | None
+    db: AsyncSession, project_id: str, seqs: Sequence[int], *, include_private: bool
 ) -> dict[int, Entry]:
     if not seqs:
         return {}
     sql = f"SELECT * FROM ({_entries_sql('e.seq = ANY(:seqs)', ephemeral=False)}) t"
     entries = await _fetch(
-        db, sql, {"pid": project_id, "vis": visibilities(audience), "seqs": list(seqs)}
+        db,
+        sql,
+        {
+            "pid": project_id,
+            "vis": visibilities(include_private=include_private),
+            "seqs": list(seqs),
+        },
     )
     return {e.seq: e for e in entries}
 
@@ -351,7 +357,7 @@ async def current(
     db: AsyncSession,
     project_id: str,
     *,
-    audience: ReadAudience | None,
+    include_private: bool,
     include_hidden: bool = False,
     subjects_with: str | None = None,
 ) -> list[CurrentItem]:
@@ -372,7 +378,7 @@ async def current(
         )
     ).all()
     wanted = {s for r in rows for s in (r.accepted_seq, r.pending_seq, r.latest_seq) if s}
-    found = await entries_by_seq(db, project_id, sorted(wanted), audience=audience)
+    found = await entries_by_seq(db, project_id, sorted(wanted), include_private=include_private)
 
     def visible(seq: int | None) -> Entry | None:
         entry = found.get(seq) if seq is not None else None
@@ -382,7 +388,7 @@ async def current(
 
     items = []
     for r in rows:
-        # A subject none of whose entries this audience may read does not
+        # A subject none of whose entries this reader may read does not
         # exist for it: its name, counters and KB page would give it away.
         if not any(seq in found for seq in (r.accepted_seq, r.pending_seq, r.latest_seq)):
             continue
@@ -404,7 +410,7 @@ async def current(
 
 
 async def open_questions(
-    db: AsyncSession, project_id: str, *, audience: ReadAudience | None, limit: int = 100
+    db: AsyncSession, project_id: str, *, include_private: bool, limit: int = 100
 ) -> list[Entry]:
     """Questions nobody answered (no visible answer refers to them)."""
     where = (
@@ -417,17 +423,23 @@ async def open_questions(
         f"SELECT * FROM ({_entries_sql(where, ephemeral=False)}) t "
         f"WHERE {_hidden_filter(False)} ORDER BY t.seq DESC LIMIT :limit"
     )
-    return await _fetch(db, sql, {"pid": project_id, "vis": visibilities(audience), "limit": limit})
+    return await _fetch(
+        db,
+        sql,
+        {"pid": project_id, "vis": visibilities(include_private=include_private), "limit": limit},
+    )
 
 
 async def latest_checkpoint(
-    db: AsyncSession, project_id: str, *, audience: ReadAudience | None
+    db: AsyncSession, project_id: str, *, include_private: bool
 ) -> Entry | None:
     sql = (
         f"SELECT * FROM ({_entries_sql("e.type = 'checkpoint'", ephemeral=False)}) t "
         f"WHERE {_hidden_filter(False)} ORDER BY t.seq DESC LIMIT 1"
     )
-    entries = await _fetch(db, sql, {"pid": project_id, "vis": visibilities(audience)})
+    entries = await _fetch(
+        db, sql, {"pid": project_id, "vis": visibilities(include_private=include_private)}
+    )
     return entries[0] if entries else None
 
 
@@ -437,7 +449,7 @@ async def search(
     q: str,
     *,
     limit: int = 20,
-    audience: ReadAudience | None,
+    include_private: bool,
     include_hidden: bool = False,
 ) -> list[Entry]:
     """Full-text search over summaries and text parts, best match first.
@@ -455,7 +467,14 @@ async def search(
         "LIMIT :limit"
     )
     return await _fetch(
-        db, sql, {"pid": project_id, "vis": visibilities(audience), "q": q, "limit": limit}
+        db,
+        sql,
+        {
+            "pid": project_id,
+            "vis": visibilities(include_private=include_private),
+            "q": q,
+            "limit": limit,
+        },
     )
 
 
@@ -492,7 +511,7 @@ async def review_queue(db: AsyncSession) -> list[ReviewItem]:
     items: list[ReviewItem] = []
     for project_id, slug in rows:
         for item in await current(
-            db, project_id, audience=None, include_hidden=True, subjects_with="pending"
+            db, project_id, include_private=True, include_hidden=True, subjects_with="pending"
         ):
             if item.pending is not None:
                 items.append(
@@ -510,9 +529,9 @@ async def review_queue(db: AsyncSession) -> list[ReviewItem]:
 
 async def accepted_without_kb_ref(db: AsyncSession, project_id: str) -> list[CurrentItem]:
     """Accepted decisions not yet written to the knowledge base (for the KB
-    link, PLAN-007). Its export never includes ``private`` entries, so the
-    audience is ``cloud``-like for private but keeps ``lan-only``."""
-    items = await current(db, project_id, audience="lan", subjects_with="accepted")
+    link, PLAN-007). The KB reads what agents read, never a ``private`` entry;
+    the second check is defence in depth for the one place an ADR is made."""
+    items = await current(db, project_id, include_private=False, subjects_with="accepted")
     return [
         i
         for i in items

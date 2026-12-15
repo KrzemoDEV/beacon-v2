@@ -69,12 +69,12 @@ async def redeem_enrollment(
                 Enrollment.expires_at > now,
             )
             .values(used_at=now)
-            .returning(Enrollment.enrollment_id, Enrollment.audience)
+            .returning(Enrollment.enrollment_id)
         )
     ).one_or_none()
     if claimed is None:
         return None
-    enrollment_id, audience = claimed
+    enrollment_id = claimed.enrollment_id
 
     # Re-installing a machine reuses its name: retire the old credential
     # rather than refusing, so "run the install command again" always works.
@@ -93,8 +93,6 @@ async def redeem_enrollment(
         hostname=hostname,
         token_hash=hash_token(token_clear),
         enrolled_at=now,
-        # What the operator chose when creating the invitation.
-        audience=audience,
     )
     db.add(machine)
     await db.flush()  # write the machine now so the enrollment can point at it

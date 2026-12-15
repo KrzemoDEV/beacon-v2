@@ -19,6 +19,23 @@ refuses to run on a schema that is not at the head the image expects. A migratio
 reshape data (migration 0022, for one, deleted the sessions that belonged to no project), and the dump from
 before it is the way back: restore it and start the older image.
 
+**Upgrading past migration 0028** (two ledger visibilities instead of three, and no machine
+audiences):
+
+- Every stored `lan-only` ledger entry becomes `shared`: from then on every agent, Beacon's chat
+  and its embedding model, the next checkpoint and the KB export can read it. The app's log says
+  how many rows it rewrote. If some of them must never reach a hosted model, retract them in the
+  panel before you upgrade (a retracted entry stays out of every agent's reads). Retracting a
+  decision does not touch its ADR page: delete that page in the KB as well. Marking it superseded
+  only drops it from agents' KB pointers; `kb_search` returns whatever the KB search service has
+  indexed, so it finds the page until the service no longer has it.
+- `private` entries are for the panel only: lan machines and a chat set to `lan` no longer read
+  them, and their chunks already embedded for the chat are deleted.
+- `BEACON_AI_LEDGER_AUDIENCE` and the machines' audience are gone; a leftover variable is ignored.
+- A client that sends `visibility: lan-only` gets a 422. A wrapper that called
+  `beacon-log digest --audience lan` drops the flag and passes `--budget 5000` for a small model
+  (re-run the install command to get the new `beacon-log`).
+
 Check what is running:
 
 ```bash

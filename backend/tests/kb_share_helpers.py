@@ -55,7 +55,7 @@ def pages(settings: Settings) -> dict[str, KbPage]:
 
 def scan(settings: Settings) -> int:
     async def go(db: AsyncSession) -> int:
-        return await enqueue.scan(db, settings, NOW)
+        return await enqueue.scan(db, NOW)
 
     return run_db(settings, go)
 

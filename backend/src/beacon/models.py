@@ -39,7 +39,6 @@ from beacon.domain.actions import (
     ProposalStatus,
 )
 from beacon.domain.agents import PLATFORMS, AgentActionKind, AgentActionState
-from beacon.domain.audience import AUDIENCES, Audience
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.reviews import (
     CommentAuthor,
@@ -189,17 +188,11 @@ class Machine(Base):
     enrolled_at: Mapped[datetime] = mapped_column(Timestamp)
     last_seen_at: Mapped[datetime | None] = mapped_column(Timestamp)
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    # Which ledger entries this machine's sessions may read (domain/audience.py).
-    # Set by the operator at enrollment, never by the machine.
-    audience: Mapped[Audience] = mapped_column(Text, server_default=text("'cloud'"))
     # The machine agent may act on this machine (PLAN-009). Off until a
     # human turns it on in the panel: an enrolled machine only reports.
-    # Independent of `audience`: one decides what the machine's sessions may
-    # read, this one whether Beacon may act on the machine at all.
     agent_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
     __table_args__ = (
-        CheckConstraint(f"audience IN {_in(list(AUDIENCES))}", name="audience"),
         # One live machine per name; revoked ones keep their name for history.
         # A "partial" index: it only covers rows matching the WHERE.
         Index(
@@ -224,10 +217,6 @@ class Enrollment(Base):
     machine_id: Mapped[str | None] = mapped_column(
         Text, ForeignKey("machines.machine_id", ondelete="SET NULL")
     )
-    # The audience the machine this invitation creates will have.
-    audience: Mapped[Audience] = mapped_column(Text, server_default=text("'cloud'"))
-
-    __table_args__ = (CheckConstraint(f"audience IN {_in(list(AUDIENCES))}", name="audience"),)
 
 
 class Project(Base):
@@ -628,7 +617,9 @@ LEDGER_TYPES = [
     "retraction",
 ]
 LEDGER_STATUSES = ["proposed", "accepted", "rejected", "superseded"]
-LEDGER_VISIBILITIES = ["shared", "lan-only", "private"]
+# `private` is for the panel alone: no agent, model, embedding, checkpoint or
+# KB page ever reads it (ledger/queries.py).
+LEDGER_VISIBILITIES = ["shared", "private"]
 LEDGER_TRUSTS = ["human", "reviewed", "agent", "system", "kb"]
 LEDGER_CONFIDENCES = ["low", "medium", "high"]
 

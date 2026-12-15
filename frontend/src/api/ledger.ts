@@ -1,4 +1,4 @@
-import { type MachineAudience, request, requestText } from "./client";
+import { request, requestText } from "./client";
 import type { components } from "./schema";
 
 // Types generated from the backend's OpenAPI schema (`npm run api:types`).
@@ -10,7 +10,6 @@ export type ReviewItem = components["schemas"]["ReviewItemOut"];
 export type Quarantine = components["schemas"]["QuarantineOut"];
 export type QuarantineIn = components["schemas"]["QuarantineIn"];
 export type LedgerHealth = components["schemas"]["LedgerHealth"];
-export type Audience = MachineAudience;
 
 /**
  * What the panel's form writes. Checkpoints and retractions are the server's;
@@ -41,11 +40,9 @@ export const ledgerApi = {
   search: (slug: string, q: string) =>
     request<LedgerEntry[]>(`${project(slug)}/search?${new URLSearchParams({ q })}`),
   current: (slug: string) => request<CurrentItem[]>(`${project(slug)}/current`),
-  // The digest an agent of `audience` would get; the panel's preview moves no cursor.
-  digest: (slug: string, audience: Audience, budget: number) =>
-    requestText(
-      `${project(slug)}/digest?${new URLSearchParams({ audience, budget_chars: String(budget) })}`,
-    ),
+  // What every agent gets (shared entries only); the panel's preview moves no cursor.
+  digest: (slug: string, budget: number) =>
+    requestText(`${project(slug)}/digest?${new URLSearchParams({ budget_chars: String(budget) })}`),
   append: (slug: string, body: LedgerEntryIn) =>
     request<LedgerEntry>(`${project(slug)}/entries`, {
       method: "POST",

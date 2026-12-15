@@ -1,5 +1,4 @@
 import { useState } from "react";
-import type { Audience } from "../../api/ledger";
 import { useDigestPreview } from "../../ledger";
 
 // The server's budget bounds (backend/src/beacon/ledger/digest.py).
@@ -7,13 +6,12 @@ const MIN_BUDGET = 500;
 const MAX_BUDGET = 10_000;
 
 /**
- * Exactly the text an agent of the chosen audience would get at session
- * start. Previewing moves nobody's "seen up to" cursor.
+ * Exactly the text every agent gets at session start: shared entries only,
+ * never a private one. Previewing moves nobody's "seen up to" cursor.
  */
 export function DigestPreview({ slug }: { slug: string }) {
-  const [audience, setAudience] = useState<Audience>("cloud");
   const [budget, setBudget] = useState(6000);
-  const query = useDigestPreview(slug, audience, budget);
+  const query = useDigestPreview(slug, budget);
 
   return (
     <div className="card">
@@ -21,13 +19,6 @@ export function DigestPreview({ slug }: { slug: string }) {
         <h2 className="card-title">Digest preview</h2>
         <span className="spacer" />
         <div className="row-form">
-          <label>
-            Audience{" "}
-            <select value={audience} onChange={(e) => setAudience(e.target.value as Audience)}>
-              <option value="cloud">cloud (shared entries only)</option>
-              <option value="lan">lan (also lan-only and private)</option>
-            </select>
-          </label>
           <label>
             Budget{" "}
             <select value={budget} onChange={(e) => setBudget(Number(e.target.value))}>

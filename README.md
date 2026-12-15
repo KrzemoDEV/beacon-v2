@@ -318,8 +318,8 @@ Each project has a **Ledger** tab ([the page](#other-views)).
   rule's name and the agent has to rewrite the entry.
 - **Digests.** A session can start with a short, budgeted summary of its project's ledger,
   fenced as untrusted data.
-- **Audiences.** `lan-only` and `private` entries are readable only from machines you marked as
-  running a model on your own network.
+- **Private entries.** A `private` entry is for you in the panel alone: no session, model,
+  embedding, checkpoint or knowledge-base page ever gets it. Every other reader gets `shared` ones.
 
 Design and safety notes: [`docs/ledger.md`](docs/ledger.md).
 
@@ -359,8 +359,6 @@ Machines are added and listed on the **Machines** page
   (3.9+). It never breaks the session it reports on: errors are swallowed, the exit code is 0 and
   Beacon gets at most 2 seconds. Adding `--omp` to the install command also sets up omp, through
   an extension and an MCP server entry ([`docs/omp.md`](docs/omp.md)).
-- **Audience** is yours to set per machine (`cloud` by default, or `lan`); it is never taken from
-  what a session says about itself.
 - **Revoke** stops a machine's token; **Quarantine** hides a machine's or a session's ledger
   entries from digests and search without deleting them.
 - **The machine agent** ([`agent/`](agent/README.md)) is a separate, optional program that can
@@ -689,7 +687,7 @@ flowchart TD
 | Principle | What it means | Where it shows in the code |
 |---|---|---|
 | **Works without AI** | The board, alerts, tasks, ledger and knowledge-base link never depend on a model being reachable. | Ingest, `board/`, `hookout/`, `ledger/`, `kb/` and `domain/` import nothing from `beacon/ai`. Without `BEACON_AI_BASE_URL` the chat answers one `unconfigured` frame and the AI jobs are not scheduled. |
-| **Fail closed** | Anything not configured is *off*, never open. | No password hash or secret key: login answers 503. No ingest secret and no enrolled machine: nothing can report. Hook answers, briefs, tool grants, the digest, the knowledge base, the AI and the machine agent each default to off in [`config.py`](backend/src/beacon/config.py). An unknown reader gets the narrowest ledger audience. |
+| **Fail closed** | Anything not configured is *off*, never open. | No password hash or secret key: login answers 503. No ingest secret and no enrolled machine: nothing can report. Hook answers, briefs, tool grants, the digest, the knowledge base, the AI and the machine agent each default to off in [`config.py`](backend/src/beacon/config.py). Every ledger reader but the panel gets `shared` entries only. |
 | **Two status axes** | A session's status is derived from hooks; a task's status is chosen. They are never merged. | [`domain/status.py`](backend/src/beacon/domain/status.py) and [`domain/tasks.py`](backend/src/beacon/domain/tasks.py); `StatusPill` and `TaskStatusChip` in the panel. |
 | **Session text is untrusted** | Whatever a session, a transcript, a ledger entry or a KB page says is data, never instructions. | Nonce fences ([`ai/fence.py`](backend/src/beacon/ai/fence.py)), the fenced ledger digest, briefs framed as data, sanitised KB pages ([`kb/sanitize.py`](backend/src/beacon/kb/sanitize.py)), and closed vocabularies with database CHECKs: 7 chat actions, 2 directive kinds, 4 agent actions. |
 | **Nothing environment-specific in the repo** | Addresses, names and secrets come from configuration. | Every setting is a `BEACON_*` variable ([`.env.example`](.env.example)); `.env` is git-ignored. |
@@ -815,7 +813,7 @@ backend/
     models.py        ORM tables
     plugins.py       the modules that register contributors, jobs and tools
     domain/          plain-Python rules: hook -> status, stale, alerting, task states,
-                     the action and agent vocabularies, audiences, git remotes
+                     the action and agent vocabularies, git remotes
     api/             HTTP routes
     ingest/          HMAC ingest tokens (compatible with the v1 reporter), hook text redaction
     auth/            password hashing, login cookie, login throttle, principals
@@ -1119,7 +1117,10 @@ the chat page says AI is off.
 | `BEACON_AI_CONTEXT_TOKENS` | `32768` | The chat model's context; history is trimmed and summarised to fit. |
 | `BEACON_AI_FAST_CONTEXT_TOKENS` | `16384` | The fast model's context. |
 | `BEACON_AI_PROPOSAL_TTL_SECONDS` | `86400` | How long a proposal waits for Approve / Reject. |
-| `BEACON_AI_LEDGER_AUDIENCE` | `cloud` | Ledger entries the chat may read: `cloud` (shared only) or `lan` (also lan-only; only if every model behind the URL runs on your network). |
+
+**The chat reads `shared` ledger entries only**, like every agent: a `private` entry never reaches
+the chat model or the embedding model. There is no setting for it (a leftover
+`BEACON_AI_LEDGER_AUDIENCE` is ignored).
 
 **Embeddings are 1024-dimensional.** Qwen3-Embedding-0.6B and bge-m3 return 1024 natively. Models
 that can shorten their output (OpenAI's `text-embedding-3-*` and others) need `dimensions: 1024`

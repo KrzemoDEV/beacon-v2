@@ -106,8 +106,9 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 
 - Authentication: byte-safe constant-time comparisons, the Origin check, security headers, no
   public API docs.
-- Ledger: exactly one verdict per proposal; the reader's audience pinned to its machine and
-  chosen at enrollment; data derived from `lan-only` entries held back from `cloud` readers.
+- Ledger: exactly one verdict per proposal; what a reader may see decided by the server, never by
+  the client. (The per-machine `lan` / `cloud` audience of that time was later replaced by two
+  visibilities: `shared` for every reader, `private` for the panel only.)
 - Secrets: one scanner module, used on whole texts, with more shapes; credentials kept away from
   the model.
 - Knowledge base: edits made in the knowledge base get their own trust level (`kb`); external

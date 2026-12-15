@@ -50,7 +50,8 @@ CLIENT_TYPES: tuple[str, ...] = get_args(ClientType)
 DECIDABLE = frozenset(["decision", "convention"])
 
 DecisionStatus = Literal["proposed", "accepted", "rejected", "superseded"]
-Visibility = Literal["shared", "lan-only", "private"]
+# `private`: the panel only, never an agent or a model (ledger/queries.py).
+Visibility = Literal["shared", "private"]
 # "human" is a click by the logged-in owner in the panel; "kb" is an edit made in
 # the knowledge base, which anything with write access to it can make.
 Trust = Literal["human", "reviewed", "agent", "system", "kb"]

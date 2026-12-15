@@ -28,7 +28,6 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import get_settings
-from beacon.domain.audience import Audience
 from beacon.ledger import append, digest, events, partitions, queries
 from beacon.models import LedgerCounter, Project
 from beacon.worker.registry import periodic
@@ -37,9 +36,6 @@ log = logging.getLogger(__name__)
 
 DAY = 24 * 3600
 CHECKPOINT_SOURCE = "beacon://ledger/checkpoint"
-# Checkpoints are rendered for the most restrictive reader, so a checkpoint
-# can be shown to anybody.
-CHECKPOINT_AUDIENCE: Audience = "cloud"
 
 
 def payload_now(payload: dict[str, Any]) -> datetime:
@@ -141,19 +137,16 @@ async def checkpoint_project(
     covers = await queries.as_of(db, pid)
     current = [
         item.accepted
-        for item in await queries.current(
-            db, pid, audience=CHECKPOINT_AUDIENCE, subjects_with="accepted"
-        )
+        for item in await queries.current(db, pid, include_private=False, subjects_with="accepted")
         if item.accepted is not None
     ]
     pending = [
         item.pending
-        for item in await queries.current(
-            db, pid, audience=CHECKPOINT_AUDIENCE, subjects_with="pending"
-        )
+        for item in await queries.current(db, pid, include_private=False, subjects_with="pending")
         if item.pending is not None
     ]
-    questions = await queries.open_questions(db, pid, audience=CHECKPOINT_AUDIENCE)
+    # A checkpoint is an entry every agent reads: shared entries only.
+    questions = await queries.open_questions(db, pid, include_private=False)
     open_items = sorted([*pending, *questions], key=lambda e: e.seq)
     body = render_checkpoint(
         [digest.DigestLine.of(e) for e in sorted(current, key=lambda e: e.subject or "")],

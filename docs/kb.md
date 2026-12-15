@@ -113,9 +113,9 @@ its oldest findings first).
 
 ### Visibility
 
-The KB is a separate audience, `kb`, in the ledger queries: `shared` and `lan-only` entries are
-exported, **`private` entries never are**: they are excluded in the query itself, so no renderer can
-forget to filter them. A private decision gets no ADR page (the preview refuses it with 409).
+The KB export reads the ledger like every agent: `shared` entries are exported, **`private`
+entries never are**: they are excluded in the query itself, so no renderer can forget to filter
+them. A private decision gets no ADR page (the preview refuses it with 409).
 Entries that match a secret rule (the ledger's rules plus bearer headers and `token=`
 assignments) are left out one by one and counted; the panel shows "N entries withheld (possible
 secret)".
@@ -190,10 +190,9 @@ share conventions and decisions, not everything.
 
 **What Beacon cannot promise.** The pack is the only KB text Beacon adds. The model still sees
 whatever its tool reads: omp sends the files and commands of its own session to its provider, which
-Beacon neither sees nor controls. And the ledger digest a session receives is chosen by its
-*machine's* audience (`lan` or `cloud`), not by the model: a hosted model must run on a machine
-enrolled as `cloud` (the default), or it would be handed `lan-only` and `private` ledger entries
-too. See [`ledger.md`](ledger.md#visibility-and-audiences).
+Beacon neither sees nor controls. The ledger digest a session receives holds `shared` entries
+only, whatever model the session runs: a `private` entry never reaches any model. See
+[`ledger.md`](ledger.md#visibility).
 
 **On demand.** A session can ask for the same passages while it works: the MCP tool
 `knowledge_search` (session only; offered only with an embedding model), `beacon-log context

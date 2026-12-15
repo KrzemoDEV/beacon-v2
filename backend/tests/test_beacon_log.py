@@ -177,29 +177,30 @@ def test_the_wrapper_contract(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    app = AppClient(client, world(client, audience="lan"))  # this machine runs the local model
-    client.post(
-        "/api/ledger/entries",
-        json={
-            "id": cli.new_ulid(),
-            "type": "finding",
-            "summary": "LAN detail",
-            "visibility": "lan-only",
-        },
-        headers={"Authorization": f"Bearer {app.token}", "X-Beacon-Session": "s-1"},
-    )
+    app = AppClient(client, world(client))
+    for summary, visibility in (("Shared detail", "shared"), ("Owner-only detail", "private")):
+        client.post(
+            "/api/ledger/entries",
+            json={
+                "id": cli.new_ulid(),
+                "type": "finding",
+                "summary": summary,
+                "visibility": visibility,
+            },
+            headers={"Authorization": f"Bearer {app.token}", "X-Beacon-Session": "s-1"},
+        )
     # 1. A local model's wrapper starts a session in the repo and reads the
-    #    LAN digest. The session gets its project from the git remote.
+    #    digest, sized for its small context. The session gets its project
+    #    from the git remote.
     monkeypatch.setattr(cli.reporter, "git_info", lambda cwd, hook: {"git_remote": REMOTE})
     monkeypatch.setattr(cli.reporter, "MACHINE", "mac-mini")  # ~/.beacon/env sets it
     monkeypatch.chdir(tmp_path)
     assert (
-        cli.main(["digest", "--tool", "local-llm", "--start-session", "--audience", "lan"], app)
-        == 0
+        cli.main(["digest", "--tool", "local-llm", "--start-session", "--budget", "5000"], app) == 0
     )
     captured = capsys.readouterr()
     session = captured.err.split("beacon-session-id: ")[1].strip()
-    assert "LAN detail" in captured.out and "audience lan" in captured.out
+    assert "Shared detail" in captured.out and "Owner-only detail" not in captured.out
     assert fetch(settings, "SELECT tool FROM sessions WHERE session_id = :s", s=session) == [
         ("local-llm",)
     ]

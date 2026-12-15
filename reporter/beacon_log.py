@@ -9,7 +9,7 @@ which loads ~/.beacon/env first).
     beacon-log append finding "The cache key ignores the locale" --session ID
     beacon-log append decision "Pool size 8" --subject db/pool --session ID
     beacon-log digest --session ID              the project's digest (text)
-    beacon-log digest --tool local-llm --start-session --audience lan
+    beacon-log digest --tool local-llm --start-session --budget 5000
     beacon-log tail --session ID [--after-seq N] [--json]
     beacon-log context "how do we write tests here" --session ID
     MODEL | beacon-log append --from-model-output - --session ID
@@ -23,7 +23,7 @@ Beacon checks that the session was reported by this machine (its token is in
 
 The wrapper contract for models without tools (docs/ledger.md):
 
-1. ``beacon-log digest --tool local-llm --start-session --audience lan``
+1. ``beacon-log digest --tool local-llm --start-session --budget 5000``
    registers a session, prints the digest on stdout and
    ``beacon-session-id: <id>`` on stderr;
 2. the wrapper puts the digest before the prompt and asks the model to end
@@ -69,7 +69,8 @@ import beacon_reporter as reporter  # noqa: E402
 CLIENT_TYPES = ("finding", "decision", "convention", "question", "answer", "status", "handoff")
 DECIDABLE = ("decision", "convention")
 CONFIDENCES = ("low", "medium", "high")
-VISIBILITIES = ("shared", "lan-only", "private")
+# `private`: only the human in the Beacon panel reads it, never an agent.
+VISIBILITIES = ("shared", "private")
 MAX_SUMMARY = 200
 MAX_TEXT = 8000
 MAX_ITEMS = 20
@@ -341,8 +342,6 @@ def cmd_digest(args: argparse.Namespace, client: Client) -> int:
         session = require_session(args)
     print(f"beacon-session-id: {session}", file=sys.stderr)
     query: dict[str, str] = {"advance": "false" if args.no_advance else "true"}
-    if args.audience:
-        query["audience"] = args.audience
     if args.budget:
         query["budget_chars"] = str(args.budget)
     path = "/api/ledger/digest?" + urllib.parse.urlencode(query)
@@ -445,7 +444,6 @@ def build_parser() -> argparse.ArgumentParser:
     digest = sub.add_parser("digest", help="print the project's digest")
     digest.add_argument("--tool", default="claude-code", help="the tool this session runs")
     digest.add_argument("--start-session", action="store_true", help="register a new session first")
-    digest.add_argument("--audience", choices=["cloud", "lan"])
     digest.add_argument("--budget", type=int, help="characters (default: by tool)")
     digest.add_argument(
         "--no-advance", action="store_true", help="do not mark these entries as read"

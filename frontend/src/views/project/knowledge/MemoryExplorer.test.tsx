@@ -248,7 +248,7 @@ test("a chunk search would skip says why", async () => {
             kind: "ledger_entry",
             visibility: "private",
             embedded: false,
-            excluded: ["retracted", "audience"],
+            excluded: ["retracted", "private"],
           }),
         ],
         next_before: null,
@@ -264,7 +264,7 @@ test("a chunk search would skip says why", async () => {
   );
   expect(within(item).getByText("hidden from chat")).toHaveAttribute(
     "title",
-    expect.stringMatching(/audience/),
+    expect.stringMatching(/private/),
   );
   expect(within(item).getByText("private")).toBeInTheDocument();
   expect(within(item).getByText("waiting for the worker")).toBeInTheDocument();

@@ -77,7 +77,7 @@ async def inventory(db: AsyncSession, settings: Settings, project_id: str) -> In
         tasks=await _tasks(db, project_id),
         ledger=await _ledger(db, project_id),
         kb_pages=await _kb_pages(db, project_id),
-        memory=await _memory(db, settings, project_id),
+        memory=await _memory(db, project_id),
         memory_without_project=await db.scalar(
             select(func.count()).select_from(Embedding).where(Embedding.project_id.is_(None))
         )
@@ -132,7 +132,7 @@ async def _kb_pages(db: AsyncSession, project_id: str) -> KbPageCount:
     return KbPageCount(shared=shared, not_shared=not_shared)
 
 
-async def _memory(db: AsyncSession, settings: Settings, project_id: str) -> list[MemoryCount]:
+async def _memory(db: AsyncSession, project_id: str) -> list[MemoryCount]:
     # count(col) skips NULLs: the chunks that have their embedding. Skipped is
     # the memory view's own predicate, so the count and the list agree.
     sql = f"""
@@ -146,7 +146,7 @@ async def _memory(db: AsyncSession, settings: Settings, project_id: str) -> list
         GROUP BY e.source_kind
     """
     rows = await db.execute(
-        text(sql), {"pid": project_id, "vis": visibilities(settings.ai_ledger_audience)}
+        text(sql), {"pid": project_id, "vis": visibilities(include_private=False)}
     )
     counts = [
         MemoryCount(

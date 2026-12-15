@@ -32,7 +32,7 @@ class KbPointers:
         project = await ctx.db.get(Project, project_id)
         if project is None or project.kb_path is None:
             return None
-        text = await knowledge.project_knowledge(ctx.db, project_id, budget, ctx.principal.audience)
+        text = await knowledge.project_knowledge(ctx.db, project_id, budget)
         return HookContribution(context=text) if text else None
 
 

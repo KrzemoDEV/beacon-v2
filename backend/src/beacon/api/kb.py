@@ -120,7 +120,9 @@ async def adr_preview(slug: str, seq: int, db: Db, kb: Kb, settings: SettingsDep
     project = await projects.get_by_slug(db, slug)
     if project.kb_path is None:
         raise Conflict(f"project {slug!r} has no KB path")
-    entry = (await queries.entries_by_seq(db, project.project_id, [seq], audience=None)).get(seq)
+    # The panel reads the private one too, so it can say why there is no page.
+    found = await queries.entries_by_seq(db, project.project_id, [seq], include_private=True)
+    entry = found.get(seq)
     if entry is None or entry.type not in ("decision", "convention"):
         raise NotFound(f"no decision #{seq} in {slug!r}")
     if entry.visibility == "private":

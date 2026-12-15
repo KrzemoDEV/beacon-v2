@@ -22,9 +22,7 @@ def ledger(settings: Settings) -> Settings:
     project_id = make_project(settings, "demo")
     writer = agent(settings, project_id)
     add(settings, writer, project_id, summary="the build uses uv and ruff")
-    add(
-        settings, writer, project_id, summary="LAN-only note about the build", visibility="lan-only"
-    )
+    add(settings, writer, project_id, summary="Private note about the build", visibility="private")
     add(settings, writer, project_id, summary=INJECTION[:200])
     return settings
 
@@ -38,23 +36,20 @@ def test_ledger_tools_are_always_offered_search_kb_only_when_configured(
     assert "search_kb" in names(on)
 
 
-def test_ledger_search_is_fenced_and_cloud_only_by_default(ledger: Settings) -> None:
+def test_ledger_search_is_fenced_and_leaves_out_private_entries(ledger: Settings) -> None:
     out = run_tool(ledger, "ledger_search", json.dumps({"query": "build", "project": "demo"}))
     assert out.ok and out.untrusted
     assert "<<<UNTRUSTED:ledger:" in out.content
     assert "the build uses uv and ruff" in out.content
-    # lan-only entries stay out of what a cloud model reads.
-    assert "LAN-only note" not in out.content
-    lan = ledger.model_copy(update={"ai_ledger_audience": "lan"})
-    out = run_tool(lan, "ledger_search", json.dumps({"query": "build", "project": "demo"}))
-    assert "LAN-only note" in out.content
+    # A private entry never reaches the chat model.
+    assert "Private note" not in out.content
 
 
 def test_ledger_digest(ledger: Settings) -> None:
     out = run_tool(ledger, "ledger_digest", json.dumps({"project": "demo"}))
     assert out.ok and out.untrusted
     assert "the build uses uv and ruff" in out.content
-    assert "LAN-only note" not in out.content
+    assert "Private note" not in out.content
     # The injected entry is inside the fence, its fake end marker broken up.
     assert INJECTION[:200] not in out.content
     assert len(out.content) <= read.fence.MAX_TOOL_CHARS

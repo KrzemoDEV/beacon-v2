@@ -46,7 +46,7 @@ from beacon.errors import Conflict, NotFound
 from beacon.kb import events, frontmatter, guard, paths, sanitize, writes
 from beacon.kb.base import KbConflict, KbError, KnowledgeBase
 from beacon.ledger import append, queries, review
-from beacon.ledger.queries import Entry, ReadAudience
+from beacon.ledger.queries import Entry
 from beacon.models import KbAdrRequest, LedgerCurrent, Project
 from beacon.worker import jobs
 
@@ -59,7 +59,6 @@ NUMBER_TRIES = 5
 # How many of the newest ADRs a retry reads to find its own earlier page.
 MARKER_CHECK = 3
 MARKER = "beacon-entry"
-KB_AUDIENCE: ReadAudience = "kb"
 
 BUILTIN_TEMPLATE = """---
 frontmatter:
@@ -343,7 +342,7 @@ class Draft:
 async def _entries(db: AsyncSession, request: KbAdrRequest) -> tuple[Entry, Entry | None]:
     accepted = (
         await queries.entries_by_seq(
-            db, request.project_id, [request.ledger_seq], audience=KB_AUDIENCE
+            db, request.project_id, [request.ledger_seq], include_private=False
         )
     ).get(request.ledger_seq)
     if accepted is None or accepted.retracted or accepted.quarantined:
@@ -355,7 +354,7 @@ async def _entries(db: AsyncSession, request: KbAdrRequest) -> tuple[Entry, Entr
             request.project_id,
             accepted.derived_from[0],
             now=accepted.recorded_at,
-            audience=KB_AUDIENCE,
+            include_private=False,
             include_hidden=False,
         )
     return accepted, proposal

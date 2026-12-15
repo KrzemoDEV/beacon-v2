@@ -75,7 +75,12 @@ def _require_human(actor: Principal) -> None:
 
 async def _entry(db: AsyncSession, project: Project, entry_id: str) -> queries.Entry:
     entry = await queries.get_entry(
-        db, project.project_id, entry_id.strip().upper(), now=utcnow(), include_hidden=True
+        db,
+        project.project_id,
+        entry_id.strip().upper(),
+        now=utcnow(),
+        include_private=True,
+        include_hidden=True,
     )
     if entry is None:
         raise NotFound(f"no entry {entry_id!r} in {project.slug!r}")
@@ -110,7 +115,7 @@ async def _decide(
         db,
         project.project_id,
         [proposal.id],
-        audience=None,
+        include_private=True,
         up_to_seq=next_seq,
         include_hidden=True,
     ):

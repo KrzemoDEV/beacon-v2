@@ -95,36 +95,37 @@ Every entry is text an agent wrote and is treated as data, never as instructions
 - **Quarantine.** The panel can quarantine a machine or a session: its entries stay (append-only)
   but drop out of digests, search and checkpoints, and are marked in the panel.
 
-## Visibility and audiences
+## Visibility
 
-| Visibility | Panel | `lan` audience | `cloud` audience |
-|---|---|---|---|
-| `shared` | yes | yes | yes |
-| `lan-only` | yes | yes | no |
-| `private` | yes | yes | no |
+| Visibility | Panel (you) | Every other reader |
+|---|---|---|
+| `shared` (default) | yes | yes |
+| `private` | yes | no |
 
-A reader's audience is a property of its **machine**, chosen by you when the machine is enrolled
-(**Add machine → Audience**) and changeable in the machine list. It is `cloud` unless you say `lan`:
-a machine whose sessions run a model on your own network may see what a hosted model must not.
-It is never taken from anything a session reports about itself (the `tool` field, say), because a
-prompt-injected agent could simply claim to be a local model. A client may ask for a narrower
-audience, never a wider one. The v1 shared ingest secret has no machine behind it and always reads
-`cloud`. Machines enrolled before this setting existed are `cloud`: set `lan` for the ones that run
-a local model. Treat a machine token as a project-wide credential: any session on that machine can
-read and write the ledger of any project its repository maps to. Checkpoints are rendered for the
-`cloud` audience, so they never carry `lan-only` or `private` text. `private` entries are meant to
-stay out of any later export (for example to a knowledge base).
+"Every other reader" is every session on every machine (REST, MCP, `beacon-log`, the SessionStart
+digest), Beacon's chat and its embedding model, checkpoints and the knowledge-base export. A
+`private` entry is for you alone: it never reaches a model's context, an embedding, a checkpoint
+or a KB page, and no ADR page is made from a private decision. The filter sits in the query every
+reader goes through, so a private entry is not even loaded for any of them. A verdict on a private
+proposal, and the entry written when a KB page is retired, take the visibility of the entry they
+are about.
+
+There is nothing to configure and nothing a client can ask for: a session reads `shared` entries,
+whatever it claims about itself. Treat a machine token as a project-wide credential: any session
+on that machine can read and write the ledger of any project its repository maps to. A client that
+still sends the old `lan-only` value gets a 422 that names the two valid ones (see
+[`operations.md`](operations.md#upgrade) for what the upgrade did with stored `lan-only` entries).
 
 ## Digests
 
-A digest is a plain-text, budgeted summary: header (project, seq, checkpoint, git commit, audience,
+A digest is a plain-text, budgeted summary: header (project, seq, checkpoint, git commit,
 the session's id), Beacon's one-line how-to-write instruction, then the fenced entries in three
 sections, in priority order: decisions and conventions a human accepted; open questions and
 proposed decisions; entries new since this reader's cursor, newest first (status entries only
 while fresh). An entry appears once, in its first section. When the budget runs out the rest is
 counted in a footer (`K older entries omitted`). Budgets in characters: Claude Code and omp 10000,
-Codex 8000, other CLIs 6000, `lan` machines 5000; a client may ask for less (at least
-500).
+Codex 8000, other CLIs 6000; a client may ask for less (at least 500), which is how a wrapper fits
+a local model's small context (`--budget`).
 
 Rendering is a pure function of a frozen input (golden-file tested), so the same ledger always
 renders the same digest. Reading a digest may advance the reader's cursor (`session:<id>`, or
@@ -147,7 +148,7 @@ A task brief from the board (`docs/board.md`) always ends by pointing the sessio
 
 A local or API model that cannot run commands is wrapped by a script. The contract:
 
-1. `beacon-log digest --tool <tool> --start-session --audience lan` registers a new session for
+1. `beacon-log digest --tool <tool> --start-session [--budget N]` registers a new session for
    the current git repository, prints the digest on stdout and `beacon-session-id: <id>` on
    stderr.
 2. The wrapper puts the digest before its prompt and asks the model to end its answer with at most

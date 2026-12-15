@@ -1009,7 +1009,7 @@
               "enum": [
                 "retracted",
                 "quarantined",
-                "audience",
+                "private",
                 "not_shared"
               ],
               "type": "string"
@@ -1128,7 +1128,7 @@
               "enum": [
                 "retracted",
                 "quarantined",
-                "audience",
+                "private",
                 "not_shared"
               ],
               "type": "string"
@@ -1777,15 +1777,6 @@
       },
       "EnrollmentCreate": {
         "properties": {
-          "audience": {
-            "default": "cloud",
-            "enum": [
-              "cloud",
-              "lan"
-            ],
-            "title": "Audience",
-            "type": "string"
-          },
           "base_url": {
             "anyOf": [
               {
@@ -2013,7 +2004,6 @@
             "default": "shared",
             "enum": [
               "shared",
-              "lan-only",
               "private"
             ],
             "title": "Visibility",
@@ -3671,35 +3661,10 @@
         "title": "MachineIdentity",
         "type": "object"
       },
-      "MachinePatch": {
-        "properties": {
-          "audience": {
-            "enum": [
-              "cloud",
-              "lan"
-            ],
-            "title": "Audience",
-            "type": "string"
-          }
-        },
-        "required": [
-          "audience"
-        ],
-        "title": "MachinePatch",
-        "type": "object"
-      },
       "MachineSummary": {
         "properties": {
           "agent": {
             "$ref": "#/components/schemas/AgentStatus"
-          },
-          "audience": {
-            "enum": [
-              "cloud",
-              "lan"
-            ],
-            "title": "Audience",
-            "type": "string"
           },
           "enrolled_at": {
             "format": "date-time",
@@ -3757,7 +3722,6 @@
           "enrolled_at",
           "last_seen_at",
           "revoked_at",
-          "audience",
           "agent"
         ],
         "title": "MachineSummary",
@@ -7873,7 +7837,7 @@
         "operationId": "digest_own_api_ledger_digest_get",
         "parameters": [
           {
-            "description": "characters; default by tool (codex 8000, local models 5000, else 6000)",
+            "description": "characters; default by tool (codex 8000, else 6000)",
             "in": "query",
             "name": "budget_chars",
             "required": false,
@@ -7888,28 +7852,8 @@
                   "type": "null"
                 }
               ],
-              "description": "characters; default by tool (codex 8000, local models 5000, else 6000)",
+              "description": "characters; default by tool (codex 8000, else 6000)",
               "title": "Budget Chars"
-            }
-          },
-          {
-            "in": "query",
-            "name": "audience",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "cloud",
-                    "lan"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Audience"
             }
           },
           {
@@ -8048,26 +7992,6 @@
               ],
               "description": "comma-separated types",
               "title": "Types"
-            }
-          },
-          {
-            "in": "query",
-            "name": "audience",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "cloud",
-                    "lan"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Audience"
             }
           },
           {
@@ -8757,59 +8681,6 @@
           }
         },
         "summary": "List Machines",
-        "tags": [
-          "machines"
-        ]
-      }
-    },
-    "/api/machines/{machine_id}": {
-      "patch": {
-        "description": "Change which ledger audience a machine's sessions read. Only the panel\nuser can: a machine cannot widen its own.",
-        "operationId": "update_machine_api_machines__machine_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "machine_id",
-            "required": true,
-            "schema": {
-              "title": "Machine Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MachinePatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MachineSummary"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Machine",
         "tags": [
           "machines"
         ]
@@ -9858,26 +9729,6 @@
           },
           {
             "in": "query",
-            "name": "audience",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "cloud",
-                    "lan"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Audience"
-            }
-          },
-          {
-            "in": "query",
             "name": "session_id",
             "required": false,
             "schema": {
@@ -9974,7 +9825,7 @@
             }
           },
           {
-            "description": "characters; default by tool (codex 8000, local models 5000, else 6000)",
+            "description": "characters; default by tool (codex 8000, else 6000)",
             "in": "query",
             "name": "budget_chars",
             "required": false,
@@ -9989,28 +9840,8 @@
                   "type": "null"
                 }
               ],
-              "description": "characters; default by tool (codex 8000, local models 5000, else 6000)",
+              "description": "characters; default by tool (codex 8000, else 6000)",
               "title": "Budget Chars"
-            }
-          },
-          {
-            "in": "query",
-            "name": "audience",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "cloud",
-                    "lan"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Audience"
             }
           },
           {
@@ -10106,7 +9937,7 @@
     },
     "/api/projects/{slug}/ledger/entries": {
       "get": {
-        "description": "Entries after `after_seq` (both the permanent log and live status\nentries), filtered by type, machine, session and the caller's audience.",
+        "description": "Entries after `after_seq` (both the permanent log and live status\nentries), filtered by type, machine and session.",
         "operationId": "tail_api_projects__slug__ledger_entries_get",
         "parameters": [
           {
@@ -10158,26 +9989,6 @@
               ],
               "description": "comma-separated types",
               "title": "Types"
-            }
-          },
-          {
-            "in": "query",
-            "name": "audience",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "cloud",
-                    "lan"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Audience"
             }
           },
           {

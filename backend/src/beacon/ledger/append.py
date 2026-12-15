@@ -278,8 +278,10 @@ async def _append(
 ) -> Appended:
     seq = await lock_counter(db, project_id)
 
-    # now=EPOCH: an expired status entry still owns its id.
-    existing = await queries.get_entry(db, project_id, content["id"], now=EPOCH)
+    # now=EPOCH: an expired status entry still owns its id; so does a private one.
+    existing = await queries.get_entry(
+        db, project_id, content["id"], now=EPOCH, include_private=True
+    )
     if existing is not None:
         if existing.source == provenance.source:
             return Appended(entry=existing, duplicate=True)

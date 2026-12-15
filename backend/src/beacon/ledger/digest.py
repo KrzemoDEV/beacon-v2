@@ -32,7 +32,6 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.domain.audience import Audience
 from beacon.ledger import queries
 from beacon.ledger.queries import Entry
 from beacon.models import LedgerCursor, Project
@@ -46,8 +45,6 @@ MAX_BUDGET = 10_000
 MIN_BUDGET = 500
 CLI_DEFAULT_BUDGET = 6_000
 CODEX_BUDGET = 8_000
-# Leaves room for the task itself in a 16k-token local model.
-LOCAL_MODEL_BUDGET = 5_000
 
 # How many tail entries are loaded at most; the footer counts the rest.
 TAIL_LOAD = 150
@@ -58,9 +55,7 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _SPACES = re.compile(r"\s+")
 
 
-def default_budget(tool: str | None, audience: Audience) -> int:
-    if audience == "lan":  # a local model: a small context window
-        return LOCAL_MODEL_BUDGET
+def default_budget(tool: str | None) -> int:
     if tool == "codex":
         return CODEX_BUDGET
     return CLI_DEFAULT_BUDGET
@@ -101,7 +96,6 @@ class DigestLine:
 class DigestInputs:
     slug: str
     as_of_seq: int
-    audience: str
     budget: int
     session_id: str | None
     git_head: str | None
@@ -148,7 +142,6 @@ def header(inputs: DigestInputs) -> str:
         parts.append(f"checkpoint #{inputs.checkpoint_seq}")
     if inputs.git_head:
         parts.append(f"commit {clean(inputs.git_head, 40)}")
-    parts.append(f"audience {inputs.audience}")
     if session_id := _plain_id(inputs.session_id):
         parts.append(f"your session id {session_id}")
     return " · ".join(parts)
@@ -277,13 +270,14 @@ async def build_digest(
     db: AsyncSession,
     project: Project,
     *,
-    audience: Audience,
     budget: int,
     consumer_ids: Sequence[str] = (),
     session_id: str | None = None,
     git_head: str | None = None,
     now: datetime | None = None,
 ) -> Digest:
+    """The digest every agent reads. It holds ``shared`` entries only, never a
+    ``private`` one, whoever asks (the panel's preview included)."""
     now = now or datetime.now(UTC)
     pid = project.project_id
     as_of = await queries.as_of(db, pid)
@@ -291,15 +285,15 @@ async def build_digest(
 
     accepted = [
         item.accepted
-        for item in await queries.current(db, pid, audience=audience, subjects_with="accepted")
+        for item in await queries.current(db, pid, include_private=False, subjects_with="accepted")
         if item.accepted is not None and item.accepted.seq <= as_of
     ]
     pending = [
         item.pending
-        for item in await queries.current(db, pid, audience=audience, subjects_with="pending")
+        for item in await queries.current(db, pid, include_private=False, subjects_with="pending")
         if item.pending is not None and item.pending.seq <= as_of
     ]
-    questions = await queries.open_questions(db, pid, audience=audience)
+    questions = await queries.open_questions(db, pid, include_private=False)
     open_items = sorted([e for e in [*pending, *questions] if e.seq <= as_of], key=lambda e: -e.seq)
     tail = [
         e
@@ -309,7 +303,7 @@ async def build_digest(
             now=now,
             after_seq=cursor,
             limit=TAIL_LOAD,
-            audience=audience,
+            include_private=False,
             newest_first=True,
         )
         if e.seq <= as_of
@@ -320,15 +314,14 @@ async def build_digest(
         db,
         pid,
         [e.id for e in tail if e.status == "proposed"],
-        audience=audience,
+        include_private=False,
         up_to_seq=as_of,
     )
-    total = await queries.count_after(db, pid, now=now, after_seq=cursor, audience=audience)
-    checkpoint = await queries.latest_checkpoint(db, pid, audience=audience)
+    total = await queries.count_after(db, pid, now=now, after_seq=cursor, include_private=False)
+    checkpoint = await queries.latest_checkpoint(db, pid, include_private=False)
     inputs = DigestInputs(
         slug=project.slug,
         as_of_seq=as_of,
-        audience=audience,
         budget=max(0, min(budget, MAX_BUDGET)),
         session_id=session_id,
         git_head=git_head,

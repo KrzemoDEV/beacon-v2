@@ -168,7 +168,7 @@ test("the tabs mark the open one, and a tab opens in the URL", async () => {
   routeFetch({
     "GET /api/projects/demo": () => json(200, project()),
     "GET /api/sessions?project=demo": () => json(200, []),
-    "GET /api/projects/demo/ledger/digest?audience=cloud&budget_chars=6000": () =>
+    "GET /api/projects/demo/ledger/digest?budget_chars=6000": () =>
       new Response("digest text"),
   });
   const { router } = renderWithProviders("/projects/demo");

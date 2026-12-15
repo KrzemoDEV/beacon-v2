@@ -13,7 +13,6 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
 from beacon.limits import DEFAULT_MAX_BODY_BYTES
 from beacon.security import origin_of
 
@@ -194,10 +193,6 @@ class Settings(BaseSettings):
     # How long a proposal waits for a click before it expires
     # (answer_permission uses permission_answer_ttl_seconds instead).
     ai_proposal_ttl_seconds: int = Field(default=86_400, ge=60)
-    # Which agent-ledger entries the chat model may read: "cloud" (shared
-    # only) unless every model behind ai_base_url runs inside your network,
-    # in which case "lan" also lets it read lan-only and private entries.
-    ai_ledger_audience: Audience = DEFAULT_AUDIENCE
 
     # --- machine agent (docs/agent.md) -----------------------------------------
     # The master switch for beacon-agent connections. Off: /api/agent/ws

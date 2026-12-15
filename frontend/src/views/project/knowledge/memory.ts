@@ -27,9 +27,9 @@ export const EXCLUSIONS: Record<MemoryExclusion, { label: string; why: string }>
     label: "quarantined",
     why: "The machine or session that wrote the entry is quarantined, so search skips it until the quarantine is lifted.",
   },
-  audience: {
+  private: {
     label: "hidden from chat",
-    why: "Its visibility is above what the chat's audience may read (BEACON_AI_LEDGER_AUDIENCE), so the chat's search skips it.",
+    why: "The ledger entry is private: only you read it here, so the chat's search skips it.",
   },
   not_shared: {
     label: "not shared",

@@ -19,7 +19,6 @@ from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
 from beacon.errors import Invalid
 from beacon.ids import new_id
 from beacon.models import AgentConnection, Enrollment, Machine
@@ -51,9 +50,6 @@ def base_url(request: Request, settings: Settings) -> str:
 
 
 class EnrollmentCreate(BaseModel):
-    # The ledger audience of the machine this invitation creates: `lan` only
-    # for a machine that runs a model inside your network.
-    audience: Audience = DEFAULT_AUDIENCE
     # Where the machine reaches Beacon, when that differs from BEACON_PUBLIC_URL
     # (an IP address, say, when the machine cannot resolve or trust the name).
     base_url: str | None = Field(default=None, max_length=300)
@@ -82,7 +78,6 @@ class MachineSummary(BaseModel):
     enrolled_at: datetime
     last_seen_at: datetime | None
     revoked_at: datetime | None
-    audience: Audience
     # The machine agent (PLAN-009): opt-in, presence, what it can do.
     agent: AgentStatus
 
@@ -97,7 +92,6 @@ def _summary(
         enrolled_at=row.enrolled_at,
         last_seen_at=row.last_seen_at,
         revoked_at=row.revoked_at,
-        audience=row.audience,
         agent=AgentStatus.build(row, conn, now, settings.agent_enabled),
     )
 
@@ -134,16 +128,9 @@ async def create_enrollment(
         token_hash=machines.hash_token(token),
         created_at=now,
         expires_at=now + machines.ENROLLMENT_TTL,
-        audience=(body or EnrollmentCreate()).audience,
     )
     db.add(enrollment)
-    audit.record(
-        db,
-        actor,
-        "machine.enrollment_create",
-        target=enrollment.enrollment_id,
-        payload={"audience": enrollment.audience},
-    )
+    audit.record(db, actor, "machine.enrollment_create", target=enrollment.enrollment_id)
     await db.commit()
     return EnrollmentCreated(
         token=token,
@@ -181,32 +168,6 @@ async def revoke_machine(
         # any, closes when this commits (4401).
         await dispatch.refuse_open_for_machine(db, machine_id, row.revoked_at)
         await request_close(db, machine_id, CLOSE_REVOKED)
-        await db.commit()
-    return await machine_summary(db, row, settings)
-
-
-class MachinePatch(BaseModel):
-    audience: Audience
-
-
-@panel.patch("/machines/{machine_id}", response_model=MachineSummary)
-async def update_machine(
-    machine_id: str, body: MachinePatch, db: Db, settings: SettingsDep, actor: HumanPrincipal
-) -> MachineSummary:
-    """Change which ledger audience a machine's sessions read. Only the panel
-    user can: a machine cannot widen its own."""
-    row = await db.get(Machine, machine_id)
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown machine")
-    if row.audience != body.audience:
-        row.audience = body.audience
-        audit.record(
-            db,
-            actor,
-            "machine.audience_set",
-            target=machine_id,
-            payload={"name": row.name, "audience": body.audience},
-        )
         await db.commit()
     return await machine_summary(db, row, settings)
 

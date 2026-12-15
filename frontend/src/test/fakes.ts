@@ -170,7 +170,6 @@ export function machine(overrides: Partial<MachineSummary> = {}): MachineSummary
     enrolled_at: "2026-11-21T10:00:00Z",
     last_seen_at: null,
     revoked_at: null,
-    audience: "cloud",
     agent: { enabled: false, available: true, state: "not_installed" },
     ...overrides,
   };

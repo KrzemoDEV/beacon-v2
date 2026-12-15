@@ -1,11 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  type Audience,
-  DECIDABLE,
-  type LedgerEntry,
-  type TailParams,
-  ledgerApi,
-} from "./api/ledger";
+import { DECIDABLE, type LedgerEntry, type TailParams, ledgerApi } from "./api/ledger";
 
 // Everything under ["ledger"]: a `ledger` frame from the stream (ids only)
 // invalidates the lot and whatever is on screen is re-read.
@@ -14,8 +8,8 @@ export const ledgerEntriesKey = (slug: string, params: TailParams) =>
   ["ledger", slug, "entries", params] as const;
 export const ledgerSearchKey = (slug: string, q: string) => ["ledger", slug, "search", q] as const;
 export const ledgerCurrentKey = (slug: string) => ["ledger", slug, "current"] as const;
-export const ledgerDigestKey = (slug: string, audience: Audience, budget: number) =>
-  ["ledger", slug, "digest", audience, budget] as const;
+export const ledgerDigestKey = (slug: string, budget: number) =>
+  ["ledger", slug, "digest", budget] as const;
 export const reviewKey = ["ledger", "review"] as const;
 export const ledgerHealthKey = ["ledger", "health"] as const;
 export const quarantinesKey = ["ledger", "quarantine"] as const;
@@ -39,10 +33,10 @@ export function useLedgerCurrent(slug: string) {
   return useQuery({ queryKey: ledgerCurrentKey(slug), queryFn: () => ledgerApi.current(slug) });
 }
 
-export function useDigestPreview(slug: string, audience: Audience, budget: number) {
+export function useDigestPreview(slug: string, budget: number) {
   return useQuery({
-    queryKey: ledgerDigestKey(slug, audience, budget),
-    queryFn: () => ledgerApi.digest(slug, audience, budget),
+    queryKey: ledgerDigestKey(slug, budget),
+    queryFn: () => ledgerApi.digest(slug, budget),
   });
 }
 

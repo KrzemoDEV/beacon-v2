@@ -152,7 +152,7 @@ async def search(
         "pid": project_id,
         "since": since,
         "kinds": kinds,
-        "vis": visibilities(settings.ai_ledger_audience),
+        "vis": visibilities(include_private=False),
         "limit": min(limit, MAX_RESULTS),
     }
     if vector is not None:

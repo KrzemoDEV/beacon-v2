@@ -1,4 +1,4 @@
-"""The ledger REST API: the session principal, scope, audience, idempotency."""
+"""The ledger REST API: the session principal, scope, visibility, idempotency."""
 
 from collections.abc import Iterator
 
@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from beacon.config import Settings
 from beacon.main import create_app
 from tests.conftest import auth_for, make_event, post_event, unlink_session
-from tests.ledger_helpers import body, lan_machine, login, logout, s_headers, world
+from tests.ledger_helpers import REMOTE, body, login, logout, s_headers, world
 
 URL = "/api/projects/demo/ledger/entries"
 
@@ -82,32 +82,45 @@ def test_a_session_uses_only_its_own_project(client: TestClient, settings: Setti
     assert own.status_code == 201 and own.json()["project"] == "demo"
 
 
-def test_lan_only_is_hidden_from_cloud_sessions(client: TestClient) -> None:
+def test_private_entries_are_hidden_from_every_session(client: TestClient) -> None:
     token = world(client)
     client.post(URL, json=body(summary="shared note"), headers=s_headers(token))
-    client.post(
-        URL,
-        json=body(summary="internal address note", visibility="lan-only"),
-        headers=s_headers(token),
-    )
-    client.post(
-        URL, json=body(summary="private note", visibility="private"), headers=s_headers(token)
-    )
+    secret = body(summary="private note", visibility="private")
+    client.post(URL, json=secret, headers=s_headers(token))
+    decision = body(
+        type="decision", subject="db/hidden", status="proposed", summary="private plan",
+        visibility="private",
+    )  # fmt: skip
+    client.post(URL, json=decision, headers=s_headers(token))
 
-    cloud = client.get(URL, headers=s_headers(token)).json()
-    assert [e["summary"] for e in cloud] == ["shared note"]
-    asking = client.get(f"{URL}?audience=lan", headers=s_headers(token))
-    assert asking.status_code == 403
+    tail = client.get(URL, headers=s_headers(token)).json()
+    one = client.get(f"{URL}/{secret['id']}", headers=s_headers(token))
+    current = client.get("/api/projects/demo/ledger/current", headers=s_headers(token)).json()
+    found = client.get("/api/ledger/search?q=private", headers=s_headers(token)).json()
+    # An old client still asking for the wide audience gets the same answer.
+    asking = client.get(f"{URL}?audience=lan", headers=s_headers(token)).json()
 
-    # A session of a machine enrolled for the lan audience is "lan".
-    lan_token = lan_machine(client)
-    lan = client.get(URL, headers=s_headers(lan_token, "s-local")).json()
-    assert len(lan) == 3
-    narrowed = client.get(f"{URL}?audience=cloud", headers=s_headers(lan_token, "s-local")).json()
-    assert len(narrowed) == 1
-
+    assert [e["summary"] for e in tail] == ["shared note"]
+    assert one.status_code == 404
+    assert current == []
+    assert found == []
+    assert asking == tail
     login(client)
     assert len(client.get(URL).json()) == 3  # the panel sees everything
+    assert client.get(f"{URL}/{secret['id']}").status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/api/ledger/digest", "/api/ledger/entries"])
+def test_the_shared_hmac_secret_cannot_act_as_a_session_on_the_ledger(
+    client: TestClient, path: str
+) -> None:
+    # A v1 (HMAC) token has no machine row behind it, so it cannot even act as
+    # a session on the ledger API.
+    world(client)
+    event = make_event(session_id="s-hmac", tool="local-llm", git_remote=REMOTE)
+    assert client.post("/events", json=event, headers=auth_for(event)).status_code == 204
+    response = client.get(path, headers={**auth_for(event), "X-Beacon-Session": "s-hmac"})
+    assert response.status_code == 401
 
 
 def test_get_current_search_and_types(client: TestClient) -> None:

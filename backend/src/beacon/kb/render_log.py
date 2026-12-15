@@ -6,7 +6,7 @@ link to the panel when ``BEACON_PUBLIC_URL`` is set.
 
 ``status`` entries never go to the KB (they are heartbeats, not knowledge),
 nor do checkpoints and retractions. ``private`` entries are excluded in
-the query (``audience="kb"``).
+the query (``include_private=False``, as for every agent).
 
 **Days.** A day runs from local midnight to local midnight in the process
 time zone (``TZ``, which compose sets). ``zoneinfo.ZoneInfo`` gives a
@@ -27,7 +27,6 @@ from beacon.config import Settings
 from beacon.kb import panel_url as kb_panel_url
 from beacon.kb import sanitize
 from beacon.kb.render_digest import (
-    KB_AUDIENCE,
     MAX_PAGE_BYTES,
     Withheld,
     page_header,
@@ -138,7 +137,7 @@ async def build(
             start=start,
             end=end,
             types=LOG_TYPES,
-            audience=KB_AUDIENCE,
+            include_private=False,
             limit=MAX_ENTRIES,
         )
     )

@@ -9,8 +9,6 @@ export type SessionMessage = components["schemas"]["SessionMessage"];
 export type MessageStatus = components["schemas"]["MessageStatus"];
 export type AuthState = components["schemas"]["AuthState"];
 export type MachineSummary = components["schemas"]["MachineSummary"];
-// Which ledger entries a machine's agents read: chosen by the operator, never by the machine.
-export type MachineAudience = MachineSummary["audience"];
 export type EnrollmentCreated = components["schemas"]["EnrollmentCreated"];
 export type Project = components["schemas"]["ProjectOut"];
 export type UnassignedRepo = components["schemas"]["UnassignedRepo"];
@@ -111,19 +109,14 @@ export const api = {
     ),
   machines: () => request<MachineSummary[]>("/api/machines"),
   // `baseUrl` is only sent when the user typed one; the server then builds the command for it.
-  enroll: (audience: MachineAudience, baseUrl?: string) =>
+  enroll: (baseUrl?: string) =>
     request<EnrollmentCreated>("/api/enrollments", {
       method: "POST",
-      body: JSON.stringify(baseUrl ? { audience, base_url: baseUrl } : { audience }),
+      body: JSON.stringify(baseUrl ? { base_url: baseUrl } : {}),
     }),
   revoke: (machineId: string) =>
     request<MachineSummary>(`/api/machines/${encodeURIComponent(machineId)}/revoke`, {
       method: "POST",
-    }),
-  setMachineAudience: (machineId: string, audience: MachineAudience) =>
-    request<MachineSummary>(`/api/machines/${encodeURIComponent(machineId)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ audience }),
     }),
   projects: () => request<Project[]>("/api/projects"),
   project: (slug: string) => request<Project>(`/api/projects/${encodeURIComponent(slug)}`),

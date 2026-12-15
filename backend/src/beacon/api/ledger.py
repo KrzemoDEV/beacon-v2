@@ -7,7 +7,7 @@ Two principals reach it:
   token) plus the session id, in the ``X-Beacon-Session`` header or the
   ``session_id`` query parameter. The session must have been reported by
   that same machine. It acts on its own session's project only (403 for
-  any other), and only sees entries its audience may see.
+  any other), and only sees ``shared`` entries, never ``private`` ones.
 * **H**, the panel user (login cookie), who sees everything, with
   retracted and quarantined entries flagged rather than hidden.
 
@@ -53,7 +53,6 @@ from beacon.auth.principals import (
 )
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
 from beacon.errors import Forbidden, Invalid, NotFound
 from beacon.hookout.contributors import ledger as ledger_hook
 from beacon.ledger import append, digest, partitions, queries, review
@@ -120,16 +119,10 @@ def require_human(principal: Principal) -> None:
         raise Forbidden("only the panel user can do this")
 
 
-def audience_for(principal: Principal, requested: Audience | None) -> Audience | None:
-    """What this caller may read. The server derives it, from the audience the
-    operator gave the caller's machine; a client may only narrow it. ``None``
-    is the panel's "everything"."""
-    if principal.kind == "human":
-        return requested
-    allowed = principal.audience
-    if requested == "lan" and allowed == "cloud":
-        raise Forbidden("this machine is enrolled for the cloud audience only (see the panel)")
-    return requested or allowed
+def sees_private(principal: Principal) -> bool:
+    """Only the panel user reads ``private`` entries. A session, and so every
+    model behind it, reads ``shared`` ones, whatever it asks for."""
+    return principal.kind == "human"
 
 
 async def scoped_project(db: AsyncSession, principal: Principal, slug: str | None) -> Project:
@@ -335,13 +328,11 @@ async def _tail(
     after_seq: int,
     limit: int,
     types: str | None,
-    audience: Audience | None,
     machine_id: str | None,
     session_id_filter: str | None,
     order: Literal["asc", "desc"],
 ) -> list[EntryOut]:
     project = await scoped_project(db, principal, slug)
-    seen_by = audience_for(principal, audience)
     entries = await queries.tail(
         db,
         project.project_id,
@@ -349,7 +340,7 @@ async def _tail(
         after_seq=after_seq,
         limit=limit,
         types=parse_types(types),
-        audience=seen_by,
+        include_private=sees_private(principal),
         include_hidden=principal.kind == "human",
         machine_id=machine_id,
         session_id=session_id_filter,
@@ -361,7 +352,6 @@ async def _tail(
 TailLimit = Annotated[int, Query(ge=1, le=MAX_TAIL)]
 AfterSeq = Annotated[int, Query(ge=0)]
 TypesQuery = Annotated[str | None, Query(max_length=200, description="comma-separated types")]
-AudienceQuery = Annotated[Audience | None, Query()]
 Order = Annotated[Literal["asc", "desc"], Query()]
 
 
@@ -373,13 +363,12 @@ async def tail(
     after_seq: AfterSeq = 0,
     limit: TailLimit = 100,
     types: TypesQuery = None,
-    audience: AudienceQuery = None,
     machine_id: Annotated[str | None, Query(max_length=200)] = None,
     session: Annotated[str | None, Query(max_length=200, description="filter by session")] = None,
     order: Order = "asc",
 ) -> list[EntryOut]:
     """Entries after `after_seq` (both the permanent log and live status
-    entries), filtered by type, machine, session and the caller's audience."""
+    entries), filtered by type, machine and session."""
     return await _tail(
         slug,
         db,
@@ -387,7 +376,6 @@ async def tail(
         after_seq=after_seq,
         limit=limit,
         types=types,
-        audience=audience,
         machine_id=machine_id,
         session_id_filter=session,
         order=order,
@@ -401,7 +389,6 @@ async def tail_own(
     after_seq: AfterSeq = 0,
     limit: TailLimit = 100,
     types: TypesQuery = None,
-    audience: AudienceQuery = None,
     order: Order = "asc",
 ) -> list[EntryOut]:
     """The tail of the calling session's own project."""
@@ -412,7 +399,6 @@ async def tail_own(
         after_seq=after_seq,
         limit=limit,
         types=types,
-        audience=audience,
         machine_id=None,
         session_id_filter=None,
         order=order,
@@ -428,13 +414,12 @@ async def get_entry(
 ) -> EntryOut:
     """One entry with its full body."""
     project = await scoped_project(db, principal, slug)
-    seen_by = audience_for(principal, None)
     entry = await queries.get_entry(
         db,
         project.project_id,
         entry_id.strip().upper(),
         now=utcnow(),
-        audience=seen_by,
+        include_private=sees_private(principal),
         include_hidden=principal.kind == "human",
     )
     if entry is None:
@@ -447,14 +432,15 @@ async def current(
     slug: str,
     db: Db,
     principal: LedgerPrincipal,
-    audience: AudienceQuery = None,
 ) -> list[CurrentOut]:
     """The compacted view: per subject, the latest, the accepted and the
     pending entry."""
     project = await scoped_project(db, principal, slug)
-    seen_by = audience_for(principal, audience)
     items = await queries.current(
-        db, project.project_id, audience=seen_by, include_hidden=principal.kind == "human"
+        db,
+        project.project_id,
+        include_private=sees_private(principal),
+        include_hidden=principal.kind == "human",
     )
 
     def out(entry: Entry | None) -> EntryOut | None:
@@ -482,13 +468,12 @@ async def search_entries(
     principal: Principal,
 ) -> list[EntryOut]:
     project = await scoped_project(db, principal, slug)
-    seen_by = audience_for(principal, None)
     entries = await queries.search(
         db,
         project.project_id,
         q,
         limit=limit,
-        audience=seen_by,
+        include_private=sees_private(principal),
         include_hidden=principal.kind == "human",
     )
     return [entry_out(e, project.slug) for e in entries]
@@ -500,7 +485,6 @@ async def read_digest(
     principal: Principal,
     *,
     budget_chars: int | None,
-    audience: Audience | None,
     advance: bool,
 ) -> digest.Digest:
     """The digest for ``principal``; the REST routes and the MCP tool both
@@ -509,21 +493,18 @@ async def read_digest(
     readers: list[str] = []
     git_head = None
     if principal.kind == "human":
-        # The panel's preview: exactly what an agent of that audience would
-        # get, without moving anybody's cursor.
-        seen_by: Audience = audience or DEFAULT_AUDIENCE
+        # The panel's preview: exactly what every agent gets, without moving
+        # anybody's cursor.
         budget = budget_chars or digest.CLI_DEFAULT_BUDGET
     else:
         row = await db.get_one(AgentSession, principal.session_id)
-        seen_by = audience_for(principal, audience) or DEFAULT_AUDIENCE
-        budget = budget_chars or digest.default_budget(row.tool, seen_by)
+        budget = budget_chars or digest.default_budget(row.tool)
         readers = ledger_hook.consumers(row.session_id, row.machine, row.tool)
         git_head = row.git_head
     now = utcnow()
     result = await digest.build_digest(
         db,
         project,
-        audience=seen_by,
         budget=budget,
         consumer_ids=readers,
         session_id=principal.session_id,
@@ -543,7 +524,6 @@ async def _digest(
     principal: Principal,
     *,
     budget_chars: int | None,
-    audience: Audience | None,
     advance: bool,
 ) -> PlainTextResponse:
     result = await read_digest(
@@ -551,7 +531,6 @@ async def _digest(
         db,
         principal,
         budget_chars=budget_chars,
-        audience=audience,
         advance=advance,
     )
     await db.commit()
@@ -563,7 +542,7 @@ BudgetQuery = Annotated[
     Query(
         ge=digest.MIN_BUDGET,
         le=digest.MAX_BUDGET,
-        description="characters; default by tool (codex 8000, local models 5000, else 6000)",
+        description="characters; default by tool (codex 8000, else 6000)",
     ),
 ]
 AdvanceQuery = Annotated[bool, Query(description="mark what this digest covers as read")]
@@ -585,7 +564,6 @@ async def digest_route(
     db: Db,
     principal: LedgerPrincipal,
     budget_chars: BudgetQuery = None,
-    audience: AudienceQuery = None,
     advance: AdvanceQuery = False,
 ) -> PlainTextResponse:
     """The budgeted, fenced digest an agent reads (plain text)."""
@@ -594,7 +572,6 @@ async def digest_route(
         db,
         principal,
         budget_chars=budget_chars,
-        audience=audience,
         advance=advance,
     )
 
@@ -604,7 +581,6 @@ async def digest_own(
     db: Db,
     principal: LedgerPrincipal,
     budget_chars: BudgetQuery = None,
-    audience: AudienceQuery = None,
     advance: AdvanceQuery = False,
 ) -> PlainTextResponse:
     """The digest of the calling session's own project."""
@@ -613,7 +589,6 @@ async def digest_own(
         db,
         principal,
         budget_chars=budget_chars,
-        audience=audience,
         advance=advance,
     )
 

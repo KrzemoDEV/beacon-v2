@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.ai.client import AiClient, AiFailed
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
-from beacon.retrieval import chunk, embed_job, enqueue
+from beacon.retrieval import chunk, embed_job, enqueue, search
 from beacon.worker.registry import schedule
 from tests.ai_helpers import add_event, execute
 from tests.board_helpers import add_session, create, fetch, run_db
@@ -72,7 +72,7 @@ def test_transcript_windows_have_a_header_and_skip_junk() -> None:
 
 def scan(settings: Settings) -> int:
     async def go(db: AsyncSession) -> int:
-        return await enqueue.scan(db, settings)
+        return await enqueue.scan(db)
 
     return run_db(settings, go)
 
@@ -91,6 +91,43 @@ TURNS = [
 ]
 
 
+def test_a_retracted_entry_is_never_enqueued_a_quarantined_one_is_hidden_at_search(
+    ai_settings: Settings,
+) -> None:
+    project_id = make_project(ai_settings, "demo")
+    writer = agent(ai_settings, project_id, "s1")
+    quarantined = agent(ai_settings, project_id, "s-q", machine_id="m2")
+    add(ai_settings, writer, project_id, summary="kept finding")
+    withdrawn = add(ai_settings, writer, project_id, summary="withdrawn finding")
+    add(ai_settings, quarantined, project_id, summary="finding from a quarantined session")
+    execute(
+        ai_settings,
+        "INSERT INTO ledger_retracted (project_id, entry_id, retraction_seq, by_actor_kind) "
+        "VALUES (:pid, :eid, 99, 'human')",
+        pid=project_id,
+        eid=withdrawn.entry.id,
+    )
+    execute(
+        ai_settings,
+        "INSERT INTO ledger_quarantine (quarantine_id, project_id, source_kind, source_id, "
+        "reason, created_at) VALUES ('q1', :pid, 'session', 's-q', 'test', now())",
+        pid=project_id,
+    )
+
+    scan(ai_settings)
+
+    ledger = [r.content for r in rows(ai_settings) if r.source_kind == "ledger_entry"]
+    assert len(ledger) == 2
+    assert not any("withdrawn" in content for content in ledger)
+    # Queued, so lifting the quarantine brings it back; until then search skips it.
+    found = run_db(
+        ai_settings,
+        lambda db: search.search(db, None, ai_settings, "finding", project_id=project_id),
+    )
+    assert [h.content for h in found.hits if "quarantined" in h.content] == []
+    assert any("kept finding" in h.content for h in found.hits)
+
+
 def test_enqueue_finds_each_source_once(ai_settings: Settings) -> None:
     project_id = make_project(ai_settings, "demo")
     add_session(ai_settings, "s1", project_id=project_id)
@@ -100,7 +137,7 @@ def test_enqueue_finds_each_source_once(ai_settings: Settings) -> None:
     create(ai_settings, title="Fix CI", brief="Make the build green.", project_id=project_id)
     writer = agent(ai_settings, project_id, "s2")
     add(ai_settings, writer, project_id, summary="we pin uv in CI")
-    add(ai_settings, writer, project_id, summary="lan only detail", visibility="lan-only")
+    add(ai_settings, writer, project_id, summary="private detail", visibility="private")
     execute(
         ai_settings,
         "INSERT INTO conversations (conversation_id, title, summary, summary_upto_seq, "
@@ -118,8 +155,8 @@ def test_enqueue_finds_each_source_once(ai_settings: Settings) -> None:
     assert all(r.embedding is None for r in found)
     ledger = next(r for r in found if r.source_kind == "ledger_entry")
     assert "we pin uv" in ledger.content and ledger.visibility == "shared"
-    # lan-only never went to a cloud audience's embedder.
-    assert not any("lan only detail" in r.content for r in found)
+    # A private entry never goes to the embedder.
+    assert not any("private detail" in r.content for r in found)
 
     # A second pass finds nothing new (cursors and SHA dedup).
     assert scan(ai_settings) == 0
@@ -213,14 +250,6 @@ def test_a_changed_task_replaces_its_chunks(ai_settings: Settings) -> None:
     assert scan(ai_settings) == 1
     [row] = [r for r in rows(ai_settings) if r.source_kind == "task_result"]
     assert "Result: pinned uv; green" in row.content
-
-
-def test_lan_audience_embeds_lan_entries(ai_settings: Settings) -> None:
-    lan = ai_settings.model_copy(update={"ai_ledger_audience": "lan"})
-    project_id = make_project(lan, "demo")
-    add(lan, agent(lan, project_id), project_id, summary="lan detail", visibility="lan-only")
-    scan(lan)
-    assert any("lan detail" in r.content for r in rows(lan))
 
 
 def test_jobs_are_scheduled_only_with_an_embed_model(ai_settings: Settings) -> None:

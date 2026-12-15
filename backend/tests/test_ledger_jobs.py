@@ -74,7 +74,7 @@ def test_checkpoints(settings: Settings) -> None:
         status="accepted",
         summary="English commit messages",
     )
-    add(settings, session, pid, summary="secret thing", visibility="lan-only")
+    add(settings, session, pid, summary="secret thing", visibility="private")
     now = datetime.now(UTC)
 
     assert _checkpoint(settings, pid, now) is None  # few entries, all recent

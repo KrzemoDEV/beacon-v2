@@ -166,21 +166,91 @@ def test_downgrading_past_the_kb_trust_level_keeps_the_entries(settings: Setting
         execute(settings, "UPDATE ledger SET summary = 'x'")
 
 
-def test_machines_enrolled_before_the_audience_column_read_the_narrow_audience(
-    settings: Settings,
-) -> None:
-    """The upgrade must not widen anything: existing machines become `cloud`."""
-    run_migrations(settings.database_url, "0012", downgrade=True)
+def _ledger_visibilities(settings: Settings) -> list[tuple[str, str]]:
+    rows = fetch(
+        settings,
+        "SELECT summary, visibility FROM ledger UNION ALL "
+        "SELECT summary, visibility FROM ephemeral ORDER BY summary",
+    )
+    return [(r.summary, r.visibility) for r in rows]
+
+
+def test_lan_only_entries_become_shared_and_the_audience_columns_go(settings: Settings) -> None:
+    """Two visibilities remain (D6): a ``lan-only`` entry becomes ``shared``,
+    ``private`` stays private, embedded private chunks are purged and the
+    ledger embed cursor starts over. The downgrade brings the old schema back
+    with every machine on the narrow ``cloud`` audience."""
+    project_id = make_project(settings)
+    run_migrations(settings.database_url, "0027", downgrade=True)
     try:
+
+        async def write(db: AsyncSession) -> None:
+            for type_, visibility in (
+                ("finding", "lan-only"),
+                ("status", "lan-only"),  # `status` entries live in the ephemeral table
+                ("finding", "private"),
+            ):
+                await append.append_system(
+                    db, project_id, type=type_, summary=f"{visibility} {type_}",
+                    source="beacon://panel", visibility=visibility,
+                )  # fmt: skip
+
+        run_db(settings, write)
         execute(
             settings,
-            "INSERT INTO machines (machine_id, name, token_hash, enrolled_at) "
-            "VALUES ('m1', 'old-box', 'h', now())",
+            "INSERT INTO machines (machine_id, name, token_hash, enrolled_at, audience) "
+            "VALUES ('m1', 'local-box', 'h', now(), 'lan')",
         )
+        execute(
+            settings,
+            "INSERT INTO embeddings (source_kind, source_id, chunk_no, visibility, content, "
+            "content_sha256, source_at, created_at) VALUES "
+            "('ledger_entry', 'P', 0, 'private', 'p', 'p', now(), now()), "
+            "('ledger_entry', 'L', 0, 'lan-only', 'l', 'l', now(), now())",
+        )
+        execute(
+            settings,
+            "INSERT INTO embed_cursors (source_kind, last_seen_at, updated_at) "
+            "VALUES ('ledger_entry', now(), now()), ('task_result', now(), now())",
+        )
+
         run_migrations(settings.database_url, "head")
-        assert [r.audience for r in fetch(settings, "SELECT audience FROM machines")] == ["cloud"]
+
+        assert _ledger_visibilities(settings) == [
+            ("lan-only finding", "shared"),
+            ("lan-only status", "shared"),
+            ("private finding", "private"),
+        ]
+        audience_columns = fetch(
+            settings,
+            "SELECT table_name FROM information_schema.columns WHERE column_name = 'audience'",
+        )
+        assert audience_columns == []
+        embedded = fetch(settings, "SELECT source_id, visibility FROM embeddings")
+        assert [(r.source_id, r.visibility) for r in embedded] == [("L", "shared")]
+        assert _column(settings, "SELECT source_kind FROM embed_cursors") == ["task_result"]
+        with pytest.raises(DBAPIError, match="ck_ledger_visibility"):
+            run_db(settings, write)
+
+        async def write_status(db: AsyncSession) -> None:
+            await append.append_system(
+                db, project_id, type="status", summary="lan-only status",
+                source="beacon://panel", visibility="lan-only",
+            )  # fmt: skip
+
+        with pytest.raises(DBAPIError, match="ck_ephemeral_visibility"):
+            run_db(settings, write_status)
+
+        run_migrations(settings.database_url, "0027", downgrade=True)
+
+        run_db(settings, write)  # the old schema takes `lan-only` again
+        assert _column(settings, "SELECT audience FROM machines") == ["cloud"]
     finally:
         run_migrations(settings.database_url, "head")
+    # Back at head, both triggers are in place again.
+    for table in ("ledger", "ephemeral"):
+        with pytest.raises(DBAPIError, match="append-only"):
+            execute(settings, f"UPDATE {table} SET summary = 'x'")
 
 
 def test_entries_that_came_back_from_the_kb_are_relabelled(settings: Settings) -> None:

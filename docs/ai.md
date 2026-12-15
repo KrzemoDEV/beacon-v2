@@ -95,8 +95,8 @@ all but the last 12 messages into a summary.
 
 ## Embeddings and `search_history`
 
-`embed_enqueue` (every 5 min) cuts transcripts, tasks, ledger entries (those the chat's audience may
-read), chat summaries and the KB pages their owner marked `visibility: shared` into windows of at
+`embed_enqueue` (every 5 min) cuts transcripts, tasks, `shared` ledger entries (never `private`
+ones), chat summaries and the KB pages their owner marked `visibility: shared` into windows of at
 most 1,200 characters with 150 of overlap (650 for a KB page, which is handed over whole) and
 queues them; the same text is stored once. `embed_backlog` (every minute) embeds 32 at a time with
 `FOR UPDATE SKIP LOCKED`; when the embedder fails the job is retried with backoff and the rows wait.
@@ -125,11 +125,11 @@ the item (`?tab=knowledge&browse=pages&item=…`), so a link opens the same one;
   chunks search skips, or only those it finds), `embedded=true|false` and `since=` (an ISO 8601
   time with its zone; chunks whose source is at least that recent). A chunk that
   `search_history` would skip says why: its ledger entry was retracted, its session or machine is
-  quarantined, its visibility is outside the chat's audience, or its KB page is no longer shared.
+  quarantined, it is `private`, or its KB page is no longer shared.
   The view, the `skipped` filter and count, and the search build those conditions from the same
   SQL, so they always agree. Chunk text is session text and is shown as plain text.
 * **Search like the chat** (the search box above the memory list; `POST …/knowledge/memory/search`):
-  runs `search_history`'s search in the project, with the chat's ledger audience, and lists the
+  runs `search_history`'s search in the project, reading what the chat reads, and lists the
   hits with their scores and whether the search was hybrid or full text only. Like the chat's
   search it takes the kind filter only.
 

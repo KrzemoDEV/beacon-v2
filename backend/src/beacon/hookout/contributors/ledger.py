@@ -68,7 +68,6 @@ class LedgerContributor:
         result = await digest.build_digest(
             ctx.db,
             project,
-            audience=ctx.principal.audience,
             budget=budget,
             consumer_ids=readers,
             session_id=session.session_id,

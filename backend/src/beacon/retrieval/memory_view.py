@@ -116,14 +116,14 @@ class MemorySearch:
 # The reasons search would skip a chunk, as flags over ``CHUNK_FROM``: the
 # ledger's own two (``LEDGER_RETRACTED``, ``LEDGER_QUARANTINED``) and these.
 # ``l`` is NULL for a chunk that is not a ledger entry, so the ledger flags are
-# false for it; a ledger chunk whose entry is missing reads as "audience",
+# false for it; a ledger chunk whose entry is missing reads as "private",
 # which search skips too. No flag is ever NULL, so ``NOT`` of them is exact.
-_AUDIENCE: Final = f"(e.source_kind = 'ledger_entry' AND NOT coalesce({LEDGER_VISIBLE}, false))"
+_PRIVATE: Final = f"(e.source_kind = 'ledger_entry' AND NOT coalesce({LEDGER_VISIBLE}, false))"
 _NOT_SHARED: Final = f"(e.source_kind = 'kb_page' AND NOT {KB_PAGE_SHARED})"
 # Search skips the chunk for at least one reason: the list's ``skipped``
 # filter and the inventory's count, built from the same flags as the badges.
 CHUNK_SKIPPED: Final = (
-    f"({LEDGER_RETRACTED} OR {LEDGER_QUARANTINED} OR {_AUDIENCE} OR {_NOT_SHARED})"
+    f"({LEDGER_RETRACTED} OR {LEDGER_QUARANTINED} OR {_PRIVATE} OR {_NOT_SHARED})"
 )
 
 # The columns both the list and the detail show, with the flags.
@@ -132,10 +132,10 @@ _CHUNK_COLUMNS = f"""
     e.embedding IS NOT NULL AS embedded,
     {LEDGER_RETRACTED} AS retracted,
     {LEDGER_QUARANTINED} AS quarantined,
-    {_AUDIENCE} AS audience,
+    {_PRIVATE} AS private,
     {_NOT_SHARED} AS not_shared
 """
-# The flags read ``l`` and ``:vis`` (``visibilities`` of the chat's audience).
+# The flags read ``l`` and ``:vis`` (the agents' ``visibilities``).
 CHUNK_FROM: Final = f"""
     FROM embeddings e
     LEFT JOIN ledger l ON e.source_kind = 'ledger_entry' AND {LEDGER_OF_CHUNK}
@@ -146,7 +146,7 @@ def _excluded(row: Row[Any]) -> list[Excluded]:
     flags: list[tuple[Excluded, bool]] = [
         ("retracted", row.retracted),
         ("quarantined", row.quarantined),
-        ("audience", row.audience),
+        ("private", row.private),
         ("not_shared", row.not_shared),
     ]
     return [reason for reason, applies in flags if applies]
@@ -154,7 +154,6 @@ def _excluded(row: Row[Any]) -> list[Excluded]:
 
 async def chunks(
     db: AsyncSession,
-    settings: Settings,
     project_id: str,
     *,
     kinds: Sequence[MemoryKind] | None = None,
@@ -173,7 +172,7 @@ async def chunks(
     where = ["e.project_id = :pid"]
     params: dict[str, Any] = {
         "pid": project_id,
-        "vis": visibilities(settings.ai_ledger_audience),
+        "vis": visibilities(include_private=False),
         "preview": PREVIEW_CHARS,
         "limit": PAGE_SIZE + 1,
     }
@@ -219,9 +218,7 @@ def _summary(row: Row[Any]) -> ChunkSummary:
     )
 
 
-async def chunk(
-    db: AsyncSession, settings: Settings, project_id: str, chunk_id: int
-) -> ChunkDetail | None:
+async def chunk(db: AsyncSession, project_id: str, chunk_id: int) -> ChunkDetail | None:
     """One chunk of the project with its text, or None when the project has no
     such chunk (another project's chunk is not confirmed to exist)."""
     sql = f"""
@@ -236,7 +233,7 @@ async def chunk(
             {
                 "pid": project_id,
                 "id": chunk_id,
-                "vis": visibilities(settings.ai_ledger_audience),
+                "vis": visibilities(include_private=False),
                 "max": MAX_CONTENT_CHARS,
             },
         )
@@ -288,7 +285,7 @@ async def search_memory(
     kinds: list[MemoryKind] | None,
 ) -> MemorySearch:
     """What ``search_history`` finds for ``query`` in the project: the very
-    same call, with the chat's ledger audience. Without an embedding model it
+    same call, reading what every agent reads. Without an embedding model it
     runs on full text and says so."""
     kind_names: list[str] | None = list(kinds) if kinds is not None else None
     found = await search.search(db, ai, settings, query, project_id=project_id, kinds=kind_names)

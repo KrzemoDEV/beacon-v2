@@ -274,7 +274,6 @@ async def inventory(slug: str, db: Db, settings: SettingsDep) -> Inventory:
 async def memory(
     slug: str,
     db: Db,
-    settings: SettingsDep,
     # Repeatable (``?kind=a&kind=b``); absent: every kind.
     kind: Annotated[
         list[MemoryKind] | None, Query(max_length=len(memory_view.MEMORY_KINDS))
@@ -290,7 +289,6 @@ async def memory(
     project = await projects.get_by_slug(db, slug)
     found = await memory_view.chunks(
         db,
-        settings,
         project.project_id,
         kinds=kind,
         before=before,
@@ -306,10 +304,9 @@ async def memory_chunk(
     slug: str,
     chunk_id: Annotated[int, Path(ge=1, le=MAX_CHUNK_ID)],
     db: Db,
-    settings: SettingsDep,
 ) -> ChunkDetail:
     project = await projects.get_by_slug(db, slug)
-    found = await memory_view.chunk(db, settings, project.project_id, chunk_id)
+    found = await memory_view.chunk(db, project.project_id, chunk_id)
     if found is None:
         raise NotFound("no such chunk in this project")
     return ChunkDetail.model_validate(found)

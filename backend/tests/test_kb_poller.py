@@ -202,7 +202,7 @@ ADR = "projects/demo/30-Decisions/ADR-001-use-postgres"
 def decisions(settings: Settings, project_id: str) -> list[queries.Entry]:
     async def go(db: AsyncSession) -> list[queries.Entry]:
         return await queries.tail(
-            db, project_id, now=NOW, audience=None, types=["decision"], include_hidden=True
+            db, project_id, now=NOW, include_private=True, types=["decision"], include_hidden=True
         )
 
     return run_db(settings, go)
@@ -276,7 +276,7 @@ def test_rejecting_a_beacon_adr_takes_the_decision_out_of_force(
     poll(settings, fake.kb())
 
     async def current(db: AsyncSession) -> list[queries.CurrentItem]:
-        return await queries.current(db, demo, audience=None)
+        return await queries.current(db, demo, include_private=True)
 
     [item] = run_db(settings, current)
     assert item.subject == "db/engine"

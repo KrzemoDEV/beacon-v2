@@ -7,8 +7,8 @@ session (machine token plus session id) reads its own project's, the panel
 names the project.
 
 Only KB pages their owner marked ``visibility: shared`` are ever searched
-(``beacon.kb.share``), so there is no audience to pick: what is here is safe
-for a hosted model.
+(``beacon.kb.share``), so every reader gets the same passages: what is here
+is safe for a hosted model.
 """
 
 from typing import Annotated

@@ -179,18 +179,6 @@
 }
 
 /* --- Machines ------------------------------------------------------------------ */
-.audience {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.5rem;
-  margin: 0;
-  padding: 0.6rem 0.9rem;
-}
-.audience label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-}
 .enrollment pre {
   margin: 0;
   padding: 0.6rem 0.75rem;

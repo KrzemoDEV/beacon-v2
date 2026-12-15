@@ -6,8 +6,8 @@ Both build their SQL from these fragments, so the two cannot drift apart.
 
 The fragments are SQL text over two aliases: ``e`` is the ``embeddings`` row
 and ``l`` its ledger entry (ledger chunks only; ``LEDGER_OF_CHUNK`` joins
-them). ``:vis`` is bound to the visibilities the chat's audience may read
-(``ledger.queries.visibilities``). A ledger chunk is re-checked against the
+them). ``:vis`` is bound to what every agent may read, ``shared`` entries
+only (``ledger.queries.visibilities``). A ledger chunk is re-checked against the
 ledger itself because the entry may have been retracted or quarantined since
 it was queued; a KB page chunk because its page may no longer be shared.
 """
@@ -15,12 +15,12 @@ it was queued; a KB page chunk because its page may no longer be shared.
 from typing import Final, Literal
 
 # The reasons, in the order the panel lists them.
-Excluded = Literal["retracted", "quarantined", "audience", "not_shared"]
+Excluded = Literal["retracted", "quarantined", "private", "not_shared"]
 
 # The ledger entry a ``ledger_entry`` chunk was cut from.
 LEDGER_OF_CHUNK: Final = "l.project_id = e.project_id AND l.id = e.source_id"
 
-# The chat's audience may read the entry.
+# Every agent may read the entry: a `private` one never reaches the chat.
 LEDGER_VISIBLE: Final = "l.visibility = ANY(:vis)"
 
 LEDGER_RETRACTED: Final = """EXISTS (

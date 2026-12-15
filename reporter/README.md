@@ -309,7 +309,7 @@ as a proposal until a human accepts it in the panel. Text that looks like a secr
 A model without tools is wrapped instead (the wrapper contract in `docs/ledger.md`):
 
 ```sh
-$L digest --tool local-llm --start-session --audience lan 2>session.txt >digest.txt
+$L digest --tool local-llm --start-session --budget 5000 2>session.txt >digest.txt
 # ... run the model with digest.txt before the prompt, its answer in answer.txt ...
 $L append --from-model-output answer.txt --session "$(sed -n 's/^beacon-session-id: //p' session.txt)"
 ```

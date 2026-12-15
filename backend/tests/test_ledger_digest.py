@@ -20,7 +20,6 @@ from tests.ledger_helpers import (
     REMOTE,
     body,
     entry,
-    lan_machine,
     login,
     logout,
     s_headers,
@@ -50,7 +49,6 @@ def _inputs(**fields: Any) -> DigestInputs:
     values: dict[str, Any] = {
         "slug": "example-shop",
         "as_of_seq": 1842,
-        "audience": "cloud",
         "budget": 10_000,
         "session_id": "5d1c-session",
         "git_head": "9c1e4b7",
@@ -129,7 +127,7 @@ def test_a_thousand_entries_from_the_database(settings: Settings) -> None:
             await append.append_entry(
                 db, OWNER, project, entry(summary=f"note {i} " + "y" * 150), settings=settings
             )
-        return await digest.build_digest(db, project, audience="cloud", budget=10_000)
+        return await digest.build_digest(db, project, budget=10_000)
 
     result = run_db(settings, fill)
     assert result.as_of_seq == 1000
@@ -153,7 +151,7 @@ def test_a_decided_proposal_shows_its_verdict_in_the_tail(settings: Settings) ->
         project = await db.get_one(Project, pid)
         await review.accept(db, OWNER, project, kept.entry.id)
         await review.reject(db, OWNER, project, dropped.entry.id)
-        result = await digest.build_digest(db, project, audience="cloud", budget=10_000)
+        result = await digest.build_digest(db, project, budget=10_000)
         return result.text
 
     text = run_db(settings, decide_and_digest)
@@ -191,7 +189,7 @@ def test_session_start_shows_the_digest(digest_client: TestClient, settings: Set
     )
     digest_client.post(
         URL,
-        json=body(summary="Internal host is at a private address", visibility="lan-only"),
+        json=body(summary="Internal host is at a private address", visibility="private"),
         headers=s_headers(token),
     )
 
@@ -208,7 +206,7 @@ def test_session_start_shows_the_digest(digest_client: TestClient, settings: Set
     assert text.startswith("Beacon ledger · project demo · as of seq 2 · commit abc1234")
     assert "your session id s-2" in text and FENCE_BEGIN in text and FENCE_END in text
     assert "The cache key ignores the locale" in text
-    assert "private address" not in text  # lan-only never reaches a cloud session
+    assert "private address" not in text  # private never reaches a session
 
     retry = _hook(digest_client, event)
     assert retry.content == first.content  # byte-identical replay
@@ -235,13 +233,15 @@ def test_no_project_no_digest(digest_client: TestClient, settings: Settings) -> 
 def test_the_digest_endpoint(client: TestClient, settings: Settings) -> None:
     token = world(client)
     client.post(URL, json=body(summary="shared one"), headers=s_headers(token))
-    client.post(URL, json=body(summary="lan one", visibility="lan-only"), headers=s_headers(token))
+    client.post(
+        URL, json=body(summary="hidden one", visibility="private"), headers=s_headers(token)
+    )
 
     response = client.get("/api/ledger/digest", headers=s_headers(token))
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/plain")
     assert response.headers["X-Beacon-Ledger-Seq"] == "2"
-    assert "shared one" in response.text and "lan one" not in response.text
+    assert "shared one" in response.text and "hidden one" not in response.text
     assert fetch(settings, "SELECT count(*) FROM ledger_cursors")[0][0] == 0  # advance=false
 
     advanced = client.get("/api/ledger/digest?advance=true", headers=s_headers(token))
@@ -253,16 +253,11 @@ def test_the_digest_endpoint(client: TestClient, settings: Settings) -> None:
     small = client.get("/api/ledger/digest?budget_chars=600", headers=s_headers(token))
     assert len(small.text) <= 600
 
-    # A local model reads lan-only entries.
-    lan_token = lan_machine(client)
-    lan = client.get("/api/ledger/digest?audience=lan", headers=s_headers(lan_token, "s-local"))
-    assert "lan one" in lan.text and "audience lan" in lan.text
-
-    # The panel's preview moves no cursor.
+    # The panel's preview is what every agent gets, and moves no cursor.
     login(client)
     before = fetch(settings, "SELECT count(*) FROM ledger_cursors")[0][0]
-    preview = client.get("/api/projects/demo/ledger/digest?audience=lan&budget_chars=2000")
-    assert "lan one" in preview.text
+    preview = client.get("/api/projects/demo/ledger/digest?budget_chars=2000")
+    assert "shared one" in preview.text and "hidden one" not in preview.text
     assert fetch(settings, "SELECT count(*) FROM ledger_cursors")[0][0] == before
     logout(client)
 

@@ -1,6 +1,6 @@
 """``private`` ledger entries never reach the KB: not the digest, not the
-daily log, not an ADR page (ledger follow-up: the KB is its own audience,
-``kb``, which loads ``shared`` and ``lan-only`` only)."""
+daily log, not an ADR page (the KB export reads what every agent reads,
+``shared`` entries only)."""
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.auth.principals import OWNER
 from beacon.config import Settings
 from beacon.ledger import review
-from beacon.ledger.queries import KB_VISIBILITIES, VISIBLE_TO
 from beacon.models import Project
 from tests.board_helpers import run_db
 from tests.fakes.fake_kb import FakeKb
@@ -42,10 +41,6 @@ def accept(settings: Settings, project_id: str, entry_id: str) -> None:
         await review.accept(db, OWNER, project, entry_id)
 
     run_db(settings, go)
-
-
-def test_the_kb_audience_is_shared_and_lan_only() -> None:
-    assert tuple(VISIBLE_TO["kb"]) == KB_VISIBILITIES == ("shared", "lan-only")
 
 
 def test_private_entries_reach_no_kb_page(settings: Settings, fake: FakeKb, demo: str) -> None:

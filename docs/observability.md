@@ -163,10 +163,9 @@ example `span_only`). Without it the tab shows the metadata and says no content 
 
 ## Privacy
 
-A trace holds what the model was shown. For Beacon's chat that includes session text and, with
-`BEACON_AI_LEDGER_AUDIENCE=lan`, ledger entries marked `lan-only` or `private`. That setting is only
-safe because every model behind the endpoint runs on your network, and the same reasoning applies
-to the trace store:
+A trace holds what the model was shown. For Beacon's chat that includes session text and `shared`
+ledger entries (never `private` ones). Session text is only safe to send where you trust the
+endpoint, and the same reasoning applies to the trace store:
 
 - **Keep Phoenix on your network**, behind its login, and keep its keys private.
 - **With a hosted model, leave content capture off** (`no_content`, the default) or redact before

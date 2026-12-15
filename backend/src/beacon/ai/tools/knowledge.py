@@ -7,9 +7,8 @@ session text: fenced, and a turn that read it never auto-runs a proposal.
 The ledger tools call the same query and digest functions as the REST
 routes and the MCP tools, with two fixed choices for the chat:
 
-* the audience is ``BEACON_AI_LEDGER_AUDIENCE`` (``cloud`` by default):
-  ``lan-only`` entries reach the model only if the operator says the model
-  runs on the LAN;
+* only ``shared`` entries, as for every agent: a ``private`` entry never
+  reaches the model;
 * quarantined and retracted entries are never included (a human sees them
   in the panel; the model does not need them).
 
@@ -24,7 +23,6 @@ from beacon import projects
 from beacon.ai.tools.read import Args, ToolContext, ToolOutput, ToolRefused, read_tool, untrusted
 from beacon.config import Settings
 from beacon.errors import DomainError
-from beacon.kb import knowledge as kb_knowledge
 from beacon.kb import search as kb_search
 from beacon.ledger import digest, queries
 from beacon.ledger.queries import Entry
@@ -52,7 +50,6 @@ async def ledger_digest(ctx: ToolContext, args: LedgerDigestArgs) -> ToolOutput:
     result = await digest.build_digest(
         ctx.db,
         project,
-        audience=ctx.settings.ai_ledger_audience,
         budget=DIGEST_BUDGET,
         now=ctx.now,
     )
@@ -92,7 +89,7 @@ async def ledger_search(ctx: ToolContext, args: LedgerSearchArgs) -> ToolOutput:
         project.project_id,
         args.query,
         limit=args.limit,
-        audience=ctx.settings.ai_ledger_audience,
+        include_private=False,
         include_hidden=False,
     )
     payload = {"project": project.slug, "entries": [_entry(e) for e in entries]}
@@ -118,9 +115,6 @@ async def search_kb(ctx: ToolContext, args: SearchKbArgs) -> ToolOutput:
         passages = await kb_search.search(ctx.settings, args.query, args.n)
     except kb_search.KbSearchError as exc:
         raise ToolRefused(str(exc)) from None
-    passages = await kb_knowledge.visible_passages(
-        ctx.db, passages, ctx.settings.ai_ledger_audience
-    )
     payload = [
         {"path": p.path, "heading": p.heading, "text": p.text, "score": round(p.score, 3)}
         for p in passages

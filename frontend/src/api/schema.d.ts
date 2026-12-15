@@ -575,27 +575,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/machines/{machine_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Update Machine
-         * @description Change which ledger audience a machine's sessions read. Only the panel
-         *     user can: a machine cannot widen its own.
-         */
-        patch: operations["update_machine_api_machines__machine_id__patch"];
-        trace?: never;
-    };
     "/api/machines/{machine_id}/agent": {
         parameters: {
             query?: never;
@@ -953,7 +932,7 @@ export interface paths {
         /**
          * Tail
          * @description Entries after `after_seq` (both the permanent log and live status
-         *     entries), filtered by type, machine, session and the caller's audience.
+         *     entries), filtered by type, machine and session.
          */
         get: operations["tail_api_projects__slug__ledger_entries_get"];
         put?: never;
@@ -1970,7 +1949,7 @@ export interface components {
             /** Embedded */
             embedded: boolean;
             /** Excluded */
-            excluded: ("retracted" | "quarantined" | "audience" | "not_shared")[];
+            excluded: ("retracted" | "quarantined" | "private" | "not_shared")[];
             /** Id */
             id: number;
             /**
@@ -2007,7 +1986,7 @@ export interface components {
             /** Embedded */
             embedded: boolean;
             /** Excluded */
-            excluded: ("retracted" | "quarantined" | "audience" | "not_shared")[];
+            excluded: ("retracted" | "quarantined" | "private" | "not_shared")[];
             /** Id */
             id: number;
             /**
@@ -2231,12 +2210,6 @@ export interface components {
         };
         /** EnrollmentCreate */
         EnrollmentCreate: {
-            /**
-             * Audience
-             * @default cloud
-             * @enum {string}
-             */
-            audience: "cloud" | "lan";
             /** Base Url */
             base_url?: string | null;
         };
@@ -2294,7 +2267,7 @@ export interface components {
              * @default shared
              * @enum {string}
              */
-            visibility: "shared" | "lan-only" | "private";
+            visibility: "shared" | "private";
         };
         /** EntryOut */
         EntryOut: {
@@ -2774,22 +2747,9 @@ export interface components {
             /** Machine Id */
             machine_id: string;
         };
-        /** MachinePatch */
-        MachinePatch: {
-            /**
-             * Audience
-             * @enum {string}
-             */
-            audience: "cloud" | "lan";
-        };
         /** MachineSummary */
         MachineSummary: {
             agent: components["schemas"]["AgentStatus"];
-            /**
-             * Audience
-             * @enum {string}
-             */
-            audience: "cloud" | "lan";
             /**
              * Enrolled At
              * Format: date-time
@@ -4359,9 +4319,8 @@ export interface operations {
     digest_own_api_ledger_digest_get: {
         parameters: {
             query?: {
-                /** @description characters; default by tool (codex 8000, local models 5000, else 6000) */
+                /** @description characters; default by tool (codex 8000, else 6000) */
                 budget_chars?: number | null;
-                audience?: ("cloud" | "lan") | null;
                 /** @description mark what this digest covers as read */
                 advance?: boolean;
                 session_id?: string | null;
@@ -4402,7 +4361,6 @@ export interface operations {
                 limit?: number;
                 /** @description comma-separated types */
                 types?: string | null;
-                audience?: ("cloud" | "lan") | null;
                 order?: "asc" | "desc";
                 session_id?: string | null;
             };
@@ -4795,41 +4753,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MachineSummary"][];
-                };
-            };
-        };
-    };
-    update_machine_api_machines__machine_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                machine_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MachinePatch"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MachineSummary"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -5451,7 +5374,6 @@ export interface operations {
     current_api_projects__slug__ledger_current_get: {
         parameters: {
             query?: {
-                audience?: ("cloud" | "lan") | null;
                 session_id?: string | null;
             };
             header?: {
@@ -5488,9 +5410,8 @@ export interface operations {
     digest_route_api_projects__slug__ledger_digest_get: {
         parameters: {
             query?: {
-                /** @description characters; default by tool (codex 8000, local models 5000, else 6000) */
+                /** @description characters; default by tool (codex 8000, else 6000) */
                 budget_chars?: number | null;
-                audience?: ("cloud" | "lan") | null;
                 /** @description mark what this digest covers as read */
                 advance?: boolean;
                 session_id?: string | null;
@@ -5533,7 +5454,6 @@ export interface operations {
                 limit?: number;
                 /** @description comma-separated types */
                 types?: string | null;
-                audience?: ("cloud" | "lan") | null;
                 machine_id?: string | null;
                 /** @description filter by session */
                 session?: string | null;

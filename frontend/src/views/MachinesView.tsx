@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ComponentType } from "react";
-import { type MachineAudience, type MachineSummary, api } from "../api/client";
+import { api } from "../api/client";
 import { CheckIcon, ClockIcon, PlusIcon, RingIcon, XIcon } from "../components/icons";
 import { QuarantineButton } from "../components/QuarantineButton";
 import { type MachineState, machineState } from "../machines";
@@ -33,15 +33,11 @@ export function MachinesView() {
   const staleAfter = useHealth().data?.stale_after_seconds ?? DEFAULT_STALE_AFTER_S;
   const now = Date.now();
   const [confirming, setConfirming] = useState<string | null>(null);
-  // The machine whose widening to `lan` awaits the user's confirmation.
-  const [widening, setWidening] = useState<string | null>(null);
-  const [newAudience, setNewAudience] = useState<MachineAudience>("cloud");
   const [copied, setCopied] = useState(false);
   const [baseUrl, setBaseUrl] = useState("");
 
   const enroll = useMutation({
-    mutationFn: ({ audience, baseUrl }: { audience: MachineAudience; baseUrl: string }) =>
-      api.enroll(audience, baseUrl),
+    mutationFn: (baseUrl: string) => api.enroll(baseUrl),
     onMutate: () => setCopied(false),
   });
   const revokeMachine = useMutation({
@@ -49,17 +45,8 @@ export function MachinesView() {
     // The machine list changed on the server: mark it stale and re-read it.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: machinesKey }),
   });
-  const changeAudience = useMutation({
-    mutationFn: ({ machineId, audience }: { machineId: string; audience: MachineAudience }) =>
-      api.setMachineAudience(machineId, audience),
-    // The response is the updated machine: swap it into the cached list.
-    onSuccess: (updated) =>
-      queryClient.setQueryData<MachineSummary[]>(machinesKey, (list) =>
-        list?.map((m) => (m.machine_id === updated.machine_id ? updated : m)),
-      ),
-  });
   const enrollment = enroll.data;
-  const error = query.error ?? enroll.error ?? revokeMachine.error ?? changeAudience.error;
+  const error = query.error ?? enroll.error ?? revokeMachine.error;
 
   function copy(text: string) {
     // The Clipboard API needs a secure context (HTTPS or localhost); on plain
@@ -75,21 +62,6 @@ export function MachinesView() {
     revokeMachine.mutate(machineId);
   }
 
-  function chooseAudience(machine: MachineSummary, audience: MachineAudience) {
-    // Narrowing is always safe; widening exposes lan-only and private entries, so ask first.
-    if (audience === "lan") {
-      setWidening(machine.machine_id);
-      return;
-    }
-    setWidening(null);
-    changeAudience.mutate({ machineId: machine.machine_id, audience });
-  }
-
-  function confirmWidening(machineId: string) {
-    setWidening(null);
-    changeAudience.mutate({ machineId, audience: "lan" });
-  }
-
   return (
     <section className="page">
       {error && <p role="alert">{error.message}</p>}
@@ -98,32 +70,6 @@ export function MachinesView() {
         <div className="card-header">
           <h2 className="card-title">Add a machine</h2>
         </div>
-        <fieldset className="audience">
-          <legend>Audience for the new machine</legend>
-          <label>
-            <input
-              type="radio"
-              name="new-machine-audience"
-              checked={newAudience === "cloud"}
-              onChange={() => setNewAudience("cloud")}
-            />{" "}
-            Cloud model (default)
-          </label>
-          <label>
-            <input
-              type="radio"
-              name="new-machine-audience"
-              checked={newAudience === "lan"}
-              onChange={() => setNewAudience("lan")}
-            />{" "}
-            Local model on my network
-          </label>
-        </fieldset>
-        <p className="hint">
-          Cloud: the machine's agents run on a hosted model and read only shared ledger entries.
-          Local: the model runs inside your own network, so its sessions also read lan-only and
-          private entries. You choose this; the machine cannot.
-        </p>
         <label>
           Address the machine reaches Beacon at (optional)
           <input
@@ -144,7 +90,7 @@ export function MachinesView() {
             type="button"
             className="btn-primary"
             disabled={enroll.isPending}
-            onClick={() => enroll.mutate({ audience: newAudience, baseUrl: baseUrl.trim() })}
+            onClick={() => enroll.mutate(baseUrl.trim())}
           >
             <PlusIcon />
             Add machine
@@ -200,7 +146,6 @@ export function MachinesView() {
                   <th>State</th>
                   <th>Enrolled</th>
                   <th>Last report</th>
-                  <th>Audience</th>
                   <th>
                     <span className="visually-hidden">Actions</span>
                   </th>
@@ -224,46 +169,6 @@ export function MachinesView() {
                         <time dateTime={m.last_seen_at}>{ago(m.last_seen_at)} ago</time>
                       ) : (
                         "never"
-                      )}
-                    </td>
-                    <td data-label="Audience">
-                      {m.revoked_at ? (
-                        <span className="chip">{m.audience}</span>
-                      ) : (
-                        <div className="cell-stack">
-                          <select
-                            aria-label={`Audience of ${m.name}`}
-                            value={m.audience}
-                            disabled={changeAudience.isPending}
-                            onChange={(e) => chooseAudience(m, e.target.value as MachineAudience)}
-                          >
-                            <option value="cloud">cloud</option>
-                            <option value="lan">lan</option>
-                          </select>
-                          {widening === m.machine_id && (
-                            <>
-                              <span className="hint">
-                                Its agents will also read lan-only and private entries.
-                              </span>
-                              <div className="actions">
-                                <button
-                                  type="button"
-                                  className="btn-danger btn-sm confirm"
-                                  onClick={() => confirmWidening(m.machine_id)}
-                                >
-                                  Allow lan for {m.name}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-ghost btn-sm"
-                                  onClick={() => setWidening(null)}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </>
-                          )}
-                        </div>
                       )}
                     </td>
                     <td className="full">

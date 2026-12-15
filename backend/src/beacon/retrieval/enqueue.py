@@ -25,10 +25,11 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import secret_scan
-from beacon.config import Settings, get_settings
+from beacon.config import Settings
 from beacon.ledger.queries import visibilities
 from beacon.models import EmbedCursor, Embedding
 from beacon.retrieval import chunk
+from beacon.retrieval.exclusions import LEDGER_RETRACTED, LEDGER_VISIBLE
 from beacon.worker.registry import periodic
 
 SCAN_LIMIT = 1_000
@@ -175,17 +176,20 @@ async def tasks(db: AsyncSession, since: datetime) -> list[Source]:
     ]
 
 
-async def ledger_entries(db: AsyncSession, since: datetime, settings: Settings) -> list[Source]:
-    # Only what the chat's audience may read is sent to the embedding model.
+async def ledger_entries(db: AsyncSession, since: datetime) -> list[Source]:
+    # Only what every agent may read is sent to the embedding model (which may
+    # be a hosted one): never a `private` or a retracted entry. A quarantined one
+    # is queued: a quarantine can be lifted and the cursor never comes back, so
+    # search hides it at read time instead (a retraction is for good).
     rows = await db.execute(
         text(
             "SELECT l.id, l.project_id, p.slug, l.type, l.subject, l.summary, l.body, "
             "l.visibility, l.session_id, l.recorded_at FROM ledger l "
             "JOIN projects p ON p.project_id = l.project_id "
-            "WHERE l.recorded_at >= :since AND l.visibility = ANY(:vis) "
+            f"WHERE l.recorded_at >= :since AND {LEDGER_VISIBLE} AND NOT {LEDGER_RETRACTED} "
             "ORDER BY l.recorded_at LIMIT :limit"
         ),
-        {"since": since, "vis": visibilities(settings.ai_ledger_audience), "limit": SCAN_LIMIT},
+        {"since": since, "vis": visibilities(include_private=False), "limit": SCAN_LIMIT},
     )
     return [
         Source(
@@ -248,7 +252,7 @@ async def kb_pages(db: AsyncSession, since: datetime) -> list[Source]:
     ]
 
 
-async def scan(db: AsyncSession, settings: Settings, now: datetime | None = None) -> int:
+async def scan(db: AsyncSession, now: datetime | None = None) -> int:
     """One pass over every source; returns how many chunks were queued."""
     now = now or datetime.now(UTC)
     added = 0
@@ -259,7 +263,7 @@ async def scan(db: AsyncSession, settings: Settings, now: datetime | None = None
         elif kind == "task_result":
             found = await tasks(db, since)
         elif kind == "ledger_entry":
-            found = await ledger_entries(db, since, settings)
+            found = await ledger_entries(db, since)
         elif kind == "kb_page":
             found = await kb_pages(db, since)
         else:
@@ -272,4 +276,4 @@ async def scan(db: AsyncSession, settings: Settings, now: datetime | None = None
 
 @periodic("embed_enqueue", every=300, timeout=120, when=embed_on)
 async def embed_enqueue(db: AsyncSession, payload: dict[str, Any]) -> None:
-    await scan(db, get_settings())
+    await scan(db)
