@@ -26,9 +26,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
+from beacon.models import Job
 from beacon.worker.jobs import check_timeout, enqueue
 
 Handler = Callable[[AsyncSession, dict[str, Any]], Awaitable[None]]
@@ -88,10 +90,22 @@ def periodic_key(name: str, slot: int) -> str:
     return f"periodic:{name}:{slot}"
 
 
-async def run_next_now(db: AsyncSession, name: str, *, now: datetime) -> bool:
-    """Bring periodic job ``name``'s next scheduled run forward to ``now``
-    (the caller commits). The run takes the next slot's dedupe key, so the
-    worker adds nothing when it reaches that slot, and asking again before
-    then adds nothing either. True when this call queued the run."""
-    slot = int(now.timestamp() // schedule[name].every_seconds) + 1
-    return await enqueue(db, name, run_after=now, dedupe_key=periodic_key(name, slot)) is not None
+async def run_now(db: AsyncSession, name: str, *, now: datetime) -> bool:
+    """Queue a run of periodic job ``name`` for ``now`` (the caller commits),
+    unless one is already waiting or running: then nothing is added and a
+    burst of requests is one run. True when this call queued the run.
+
+    The run has a key of its own, never a periodic slot's, so the worker
+    still enqueues every slot, and a request made after the last run has
+    finished queues a new one. Two requests at once are serialised by an
+    advisory lock held until the caller commits."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"run_now:{name}"))))
+    waiting = await db.scalar(
+        select(Job.id)
+        .where(Job.kind == name, Job.finished_at.is_(None), Job.failed_at.is_(None))
+        .limit(1)
+    )
+    if waiting is not None:
+        return False
+    key = f"{name}.now:{int(now.timestamp() * 1000)}"
+    return await enqueue(db, name, run_after=now, dedupe_key=key) is not None

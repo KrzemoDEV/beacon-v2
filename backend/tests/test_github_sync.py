@@ -9,7 +9,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.board import branches
+from beacon.auth.principals import OWNER
+from beacon.board import branches, deletion
 from beacon.config import Settings
 from beacon.domain.reviews import PrState, work_branch
 from beacon.domain.tasks import TaskStatus
@@ -17,7 +18,7 @@ from beacon.github import sync
 from beacon.github.client import GitHubClient, GitHubUnavailable
 from beacon.models import AuditEntry, Task
 from beacon.worker.registry import handlers, schedule
-from tests.board_helpers import run_db
+from tests.board_helpers import in_db, run_db
 from tests.fakes.github_server import FakeGitHub, github_settings, make_key_pair
 
 REPO = "github.com/acme/widgets"
@@ -305,6 +306,52 @@ def test_one_task_failing_does_not_stop_the_poll(gh: Settings, fake: FakeGitHub)
 
     assert get_task(gh, "lost").pr_checked_at is not None
     assert get_task(gh, "t1").pr_number == pull.number
+
+
+def deleting_client(
+    gh: Settings, fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch, task_id: str
+) -> None:
+    """GitHub on, but the first pull-request search also deletes ``task_id``:
+    the owner deleting the task while the sync waits for GitHub."""
+
+    class Deleting(GitHubClient):
+        gone = False
+
+        async def find_pull(self, repo: str, branch: str) -> Any:
+            if not Deleting.gone:
+                Deleting.gone = True
+                await in_db(gh, lambda db: deletion.delete_task(db, OWNER, task_id))
+            return await super().find_pull(repo, branch)
+
+    monkeypatch.setattr(sync, "shared", lambda s: Deleting(s, transport=fake.transport()))
+
+
+def test_a_task_deleted_during_the_poll_does_not_stop_the_rest(
+    gh: Settings, fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_task(gh, "gone")  # in review: deletable
+    add_task(gh, "t1", status=TaskStatus.IN_PROGRESS, checked_ago=timedelta(minutes=1))
+    pull = fake.add_pull(SLUG, head="beacon/t1")
+    deleting_client(gh, fake, monkeypatch, "gone")
+
+    poll(gh)
+
+    assert get_task(gh, "t1").pr_number == pull.number
+
+
+def test_a_task_deleted_while_its_pull_is_searched_gets_no_pull(
+    gh: Settings, fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The delete lands after the search found nothing: the sync must not
+    open a pull request for a task that no longer exists."""
+    add_task(gh, "t1")
+    fake.repo(SLUG).branches.add("beacon/t1")
+    deleting_client(gh, fake, monkeypatch, "t1")
+
+    link(gh)
+
+    assert fake.repo(SLUG).pulls == []
+    assert posts(fake) == []
 
 
 def test_github_down_ends_the_poll_quietly(gh: Settings, fake: FakeGitHub) -> None:

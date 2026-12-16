@@ -1,7 +1,7 @@
 """The KB link's worker jobs.
 
 * ``kb.poll`` (every 60 s): the poller, scheduled only when ``BEACON_KB_URL``
-  is set. ``poll_now`` brings the next run forward ("Re-read now").
+  is set. ``poll_now`` queues one at once ("Re-read now").
 * ``kb.write`` (every 5 min): the Beacon-owned ``80-Agents/`` pages,
   scheduled only when ``BEACON_KB_WRITE_URL`` is set too.
 * ``kb.create_adr`` (one-shot, queued by an acceptance): a new ADR page.
@@ -25,7 +25,7 @@ from beacon.kb import adr, build_kb, link, panel_url, poller, render_log, writer
 from beacon.kb.base import KnowledgeBase
 from beacon.ledger.jobs import payload_now
 from beacon.models import Project
-from beacon.worker.registry import handler, periodic, run_next_now
+from beacon.worker.registry import handler, periodic, run_now
 
 POLL = "kb.poll"
 # The audit action of a "Re-read now".
@@ -45,10 +45,10 @@ async def kb_poll(db: AsyncSession, payload: dict[str, Any]) -> None:
 
 
 async def poll_now(db: AsyncSession, *, now: datetime) -> bool:
-    """Queue the next poll to run now instead of at its minute (the caller
-    commits). Repeated calls before that minute add nothing, so clicks never
-    stack polls: True when this call queued it."""
-    return await run_next_now(db, POLL, now=now)
+    """Queue a poll to run now instead of at its minute (the caller commits).
+    Repeated calls while one is waiting or running add nothing, so clicks
+    never stack polls: True when this call queued it."""
+    return await run_now(db, POLL, now=now)
 
 
 async def refresh(

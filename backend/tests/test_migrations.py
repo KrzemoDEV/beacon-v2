@@ -1070,6 +1070,52 @@ def test_review_runs_from_before_the_verdict_and_plan_columns_have_neither(
         run_migrations(settings.database_url, "head")
 
 
+def test_a_database_stamped_before_the_verdict_columns_existed_is_repaired(
+    settings: Settings,
+) -> None:
+    """Revision 0030 first shipped as a no-op placeholder: a database migrated
+    then is stamped 0030-0038 with no ``verdict`` or ``plan`` and would never
+    get them. 0039 adds what is missing, and does nothing where it is there."""
+    try:
+        # What such a database looks like: at 0038, the columns never added.
+        execute(settings, "ALTER TABLE review_runs DROP CONSTRAINT ck_review_runs_verdict")
+        execute(settings, "ALTER TABLE review_runs DROP COLUMN verdict, DROP COLUMN plan")
+        execute(settings, "UPDATE alembic_version SET version_num = '0038'")
+
+        run_migrations(settings.database_url, "head")
+
+        columns = fetch(
+            settings,
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'review_runs' AND column_name IN ('verdict', 'plan') "
+            "ORDER BY column_name",
+        )
+        assert [c.column_name for c in columns] == ["plan", "verdict"]
+        execute(
+            settings,
+            "INSERT INTO tasks (task_id, title, brief, status, created_at, updated_at, "
+            "created_by_kind, created_by_id) VALUES ('t1', 't', 'b', 'review', now(), now(), "
+            "'human', 'owner')",
+        )
+        execute(
+            settings,
+            "INSERT INTO review_runs (run_id, task_id, pr_number, commit_sha, model, status, "
+            "summary, verdict, created_at) VALUES ('r1', 't1', 1, 'abc', 'm', 'done', 's', "
+            "'merge', now())",
+        )
+        with pytest.raises(DBAPIError, match="ck_review_runs_verdict"):
+            execute(settings, "UPDATE review_runs SET verdict = 'approve'")
+
+        # Already there (a database that went through the real 0030): a no-op,
+        # and the downgrade leaves the columns to 0030's own downgrade.
+        run_migrations(settings.database_url, "0038", downgrade=True)
+        run_migrations(settings.database_url, "head")
+        (row,) = fetch(settings, "SELECT verdict FROM review_runs")
+        assert row.verdict == "merge"
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
 def _audit_actors(settings: Settings) -> list[tuple[str, str]]:
     rows = fetch(
         settings, "SELECT actor_kind, actor_id FROM audit WHERE action = 'kb.write' ORDER BY id"

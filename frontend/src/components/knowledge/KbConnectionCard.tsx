@@ -46,7 +46,7 @@ export function KbConnectionCard({
   const layout = phone ? "stack" : "row";
   const root = safeKbHref(kb.browse_url, kb.kb_path ?? "");
   const polled = kb.last_poll_at ? `${ago(kb.last_poll_at)} ago` : "not read yet";
-  const reread = useKbRefreshNow(slug, kb.last_poll_at);
+  const reread = useKbRefreshNow(slug);
   const note = rereadNote(reread.state);
   return (
     <Section
@@ -104,6 +104,14 @@ export function KbConnectionCard({
       <p className="pk-note" role="status" hidden={note === ""}>
         {note}
       </p>
+      {reread.state.kind === "failed" && (
+        <div role="alert" className="pk-error">
+          <p>The read failed: {reread.state.message}</p>
+          <Button variant="secondary" size={phone ? "lg" : "sm"} icon={<RefreshIcon />} onClick={reread.start}>
+            Retry
+          </Button>
+        </div>
+      )}
       {reread.state.kind === "refused" && (
         <p role="alert" className="pk-error">
           {reread.state.message}

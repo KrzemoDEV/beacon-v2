@@ -48,15 +48,18 @@ and cannot be under `Library/`. The panel's **Check** shows what is there before
 ### Re-read now
 
 The KB tab's connection card has a **Re-read now** button, backed by
-`POST /api/projects/{slug}/kb/refresh` (owner only). It does not read anything itself: it pulls the
-next scheduled `kb.poll` forward to now and answers 202 with `{queued, requested_at}`. Clicking again
-before the poll has run, or while the worker's own schedule fires, still ends in one poll. The poll
-cannot be limited to one project, so it re-reads the pages of every linked project, not only this one.
-Each click is audited as `kb.refresh`.
+`POST /api/projects/{slug}/kb/refresh` (owner only). It does not read anything itself: it queues a
+`kb.poll` to run now and answers 202 with `{queued, requested_at}`. The queued poll has a key of its
+own, so the worker's regular once-a-minute poll is unaffected. Clicking again while a poll is waiting
+or running adds nothing (`queued: false`), so polls never stack; once it has finished, a click
+queues a new one. The poll cannot be limited to one project, so it re-reads the pages of every linked
+project, not only this one. Each click is audited as `kb.refresh`.
 
-The panel treats the read as pending until the project's `last_poll_at` reaches `requested_at`
-(it reads the KB status again every couple of seconds meanwhile), then says it is done; if the poll
-has not run after 90 s it stops asking and says it is still waiting. The route refuses with 409 and
+The panel reads the KB status (`GET /api/kb/status`) every couple of seconds until a poll has run
+since the request (`last_poll_at >= requested_at`). It says the read is done only when that poll read
+the KB (`last_ok_at >= requested_at`). A poll that ran and failed is shown as "The read failed:" with
+the status's `last_error` and a Retry button. If no poll has run after 90 s the panel stops asking and
+says it is still waiting. The route refuses with 409 and
 a code: `kb_off` (the integration is off), `kb_no_path` (the project has no KB path, so there is
 nothing to read) or `project_archived` (the poller skips archived projects). The panel tells each in
 its own words.

@@ -3,6 +3,7 @@ next minute, without stacking polls however often it is clicked."""
 
 import asyncio
 import math
+import time
 from typing import Any
 
 import httpx2
@@ -65,27 +66,56 @@ def test_repeated_clicks_do_not_stack_polls(kb_client: TestClient, settings: Set
     assert len(polls(settings)) == 1
 
 
-def test_the_refresh_takes_the_place_of_the_next_scheduled_poll(
-    kb_client: TestClient, settings: Settings
-) -> None:
-    """The worker reaching the next minute adds no second poll: the refresh
-    was that minute's poll, brought forward."""
-    kb_client.post(URL)
-    [job] = polls(settings)
-    every = 60
-    next_slot = (math.floor(job.created_at.timestamp() / every) + 1) * every
+def _worker_do(settings: Settings, action: str) -> None:
+    """Run one worker step against the test database: ``schedule`` the due
+    periodic slots at the next minute boundary, or ``run`` one job."""
     kb_on = settings.model_copy(update={"kb_url": "http://127.0.0.1:9"})
 
-    async def schedule() -> None:
+    async def step() -> None:
         engine = create_engine(settings.database_url)
         try:
-            await Worker(create_session_factory(engine), kb_on).schedule_due(now=next_slot)
+            worker = Worker(create_session_factory(engine), kb_on)
+            if action == "run":
+                await worker.run_once()
+            else:
+                every = 60
+                await worker.schedule_due(now=(math.floor(time.time() / every) + 1) * every)
         finally:
             await engine.dispose()
 
-    asyncio.run(schedule())
+    asyncio.run(step())
 
-    assert len(polls(settings)) == 1
+
+def test_a_refresh_after_the_poll_ran_queues_another(
+    kb_client: TestClient, settings: Settings
+) -> None:
+    """The first click's poll ran and finished: a second click in the same
+    minute asks for a new read instead of being told one is already queued."""
+    assert kb_client.post(URL).json()["queued"] is True
+    _worker_do(settings, "run")
+    [first] = polls(settings)
+    assert first.finished_at is not None
+
+    again = kb_client.post(URL)
+
+    assert again.json()["queued"] is True
+    assert len(polls(settings)) == 2
+
+
+def test_a_refresh_leaves_the_scheduled_slot_alone(
+    kb_client: TestClient, settings: Settings
+) -> None:
+    """A refresh does not take the next minute's slot key: the worker still
+    adds its regular poll, and the refresh does not consume it."""
+    kb_client.post(URL)
+    _worker_do(settings, "run")
+    kb_client.post(URL)
+
+    _worker_do(settings, "schedule")
+
+    keys = sorted(job.dedupe_key or "" for job in polls(settings))
+    assert len(keys) == 3
+    assert sum(key.startswith("periodic:kb.poll:") for key in keys) == 1
 
 
 def test_two_refreshes_at_once_queue_one_poll(settings: Settings) -> None:

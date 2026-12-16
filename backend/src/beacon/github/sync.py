@@ -120,7 +120,8 @@ async def sync_task(db: AsyncSession, client: GitHubClient, task: Task) -> None:
     Like ``ai.summaries.summarize``, this ends its own transactions: no
     transaction (or row lock) is open during the GitHub calls, then one short
     transaction locks the task, writes and commits. Anything the caller left
-    uncommitted in ``db`` is rolled back first.
+    uncommitted in ``db`` is rolled back first. A task deleted meanwhile is
+    nothing to store, and no pull request is opened for it.
 
     Raises:
         GitHubError: GitHub failed (``GitHubUnavailable``: it is down or
@@ -140,7 +141,7 @@ async def sync_task(db: AsyncSession, client: GitHubClient, task: Task) -> None:
     # End the read transaction: nothing is held while GitHub answers.
     await db.rollback()
     try:
-        found = await _look_up(client, branch)
+        found = await _look_up(db, client, branch)
     except GitHubError:
         await _store(db, branch.task_id, _Found(None))
         await db.commit()
@@ -149,11 +150,18 @@ async def sync_task(db: AsyncSession, client: GitHubClient, task: Task) -> None:
     await db.commit()
 
 
-async def _look_up(client: GitHubClient, branch: _Branch) -> _Found:
+async def _look_up(db: AsyncSession, client: GitHubClient, branch: _Branch) -> _Found:
     pull = await client.find_pull(branch.repo, branch.work_branch)
     if pull is not None or branch.status is not TaskStatus.REVIEW:
         return _Found(pull)
     if not await client.branch_exists(branch.repo, branch.work_branch):
+        return _Found(None)
+    # A pull request opened for a task deleted meanwhile would be written
+    # nowhere: look once more before opening one (and hold nothing while
+    # GitHub answers).
+    exists = await db.scalar(select(Task.task_id).where(Task.task_id == branch.task_id))
+    await db.rollback()
+    if exists is None:
         return _Found(None)
     try:
         opened = await client.open_pull(
@@ -176,8 +184,17 @@ async def _look_up(client: GitHubClient, branch: _Branch) -> _Found:
 
 
 async def _store(db: AsyncSession, task_id: str, found: _Found) -> None:
-    """Write what GitHub said onto the task, under its row lock (the caller commits)."""
-    task = await service.lock_task(db, task_id)
+    """Write what GitHub said onto the task, under its row lock (the caller
+    commits). A task deleted since the sync began is a normal outcome: there
+    is nothing to write."""
+    task = await db.scalar(
+        select(Task)
+        .where(Task.task_id == task_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if task is None:
+        return
     task.pr_checked_at = datetime.now(UTC)
     pull = found.pull
     if pull is None:

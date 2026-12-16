@@ -1,7 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { kbApi } from "../../api/kb";
-import { projectKbKey } from "../../kb";
+import { kbStatusKey, projectKbKey } from "../../kb";
 import { kbRefusal } from "./useKbActions";
 
 /** How often the KB status is read again while a re-read is waited for. */
@@ -13,18 +13,22 @@ export type RereadState =
   | { kind: "idle" }
   | { kind: "pending" }
   | { kind: "done" }
+  /** A poll ran after the request but could not read the KB; `message` is the server's error. */
+  | { kind: "failed"; message: string }
   /** The wait ran out: the read is queued, but the worker has not done it yet. */
   | { kind: "slow" }
   | { kind: "refused"; message: string };
 
 /**
- * "Re-read now" on the KB connection card. The server only queues the read (it pulls the next
- * poll forward), so the answer is not "done": the read is done once the KB status's `last_poll_at`
- * has reached the `requested_at` the server returned. Until then the status is read again every
- * couple of seconds, and after `REREAD_GIVE_UP_MS` the panel stops asking and says it is still
- * waiting (a later `last_poll_at` still turns that into "done"). A refusal is told by its code.
+ * "Re-read now" on the KB connection card. The server only queues the read, so the answer is not
+ * "done": the KB status is read every couple of seconds until a poll has run since the request
+ * (`last_poll_at >= requested_at`). It is done only when that poll read the KB
+ * (`last_ok_at >= requested_at`); a poll that ran but did not is a failure, told with the status's
+ * `last_error`. After `REREAD_GIVE_UP_MS` without a poll the panel stops asking and says it is
+ * still waiting (a later poll still turns that into "done" or "failed"). A refusal is told by its
+ * code.
  */
-export function useKbRefreshNow(slug: string, lastPollAt: string | null) {
+export function useKbRefreshNow(slug: string) {
   const queryClient = useQueryClient();
   const [requestedAt, setRequestedAt] = useState<number | null>(null);
   const [gaveUp, setGaveUp] = useState(false);
@@ -36,13 +40,18 @@ export function useKbRefreshNow(slug: string, lastPollAt: string | null) {
     },
     onSuccess: (queued) => setRequestedAt(Date.parse(queued.requested_at)),
   });
+  // Only asked for once a re-read is waited for: the KB tab does not need the status otherwise.
+  const status = useQuery({ queryKey: kbStatusKey, queryFn: kbApi.status, enabled: requestedAt !== null }).data;
 
-  const read = requestedAt !== null && lastPollAt !== null && Date.parse(lastPollAt) >= requestedAt;
-  const waiting = requestedAt !== null && !read && !gaveUp;
+  const since = (at: string | null | undefined) =>
+    requestedAt !== null && !!at && Date.parse(at) >= requestedAt;
+  const read = since(status?.last_ok_at);
+  const failed = !read && since(status?.last_poll_at);
+  const waiting = requestedAt !== null && !read && !failed && !gaveUp;
   useEffect(() => {
     if (!waiting) return;
     const tick = setInterval(
-      () => void queryClient.invalidateQueries({ queryKey: projectKbKey(slug) }),
+      () => void queryClient.invalidateQueries({ queryKey: kbStatusKey }),
       REREAD_POLL_MS,
     );
     const stop = setTimeout(() => setGaveUp(true), REREAD_GIVE_UP_MS);
@@ -50,12 +59,18 @@ export function useKbRefreshNow(slug: string, lastPollAt: string | null) {
       clearInterval(tick);
       clearTimeout(stop);
     };
-  }, [waiting, requestedAt, slug, queryClient]);
+  }, [waiting, requestedAt, queryClient]);
+  // The card's own "Last poll" comes from the project's KB query: read it once the poll has run.
+  const polled = read || failed;
+  useEffect(() => {
+    if (polled) void queryClient.invalidateQueries({ queryKey: projectKbKey(slug) });
+  }, [polled, slug, queryClient]);
 
   let state: RereadState = { kind: "idle" };
   if (request.isPending) state = { kind: "pending" };
   else if (request.isError) state = { kind: "refused", message: kbRefusal(request.error) };
   else if (read) state = { kind: "done" };
+  else if (failed) state = { kind: "failed", message: status?.last_error || "the KB could not be read" };
   else if (waiting) state = { kind: "pending" };
   else if (requestedAt !== null) state = { kind: "slow" };
   return { state, start: () => request.mutate() };

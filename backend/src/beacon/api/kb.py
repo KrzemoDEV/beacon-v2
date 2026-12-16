@@ -278,10 +278,11 @@ async def kb_writes_out(db: AsyncSession, rows: list[KbWrite]) -> list[KbWriteOu
 
 
 class KbRefreshOut(BaseModel):
-    # False: a re-read was asked for already and has not run yet; this click
-    # added nothing.
+    # False: a re-read is already waiting or running; this click added nothing.
     queued: bool
-    # The re-read is done once ``ProjectKb.last_poll_at`` is at or after this.
+    # The re-read succeeded once ``KbStatus.last_ok_at`` is at or after this;
+    # a ``last_poll_at`` at or after it with an older ``last_ok_at`` is a
+    # failed read (``KbStatus.last_error``).
     requested_at: datetime
 
 
@@ -290,8 +291,9 @@ class KbRefreshOut(BaseModel):
 )
 async def refresh_kb(slug: str, db: Db, kb: Kb, actor: HumanPrincipal) -> KbRefreshOut:
     """Re-read the KB now instead of at the next minute (409 `kb_off`,
-    `kb_no_path` or `project_archived`). Clicking again before it ran adds
-    nothing, so polls never stack."""
+    `kb_no_path` or `project_archived`). Clicking again while a poll is
+    waiting or running adds nothing, so polls never stack; after it has
+    finished, a click queues a new one."""
     project = await projects.get_by_slug(db, slug)
     now = datetime.now(UTC)
     queued = await jobs.refresh(db, kb, actor, project, now=now)

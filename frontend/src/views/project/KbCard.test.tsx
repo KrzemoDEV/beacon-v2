@@ -5,6 +5,7 @@ import type { AdrRequest, KbWrite, ProjectKb } from "../../api/kb";
 import {
   FakeEventSource,
   json,
+  kbStatus,
   project,
   renderWithProviders,
   routeFetch,
@@ -606,8 +607,9 @@ describe("pages of the KB", () => {
 
 describe("Re-read now", () => {
   const REFRESH = "POST /api/projects/demo/kb/refresh";
-  const reads = (fetchMock: ReturnType<typeof routeFetch>) =>
-    fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/demo/kb")).length;
+  const STATUS = "GET /api/kb/status";
+  const reads = (fetchMock: ReturnType<typeof routeFetch>, suffix = "/api/kb/status") =>
+    fetchMock.mock.calls.filter(([url]) => String(url).endsWith(suffix)).length;
 
   afterEach(() => vi.useRealTimers());
 
@@ -623,7 +625,8 @@ describe("Re-read now", () => {
     let requestedAt = "";
     const fetchMock = routeFetch({
       ...base,
-      [KB]: () => json(200, card({ last_poll_at: lastPoll })),
+      [KB]: () => json(200, card()),
+      [STATUS]: () => json(200, kbStatus({ last_poll_at: lastPoll, last_ok_at: lastPoll })),
       [REFRESH]: () => {
         requestedAt = new Date().toISOString();
         return json(202, { queued: true, requested_at: requestedAt });
@@ -638,9 +641,9 @@ describe("Re-read now", () => {
     expect(button).toHaveAttribute("aria-busy", "true");
 
     // The status is read again while the poll has not run, and the wait goes on.
-    const before = reads(fetchMock);
+    const before = reads(fetchMock, "/api/kb/status");
     await vi.advanceTimersByTimeAsync(4100);
-    expect(reads(fetchMock)).toBeGreaterThan(before);
+    expect(reads(fetchMock, "/api/kb/status")).toBeGreaterThan(before);
     expect(screen.getByText("Reading the KB…")).toBeInTheDocument();
 
     // A poll that started before the request does not count: the wait goes on.
@@ -664,6 +667,7 @@ describe("Re-read now", () => {
     const fetchMock = routeFetch({
       ...base,
       [KB]: () => json(200, card()),
+      [STATUS]: () => json(200, kbStatus({ last_poll_at: "2026-11-21T12:00:00Z", last_ok_at: "2026-11-21T12:00:00Z" })),
       [REFRESH]: () => json(202, { queued: true, requested_at: new Date().toISOString() }),
     });
     renderWithProviders("/projects/demo?tab=kb");
@@ -678,6 +682,54 @@ describe("Re-read now", () => {
     expect(reads(fetchMock)).toBe(settled);
     // It can be asked for again.
     expect(screen.getByRole("button", { name: "Re-read now" })).not.toHaveAttribute("aria-busy");
+  });
+
+  test("a poll that ran but could not read the KB is a failure with its error and Retry, never Done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let requestedAt = "";
+    let status = kbStatus({ last_poll_at: "2026-11-21T12:00:00Z", last_ok_at: "2026-11-21T12:00:00Z" });
+    const fetchMock = routeFetch({
+      ...base,
+      [KB]: () => json(200, card()),
+      [STATUS]: () => json(200, status),
+      [REFRESH]: () => {
+        requestedAt = new Date().toISOString();
+        return json(202, { queued: true, requested_at: requestedAt });
+      },
+    });
+    renderWithProviders("/projects/demo?tab=kb");
+    await userEvent.click(await screen.findByRole("button", { name: "Re-read now" }));
+    expect(await screen.findByText("Reading the KB…")).toBeInTheDocument();
+
+    // The poll ran after the request (last_poll_at moved) but the read failed (last_ok_at did not).
+    status = kbStatus({
+      last_poll_at: new Date(Date.parse(requestedAt) + 1000).toISOString(),
+      last_ok_at: "2026-11-21T12:00:00Z",
+      last_error: "the KB answered 503 <b>down</b>",
+    });
+    await vi.advanceTimersByTimeAsync(2100);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The read failed: the KB answered 503 <b>down</b>");
+    expect(alert.querySelector("b")).toBeNull();
+    expect(screen.queryByText(/Done: the KB was read again/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Reading the KB…")).not.toBeInTheDocument();
+    // The wait is over: the status is not read on a timer any more.
+    const settled = reads(fetchMock);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads(fetchMock)).toBe(settled);
+
+    // Retry asks again, and a poll that reads the KB then says done.
+    await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Reading the KB…")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    status = kbStatus({
+      last_poll_at: new Date(Date.parse(requestedAt) + 1000).toISOString(),
+      last_ok_at: new Date(Date.parse(requestedAt) + 1000).toISOString(),
+      last_error: null,
+    });
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(await screen.findByText("Done: the KB was read again.")).toBeInTheDocument();
   });
 
   test.each([
