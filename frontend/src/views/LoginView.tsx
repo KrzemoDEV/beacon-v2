@@ -4,7 +4,10 @@ import { formatCountdown } from "../components/shell/clock";
 import { GateCard } from "../components/shell/GateCard";
 import { GateScreen } from "../components/shell/GateScreen";
 import { ClockIcon } from "../components/icons";
-import { Button, Callout } from "../components/ui";
+// From their files, not the folder index: the index reaches every primitive (and the router), and
+// this screen is shown before the panel is downloaded.
+import { Button } from "../components/ui/Button";
+import { Callout } from "../components/ui/Callout";
 import { useNow } from "../tasks";
 
 /** How long to wait when the server refused too many attempts but did not say for how long. */

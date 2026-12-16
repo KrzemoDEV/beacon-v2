@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { ApiError, type Project } from "../api/client";
 import { EditProjectModal } from "../components/project/EditProjectModal";
@@ -7,14 +7,18 @@ import { ProjectTabs, tabFromParam } from "../components/project/ProjectTabs";
 import { PageError } from "../components/shell/PageError";
 import { BackLink, Card, EmptyState, LinkButton, Skeleton } from "../components/ui";
 import { useProject } from "../queries";
+import { lazyPage } from "../lazyPage";
 import { useIsMobile } from "../useIsMobile";
 import { CurrentTab } from "./project/CurrentTab";
 import { DigestPreview } from "./project/DigestPreview";
 import { KbCard } from "./project/KbCard";
-import { KnowledgeTab } from "./project/KnowledgeTab";
 import { LedgerTab } from "./project/LedgerTab";
 import { OverviewTab } from "./project/OverviewTab";
 import { ReviewQueue } from "./project/ReviewQueue";
+
+// The Knowledge tab (the memory list, search and chunk reader) is the project page's heaviest tab and
+// the one opened least: a chunk of its own, loaded when the tab is first opened.
+const KnowledgeTab = lazyPage(() => import("./project/KnowledgeTab").then((module) => module.KnowledgeTab));
 
 /**
  * One project: its head card (the page's `h1`), seven tabs kept in the address (`?tab=ledger`) and the
@@ -97,7 +101,11 @@ function ProjectDetail({ project, fullPage }: { project: Project; fullPage: bool
       {tab === "review" && <ReviewQueue project={slug} />}
       {tab === "digest" && <DigestPreview slug={slug} />}
       {tab === "kb" && <KbCard slug={slug} />}
-      {tab === "knowledge" && <KnowledgeTab slug={slug} />}
+      {tab === "knowledge" && (
+        <Suspense fallback={<Skeleton kind="card" count={3} label="Loading the knowledge tab" announce />}>
+          <KnowledgeTab slug={slug} />
+        </Suspense>
+      )}
       {editing && <EditProjectModal project={project} onClose={() => setEditing(false)} />}
     </>
   );

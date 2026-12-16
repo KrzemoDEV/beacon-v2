@@ -1,5 +1,7 @@
 import { useIsMobile } from "../useIsMobile";
-import { Button } from "./ui";
+// From its file, not the index: the index reaches MarkdownEditor, which reaches Markdown, which reaches
+// this (a cycle the build cannot split into chunks).
+import { Button } from "./ui/Button";
 
 /** The "Show more" / "Show less" toggle under a clamped text; `controls` is the id of the text it opens. */
 export function ShowMoreButton({

@@ -36,6 +36,9 @@ redraw them. Import from the folder: `import { Button, StatusPill } from "../com
   control sets its own background in each state. `legacyRules.test.ts` fails on a bare control
   rule outside `:where()`.
 - Icons are passed in (`icon={<CheckIcon />}`): the components do not import them.
+- **Import from the folder, except on the login path.** The login and gate screens (`LoginView`, `GateScreen`)
+  import the primitives they use from their files: the index reaches every primitive (and `LinkButton`, which
+  needs the router), and those screens are shown before the panel's chunk is downloaded.
 - **Refs are props** (React 19): `Button`, `LinkButton` and `Card` take `ref`; no `forwardRef`.
 - **Counts are written with a thousands separator** ("4,821"), by one helper, `formatCount` (`toLocaleString("en")`):
   `FilterChip`, `SegmentedTabs`, `UnderlineTabs`, `SectionCount` and the shell's navigation badges all use it.

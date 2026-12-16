@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 import { Outlet, useLocation, useMatches } from "react-router";
 import { api } from "./api/client";
 import { AppSidebar } from "./components/shell/AppSidebar";
@@ -12,6 +12,7 @@ import { useHidingTabBar } from "./components/shell/tabBarVisibility";
 import { useNavBadges } from "./components/shell/useNavBadges";
 import { usePanelStream, type Connection } from "./components/shell/usePanelStream";
 import { TopbarSlotContext } from "./components/TopbarActions";
+import { Skeleton } from "./components/ui";
 import { useLedgerHealth } from "./ledger";
 import { MORE_ITEMS } from "./navigation";
 import { useIsMobile } from "./useIsMobile";
@@ -101,7 +102,10 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
         </p>
       )}
       <PageTitleContext value={setPageTitle}>
-        <Outlet context={context} />
+        {/* A page that is a chunk of its own (routes.tsx) is shown as a page skeleton until it has arrived. */}
+        <Suspense fallback={<Skeleton kind="card" count={3} label="Loading the page" announce />}>
+          <Outlet context={context} />
+        </Suspense>
       </PageTitleContext>
     </main>
   );

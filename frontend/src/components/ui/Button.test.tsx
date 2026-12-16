@@ -2,7 +2,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import { Button, LinkButton } from "./Button";
+import { Button } from "./Button";
+import { LinkButton } from "./LinkButton";
 
 test("a button never submits a form by accident", async () => {
   const user = userEvent.setup();

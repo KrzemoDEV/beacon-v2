@@ -1,5 +1,4 @@
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, MouseEvent, ReactNode, Ref } from "react";
-import { Link, type LinkProps } from "react-router";
+import type { ButtonHTMLAttributes, MouseEvent, ReactNode, Ref } from "react";
 import { cx } from "./tones";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "link" | "danger" | "destructive";
@@ -22,7 +21,7 @@ export type ButtonSize = "xs" | "sm" | "md" | "lg";
  * icon button for a dense row (the "+" in a diff's gutter); on a phone it keeps a 44 px hit area
  * around it, so a rows' worth of them are still tappable.
  */
-type Look = {
+export type Look = {
   variant?: ButtonVariant;
   size?: ButtonSize;
   /** A leading icon (an `aria-hidden` icon component). */
@@ -37,11 +36,11 @@ type Look = {
 };
 
 /** With `iconOnly` only the icon is drawn, so the name must be given: a button nobody can name is unusable. */
-type Naming =
+export type Naming =
   | { iconOnly: true; "aria-label": string; children?: never }
   | { iconOnly?: false; "aria-label"?: string; children?: ReactNode };
 
-function Content({ icon, children }: { icon?: ReactNode; children?: ReactNode }) {
+export function Content({ icon, children }: { icon?: ReactNode; children?: ReactNode }) {
   return (
     <>
       {icon && <span className="ui-button-icon">{icon}</span>}
@@ -108,50 +107,5 @@ export function Button({
     >
       <Content icon={loading ? <span className="ui-spinner" aria-hidden="true" /> : icon}>{children}</Content>
     </button>
-  );
-}
-
-type LinkButtonProps = Look &
-  Naming &
-  (
-    | ({ to: LinkProps["to"]; href?: never } & Omit<LinkProps, "className" | "children" | "to" | "aria-label">)
-    | ({ href: string; to?: never } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "className" | "children" | "href" | "aria-label">)
-  ) & { className?: string; ref?: Ref<HTMLAnchorElement> };
-
-/**
- * A link that looks like a `Button` (Open session, Open the task): navigation is a link, not a
- * button. `to` is a route of the panel; `href` is an address outside it (a pull request), which
- * opens with `rel="noreferrer"`: the other site learns nothing about this one.
- */
-export function LinkButton({
-  variant = "secondary",
-  size = "md",
-  icon,
-  iconOnly = false,
-  shape = "square",
-  block = false,
-  className,
-  children,
-  ...rest
-}: LinkButtonProps) {
-  const shared = {
-    className: cx("ui-button", className),
-    "data-variant": variant,
-    "data-size": size,
-    "data-icon-only": iconOnly || undefined,
-    "data-shape": iconOnly && shape === "round" ? "round" : undefined,
-    "data-block": block || undefined,
-  };
-  if (rest.href !== undefined) {
-    return (
-      <a {...rest} {...shared} rel="noreferrer">
-        <Content icon={icon}>{children}</Content>
-      </a>
-    );
-  }
-  return (
-    <Link {...rest} {...shared}>
-      <Content icon={icon}>{children}</Content>
-    </Link>
   );
 }

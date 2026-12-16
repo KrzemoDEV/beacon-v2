@@ -1,7 +1,8 @@
 // The panel's primitives ("dark signal"). Import from here: `import { Button } from "../components/ui"`.
 export { BackLink } from "./BackLink";
 export { BottomSheet } from "./BottomSheet";
-export { Button, LinkButton, type ButtonSize, type ButtonVariant } from "./Button";
+export { Button, type ButtonSize, type ButtonVariant } from "./Button";
+export { LinkButton } from "./LinkButton";
 export { Callout } from "./Callout";
 export { Card } from "./Card";
 export { ChoiceGroup, ChoiceRow } from "./ChoiceRow";

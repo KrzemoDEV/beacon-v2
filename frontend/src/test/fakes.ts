@@ -18,7 +18,13 @@ import type { ActionPolicy, AiStatus } from "../api/chat";
 import type { KbStatus, KnowledgeInventory, MemoryChunk } from "../api/kb";
 import type { AuditCounts, AuditRow } from "../api/audit";
 import type { LlmCall, LlmCallDetail, LlmStatus, LlmSummary } from "../api/llm";
+import { preloadPages } from "../lazyPage";
 import { panelRoutes } from "../routes";
+
+// The panel's heavy pages are chunks loaded when first opened. A test renders a route and looks at
+// once, so load them all before any test runs: a route then draws without suspending, as it did
+// before the split.
+await preloadPages();
 
 /** Stand-in for the browser's EventSource, which jsdom does not provide. */
 export class FakeEventSource {

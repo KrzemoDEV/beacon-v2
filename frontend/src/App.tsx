@@ -1,12 +1,13 @@
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
-import { createBrowserRouter } from "react-router";
-import { RouterProvider } from "react-router/dom";
+import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { api, ApiError, retryRead } from "./api/client";
 import { CheckingGate, NotConfiguredGate, UnreachableGate } from "./components/shell/GateScreen";
-import { panelRoutes } from "./routes";
+import { lazyPage } from "./lazyPage";
 import { LoginView } from "./views/LoginView";
 import "./styles.css";
+
+// The panel is a chunk of its own: nothing of it is downloaded before a login is known to be good.
+const PanelApp = lazyPage(() => import("./PanelApp").then((module) => module.PanelApp));
 
 /**
  * Where the app is before and after login. `unreachable` remembers how many tries failed in a
@@ -102,16 +103,11 @@ export function App() {
         />
       );
     case "panel":
-      return <Panel queryClient={queryClient} onLoggedOut={loggedOut} />;
+      // The same screen that showed while the login was checked, until the panel has arrived.
+      return (
+        <Suspense fallback={<CheckingGate />}>
+          <PanelApp queryClient={queryClient} onLoggedOut={loggedOut} />
+        </Suspense>
+      );
   }
-}
-
-function Panel({ queryClient, onLoggedOut }: { queryClient: QueryClient; onLoggedOut: () => void }) {
-  // Created once per login; the routes are shared with the tests.
-  const [router] = useState(() => createBrowserRouter(panelRoutes(onLoggedOut)));
-  return (
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
-  );
 }

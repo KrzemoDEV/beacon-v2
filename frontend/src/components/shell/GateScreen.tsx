@@ -1,5 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { CopyField, Button, Lamp, StatusPill } from "../ui";
+// From their files, not the folder index (see LoginView): the gate screens are shown before the
+// panel is downloaded.
+import { Button } from "../ui/Button";
+import { CopyField } from "../ui/CopyField";
+import { Lamp } from "../ui/Lamp";
+import { StatusPill } from "../ui/StatusPill";
 import { BeaconMark, RefreshIcon } from "../icons";
 import { useAutoRetry } from "./autoRetry";
 import { failureLine } from "./failure";
