@@ -273,7 +273,7 @@ test("an AI endpoint that is not configured reads as off", async () => {
 });
 
 test("the Live pill and the status follow the stream: connecting, live, reconnecting", async () => {
-  routeFetch({
+  const fetchMock = routeFetch({
     "GET /api/sessions": () => json(200, []),
     "GET /api/auth/me": () => json(200, { configured: true, authenticated: true }),
   });
@@ -288,11 +288,17 @@ test("the Live pill and the status follow the stream: connecting, live, reconnec
   expect(within(top).getByText("Live")).toBeInTheDocument();
   expect(status).toHaveTextContent(/Live updates\s*live/);
 
+  const meCalls = () => fetchMock.mock.calls.filter(([url]) => url === "/api/auth/me").length;
+  const askedBefore = meCalls();
   act(() => FakeEventSource.latest().onerror?.());
   expect(within(top).getByText("Reconnecting")).toBeInTheDocument();
   expect(status).toHaveTextContent(/Live updates\s*reconnecting/);
-  // Still logged in: a network blip does not log out.
-  await vi.waitFor(() => expect(onLoggedOut).not.toHaveBeenCalled());
+  // Still logged in: a network blip does not log out. A negative check passes at once unless it
+  // waits for the answer it is about: the stream error makes the panel ask /api/auth/me, so wait
+  // for that call, let its answer be handled, and only then look.
+  await vi.waitFor(() => expect(meCalls()).toBeGreaterThan(askedBefore));
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  expect(onLoggedOut).not.toHaveBeenCalled();
 });
 
 test("a stream error with an expired login logs out", async () => {

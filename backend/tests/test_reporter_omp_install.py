@@ -11,7 +11,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -21,6 +20,7 @@ from types import ModuleType
 import pytest
 
 from beacon.api.install import INSTALL_SCRIPT, REPORTER_FILES
+from tests.reporter_helpers import REPORTER_PYTHON
 
 REPORTER_DIR = Path(__file__).resolve().parents[2] / "reporter"
 REPORTER = REPORTER_DIR / "beacon_reporter.py"
@@ -102,7 +102,7 @@ class Machine:
         return {"PATH": os.environ.get("PATH", ""), "HOME": str(self.home), **extra}
 
     def run(self, command: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        argv = [sys.executable, str(self.download / "beacon_reporter.py"), command]
+        argv = [REPORTER_PYTHON, str(self.download / "beacon_reporter.py"), command]
         if command == "install":
             argv += ["--beacon-url", self.url, "--enroll-token", "be_one_time"]
             argv += ["--machine", "test-machine"]
@@ -133,6 +133,7 @@ def machine(tmp_path: Path) -> Iterator[Machine]:
     thread.start()
     yield Machine(server, home, download)
     server.shutdown()
+    server.server_close()
 
 
 def _mcp(machine: Machine) -> dict:

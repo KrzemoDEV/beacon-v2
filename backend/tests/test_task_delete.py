@@ -2,6 +2,7 @@
 refuses it, and a delete racing an assign."""
 
 import asyncio
+import hashlib
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -12,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.auth.principals import ORCHESTRATOR, OWNER
 from beacon.board import deletion, service
 from beacon.config import Settings
-from beacon.errors import DomainError, Forbidden, NotFound
+from beacon.errors import Conflict, Forbidden, NotFound
 from beacon.reviews.jobs import STALE_AFTER
 from beacon.reviews.submit import PENDING_STALE_AFTER
 from tests.board_helpers import (
@@ -22,10 +23,12 @@ from tests.board_helpers import (
     fetch,
     in_db,
     race_a_delete,
+    race_behind,
     run_db,
+    session_principal,
     task_row,
 )
-from tests.conftest import enroll_machine
+from tests.conftest import enroll_machine, live_stream
 
 # Every table that holds rows of one task only, keyed by its task_id.
 OWNED_TABLES = (
@@ -102,7 +105,7 @@ def add_embedding(settings: Settings, task_id: str) -> None:
         "source_at, created_at) VALUES ('task_result', :t, 0, 'the result', :sha, :now, :now) "
         "RETURNING 1",
         t=task_id,
-        sha="e" * 64,
+        sha=hashlib.sha256(task_id.encode()).hexdigest(),
         now=now,
     )
 
@@ -154,6 +157,37 @@ def test_deleting_a_task_removes_it_and_everything_only_it_owned(
     )
     assert (row.actor_kind, row.detail) == ("human", "status=queued attempts=1")
     assert len(fetch(settings, "SELECT 1 FROM audit WHERE target = :t", t=task_id)) > 1
+
+
+def test_a_delete_leaves_the_embeddings_of_other_tasks(
+    user_client: TestClient, settings: Settings
+) -> None:
+    gone = create(settings, title="gone")
+    kept = create(settings, title="kept")
+    add_embedding(settings, gone)
+    add_embedding(settings, kept)
+
+    assert delete(user_client, gone).status_code == 204
+
+    remaining = fetch(
+        settings, "SELECT source_id FROM embeddings WHERE source_kind = 'task_result'"
+    )
+    assert [row.source_id for row in remaining] == [kept]
+
+
+def test_a_delete_tells_open_panels_with_a_task_frame(
+    user_client: TestClient, settings: Settings
+) -> None:
+    expected = {"type": "task", "task_id": "", "status": "deleted"}
+    with live_stream(user_client) as next_message:
+        expected["task_id"] = create(settings)
+
+        assert delete(user_client, expected["task_id"]).status_code == 204
+
+        # The task's creation announced itself first; the delete's frame follows it.
+        seen = [next_message()]
+        while expected not in seen:
+            seen.append(next_message())
 
 
 def test_a_finished_task_can_be_deleted(user_client: TestClient, settings: Settings) -> None:
@@ -265,46 +299,57 @@ def test_the_orchestrator_cannot_delete(settings: Settings) -> None:
 # --- a delete racing an assign ----------------------------------------------------------
 
 
-async def _delete_and_assign(settings: Settings, task_id: str) -> dict[str, str]:
-    """Run a delete and an assign of ``task_id`` at the same moment, each in
-    its own session; how each ended ("ok" or the refusal's class)."""
-
-    async def delete_it(db: AsyncSession) -> None:
-        await deletion.delete_task(db, OWNER, task_id)
-
-    async def assign_it(db: AsyncSession) -> None:
-        await service.assign_task(db, OWNER, task_id, "s1", settings=settings)
-
-    async def outcome(fn: Any) -> str:
-        try:
-            await in_db(settings, fn)
-        except DomainError as exc:
-            return type(exc).__name__
-        return "ok"
-
-    deleted, assigned = await asyncio.gather(outcome(delete_it), outcome(assign_it))
-    return {"delete": deleted, "assign": assigned}
+async def _assign_it(db: AsyncSession, settings: Settings, task_id: str) -> None:
+    await service.assign_task(db, OWNER, task_id, "s1", settings=settings)
 
 
-def test_a_delete_and_an_assign_at_once_never_leave_a_lease_on_a_deleted_task(
-    settings: Settings,
-) -> None:
+async def _claim_it(db: AsyncSession, settings: Settings, task_id: str) -> None:
+    await service.claim_task(db, session_principal("s1", "mac-mini"), task_id, settings=settings)
+
+
+async def _delete_it(db: AsyncSession, task_id: str) -> None:
+    await deletion.delete_task(db, OWNER, task_id)
+
+
+# Each way a session takes a lease; both lock the task's row first. ``claim`` needs a task
+# pinned to the session's machine and the board's briefs on.
+TAKERS = [
+    pytest.param(_assign_it, id="assign"),
+    pytest.param(_claim_it, id="claim"),
+]
+
+
+def _taker_setup(settings: Settings) -> tuple[Settings, str]:
+    on = settings.model_copy(update={"directives_enabled": True})
     add_session(settings)
-    for n in range(6):  # a race: try it a few times
-        task_id = create(settings, title=f"race {n}")
+    return on, create(settings, machine="mac-mini")
 
-        result = asyncio.run(_delete_and_assign(settings, task_id))
 
-        task = task_row(settings, task_id)
-        leases = fetch(settings, "SELECT task_id FROM assignments WHERE released_at IS NULL")
-        if result == {"delete": "ok", "assign": "NotFound"}:
-            assert task is None and leases == []
-        else:
-            # The assign took the lock first: the lease stands, the delete
-            # was refused, and the session gives the task back for the next round.
-            assert result == {"delete": "Conflict", "assign": "ok"}
-            assert task is not None and [row.task_id for row in leases] == [task_id]
-            release(settings, task_id)
+@pytest.mark.parametrize("take", TAKERS)
+def test_a_lease_taken_while_the_task_is_being_deleted_finds_no_task(
+    settings: Settings, take: Any
+) -> None:
+    on, task_id = _taker_setup(settings)
+
+    raised = race_a_delete(on, task_id, lambda db: take(db, on, task_id))
+
+    assert isinstance(raised, NotFound), raised
+    assert task_row(settings, task_id) is None
+    assert fetch(settings, "SELECT 1 FROM assignments") == []
+
+
+@pytest.mark.parametrize("take", TAKERS)
+def test_a_delete_issued_while_a_lease_is_being_taken_is_refused(
+    settings: Settings, take: Any
+) -> None:
+    on, task_id = _taker_setup(settings)
+
+    raised = race_behind(on, lambda db: take(db, on, task_id), lambda db: _delete_it(db, task_id))
+
+    assert isinstance(raised, Conflict) and raised.code == "task_held", raised
+    assert task_row(settings, task_id) is not None
+    leases = fetch(settings, "SELECT task_id FROM assignments WHERE released_at IS NULL")
+    assert [row.task_id for row in leases] == [task_id]
 
 
 def test_a_task_created_to_depend_on_a_task_being_deleted_is_a_404_not_a_500(

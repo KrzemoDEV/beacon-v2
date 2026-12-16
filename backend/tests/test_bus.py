@@ -242,74 +242,131 @@ async def _sessions(b: Bench, count: int) -> list[Message]:
     return frames
 
 
-async def settle(b: Bench, quiet: float = 0.8) -> list[Message]:
-    """Everything that arrives until nothing has for ``quiet`` seconds."""
-    got: list[Message] = []
+async def next_frame(b: Bench, kind: str) -> Message:
+    """The next frame of ``kind``; any other kind is skipped."""
     while True:
-        try:
-            got.append(await b.next(quiet))
-        except TimeoutError:
-            return got
+        frame = await b.next()
+        if frame["type"] == kind:
+            return frame
 
 
-def test_a_burst_of_messages_is_followed_by_one_computation_and_the_last_word(
+async def follower_idle(b: Bench) -> None:
+    """Return once no follower is running or waiting out its interval: the deadline, not a
+    sleep, ends a wait that never finishes."""
+    while b.listener._follow_tasks:
+        await asyncio.wait(set(b.listener._follow_tasks), timeout=5)
+
+
+async def publish_ticks(b: Bench, numbers: range) -> None:
+    async with b.publisher() as db:
+        for n in numbers:
+            await notify(db, "tick", {"n": n})
+        await db.commit()
+
+
+def test_changes_during_a_follower_run_get_exactly_one_more_run_that_sees_them(
     settings: Settings,
 ) -> None:
-    runs: list[int] = []
-
-    async def count(db: AsyncSession, _: Settings) -> Message:
-        seen = await db.scalar(text("SELECT 1"))
-        runs.append(seen or 0)
-        return {"type": "tally", "runs": len(runs)}
+    runs: list[int] = []  # what each run saw: the number of ticks published when it started
+    published = 0
 
     async def scenario(b: Bench) -> None:
-        b.listener.follow_seconds = 0.2
-        async with b.publisher() as db:
-            for n in range(20):
-                await notify(db, "tick", {"n": n})
-            await db.commit()
-        got = await settle(b)
-        # Twenty messages, and the counts: one run right away for the first, one more for the
-        # rest that came while it waited; never one run per message.
-        assert [m["type"] for m in got].count("tick") == 20
-        assert 1 <= len(runs) <= 3
-        assert got[-1] == {"type": "tally", "runs": len(runs)}
-        # A later change is followed again: the follower is not used up.
-        async with b.publisher() as db:
-            await notify(db, "tick", {"n": 99})
-            await db.commit()
-        assert [m["type"] for m in await settle(b)] == ["tick", "tally"]
+        nonlocal published
+        b.listener.follow_seconds = 0.01
+        started = asyncio.Event()
+        release = asyncio.Event()
 
-    followers["tick"] = count
-    try:
-        run(settings, scenario)
-    finally:
-        followers.pop("tick")
+        async def tally(db: AsyncSession, _: Settings) -> Message:
+            runs.append(published)
+            if len(runs) == 1:
+                started.set()
+                await release.wait()  # the first run is still going while the rest arrive
+            return {"type": "tally", "seen": runs[-1]}
+
+        followers["tick"] = tally
+        try:
+            published = 1
+            await publish_ticks(b, range(1))
+            await asyncio.wait_for(started.wait(), 5)
+            published = 20
+            await publish_ticks(b, range(1, 20))
+            for _ in range(19):  # all delivered: the listener has noted the change
+                await next_frame(b, "tick")
+            release.set()
+
+            # The first run ends with what it saw; one more run, never one per message,
+            # ends with all of them.
+            assert [(await next_frame(b, "tally"))["seen"] for _ in range(2)] == [1, 20]
+            await follower_idle(b)
+            assert runs == [1, 20]
+
+            # A later change is followed again: the follower is not used up.
+            published = 21
+            await publish_ticks(b, range(20, 21))
+            assert (await next_frame(b, "tally"))["seen"] == 21
+            await follower_idle(b)
+            assert runs == [1, 20, 21]
+        finally:
+            followers.pop("tick")
+
+    run(settings, scenario)
 
 
-def test_a_failing_follower_is_logged_and_the_listener_keeps_working(
+def test_a_failing_follower_is_logged_and_the_next_change_retries_it(
     settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
-    async def boom(db: AsyncSession, _: Settings) -> Message:
-        raise RuntimeError("follower exploded")
+    calls = 0
 
     async def scenario(b: Bench) -> None:
-        async with b.publisher() as db:
-            await notify(db, "tick", {"n": 1})
-            await db.commit()
-        assert await b.next() == {"type": "tick", "n": 1}
-        async with b.publisher() as db:
-            await notify(db, "ping", {"n": 2})
-            await db.commit()
-        assert await b.next() == {"type": "ping", "n": 2}  # still alive
+        nonlocal calls
+        b.listener.follow_seconds = 0.01
 
-    followers["tick"] = boom
-    try:
-        with caplog.at_level("ERROR"):
-            run(settings, scenario)
-    finally:
-        followers.pop("tick")
+        async def flaky(db: AsyncSession, _: Settings) -> Message:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RuntimeError("follower exploded")
+            return {"type": "tally", "calls": calls}
+
+        followers["tick"] = flaky
+        try:
+            await publish_ticks(b, range(1))
+            assert (await next_frame(b, "tick"))["n"] == 0
+            await follower_idle(b)  # the failed run is over: only a new change can retry it
+            assert calls == 1
+
+            await publish_ticks(b, range(1, 2))
+            assert await next_frame(b, "tally") == {"type": "tally", "calls": 2}
+        finally:
+            followers.pop("tick")
+
+    with caplog.at_level("ERROR"):
+        run(settings, scenario)
     assert any("cannot build the follower of a tick" in r.getMessage() for r in caplog.records)
+
+
+def test_followers_end_with_the_listener(settings: Settings) -> None:
+    async def scenario() -> bool:
+        async def tally(db: AsyncSession, _: Settings) -> Message:
+            return {"type": "tally"}
+
+        followers["tick"] = tally
+        try:
+            async with bench(settings) as b:
+                # An interval far longer than the test: the follower is asleep when the
+                # listener stops.
+                b.listener.follow_seconds = 600
+                await publish_ticks(b, range(1))
+                await next_frame(b, "tally")
+                waiting = set(b.listener._follow_tasks)
+                assert len(waiting) == 1
+            # Checked inside the loop: asyncio.run itself would cancel what is left.
+            await asyncio.wait(waiting, timeout=5)
+            return all(task.cancelled() for task in waiting)
+        finally:
+            followers.pop("tick")
+
+    assert asyncio.run(scenario())
 
 
 def _assign(client: TestClient, remote: str) -> None:

@@ -348,12 +348,13 @@ def test_two_workers_never_embed_the_same_row(ai_settings: Settings, fake_ai: Fa
         engine = create_engine(ai_settings.database_url)
         factory = create_session_factory(engine)
         ai = AiClient(ai_settings)
+        # Neither worker commits until both hold their rows, so the two always overlap.
+        both_hold_their_rows = asyncio.Barrier(2)
 
         async def one() -> int:
             async with factory() as db:
                 count = await embed_job.embed_batch(db, ai, ai_settings)
-                # Hold the locks a moment, as a slow embedder would.
-                await asyncio.sleep(0.2)
+                await asyncio.wait_for(both_hold_their_rows.wait(), 10)
                 await db.commit()
                 return count
 

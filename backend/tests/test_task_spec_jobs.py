@@ -15,14 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import OWNER, Principal
 from beacon.config import Settings
-from beacon.errors import Conflict, Forbidden
+from beacon.errors import Conflict, Forbidden, NotFound
 from beacon.specs import jobs as spec_jobs
 from beacon.specs import service
 from beacon.specs.content import SpecContent, SpecEdit, SpecGenerationError
 from beacon.specs.context import SpecInputs
 from beacon.specs.service import DraftRequest
 from beacon.worker.registry import handlers
-from tests.board_helpers import fetch, in_db, run_db, session_principal
+from tests.board_helpers import fetch, in_db, race_a_delete, run_db, session_principal
 from tests.spec_helpers import (
     CONTENT,
     DRAFT,
@@ -286,6 +286,22 @@ def test_two_concurrent_generations_of_one_task_leave_one_open(
     assert len(results) - len(refused) == 1
     assert {r.code for r in refused} == {"spec_generating"}
     assert len(fetch(on, "SELECT spec_id FROM task_specs WHERE task_id = :t", t=task_id)) == 1
+
+
+def test_a_generation_requested_while_its_task_is_deleted_is_a_404_not_a_500(
+    on: Settings, panel: TestClient
+) -> None:
+    task_id = create_task(panel)["task_id"]
+
+    async def request(db: AsyncSession) -> Any:
+        return await service.request_generation(
+            db, OWNER, task_id, model="test-orchestrator", replace_edits=False, settings=on
+        )
+
+    raised = race_a_delete(on, task_id, request)
+
+    assert isinstance(raised, NotFound), raised
+    assert fetch(on, "SELECT spec_id FROM task_specs") == []
 
 
 @pytest.mark.parametrize("second", ["open", "current"])

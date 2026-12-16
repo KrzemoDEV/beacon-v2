@@ -145,7 +145,7 @@ async def _until_a_write_waits(db: AsyncSession) -> None:
         if waiting:
             return
         await asyncio.sleep(0.02)
-    raise AssertionError("the other write never waited for the delete's lock")
+    raise AssertionError("the second write never waited for the first one's lock")
 
 
 def race_a_delete(
@@ -156,21 +156,37 @@ def race_a_delete(
     ``other`` waits for a lock. Returns what ``other`` raised (None: it
     committed)."""
 
+    async def delete_it(db: AsyncSession) -> None:
+        await deletion.delete_task(db, OWNER, task_id)
+
+    return race_behind(settings, delete_it, other)
+
+
+def race_behind(
+    settings: Settings,
+    holder: Callable[[AsyncSession], Awaitable[Any]],
+    waiter: Callable[[AsyncSession], Awaitable[Any]],
+) -> Exception | None:
+    """Run ``holder`` in a session and, while it holds its locks but has not
+    committed, ``waiter`` in another; ``holder`` commits once ``waiter`` waits
+    for a lock, so the order is fixed by the database, not by timing. Returns
+    what ``waiter`` raised (None: it committed). ``holder`` must not raise."""
+
     async def go() -> Exception | None:
         engine = create_engine(settings.database_url)
         factory = create_session_factory(engine)
 
-        async def run_other() -> None:
+        async def run_waiter() -> None:
             async with factory() as db:
-                await other(db)
+                await waiter(db)
                 await db.commit()
 
         try:
-            async with factory() as deleting, factory() as watching:
-                await deletion.delete_task(deleting, OWNER, task_id)
-                pending = asyncio.ensure_future(run_other())
+            async with factory() as holding, factory() as watching:
+                await holder(holding)
+                pending = asyncio.ensure_future(run_waiter())
                 await _until_a_write_waits(watching)
-                await deleting.commit()
+                await holding.commit()
                 try:
                     await pending
                 except Exception as exc:

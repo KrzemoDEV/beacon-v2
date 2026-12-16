@@ -23,18 +23,21 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           version: "0.13.7"
-      - run: uv sync --frozen
+      # --locked: fails when uv.lock does not match pyproject.toml (--frozen would not look).
+      - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       # The reporter has its own ruff.toml (Python 3.9 target).
       - run: uv run ruff check ../reporter && uv run ruff format --check ../reporter
       - run: uv run mypy
-      # testcontainers starts Postgres + pgvector through the runner's Docker.
-      - run: uv run pytest
+      # testcontainers starts Postgres + pgvector through the runner's Docker. Branch coverage is
+      # reported with the missing lines; the floor (fail_under, pyproject.toml) is the measured
+      # value minus a point, so a pull request that drops it needs a reason, and is ratcheted up.
+      - run: uv run pytest --cov
       - name: The panel's copy of the API schema is up to date
         run: uv run python -m beacon.openapi | diff -u ../frontend/src/api/openapi.json -
       # Known-vulnerability scan of the locked dependencies. A new advisory must
@@ -43,6 +46,43 @@ jobs:
         continue-on-error: true
         run: uv audit --preview-features audit-command
 
+  # The reporter runs on whatever python3 a machine has (macOS ships 3.9), so the backend's tests
+  # of it also run with a 3.9 interpreter for the reporter. Ruff and ast.parse catch 3.9 syntax; a
+  # newer standard-library call (datetime.UTC, zip(strict=)) only fails when it runs.
+  reporter-py39:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        with:
+          version: "0.13.7"
+      - run: uv python install 3.9
+      - name: The reporter's modules import on Python 3.9
+        run: uv run --no-project --python 3.9 python -c "import sys; sys.path.insert(0, '../reporter'); import beacon_reporter, beacon_wake"
+      - run: uv sync --locked
+      # The hook must never fail whatever goes wrong: the same checks, with the reporter itself
+      # run by 3.9 (tests/reporter_helpers.py).
+      - name: The reporter's tests, running the reporter on Python 3.9
+        run: |
+          BEACON_REPORTER_PYTHON=$(uv python find --no-project 3.9)
+          export BEACON_REPORTER_PYTHON
+          uv run pytest tests/test_reporter.py tests/test_reporter_wake.py \
+            tests/test_reporter_omp_install.py tests/test_reporter_results.py
+
+  # Everything environment-specific is configuration, and the repository is public: no private
+  # address, e-mail address or credential in a tracked file (the pre-commit hook of the AI
+  # tooling is not in the repository, so a human commit would not be checked otherwise).
+  public-repo-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - run: scripts/public-repo-scan.sh
+
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -50,8 +90,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -74,7 +114,7 @@ jobs:
     timeout-minutes: 30
     needs: [backend, frontend]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       # Prints the container logs itself if a check fails.
       - name: Start the stack and run the acceptance checks
         run: docker/smoke-test.sh

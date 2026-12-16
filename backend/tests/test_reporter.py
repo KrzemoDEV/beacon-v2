@@ -19,8 +19,9 @@ from types import ModuleType
 
 import pytest
 
-from beacon.api.events import IngestEvent
+from beacon.ingest.event import IngestEvent
 from beacon.ingest.hmac_tokens import mint_token, verify_token
+from tests.reporter_helpers import REPORTER_PYTHON
 
 REPORTER = Path(__file__).resolve().parents[2] / "reporter" / "beacon_reporter.py"
 
@@ -730,6 +731,7 @@ def fake_beacon() -> Iterator[http.server.HTTPServer]:
     thread.start()
     yield server
     server.shutdown()
+    server.server_close()
 
 
 def _run_hook(
@@ -738,7 +740,7 @@ def _run_hook(
     token = tmp_path / "token"
     token.write_text("bm_test\n")
     return subprocess.run(
-        [sys.executable, str(REPORTER), "report", "--hook-type", hook],
+        [REPORTER_PYTHON, str(REPORTER), "report", "--hook-type", hook],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
@@ -902,7 +904,7 @@ def test_mcp_headers_prints_the_token_as_a_header(tmp_path: Path) -> None:
     token = tmp_path / "token"
     token.write_text("bm_secret\n")
     done = subprocess.run(
-        [sys.executable, str(REPORTER), "mcp-headers"],
+        [REPORTER_PYTHON, str(REPORTER), "mcp-headers"],
         capture_output=True,
         text=True,
         env={"PATH": os.environ.get("PATH", ""), "BEACON_TOKEN_FILE": str(token)},
@@ -911,7 +913,7 @@ def test_mcp_headers_prints_the_token_as_a_header(tmp_path: Path) -> None:
     assert json.loads(done.stdout) == {"Authorization": "Bearer bm_secret"}
 
     missing = subprocess.run(
-        [sys.executable, str(REPORTER), "mcp-headers"],
+        [REPORTER_PYTHON, str(REPORTER), "mcp-headers"],
         capture_output=True,
         text=True,
         env={"PATH": os.environ.get("PATH", ""), "BEACON_TOKEN_FILE": str(tmp_path / "none")},
@@ -988,7 +990,7 @@ def test_a_broken_hook_payload_never_fails_the_hook(
     fake_beacon: http.server.HTTPServer, tmp_path: Path, stdin: str
 ) -> None:
     done = subprocess.run(
-        [sys.executable, str(REPORTER), "report", "--hook-type", "Stop"],
+        [REPORTER_PYTHON, str(REPORTER), "report", "--hook-type", "Stop"],
         input=stdin,
         capture_output=True,
         text=True,
@@ -1015,7 +1017,7 @@ def test_a_broken_hook_payload_never_fails_the_hook(
 def test_bad_arguments_never_fail_the_hook(tmp_path: Path, argv: list[str]) -> None:
     # argparse exits 2 on bad arguments; for a hook that would block the tool call.
     done = subprocess.run(
-        [sys.executable, str(REPORTER), *argv],
+        [REPORTER_PYTHON, str(REPORTER), *argv],
         input="{}",
         capture_output=True,
         text=True,
@@ -1068,7 +1070,7 @@ def _run_waiting(
     server: http.server.HTTPServer, tmp_path: Path, stdin: str, **env: str
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(REPORTER), "waiting"],
+        [REPORTER_PYTHON, str(REPORTER), "waiting"],
         input=stdin,
         capture_output=True,
         text=True,
@@ -1247,7 +1249,7 @@ def test_waiting_gives_up_on_a_silent_beacon_within_seconds(
 @pytest.mark.parametrize("argv", [["waiting", "--bogus"], ["waiting", "extra"]])
 def test_waiting_with_bad_arguments_still_answers(tmp_path: Path, argv: list[str]) -> None:
     done = subprocess.run(
-        [sys.executable, str(REPORTER), *argv],
+        [REPORTER_PYTHON, str(REPORTER), *argv],
         input='{"session_id": "s"}',
         capture_output=True,
         text=True,

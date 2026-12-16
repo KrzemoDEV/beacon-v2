@@ -33,12 +33,15 @@ def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     POSIX: a script with this interpreter in its shebang. Windows: the
     agent requires a native ``claude.exe``, so CI freezes the fake with
     PyInstaller and names it in BEACON_TEST_CLAUDE_EXE; without it the
-    tests that need to run claude are skipped.
+    tests that need to run claude are skipped (failed when CI is set).
     """
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "claude.log"))
     if sys.platform == "win32":
         exe = os.environ.get("BEACON_TEST_CLAUDE_EXE")
         if not exe:
+            # A skip here would show a green job that ran no headless test at all.
+            if os.environ.get("CI"):
+                pytest.fail("CI must set BEACON_TEST_CLAUDE_EXE to the frozen fake (agent.yml)")
             pytest.skip("set BEACON_TEST_CLAUDE_EXE to a frozen fake claude.exe")
         return Path(exe)
     path = tmp_path / "bin" / "claude"

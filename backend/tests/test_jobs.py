@@ -58,6 +58,16 @@ async def row(factory: async_sessionmaker[AsyncSession], job_id: int) -> Job:
         return await db.get_one(Job, job_id)
 
 
+async def expire_lease(factory: async_sessionmaker[AsyncSession], job_id: int) -> None:
+    """End a job's lease now, in SQL: a short real lease plus a sleep would race the clock."""
+    async with factory() as db:
+        await db.execute(
+            text("UPDATE jobs SET locked_until = now() - interval '1 second' WHERE id = :id"),
+            {"id": job_id},
+        )
+        await db.commit()
+
+
 def test_two_claimers_never_get_the_same_job(settings: Settings) -> None:
     async def work(_: async_sessionmaker[AsyncSession]) -> list[int]:
         # Two engines: two independent connections, as two workers would have.
@@ -87,14 +97,15 @@ def test_an_expired_lease_is_claimed_again(settings: Settings) -> None:
     async def work(factory: async_sessionmaker[AsyncSession]) -> tuple[Any, Any, Any]:
         await add(factory, "noop")
         async with factory() as db:
-            first = await jobs.claim(db, 0.2)
+            first = await jobs.claim(db, 60)
             await db.commit()
+        assert first is not None
         async with factory() as db:
-            while_locked = await jobs.claim(db, 0.2)
+            while_locked = await jobs.claim(db, 60)
             await db.commit()
-        await asyncio.sleep(0.3)
+        await expire_lease(factory, first.id)
         async with factory() as db:
-            again = await jobs.claim(db, 0.2)
+            again = await jobs.claim(db, 60)
             await db.commit()
         return first, while_locked, again
 
@@ -206,12 +217,12 @@ def test_a_job_that_keeps_killing_its_worker_is_given_up(settings: Settings) -> 
         job_id = await add(factory, "noop", max_attempts=1)
         assert job_id is not None
         async with factory() as db:
-            await jobs.claim(db, 0.2)  # and the worker dies: no finish, no fail
+            await jobs.claim(db, 60)  # and the worker dies: no finish, no fail
             await db.commit()
         async with factory() as db:
             while_leased = await jobs.fail_exhausted(db)
             await db.commit()
-        await asyncio.sleep(0.3)
+        await expire_lease(factory, job_id)
         async with factory() as db:
             claimed = await jobs.claim(db, 60)
             given_up = await jobs.fail_exhausted(db)
@@ -267,12 +278,13 @@ def test_only_the_current_claim_renews_a_lease(settings: Settings) -> None:
     async def work(factory: async_sessionmaker[AsyncSession]) -> tuple[bool, bool, bool]:
         await add(factory, "noop")
         async with factory() as db:
-            first = await jobs.claim(db, 0.1)
+            first = await jobs.claim(db, 60)
             await db.commit()
-        await asyncio.sleep(0.2)
+        assert first is not None
+        await expire_lease(factory, first.id)
         async with factory() as db:
             second = await jobs.claim(db, 60)
-            assert first is not None and second is not None
+            assert second is not None
             stale = await jobs.renew(db, first, 60)
             current = await jobs.renew(db, second, 60)
             await jobs.finish(db, second)
@@ -398,14 +410,14 @@ def test_a_stale_claim_cannot_finish_or_fail_a_job(settings: Settings) -> None:
         job_id = await add(factory, "noop")
         assert job_id is not None
         async with factory() as db:
-            first = await jobs.claim(db, 0.1)
+            first = await jobs.claim(db, 60)
             await db.commit()
-        await asyncio.sleep(0.2)
+        assert first is not None
+        await expire_lease(factory, job_id)
         async with factory() as db:
             await jobs.claim(db, 60)  # a second worker takes over
             await db.commit()
         async with factory() as db:
-            assert first is not None
             finished = await jobs.finish(db, first)
             failed = await jobs.fail(db, first, "too late", permanent=True)
             await db.commit()

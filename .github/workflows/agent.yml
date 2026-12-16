@@ -37,8 +37,8 @@ jobs:
       run:
         working-directory: agent
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           version: "0.13.7"
       # Interactive sessions are tested against a real tmux (on a private
@@ -49,7 +49,18 @@ jobs:
       - name: Install tmux (macOS)
         if: runner.os == 'macOS'
         run: brew install tmux
-      - run: uv sync --frozen --python 3.11
+      - run: uv sync --locked --python 3.11
+      # Windows runs only a native claude.exe, so the fake claude is frozen into one with
+      # PyInstaller (not an agent dependency: uv fetches it for this step only). Without it every
+      # test that runs claude would skip there; conftest.py fails them instead when CI is set.
+      - name: Freeze the fake claude (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          uv run --no-project --python 3.11 --with pyinstaller==6.22.3 \
+            pyinstaller --onefile --name claude --distpath frozen --specpath frozen/spec \
+            --workpath frozen/build tests/fake_claude.py
+          echo "BEACON_TEST_CLAUDE_EXE=${GITHUB_WORKSPACE}/agent/frozen/claude.exe" >> "$GITHUB_ENV"
       # Each test also has its own 120 s limit (pytest-timeout, pyproject.toml).
       - run: uv run ruff check .
       - run: uv run ruff format --check .

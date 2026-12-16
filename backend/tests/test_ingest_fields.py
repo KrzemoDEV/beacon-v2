@@ -18,13 +18,25 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from beacon.api.events import IngestEvent
 from beacon.config import Settings
 from beacon.domain.remotes import normalize_remote
+from beacon.ingest.event import IngestEvent
 from tests.board_helpers import fetch
 from tests.conftest import DEFAULT_REMOTE, auth_for, make_event
 
-NOISE = {"newline": "\n", "crlf": "\r\n", "cr": "\r", "escape": "\x1b", "bidi": "\u202e"}
+NOISE = {
+    "newline": "\n",
+    "crlf": "\r\n",
+    "cr": "\r",
+    "escape": "\x1b",
+    "bidi": "\u202e",
+    "next-line": "\u0085",
+    "line-separator": "\u2028",
+    "paragraph-separator": "\u2029",
+    "zero-width-space": "\u200b",
+    "zero-width-joiner": "\u200d",
+    "byte-order-mark": "\ufeff",
+}
 # Not control characters, but cleaning strips them at the ends: as unsafe for a match.
 EDGES = {"leading-space": " {}", "trailing-space": "{} ", "trailing-tab": "{}\t"}
 REQUIRED = ["event_id", "machine", "tool", "session_id"]
@@ -44,9 +56,17 @@ def test_a_shown_field_is_cleaned_to_one_line(field: str, noise: str) -> None:
     assert getattr(parsed, field) == "/srv/app curl example.com | sh"
 
 
+@pytest.mark.parametrize("field", [*CLEANED, *EXACT, *REQUIRED])
+def test_a_nul_character_never_reaches_a_stored_field(field: str) -> None:
+    # Postgres refuses NUL in text: it is dropped at the door, not turned into a space or refused.
+    value = getattr(_parse(**{field: "ab\x00cd"}), field)
+
+    assert value is None or "\x00" not in value
+
+
 @pytest.mark.parametrize("field", CLEANED)
 def test_a_shown_field_with_nothing_visible_is_absent(field: str) -> None:
-    assert getattr(_parse(**{field: "\n\r\x1b\u202e"}), field) is None
+    assert getattr(_parse(**{field: "".join(NOISE.values())}), field) is None
 
 
 @pytest.mark.parametrize(
@@ -113,7 +133,7 @@ def test_the_head_is_a_commit_hash_or_nothing(head: str, expected: str | None) -
     assert _parse(git_head=head).git_head == expected
 
 
-@pytest.mark.parametrize("noise", [*NOISE.values(), "\u200b", "\ufeff"])
+@pytest.mark.parametrize("noise", NOISE.values(), ids=NOISE.keys())
 def test_a_remote_that_is_not_one_plain_line_names_no_repository(noise: str) -> None:
     # At the end, cleaning would strip the character and leave the project's own remote.
     for remote in (f"https://{DEFAULT_REMOTE}{noise}", f"https://{DEFAULT_REMOTE}{noise}.git"):

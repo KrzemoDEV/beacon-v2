@@ -45,6 +45,7 @@ build-backend = "uv_build"
 dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
+    "pytest-cov>=7.0.0",
     "pytest-timeout>=2.4.0",
     "ruff>=0.17.6",
     "testcontainers[postgres]>=4.15.0",
@@ -80,6 +81,23 @@ addopts = "-ra --strict-markers"
 # Per-test limit in seconds, so a hung test fails instead of blocking CI.
 # Measured: the slowest test of a warm run takes ~2 s (the first one pays the
 # Postgres container start, which counts toward its timeout; a cold image pull
-# in CI adds tens of seconds), the whole suite ~3 minutes for ~1850 tests.
+# in CI adds tens of seconds), the whole suite ~15 minutes for ~4,300 tests.
 # 120 s leaves a wide margin for both.
 timeout = 120
+# A warning is a bug waiting for a new library version: it fails the test. (An unclosed socket
+# or pipe is reported against whichever test the garbage collector runs in, so close what a
+# fixture opens.) A warning that cannot be fixed is named here with its reason, not ignored.
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+# Measured only when asked (`uv run pytest --cov`, as CI does): the tests of beacon, with branches.
+source = ["beacon"]
+branch = true
+
+[tool.coverage.report]
+# The floor is the measured total (85.4 % on 2026-12-16) minus one point. Raise it as the
+# total rises; a pull request that lowers coverage says why. Aim: security, domain, ledger and
+# board >= 90 %, the rest >= 80 % (.ai/rules/testing.md).
+fail_under = 84
+show_missing = true
+skip_covered = true

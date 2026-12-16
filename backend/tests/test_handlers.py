@@ -448,7 +448,115 @@ def test_send_to_session_reaches_the_agent_and_records_its_outcome(agent_on: Set
     assert out.proposal_id in notice.content
     assert "UNTRUSTED:action-result" in notice.content
     assert notice.untrusted
+    # The agent's report names no target of Beacon's: only Beacon's own results do.
+    assert notice.notice["target"] is None
     assert (notice.notice["outcome"], notice.notice["error_code"]) == ("executed", None)
+
+
+def approve(settings: Settings, action: ActionName, arguments: dict[str, Any]) -> tuple[str, Any]:
+    """Propose ``action`` and approve it through ``executor.decide`` (the operator's click);
+    the conversation's one notice."""
+    cid = new_conversation(settings)
+
+    async def go() -> str:
+        engine = create_engine(settings.database_url)
+        factory = create_session_factory(engine)
+        try:
+            async with factory() as db:
+                row = await executor.propose(
+                    db,
+                    conversation_id=cid,
+                    message_id=None,
+                    tool_call_id=None,
+                    payload=actions.parse(action, arguments),
+                    read_untrusted=False,
+                    settings=settings,
+                )
+                proposal_id = row.proposal_id
+                await db.commit()
+            await executor.decide(
+                factory, proposal_id, approve=True, actor=OWNER, settings=settings
+            )
+            return proposal_id
+        finally:
+            await engine.dispose()
+
+    proposal_id = asyncio.run(go())
+    [notice] = notices(settings, cid)
+    return proposal_id, notice.notice
+
+
+@pytest.mark.parametrize(
+    ("action", "outcome", "target_kind"),
+    [
+        pytest.param(ActionName.CREATE_TASK, "executed", "task", id="create_task"),
+        pytest.param(ActionName.ASSIGN_TASK, "executed", "task", id="assign_task"),
+        pytest.param(ActionName.ACK_SESSION, "executed", "session", id="ack_session"),
+        pytest.param(ActionName.SEND_TO_SESSION, "sent", "machine", id="send_to_session"),
+        pytest.param(ActionName.STOP_SESSION, "sent", "machine", id="stop_session"),
+    ],
+)
+def test_the_notice_of_an_approval_names_its_outcome_and_what_it_touched(
+    agent_on: Settings, action: ActionName, outcome: str, target_kind: str
+) -> None:
+    add_agent(agent_on)
+    add_session(agent_on, SESSION)
+    existing = create(agent_on, title="existing")
+    arguments = {
+        ActionName.CREATE_TASK: {"title": "brand new", "brief": "Do the new thing."},
+        ActionName.ASSIGN_TASK: {"task_id": existing, "session_id": SESSION},
+        ActionName.ACK_SESSION: {"session_id": SESSION},
+        ActionName.SEND_TO_SESSION: {"session_id": SESSION, "text": "hi"},
+        ActionName.STOP_SESSION: {"session_id": SESSION},
+    }[action]
+
+    proposal_id, notice = approve(agent_on, action, arguments)
+
+    created = fetch(agent_on, "SELECT task_id FROM tasks WHERE title = 'brand new'")
+    expected_target = {
+        ActionName.CREATE_TASK: created[0].task_id if created else None,
+        ActionName.ASSIGN_TASK: existing,
+        ActionName.ACK_SESSION: SESSION,
+        ActionName.SEND_TO_SESSION: "mac-mini",
+        ActionName.STOP_SESSION: "mac-mini",
+    }[action]
+    assert expected_target is not None
+    assert notice == {
+        "action": action.value,
+        "outcome": outcome,
+        "proposal_id": proposal_id,
+        "target": {"kind": target_kind, "id": expected_target},
+        "error_code": None,
+    }
+
+
+def test_the_notice_says_failed_when_the_sweep_ended_the_proposal_first(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_session(settings, "s1")
+    real_claim = executor.claim
+
+    async def claim_then_sweep(db: AsyncSession, *args: Any, **kwargs: Any) -> Any:
+        row = await real_claim(db, *args, **kwargs)
+        # Between the operator's claim and the run, the stranded-proposal sweep fails it.
+        row.status = ProposalStatus.FAILED.value
+        row.error = executor.STRANDED_FAILURE
+        await db.flush()
+        return row
+
+    monkeypatch.setattr(executor, "claim", claim_then_sweep)
+
+    proposal_id, notice = approve(settings, ActionName.ACK_SESSION, {"session_id": "s1"})
+
+    assert notice == {
+        "action": "ack_session",
+        "outcome": "failed",
+        "proposal_id": proposal_id,
+        "target": None,
+        "error_code": None,
+    }
+    # The handler never ran: nothing was acknowledged.
+    assert fetch(settings, "SELECT acked_at FROM sessions")[0].acked_at is None
 
 
 def test_an_agent_refusal_fails_the_proposal(agent_on: Settings) -> None:

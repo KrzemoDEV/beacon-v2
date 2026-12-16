@@ -20,6 +20,7 @@ from beacon.domain.reviews import CommentSide, ReviewEvent, work_branch
 from beacon.errors import Conflict, NotFound
 from beacon.github.client import GitHubClient, SubmittedReview
 from beacon.reviews import drafts, submit
+from beacon.reviews import jobs as review_jobs
 from beacon.reviews.drafts import DraftIn
 from beacon.reviews.submit import PENDING_STALE_AFTER, STALE_PENDING_ERROR, SubmitIn
 from tests.board_helpers import fetch, race_a_delete
@@ -702,6 +703,20 @@ def test_a_draft_added_while_its_task_is_deleted_is_a_404_not_a_500(
 
     assert isinstance(raised, NotFound), raised
     assert comment_rows(gh) == []
+
+
+def test_a_model_review_started_while_its_task_is_deleted_is_a_404_not_a_500(
+    client: TestClient, gh: Settings
+) -> None:
+    on = review_ai_on(gh)
+
+    async def start(db: AsyncSession) -> None:
+        await review_jobs.start_run(db, OWNER, TASK, settings=on)
+
+    raised = race_a_delete(on, TASK, start)
+
+    assert isinstance(raised, NotFound), raised
+    assert fetch(gh, "SELECT 1 FROM review_runs") == []
 
 
 # --- consulting the session -------------------------------------------------------------

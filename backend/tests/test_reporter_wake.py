@@ -25,6 +25,8 @@ from typing import Any
 
 import pytest
 
+from tests.reporter_helpers import REPORTER_PYTHON
+
 REPORTER_DIR = Path(__file__).resolve().parents[2] / "reporter"
 REPORTER = REPORTER_DIR / "beacon_reporter.py"
 HOOK = REPORTER_DIR / "beacon-hook.sh"
@@ -717,6 +719,7 @@ def fake_beacon() -> Iterator[FakeBeacon]:
     beacon = FakeBeacon()
     yield beacon
     beacon.server.shutdown()
+    beacon.server.server_close()
 
 
 class Machine:
@@ -829,7 +832,7 @@ def test_uninstall_stops_the_watcher_and_removes_its_directory(
     pid = int((machine.run_dir / wake.LOCK_NAME).read_text())
 
     done = subprocess.run(
-        [sys.executable, str(REPORTER), "uninstall", "--settings", str(machine.home / "s.json")],
+        [REPORTER_PYTHON, str(REPORTER), "uninstall", "--settings", str(machine.home / "s.json")],
         capture_output=True,
         text=True,
         timeout=20,
@@ -948,6 +951,8 @@ def test_uninstalling_waits_for_the_watcher_and_signals_nothing(
     finally:
         holder.kill()
         holder.wait()
+        if holder.stdout is not None:
+            holder.stdout.close()
 
 
 def test_the_watcher_gets_only_an_allowlisted_environment(wake: ModuleType) -> None:
@@ -1027,7 +1032,7 @@ def test_uninstall_removes_the_wake_module_so_no_old_hook_restarts_the_watcher(
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path)}
 
     done = subprocess.run(
-        [sys.executable, str(installed / "beacon_reporter.py"), "uninstall"]
+        [REPORTER_PYTHON, str(installed / "beacon_reporter.py"), "uninstall"]
         + ["--settings", str(tmp_path / "s.json")],
         capture_output=True,
         text=True,
@@ -1109,7 +1114,7 @@ def test_a_socket_reached_through_a_symlink_is_remembered_by_its_real_path(
 def test_an_odd_agent_pid_never_stops_the_report(fake_beacon: FakeBeacon, machine: Machine) -> None:
     # The wrapper always passes ASCII digits; the reporter must not trust that.
     done = subprocess.run(
-        [sys.executable, str(REPORTER), "report", "--hook-type", "PreToolUse"],
+        [REPORTER_PYTHON, str(REPORTER), "report", "--hook-type", "PreToolUse"],
         input=json.dumps({"session_id": "s-1", "cwd": "/work"}),
         capture_output=True,
         text=True,
