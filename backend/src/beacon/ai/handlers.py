@@ -27,10 +27,10 @@ from beacon.board import service as board
 from beacon.clock import utcnow
 from beacon.domain.actions import ActionName, ProposalStatus
 from beacon.domain.agents import AgentActionKind
-from beacon.domain.sessions import acknowledge_session
 from beacon.errors import Conflict, NotFound
 from beacon.models import AgentConnection, AgentSession, Machine, Project, Proposal
 from beacon.retrieval import pack
+from beacon.sessions.service import acknowledge_session
 
 
 @handles(ActionName.CREATE_TASK)

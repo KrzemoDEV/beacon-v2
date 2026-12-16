@@ -36,7 +36,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from http import HTTPStatus
-from typing import Any, Literal
+from types import MappingProxyType
+from typing import Any, Final, Literal
 
 from pydantic import ValidationError
 from sqlalchemy import update
@@ -53,10 +54,11 @@ from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.actions import ActionName, NoticeOutcome, Policy, ProposalStatus
 from beacon.domain.agents import AgentActionState
-from beacon.errors import Conflict, DomainError, NotFound
+from beacon.errors import Conflict, DomainError, NotFound, validation_summary
 from beacon.ids import new_id
 from beacon.models import AgentAction, Proposal
 from beacon.realtime.bus import notify
+from beacon.registry import Registry
 
 log = logging.getLogger(__name__)
 
@@ -91,7 +93,7 @@ class ActionContext:
 # A handler gets the context and the validated payload and returns a small
 # JSON-able result. It raises DomainError / ActionFailed to refuse.
 Handler = Callable[[ActionContext, Any], Awaitable[dict[str, Any]]]
-HANDLERS: dict[ActionName, Handler] = {}
+HANDLERS: Registry[ActionName, Handler] = Registry("action handler of")
 # The machine agent's actions: the handler queues them for the machine's
 # agent, and the proposal ends when the agent answers (finish_agent_action).
 AGENT_ACTIONS = frozenset(
@@ -107,8 +109,7 @@ def handles(action: ActionName) -> Callable[[Handler], Handler]:
     dict: the executor knows the registry, not the Board or the agent)."""
 
     def decorator(fn: Handler) -> Handler:
-        HANDLERS[action] = fn
-        return fn
+        return HANDLERS.add(action, fn)
 
     return decorator
 
@@ -146,35 +147,37 @@ def _audit_detail(row: Proposal, note: str | None = None) -> str | None:
     )
 
 
-def _refusal(exc: Exception) -> str:
-    """Why a handler refused, for the audit detail: the refusal's code or
-    kind, never its message (it may quote the payload or a session)."""
-    if isinstance(exc, DomainError):
-        # HTTPStatus(404).phrase is "Not Found".
-        return f"refused: {exc.code or HTTPStatus(exc.status_code).phrase.lower()}"
-    if isinstance(exc, ActionFailed):
-        return "the action failed"
-    return "invalid payload"
-
-
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Failure:
-    """How a run ended badly, for the notice: Beacon's own words only."""
+    """How a run ended badly, said once for every reader."""
 
+    # The notice's outcome and stable code: Beacon's own words only.
     outcome: NoticeOutcome
     code: str | None
+    # For the audit detail: the refusal's code or kind, never its message
+    # (it may quote the payload or a session).
+    audit_reason: str
+    # What the operator and the model are told (kept verbatim).
+    message: str
 
 
-def _failure(exc: Exception | None) -> _Failure:
-    """The notice's outcome and code for what a handler raised (None: an
-    unexpected error). A refusal keeps its stable code, never its message."""
+# A failure the handler did not mean (a database or network error, a bug).
+_UNEXPECTED = _Failure(NoticeOutcome.FAILED, "unexpected", "unexpected failure", UNEXPECTED_FAILURE)
+# What a handler may raise to refuse, as opposed to failing unexpectedly.
+_REFUSALS = (DomainError, ActionFailed, ValidationError, ValueError)
+
+
+def _classify(exc: DomainError | ActionFailed | ValueError) -> _Failure:
+    """The failure a handler's refusal stands for: its stable code for the
+    notice, its kind for the audit, its message for the operator and the model."""
     if isinstance(exc, DomainError):
-        return _Failure(NoticeOutcome.REFUSED, exc.code)
+        # HTTPStatus(404).phrase is "Not Found".
+        kind = exc.code or HTTPStatus(exc.status_code).phrase.lower()
+        return _Failure(NoticeOutcome.REFUSED, exc.code, f"refused: {kind}", exc.message)
     if isinstance(exc, ActionFailed):
-        return _Failure(NoticeOutcome.FAILED, None)
-    if exc is None:
-        return _Failure(NoticeOutcome.FAILED, "unexpected")
-    return _Failure(NoticeOutcome.REFUSED, "invalid_payload")
+        return _Failure(NoticeOutcome.FAILED, None, "the action failed", str(exc))
+    # A payload that no longer validates (pydantic's ValidationError is a ValueError).
+    return _Failure(NoticeOutcome.REFUSED, "invalid_payload", "invalid payload", str(exc))
 
 
 # The result key naming what an action touched, for the actions whose
@@ -357,10 +360,7 @@ async def _execute(
         return row, None
     action = ActionName(row.action)
     handler = HANDLERS.get(action)
-    failure: str | None = None
-    # The same failure in Beacon's own words, for the audit detail and the notice.
-    reason = ""
-    ended: _Failure | None = None
+    failure: _Failure | None = None
     result: dict[str, Any] = {}
     try:
         payload = actions.parse(action, row.payload)
@@ -370,10 +370,8 @@ async def _execute(
         # A SAVEPOINT: a refusal rolls back the handler's writes only.
         async with db.begin_nested():
             result = await handler(ctx, payload)
-    except (DomainError, ActionFailed, ValidationError, ValueError) as exc:
-        failure = exc.message if isinstance(exc, DomainError) else str(exc)
-        reason = _refusal(exc)
-        ended = _failure(exc)
+    except _REFUSALS as exc:
+        failure = _classify(exc)
     except Exception:
         # The claim already committed "approved". The worker's sweep would end
         # it as failed after ten minutes, but only with "it may or may not have
@@ -381,11 +379,9 @@ async def _execute(
         # (CancelledError is not an Exception, so a shutdown still propagates.)
         # The savepoint above already undid the handler's writes.
         log.exception("action %s of proposal %s failed unexpectedly", action, row.proposal_id)
-        failure = UNEXPECTED_FAILURE
-        reason = "unexpected failure"
-        ended = _failure(None)
+        failure = _UNEXPECTED
     if failure is not None:
-        await _mark_failed(db, row, actor, failure, reason)
+        await _mark_failed(db, row, actor, failure.message, failure.audit_reason)
     elif action in AGENT_ACTIONS:
         # Queued for the machine's agent: it stays approved (running) until
         # the agent answers. The result names the queued action meanwhile.
@@ -405,7 +401,7 @@ async def _execute(
             detail=_audit_detail(row),
         )
     await announce(db, row)
-    return row, ended
+    return row, failure
 
 
 async def _mark_failed(
@@ -574,16 +570,12 @@ async def decide(
         row = await db.get_one(Proposal, proposal_id, populate_existing=True)
         if approve:
             row, failed = await _execute(db, row, actor, settings)
-            outcome = {
-                ProposalStatus.EXECUTED.value: "was executed",
-                ProposalStatus.APPROVED.value: "was sent to the machine's agent",
-            }.get(row.status, "failed")
+            outcome = failed.outcome if failed else _settled(row)
             sentence = (
                 f"[Beacon] The operator approved proposal {row.proposal_id} ({row.action}); "
-                f"it {outcome}. "
+                f"it {_APPROVED_ENDINGS.get(outcome, 'failed')}. "
             )
-            ended = failed or _Failure(_settled(row), None)
-            fields = _notice(row, ended.outcome, ended.code)
+            fields = _notice(row, outcome, failed.code if failed else None)
         else:
             sentence = (
                 f"[Beacon] The operator rejected proposal {row.proposal_id} ({row.action}); "
@@ -613,6 +605,15 @@ def _settled(row: Proposal) -> NoticeOutcome:
     return NoticeOutcome.FAILED
 
 
+# How an approved proposal ended, in the sentence the conversation gets.
+_APPROVED_ENDINGS: Final = MappingProxyType(
+    {
+        NoticeOutcome.EXECUTED: "was executed",
+        NoticeOutcome.SENT: "was sent to the machine's agent",
+    }
+)
+
+
 # --- the loop's side: write tools ------------------------------------------------------
 
 
@@ -635,7 +636,9 @@ async def dispatch_action(
     try:
         payload = actions.parse(action, arguments)
     except (ValidationError, ValueError) as exc:
-        detail = read.problems(exc) if isinstance(exc, ValidationError) else str(exc)
+        detail = (
+            validation_summary(exc, "arguments") if isinstance(exc, ValidationError) else str(exc)
+        )
         return read.refused(f"invalid arguments for {name}: {detail}"), []
     state.proposals += 1
     async with state.session_factory() as db:

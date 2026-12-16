@@ -32,8 +32,9 @@ from beacon.board import service as board
 from beacon.config import Settings
 from beacon.domain.status import SessionStatus, is_alerting, is_stale
 from beacon.domain.tasks import TaskStatus
-from beacon.errors import DomainError
+from beacon.errors import DomainError, ToolRefused, validation_summary
 from beacon.models import AgentSession, Event, Machine, Project, Task
+from beacon.registry import Registry
 
 PAGE = 50
 
@@ -58,10 +59,6 @@ class ToolOutput:
     untrusted: bool = False
     # A short line for the panel's tool chip.
     preview: str = ""
-
-
-class ToolRefused(Exception):
-    """The tool could not answer; the message goes back to the model."""
 
 
 class Args(BaseModel):
@@ -98,17 +95,15 @@ class ReadTool:
         }
 
 
-READ_TOOLS: dict[str, ReadTool] = {}
+READ_TOOLS: Registry[str, ReadTool] = Registry("read tool")
 
 
 def read_tool(
     name: str, args: type[Args], *, enabled: Callable[[Settings], bool] = _always
 ) -> Callable[[ToolFn], ToolFn]:
     def decorator(fn: ToolFn) -> ToolFn:
-        if name in READ_TOOLS:
-            raise ValueError(f"read tool {name!r} registered twice")
         description = " ".join((fn.__doc__ or "").split())
-        READ_TOOLS[name] = ReadTool(name, description, args, fn, enabled)
+        READ_TOOLS.add(name, ReadTool(name, description, args, fn, enabled))
         return fn
 
     return decorator
@@ -120,14 +115,6 @@ def offered(settings: Settings) -> list[ReadTool]:
     return [t for t in READ_TOOLS.values() if t.enabled(settings)]
 
 
-def problems(exc: ValidationError) -> str:
-    """Pydantic's complaints in one line, for the model to correct itself."""
-    return "; ".join(
-        f"{'.'.join(str(p) for p in error['loc']) or 'arguments'}: {error['msg']}"
-        for error in exc.errors()
-    )
-
-
 async def run(ctx: ToolContext, tool: ReadTool, arguments: str | None) -> ToolOutput:
     """Validate the model's arguments and run the tool. A bad argument or a
     refusal is a result the model reads (and can correct), never an
@@ -135,11 +122,14 @@ async def run(ctx: ToolContext, tool: ReadTool, arguments: str | None) -> ToolOu
     try:
         args = tool.args.model_validate_json(arguments or "{}")
     except ValidationError as exc:
-        return refused(f"invalid arguments for {tool.name}: {problems(exc)}")
+        return refused(f"invalid arguments for {tool.name}: {validation_summary(exc, 'arguments')}")
     try:
         output = await tool.fn(ctx, args)
+    except DomainError as exc:
+        # A service's refusal (an unknown project, say): one conversion for every tool.
+        return refused(exc.message, code=exc.code)
     except ToolRefused as exc:
-        return refused(str(exc))
+        return refused(exc.message, code=exc.code)
     if len(output.content) > fence.MAX_TOOL_CHARS:
         # The tools page their lists, so this is a bug, not a big answer:
         # never send an unbounded result.
@@ -159,8 +149,10 @@ def trusted(payload: Any, preview: str) -> ToolOutput:
     return ToolOutput(content=fence.to_json(payload), preview=preview)
 
 
-def refused(message: str) -> ToolOutput:
-    return ToolOutput(content=fence.to_json({"error": message}), ok=False, preview=message[:120])
+def refused(message: str, *, code: str | None = None) -> ToolOutput:
+    """A refusal the model reads: the message, and the refusal's stable code if it has one."""
+    body = {"error": message} if code is None else {"error": message, "code": code}
+    return ToolOutput(content=fence.to_json(body), ok=False, preview=message[:120])
 
 
 # Room for the note, the fence markers and the page wrapper.
@@ -225,10 +217,7 @@ def session_facts(
 async def _project_id(db: AsyncSession, slug: str | None) -> str | None:
     if slug is None:
         return None
-    try:
-        return (await projects.get_by_slug(db, slug)).project_id
-    except DomainError as exc:
-        raise ToolRefused(exc.message) from None
+    return (await projects.get_by_slug(db, slug)).project_id
 
 
 # --- the tools -----------------------------------------------------------------------

@@ -7,9 +7,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from beacon.api import events
 from beacon.config import Settings
 from beacon.db import create_engine
+from beacon.ingest import record as events
 from beacon.main import create_app
 from tests.board_helpers import fetch
 from tests.conftest import DEFAULT_REMOTE, auth_for, live_stream, make_event, post_event

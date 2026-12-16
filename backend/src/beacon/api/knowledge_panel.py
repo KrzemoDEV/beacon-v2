@@ -34,7 +34,6 @@ from beacon import projects
 from beacon.ai.client import AiClient
 from beacon.api.ai_status import get_ai
 from beacon.api.deps import CurrentUser, Db, SettingsDep
-from beacon.api.knowledge import MAX_QUERY, NEEDS_EMBEDDINGS, PassageOut
 from beacon.api.params import UrlText
 from beacon.board.service import Brief, Title
 from beacon.errors import Conflict, NotFound
@@ -42,6 +41,7 @@ from beacon.retrieval import inventory as inventory_view
 from beacon.retrieval import memory_view, shared_view
 from beacon.retrieval.enqueue import embed_on
 from beacon.retrieval.exclusions import Excluded
+from beacon.retrieval.knowledge import MAX_QUERY, NEEDS_EMBEDDINGS, PassageOut
 from beacon.retrieval.memory_view import MemoryKind, SourceKind
 
 router = APIRouter(tags=["knowledge"], dependencies=[CurrentUser])

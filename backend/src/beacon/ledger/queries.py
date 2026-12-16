@@ -29,10 +29,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import ColumnElement, and_, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ledger.filters import UNANSWERED, StatusBucket, any_bucket_sql
+from beacon.models import LedgerCurrent, Project
 
 ENTRY_COLUMNS = (
     "project_id",
@@ -561,17 +562,37 @@ class ReviewItem:
     kb_path: str | None
 
 
+def pending_live() -> ColumnElement[bool]:
+    """A subject whose proposal waits for a verdict, in a project that can still give one.
+
+    The one spelling of the review queue's rule, which the panel's badge and
+    the per-project counts share: an archived project's ledger is read-only,
+    so its proposals wait for nobody. Needs ``ledger_current`` joined to
+    ``projects``.
+    """
+    return and_(LedgerCurrent.pending_seq.is_not(None), Project.archived_at.is_(None))
+
+
+async def pending_review_count(db: AsyncSession) -> int:
+    """How many proposals the review queue holds, across every project."""
+    count = await db.scalar(
+        select(func.count())
+        .select_from(LedgerCurrent)
+        .join(Project, Project.project_id == LedgerCurrent.project_id)
+        .where(pending_live())
+    )
+    return int(count or 0)
+
+
 async def review_queue(db: AsyncSession) -> list[ReviewItem]:
-    """Pending proposals across every project, oldest first. An archived
-    project's ledger is read-only, so its proposals wait for nobody."""
+    """Pending proposals across every project, oldest first (see ``pending_live``)."""
     rows = (
         await db.execute(
-            text(
-                "SELECT c.project_id, p.slug, p.kb_path FROM ledger_current c "
-                "JOIN projects p ON p.project_id = c.project_id "
-                "WHERE c.pending_seq IS NOT NULL AND p.archived_at IS NULL "
-                "GROUP BY c.project_id, p.slug, p.kb_path ORDER BY p.slug"
-            )
+            select(LedgerCurrent.project_id, Project.slug, Project.kb_path)
+            .join(Project, Project.project_id == LedgerCurrent.project_id)
+            .where(pending_live())
+            .group_by(LedgerCurrent.project_id, Project.slug, Project.kb_path)
+            .order_by(Project.slug)
         )
     ).all()
     items: list[ReviewItem] = []

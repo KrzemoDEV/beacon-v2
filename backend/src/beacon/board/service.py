@@ -250,12 +250,12 @@ async def check_project(db: AsyncSession, project_id: str | None) -> None:
     """
     if project_id is None:
         return
-    archived = await db.execute(select(Project.archived_at).where(Project.project_id == project_id))
-    row = archived.one_or_none()
-    if row is None:
+    # populate_existing: the newest archived_at, never an older copy in the
+    # session's identity map.
+    project = await db.get(Project, project_id, populate_existing=True)
+    if project is None:
         raise NotFound(f"no project {project_id!r}")
-    if row.archived_at is not None:
-        raise Conflict("that project is archived", code="project_archived")
+    projects.require_active(project)
 
 
 async def _check_dependency(db: AsyncSession, task_id: str | None, depends_on: str) -> None:

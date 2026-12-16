@@ -51,22 +51,23 @@ from beacon.ledger import append, events, queries
 from beacon.ledger.append import Appended
 from beacon.ledger.schema import DECIDABLE, MAX_SUMMARY, EntryIn
 from beacon.models import AuditEntry, LedgerQuarantine, Project
+from beacon.registry import Registry, qualified_name
 
 MAX_REASON = 500
 
 AcceptListener = Callable[[AsyncSession, Project, queries.Entry], Awaitable[None]]
-_accept_listeners: list[AcceptListener] = []
+# By the listener's qualified name, in registration order.
+_accept_listeners: Registry[str, AcceptListener] = Registry("acceptance listener")
 
 
 def on_accepted(listener: AcceptListener) -> AcceptListener:
     """Register a function to run (in the same transaction) whenever the
     panel user accepts a decision or convention."""
-    _accept_listeners.append(listener)
-    return listener
+    return _accept_listeners.add(qualified_name(listener), listener)
 
 
 async def _accepted(db: AsyncSession, project: Project, accepted: queries.Entry) -> None:
-    for listener in _accept_listeners:
+    for listener in _accept_listeners.values():
         await listener(db, project, accepted)
 
 

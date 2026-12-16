@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import audit
+from beacon import audit, projects
 from beacon.auth.principals import Principal
 from beacon.config import Settings, get_settings
 from beacon.errors import Conflict
@@ -66,8 +66,7 @@ async def refresh(
     link.require_kb(kb)
     if project.kb_path is None:
         raise Conflict(f"project {project.slug!r} has no KB path", code="kb_no_path")
-    if project.archived_at is not None:
-        raise Conflict(f"project {project.slug!r} is archived", code="project_archived")
+    projects.require_active(project)
     queued = await poll_now(db, now=now)
     audit.record(db, actor, REFRESH, target=project.project_id, detail=audit.detail(queued=queued))
     return queued

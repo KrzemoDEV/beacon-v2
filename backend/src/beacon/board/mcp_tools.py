@@ -43,8 +43,8 @@ from pydantic import BaseModel, Field
 from beacon.board import directives, service
 from beacon.config import Settings
 from beacon.domain.tasks import TaskStatus
-from beacon.errors import DomainError
-from beacon.mcp.server import ToolCall, ToolRefused, tool
+from beacon.errors import DomainError, ToolRefused
+from beacon.mcp.server import ToolCall, tool
 from beacon.models import Task
 from beacon.retrieval import pack
 from beacon.specs import store as specs_store
@@ -175,7 +175,7 @@ async def task_claim(
             call.db, call.principal, task_id, settings=call.settings, knowledge=knowledge
         )
     except DomainError as exc:
-        raise ToolRefused(exc.message) from None
+        raise ToolRefused.of(exc) from None
     return ClaimedTask(
         task_id=claimed.task_id,
         status=claimed.status.value,
@@ -232,7 +232,7 @@ async def task_report(
     except DomainError as exc:
         # ToolRefused: the client gets the message as a tool error, and the
         # audit row says "denied".
-        raise ToolRefused(exc.message) from None
+        raise ToolRefused.of(exc) from None
     return TaskReport(task_id=task.task_id, status=task.status.value)
 
 
@@ -245,7 +245,7 @@ async def task_spec(call: ToolCall) -> TaskSpecText:
     try:
         task, _ = await service.held_task(call.db, call.principal)
     except DomainError as exc:
-        raise ToolRefused(exc.message) from None
+        raise ToolRefused.of(exc) from None
     spec = await specs_store.deliverable(call.db, task.task_id)
     if spec is None:
         return TaskSpecText(task_id=task.task_id, has_spec=False, text=directives.NO_SPEC)
@@ -286,5 +286,5 @@ async def task_create(
         filed = service.FiledTask(title=title, brief=brief, acceptance=acceptance)
         task = await service.file_task(call.db, call.principal, filed, settings=call.settings)
     except DomainError as exc:
-        raise ToolRefused(exc.message) from None
+        raise ToolRefused.of(exc) from None
     return CreatedTask(task_id=task.task_id, status=task.status.value)

@@ -16,13 +16,11 @@ from beacon.ai.tools.read import (
     Args,
     ToolContext,
     ToolOutput,
-    ToolRefused,
     page,
     read_tool,
     untrusted,
 )
 from beacon.config import Settings
-from beacon.errors import DomainError
 from beacon.retrieval import search
 from beacon.retrieval.memory_view import MemoryKind
 from beacon.retrieval.search import Hit
@@ -68,10 +66,7 @@ async def search_history(ctx: ToolContext, args: SearchHistoryArgs) -> ToolOutpu
     before", "what did we decide", "when did X break"."""
     project_id = None
     if args.project is not None:
-        try:
-            project_id = (await projects.get_by_slug(ctx.db, args.project)).project_id
-        except DomainError as exc:
-            raise ToolRefused(exc.message) from None
+        project_id = (await projects.get_by_slug(ctx.db, args.project)).project_id
     since = datetime.combine(args.since, time.min, tzinfo=UTC) if args.since else None
     found = await search.search(
         ctx.db,

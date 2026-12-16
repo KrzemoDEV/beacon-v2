@@ -34,7 +34,7 @@ from sqlalchemy import or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import secret_scan
+from beacon import projects, secret_scan
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
@@ -117,11 +117,7 @@ def check_scope(principal: Principal, project: Project) -> None:
 def check_writable(project: Project) -> None:
     """An archived project's ledger is read-only: no appends, and no
     verdicts or retractions either (they are appends too)."""
-    if project.archived_at is not None:
-        raise Conflict(
-            f"project {project.slug!r} is archived; its ledger is read-only",
-            code="project_archived",
-        )
+    projects.require_active(project, consequence="; its ledger is read-only")
 
 
 async def append_entry(

@@ -44,7 +44,9 @@ from starlette.types import ASGIApp
 from beacon import audit
 from beacon.auth.principals import Principal, SessionNotOnMachine, session_principal
 from beacon.config import Settings
+from beacon.errors import DomainError, ToolRefused
 from beacon.mcp.auth import Caller, current_caller
+from beacon.registry import Registry
 
 Requires = Literal["machine", "session"]
 
@@ -72,11 +74,6 @@ class ToolCall:
     settings: Settings
 
 
-class ToolRefused(Exception):
-    """Raise from a tool to refuse the call. The client gets the message as a
-    tool error and the audit row says ``denied``."""
-
-
 ToolFn = Callable[..., Awaitable[Any]]
 # Decides from the settings whether a tool is offered at all.
 ToolEnabled = Callable[[Settings], bool]
@@ -98,7 +95,7 @@ class ToolSpec:
 
 
 # Filled by @tool at import time; read when an app builds its server.
-tools: dict[str, ToolSpec] = {}
+tools: Registry[str, ToolSpec] = Registry("MCP tool")
 
 
 def tool(
@@ -112,20 +109,19 @@ def tool(
     ``enabled(settings)`` false leaves the tool out of that app's server."""
 
     def decorator(fn: ToolFn) -> ToolFn:
-        if name in tools:
-            raise ValueError(f"MCP tool {name!r} registered twice")
         params = list(inspect.signature(fn).parameters)
         if not params or params[0] != "call":
             raise TypeError(f"MCP tool {name!r}: the first parameter must be `call: ToolCall`")
         if "session_id" in params:
             raise TypeError(f"MCP tool {name!r}: `session_id` is added by the registry")
-        tools[name] = ToolSpec(
+        spec = ToolSpec(
             name=name,
             fn=fn,
             requires=requires,
             description=description or inspect.getdoc(fn) or "",
             enabled=enabled,
         )
+        tools.add(name, spec)
         return fn
 
     return decorator
@@ -214,7 +210,7 @@ async def _run(spec: ToolSpec, session_id: str | None, arguments: dict[str, Any]
             result = await spec.fn(
                 ToolCall(principal=principal, db=db, settings=caller.settings), **arguments
             )
-        except (ToolRefused, SessionNotOnMachine) as exc:
+        except (ToolRefused, DomainError, SessionNotOnMachine) as exc:
             # Beacon's words for the audit detail: the refusal message may
             # repeat the tool's arguments, which the agent wrote.
             reason = (
@@ -225,13 +221,24 @@ async def _run(spec: ToolSpec, session_id: str | None, arguments: dict[str, Any]
             await _audit_failure(db, principal, action, payload, "denied", reason)
             # ToolError is the SDK's "expected" failure: the client gets the
             # message as a tool error, without a traceback in the server log.
-            raise ToolError(str(exc)) from None
+            raise ToolError(_refusal_text(exc)) from None
         except Exception:
             await _audit_failure(db, principal, action, payload, "error", "unexpected error")
             raise
         audit.record(db, principal, action, target=principal.session_id, payload=payload)
         await db.commit()
         return result
+
+
+def _refusal_text(exc: ToolRefused | DomainError | SessionNotOnMachine) -> str:
+    """What the agent reads: the message, and the refusal's stable code (a
+    ``DomainError``'s) when it has one. The one conversion for every tool."""
+    if isinstance(exc, SessionNotOnMachine):
+        return str(exc)
+    refusal = ToolRefused.of(exc) if isinstance(exc, DomainError) else exc
+    if refusal.code is None:
+        return refusal.message
+    return f"{refusal.message} (code: {refusal.code})"
 
 
 async def _principal(db: AsyncSession, caller: Caller, session_id: str | None) -> Principal:

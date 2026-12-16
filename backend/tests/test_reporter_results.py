@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from beacon.api.events import IngestEvent
+from beacon.ingest.event import IngestEvent
 
 REPORTER = Path(__file__).resolve().parents[2] / "reporter" / "beacon_reporter.py"
 

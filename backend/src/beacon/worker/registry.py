@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
 from beacon.models import Job
+from beacon.registry import Registry
 from beacon.worker.jobs import check_timeout, enqueue
 
 Handler = Callable[[AsyncSession, dict[str, Any]], Awaitable[None]]
@@ -48,19 +49,18 @@ class Periodic:
     when: Callable[[Settings], bool] = _always
 
 
-handlers: dict[str, Handler] = {}
-schedule: dict[str, Periodic] = {}
+handlers: Registry[str, Handler] = Registry("job kind")
+schedule: Registry[str, Periodic] = Registry("periodic job")
 # Only the kinds that set their own timeout.
 timeouts: dict[str, float] = {}
 
 
 def handler(kind: str, *, timeout: float | None = None) -> Callable[[Handler], Handler]:
     def decorator(fn: Handler) -> Handler:
-        if kind in handlers:
-            raise ValueError(f"job kind {kind!r} registered twice")
-        if timeout is not None:
-            timeouts[kind] = check_timeout(timeout)
-        handlers[kind] = fn
+        checked = check_timeout(timeout) if timeout is not None else None
+        handlers.add(kind, fn)
+        if checked is not None:
+            timeouts[kind] = checked
         return fn
 
     return decorator
@@ -78,7 +78,7 @@ def periodic(
 
     def decorator(fn: Handler) -> Handler:
         handler(name, timeout=timeout)(fn)
-        schedule[name] = Periodic(name=name, every_seconds=every, when=when)
+        schedule.add(name, Periodic(name=name, every_seconds=every, when=when))
         return fn
 
     return decorator

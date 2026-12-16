@@ -9839,6 +9839,7 @@
     },
     "/api/auth/logout": {
       "post": {
+        "description": "Ends this login everywhere: its cookie is refused from now on, wherever\na copy of it is, and its open live streams end. Other logins stay.",
         "operationId": "logout_api_auth_logout_post",
         "responses": {
           "204": {
@@ -12082,7 +12083,7 @@
     },
     "/api/projects/{slug}/kb/refresh": {
       "post": {
-        "description": "Re-read the KB now instead of at the next minute (409 `kb_off`,\n`kb_no_path` or `project_archived`). Clicking again before it ran adds\nnothing, so polls never stack.",
+        "description": "Re-read the KB now instead of at the next minute (409 `kb_off`,\n`kb_no_path` or `project_archived`). Clicking again while a poll is\nwaiting or running adds nothing, so polls never stack; after it has\nfinished, a click queues a new one.",
         "operationId": "refresh_kb_api_projects__slug__kb_refresh_post",
         "parameters": [
           {

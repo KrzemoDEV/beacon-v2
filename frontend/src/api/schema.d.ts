@@ -92,7 +92,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Logout */
+        /**
+         * Logout
+         * @description Ends this login everywhere: its cookie is refused from now on, wherever
+         *     a copy of it is, and its open live streams end. Other logins stay.
+         */
         post: operations["logout_api_auth_logout_post"];
         delete?: never;
         options?: never;
@@ -823,8 +827,9 @@ export interface paths {
         /**
          * Refresh Kb
          * @description Re-read the KB now instead of at the next minute (409 `kb_off`,
-         *     `kb_no_path` or `project_archived`). Clicking again before it ran adds
-         *     nothing, so polls never stack.
+         *     `kb_no_path` or `project_archived`). Clicking again while a poll is
+         *     waiting or running adds nothing, so polls never stack; after it has
+         *     finished, a click queues a new one.
          */
         post: operations["refresh_kb_api_projects__slug__kb_refresh_post"];
         delete?: never;

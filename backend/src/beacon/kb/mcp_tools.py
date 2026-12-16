@@ -18,8 +18,9 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 
 from beacon.config import Settings
+from beacon.errors import ToolRefused
 from beacon.kb import search
-from beacon.mcp.server import ToolCall, ToolRefused, tool
+from beacon.mcp.server import ToolCall, tool
 
 MAX_QUERY = 500
 

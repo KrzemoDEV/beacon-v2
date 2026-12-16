@@ -233,7 +233,7 @@ def test_the_machine_matrix_catches_a_route_with_the_wrong_dependency(
     The old prefix and "/ledger" substring exemptions let it through."""
     from fastapi import APIRouter
 
-    from beacon.api.ledger import LedgerPrincipal
+    from beacon.api.ledger.principal import LedgerPrincipal
 
     probe = APIRouter()
 

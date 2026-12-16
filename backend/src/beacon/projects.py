@@ -33,7 +33,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Literal, get_args
 
 from sqlalchemy import and_, case, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
@@ -54,6 +54,7 @@ from beacon.domain.status import (
 from beacon.domain.tasks import TERMINAL_TASK_STATUSES
 from beacon.errors import Conflict, Invalid, NotFound, Unprocessable
 from beacon.kb import link, paths
+from beacon.ledger.queries import pending_live
 from beacon.models import (
     AgentSession,
     Event,
@@ -66,6 +67,7 @@ from beacon.models import (
     Task,
 )
 from beacon.realtime.bus import notify, notify_ref
+from beacon.registry import qualified_name
 
 # Checked with `fullmatch`: `$` alone also accepts a trailing newline.
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
@@ -76,18 +78,16 @@ MAX_REVIEW_GUIDELINES = 20_000
 Lifecycle = Literal["created", "archived", "unarchived", "deleted"]
 Listener = Callable[[AsyncSession, Project], Awaitable[None]]
 
-_listeners: dict[Lifecycle, list[Listener]] = {
-    "created": [],
-    "archived": [],
-    "unarchived": [],
-    "deleted": [],
-}
+# A list per event, in registration order (tests add and remove listeners).
+_listeners: dict[Lifecycle, list[Listener]] = {event: [] for event in get_args(Lifecycle)}
 
 
 def _register(event: Lifecycle) -> Callable[[Listener], Listener]:
     # A decorator factory: `@on_created` calls the inner function with the
     # decorated function, which stores it and hands it back unchanged.
     def decorator(listener: Listener) -> Listener:
+        if listener in _listeners[event]:
+            raise ValueError(f"{event} listener {qualified_name(listener)!r} registered twice")
         _listeners[event].append(listener)
         return listener
 
@@ -184,6 +184,21 @@ async def get_by_slug(db: AsyncSession, slug: str) -> Project:
     if project is None:
         raise NotFound(f"no project {slug!r}")
     return project
+
+
+def require_active(project: Project, *, consequence: str = "") -> None:
+    """Refuse a change to an archived project, the one way every service says it.
+
+    ``consequence`` ends the sentence for the caller's case (``"; its ledger
+    is read-only"``).
+
+    Raises:
+        Conflict: the project is archived (``project_archived``).
+    """
+    if project.archived_at is not None:
+        raise Conflict(
+            f"project {project.slug!r} is archived{consequence}", code="project_archived"
+        )
 
 
 async def _lock_create_and_delete(db: AsyncSession) -> None:
@@ -446,11 +461,7 @@ async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: st
     if remote is None:
         raise Invalid("not a git remote URL Beacon understands (e.g. github.com/owner/repo)")
     project = await get_by_slug(db, slug)
-    if project.archived_at is not None:
-        raise Conflict(
-            f"project {slug!r} is archived and takes no new repositories",
-            code="project_archived",
-        )
+    require_active(project, consequence=" and takes no new repositories")
     owner = await db.scalar(
         select(ProjectRepo.project_id).where(ProjectRepo.remote_url_normalized == remote)
     )
@@ -668,7 +679,7 @@ async def counts_by_project(
                 LedgerEntry.seq == LedgerCurrent.pending_seq,
             ),
         )
-        .where(LedgerCurrent.pending_seq.is_not(None), Project.archived_at.is_(None))
+        .where(pending_live())
         .group_by(LedgerCurrent.project_id)
     )
     # Same predicate as retrieval/inventory.py's shared count.

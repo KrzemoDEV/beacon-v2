@@ -47,7 +47,7 @@ from beacon.auth.principals import SYSTEM, Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.agents import OPEN_STATES, TERMINAL_STATES, AgentActionKind, AgentActionState
-from beacon.errors import Conflict, Invalid, NotFound
+from beacon.errors import Conflict, Invalid, NotFound, validation_summary
 from beacon.models import AgentAction, Machine
 from beacon.realtime.bus import notify
 
@@ -127,9 +127,8 @@ async def dispatch(
     try:
         clean = proto.validate_params(kind, params)
     except ValidationError as exc:
-        first = exc.errors()[0]
-        where = ".".join(str(part) for part in first["loc"]) or kind.value
-        raise Invalid(f"invalid {kind.value} params: {where}: {first['msg']}") from None
+        problem = validation_summary(exc, kind.value, limit=1)
+        raise Invalid(f"invalid {kind.value} params: {problem}") from None
     # Only a person may hand a session an unlimited tool (a bare Bash):
     # whatever acts for one (the chat, a policy) is held to narrow rules.
     if actor.kind != "human":

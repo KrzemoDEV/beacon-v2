@@ -11,6 +11,8 @@ message carries a ``code`` too (see ``ErrorCode``).
 
 from typing import Literal
 
+from pydantic import ValidationError
+
 # Every machine-readable refusal code, lower snake_case and stable: the panel
 # switches on these, so never rename one. A new code is added here, with a
 # one-line comment, before it is raised.
@@ -99,3 +101,32 @@ class BadGateway(DomainError):
     """A service Beacon depends on (the knowledge base) failed."""
 
     status_code = 502
+
+
+class ToolRefused(Exception):
+    """A tool refuses the call: an MCP tool, or one of the chat's read tools.
+
+    The caller reads the message: an agent gets it as a tool error (and the
+    audit row says ``denied``), the model as a result it can correct itself
+    from. ``code`` is ``DomainError``'s, kept so a caller can tell refusals
+    apart without reading the message."""
+
+    def __init__(self, message: str, *, code: ErrorCode | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+
+    @classmethod
+    def of(cls, exc: DomainError) -> "ToolRefused":
+        """A service's refusal as a tool's, keeping its code."""
+        return cls(exc.message, code=exc.code)
+
+
+def validation_summary(exc: ValidationError, root: str, *, limit: int | None = None) -> str:
+    """Pydantic's complaints in one line (``"field.part: message; ..."``), for
+    a caller to correct itself. ``root`` names a complaint about the whole
+    value; ``limit`` keeps only the first ones."""
+    return "; ".join(
+        f"{'.'.join(str(part) for part in error['loc']) or root}: {error['msg']}"
+        for error in exc.errors()[:limit]
+    )

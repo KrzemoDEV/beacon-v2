@@ -1,7 +1,6 @@
 """The board: list sessions, count them, look at one and its history, acknowledge its alert."""
 
 import base64
-from collections import Counter
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -9,10 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import (
     ColumnElement,
-    Float,
     Text,
-    and_,
-    cast,
     exists,
     func,
     literal,
@@ -27,24 +23,22 @@ from beacon import projects
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.params import UrlText
 from beacon.api.schemas import (
-    EventPage,
-    EventSummary,
     MachineSessionStats,
     ProjectSessionStats,
-    SessionDetail,
     SessionStats,
-    SessionSummary,
     StatusCounts,
 )
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.domain.sessions import acknowledge_session, summarize
-from beacon.domain.status import ALERT_STATUSES, SessionStatus
+from beacon.domain.status import SessionStatus
 from beacon.errors import NotFound, Unprocessable
 from beacon.hub import Message
 from beacon.machines import MACHINE_NAME
-from beacon.models import AgentSession, Event, Machine, Project, Timestamp
+from beacon.models import AgentSession, Event, Machine, Timestamp
 from beacon.realtime.bus import follower, rehydrator
+from beacon.sessions.clauses import tally_sessions
+from beacon.sessions.service import acknowledge_session, summarize
+from beacon.sessions.views import EventPage, EventSummary, SessionDetail, SessionSummary
 
 # Every route in this router needs a logged-in user.
 router = APIRouter(prefix="/sessions", tags=["sessions"], dependencies=[CurrentUser])
@@ -132,92 +126,38 @@ async def list_sessions(
     return await summarize(db, rows, settings)
 
 
-def _alerting() -> ColumnElement[bool]:
-    """``domain.status.is_alerting`` as SQL, for counting without loading rows."""
-    return and_(
-        AgentSession.status.in_(ALERT_STATUSES),
-        or_(
-            AgentSession.acked_at.is_(None),
-            AgentSession.acked_at < AgentSession.last_event_received_at,
-        ),
-    )
-
-
-def _stale(now: datetime, default_seconds: int) -> ColumnElement[bool]:
-    """``domain.status.is_stale`` as SQL: the project's own threshold, else the default.
-    Needs ``projects`` outer-joined to ``sessions``."""
-    threshold = func.make_interval(
-        0, 0, 0, 0, 0, 0, cast(func.coalesce(Project.stale_after_seconds, default_seconds), Float)
-    )
-    return and_(
-        AgentSession.status != SessionStatus.DONE,
-        AgentSession.last_event_received_at < literal(now, Timestamp) - threshold,
-    )
-
-
 async def compute_stats(db: AsyncSession, settings: Settings) -> SessionStats:
     """True counts over every linked session (the ones the list shows, without its cap of
     ``LIST_LIMIT``), grouped in the database: overall, per project and per machine."""
-    stale, alerting = _stale(utcnow(), settings.stale_after_seconds), _alerting()
-    rows = await db.execute(
-        select(
-            AgentSession.project_id,
-            AgentSession.machine,
-            AgentSession.status,
-            func.count(),
-            func.count().filter(stale),
-            func.count().filter(alerting),
-            func.min(AgentSession.last_event_received_at).filter(alerting),
-        )
-        .outerjoin(Project, Project.project_id == AgentSession.project_id)
-        .where(AgentSession.project_id.is_not(None))
-        .group_by(AgentSession.project_id, AgentSession.machine, AgentSession.status)
+    tallies = await tally_sessions(
+        db,
+        AgentSession.project_id.is_not(None),
+        now=utcnow(),
+        default_stale=settings.stale_after,
     )
-    total: Counter[SessionStatus] = Counter()
-    per_project: dict[str, Counter[SessionStatus]] = {}
-    stale_per_project: Counter[str] = Counter()
-    per_machine: dict[str, Counter[SessionStatus]] = {}
-    stale_per_machine: Counter[str] = Counter()
-    alerting_per_machine: Counter[str] = Counter()
-    oldest_per_machine: dict[str, datetime] = {}
-    alerting_count = 0
-    oldest_alert_at: datetime | None = None
-    for project_id, machine, row_status, count, stale_count, alerting_rows, oldest in rows:
-        assert project_id is not None  # the WHERE above keeps linked sessions only
-        total[row_status] += count
-        per_project.setdefault(project_id, Counter())[row_status] += count
-        stale_per_project[project_id] += stale_count
-        per_machine.setdefault(machine, Counter())[row_status] += count
-        stale_per_machine[machine] += stale_count
-        alerting_per_machine[machine] += alerting_rows
-        alerting_count += alerting_rows
-        if oldest is not None:
-            if oldest_alert_at is None or oldest < oldest_alert_at:
-                oldest_alert_at = oldest
-            if machine not in oldest_per_machine or oldest < oldest_per_machine[machine]:
-                oldest_per_machine[machine] = oldest
+    total = tallies.total
     return SessionStats(
-        by_status=StatusCounts.build(total),
-        stale=sum(stale_per_project.values()),
-        alerting=alerting_count,
-        oldest_alert_at=oldest_alert_at,
+        by_status=StatusCounts.build(total.by_status),
+        stale=total.stale,
+        alerting=total.alerting,
+        oldest_alert_at=total.oldest_alert_at,
         by_project=[
             ProjectSessionStats(
                 project_id=project_id,
-                by_status=StatusCounts.build(counts),
-                stale=stale_per_project[project_id],
+                by_status=StatusCounts.build(tally.by_status),
+                stale=tally.stale,
             )
-            for project_id, counts in sorted(per_project.items())
+            for project_id, tally in sorted(tallies.by_project.items())
         ],
         by_machine=[
             MachineSessionStats(
                 machine=machine,
-                by_status=StatusCounts.build(counts),
-                stale=stale_per_machine[machine],
-                alerting=alerting_per_machine[machine],
-                oldest_alert_at=oldest_per_machine.get(machine),
+                by_status=StatusCounts.build(tally.by_status),
+                stale=tally.stale,
+                alerting=tally.alerting,
+                oldest_alert_at=tally.oldest_alert_at,
             )
-            for machine, counts in sorted(per_machine.items())
+            for machine, tally in sorted(tallies.by_machine.items())
         ],
     )
 

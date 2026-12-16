@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import AfterValidator, BaseModel, Field
-from sqlalchemy import and_, func, literal, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,12 +21,12 @@ from beacon.api.schemas import StatusCounts
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.domain.status import SessionStatus
 from beacon.errors import Invalid
 from beacon.ids import new_id
 from beacon.ingest.redaction import optional_line
-from beacon.models import AgentConnection, AgentSession, Enrollment, Machine, Project, Timestamp
+from beacon.models import AgentConnection, AgentSession, Enrollment, Machine
 from beacon.realtime.bus import notify
+from beacon.sessions.clauses import tally_sessions
 
 # Panel routes (cookie) and machine routes (token or nothing) are separate
 # routers so the login requirement cannot be forgotten on one panel route.
@@ -135,49 +135,23 @@ async def _session_rollups(
     db: AsyncSession, names: list[str], default_stale: timedelta
 ) -> dict[str, _Rollup]:
     """Tools and session counts for machines, by machine name, in one query
-    however many machines there are."""
+    however many machines there are. Every session of the machine counts, with
+    a project or without (the board's counts take linked sessions only)."""
     if not names:
         return {}
-    # The same rule as `domain.status.is_stale`, written in SQL so the database
-    # counts instead of sending every session: a project's own threshold, else
-    # the default; a done session is never stale.
-    threshold = func.coalesce(Project.stale_after_seconds * timedelta(seconds=1), default_stale)
-    stale = and_(
-        AgentSession.status != SessionStatus.DONE,
-        AgentSession.last_event_received_at < literal(utcnow(), Timestamp) - threshold,
+    tallies = await tally_sessions(
+        db, AgentSession.machine.in_(names), now=utcnow(), default_stale=default_stale
     )
-    rows = await db.execute(
-        select(
-            AgentSession.machine,
-            AgentSession.tool,
-            AgentSession.status,
-            func.count(),
-            func.count().filter(stale),
-        )
-        # LEFT JOIN: a session without a project still counts.
-        .outerjoin(Project, Project.project_id == AgentSession.project_id)
-        .where(AgentSession.machine.in_(names))
-        .group_by(AgentSession.machine, AgentSession.tool, AgentSession.status)
-    )
-    tools: dict[str, set[str]] = {}
-    by_status: dict[str, dict[SessionStatus, int]] = {}
-    stale_counts: dict[str, int] = {}
-    for machine, tool, session_status, count, stale_count in rows:
-        tools.setdefault(machine, set()).add(tool)
-        by_status.setdefault(machine, {})[session_status] = (
-            by_status.get(machine, {}).get(session_status, 0) + count
-        )
-        stale_counts[machine] = stale_counts.get(machine, 0) + stale_count
     return {
         machine: _Rollup(
-            tools=sorted(tools[machine]),
+            tools=sorted(tally.tools),
             sessions=SessionCounts(
-                by_status=StatusCounts.build(counts),
-                live=sum(n for st, n in counts.items() if st is not SessionStatus.DONE),
-                stale=stale_counts[machine],
+                by_status=StatusCounts.build(tally.by_status),
+                live=tally.live,
+                stale=tally.stale,
             ),
         )
-        for machine, counts in by_status.items()
+        for machine, tally in tallies.by_machine.items()
     }
 
 

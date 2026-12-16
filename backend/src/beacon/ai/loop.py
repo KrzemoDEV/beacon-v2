@@ -420,7 +420,7 @@ async def run_turn(state: TurnState, user_text: str | None) -> AsyncIterator[Tur
             try:
                 output, events = await dispatch(state, call)
             except DomainError as exc:
-                output, events = read.refused(exc.message), []
+                output, events = read.refused(exc.message, code=exc.code), []
             if output.untrusted:
                 state.read_untrusted = True
             # Stored and streamed alike, so a reload shows the same line.

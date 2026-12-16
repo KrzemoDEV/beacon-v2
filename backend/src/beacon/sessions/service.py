@@ -1,15 +1,15 @@
-"""Session writes shared by the panel route and the chat's ``ack_session``
-action, so both acknowledge an alert by exactly the same rule."""
+"""Session summaries and the session writes shared by the panel route and the
+chat's ``ack_session`` action, so both acknowledge an alert by exactly the
+same rule and every list, frame and answer builds summaries the same way."""
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
 from beacon.agents.linking import started_by_beacon
-from beacon.api.schemas import SessionSummary
 from beacon.board.messages import reply_blocked
 from beacon.clock import utcnow
 from beacon.config import Settings
@@ -17,6 +17,7 @@ from beacon.domain.status import WAITING_LOOKBACK, SessionStatus, WaitingFor, wa
 from beacon.errors import NotFound
 from beacon.models import AgentSession, Event
 from beacon.realtime.bus import notify
+from beacon.sessions.views import SessionSummary
 
 
 async def _waiting_for(
@@ -93,7 +94,7 @@ async def acknowledge_session(
     row = await db.get(AgentSession, session_id)
     if row is None:
         raise NotFound("unknown session")
-    now = datetime.now(UTC)
+    now = utcnow()
     # Never in the future (that would silence events not yet received), and
     # never moving an earlier acknowledgement backwards.
     acked_at = min(seen_event_received_at, now)

@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.auth.principals import Principal
 from beacon.config import Settings
 from beacon.models import AgentSession
+from beacon.registry import Registry
 
 log = logging.getLogger(__name__)
 
@@ -122,20 +123,18 @@ class Contributor(Protocol):
     async def contribute(self, ctx: HookContext, budget: int) -> HookContribution | None: ...
 
 
-_registry: list[Contributor] = []
+_registry: Registry[str, Contributor] = Registry("hook contributor")
 
 
 def register(contributor: Contributor) -> Contributor:
     """Add a contributor (called once, at import time, by its module)."""
-    if any(c.name == contributor.name for c in _registry):
-        raise ValueError(f"hook contributor {contributor.name!r} registered twice")
-    _registry.append(contributor)
-    _registry.sort(key=lambda c: c.slot)
-    return contributor
+    return _registry.add(contributor.name, contributor)
 
 
 def registered() -> tuple[Contributor, ...]:
-    return tuple(_registry)
+    """The contributors in slot order (``sorted`` is stable: equal slots keep
+    their registration order)."""
+    return tuple(sorted(_registry.values(), key=lambda c: c.slot))
 
 
 async def _set_statement_timeout(db: AsyncSession, value: str) -> None:

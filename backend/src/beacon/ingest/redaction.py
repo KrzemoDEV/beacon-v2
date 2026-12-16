@@ -47,7 +47,7 @@ def single_line(text: str) -> str:
     two spaces, accents or an emoji survives; only what could break or disguise the line goes.
 
     For the short fields of a hook event the panel only shows (a branch, a project name): a
-    field Beacon matches on is checked with it instead, never cleaned (see ``api/events.py``).
+    field Beacon matches on is checked with it instead, never cleaned (see ``ingest/event.py``).
     """
     parts: list[str] = []
     for char in text:

@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from beacon.config import Settings
 from beacon.hub import Hub, Message
+from beacon.registry import Registry
 
 log = logging.getLogger(__name__)
 
@@ -48,10 +49,10 @@ AGENT_DISPATCH_CHANNEL = "beacon_agent_dispatch"
 MAX_PAYLOAD_BYTES = 7999
 
 Rehydrator = Callable[[AsyncSession, str, Settings], Awaitable[Message | None]]
-rehydrators: dict[str, Rehydrator] = {}
+rehydrators: Registry[str, Rehydrator] = Registry("rehydrator of kind")
 
 Follower = Callable[[AsyncSession, Settings], Awaitable[Message]]
-followers: dict[str, Follower] = {}
+followers: Registry[str, Follower] = Registry("follower of kind")
 
 
 def rehydrator(kind: str) -> Callable[[Rehydrator], Rehydrator]:
@@ -59,8 +60,7 @@ def rehydrator(kind: str) -> Callable[[Rehydrator], Rehydrator]:
     too big to travel in a notification."""
 
     def decorator(fn: Rehydrator) -> Rehydrator:
-        rehydrators[kind] = fn
-        return fn
+        return rehydrators.add(kind, fn)
 
     return decorator
 
@@ -70,8 +70,7 @@ def follower(kind: str) -> Callable[[Follower], Follower]:
     once per batch, after the change is committed (a notification is delivered only then)."""
 
     def decorator(fn: Follower) -> Follower:
-        followers[kind] = fn
-        return fn
+        return followers.add(kind, fn)
 
     return decorator
 
