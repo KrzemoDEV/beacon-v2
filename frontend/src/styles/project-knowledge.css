@@ -86,6 +86,11 @@
   color: var(--color-ink-muted);
   overflow-wrap: anywhere;
 }
+/* The re-read status is a live region that is always there, empty when idle. Out of the flow it
+   leaves no gap, and, unlike `hidden`, it stays in the accessibility tree. */
+.pk-note:empty {
+  position: absolute;
+}
 .pk-error {
   margin: 0;
   font: 500 var(--text-sm) / 1.45 var(--font-sans);

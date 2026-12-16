@@ -611,6 +611,33 @@ test("a session frame keeps a status tab's own list current without reading it a
   expect(listCalls()).toBe(before);
 });
 
+test("leaving the table puts a status tab's own list back in order, not only the page's", async () => {
+  const x = waiting("x", "2026-11-21T12:08:00Z", { machine: "x-box" });
+  const y = waiting("y", "2026-11-21T12:05:00Z", { machine: "y-box" });
+  routes({
+    "GET /api/sessions": () => json(200, [x, y]),
+    "GET /api/sessions?status=waiting": () => json(200, [x, y]),
+    "GET /api/sessions/stats": () =>
+      json(200, sessionStats({ alerting: 2, by_status: { working: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
+  });
+  const user = userEvent.setup();
+  renderWithProviders("/sessions");
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  await user.click(await within(tabs).findByRole("radio", { name: /^Waiting\s*600$/ }));
+  const table = within(await monitor()).getByRole("table");
+  await within(table).findByRole("link", { name: "y-box, open session" });
+  const order = () => within(table).getAllByRole("link", { name: /open session/ }).map((link) => link.getAttribute("aria-label")?.split(",")[0]);
+
+  // With the pointer over the table a row stays where it is although it is now the newest...
+  await user.hover(table.closest(".sess-table-wrap") as HTMLElement);
+  act(() => FakeEventSource.latest().emit("session", { type: "session", session: { ...y, last_event_received_at: "2026-11-21T12:09:00Z" } }));
+  await vi.waitFor(() => expect(order()).toEqual(["x-box", "y-box"]));
+
+  // ...and leaving puts the list in order again.
+  await user.unhover(table.closest(".sess-table-wrap") as HTMLElement);
+  await vi.waitFor(() => expect(order()).toEqual(["y-box", "x-box"]));
+});
+
 test("an Ack on a status tab that asks the server for its list shows in that list", async () => {
   const user = userEvent.setup();
   const alerting = waiting("w", "2026-11-21T12:08:00Z", { machine: "studio" });

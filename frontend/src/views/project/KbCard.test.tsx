@@ -619,6 +619,16 @@ describe("Re-read now", () => {
     expect(await screen.findByRole("button", { name: "Re-read now" })).toHaveAttribute("data-variant", "secondary");
   });
 
+  test("the status line is a live region that is on the page, empty, before the read is asked for", async () => {
+    routeFetch({ ...base, [KB]: () => json(200, card()) });
+    renderWithProviders("/projects/demo?tab=kb");
+    await screen.findByRole("button", { name: "Re-read now" });
+
+    // Not `hidden`: that would take it out of the accessibility tree, and its first words would be an insertion.
+    const region = screen.getAllByRole("status").find((element) => element.matches(".pk-note"));
+    expect(region).toBeEmptyDOMElement();
+  });
+
   test("asks for the read, waits while the KB status shows the old poll, and says done once Last poll catches up", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let lastPoll = new Date(Date.now() - 6 * 60_000).toISOString();

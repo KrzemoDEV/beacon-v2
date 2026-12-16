@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useOutletContext } from "react-router";
-import type { SessionSummary } from "../api/client";
 import { MobileSessions } from "../components/sessions/MobileSessions";
 import { NeedsYouCard } from "../components/sessions/NeedsYouCard";
 import { MachineFilterChip } from "../components/sessions/MachineFilterChip";
@@ -10,9 +9,9 @@ import { useMachineFilter } from "../components/sessions/useMachineFilter";
 import { PageError } from "../components/shell";
 import { Card, Skeleton } from "../components/ui";
 import type { PanelContext } from "../PanelLayout";
-import { sessionsKey, useProjects, useSessions } from "../queries";
-import { useSessionStats } from "../sessionQueries";
-import { countsFor, sortSessions } from "../sessions";
+import { useProjects, useSessions } from "../queries";
+import { sortSessionLists, useSessionStats } from "../sessionQueries";
+import { countsFor } from "../sessions";
 import { tasksBySession, useNow, useTasks } from "../tasks";
 import { useIsMobile } from "../useIsMobile";
 
@@ -46,12 +45,7 @@ export function BoardView() {
   // keeps its order, and this catches up on it when the pointer leaves.
   function onPointerOver(over: boolean) {
     pointerOverTable.current = over;
-    if (!over) {
-      queryClient.setQueryData<SessionSummary[]>(
-        sessionsKey,
-        (current) => current && sortSessions(current),
-      );
-    }
+    if (!over) sortSessionLists(queryClient);
   }
 
   return (

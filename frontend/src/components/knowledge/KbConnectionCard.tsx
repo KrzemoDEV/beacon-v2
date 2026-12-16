@@ -100,8 +100,9 @@ export function KbConnectionCard({
           }
         />
       </FactList>
-      {/* A live region that is always there: a status inserted with its text is not announced. */}
-      <p className="pk-note" role="status" hidden={note === ""}>
+      {/* A live region that is always there: a status inserted with its text is not announced. It is
+          emptied, not `hidden` (which takes it out of the accessibility tree); `:empty` collapses it. */}
+      <p className="pk-note" role="status">
         {note}
       </p>
       {reread.state.kind === "failed" && (

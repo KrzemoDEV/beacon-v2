@@ -9,7 +9,7 @@ import {
 import { api, type SessionSummary } from "./api/client";
 import { sessionsApi, type EventPage, type SessionFilter, type SessionStats } from "./api/sessions";
 import { sessionsKey } from "./queries";
-import { STATUS_ORDER, applySessionUpdate } from "./sessions";
+import { STATUS_ORDER, applySessionUpdate, sortSessions } from "./sessions";
 
 // One session with its recent events. Under ["sessions"], so everything that
 // invalidates the sessions (the stream's hello/resync, a project change)
@@ -124,6 +124,19 @@ export function writeSessionUpdate(
       if (!matches(updated, filterOf(queryKey))) return current.filter((s) => s.session_id !== updated.session_id);
       return applySessionUpdate(current, updated, { inPlace });
     });
+  }
+}
+
+/**
+ * Put every session list back in newest-first order: the page's own and each filtered one. While
+ * the pointer is over the table `writeSessionUpdate({ inPlace })` leaves rows where they are in all
+ * of them, so all of them catch up when it leaves.
+ */
+export function sortSessionLists(queryClient: QueryClient): void {
+  const sort = (current: SessionSummary[] | undefined) => current && sortSessions(current);
+  queryClient.setQueryData<SessionSummary[]>(sessionsKey, sort);
+  for (const { queryKey } of queryClient.getQueryCache().findAll({ queryKey: filteredSessionsKey })) {
+    queryClient.setQueryData<SessionSummary[]>(queryKey, sort);
   }
 }
 
