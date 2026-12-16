@@ -432,6 +432,19 @@ class WorkerHeartbeat(Base):
     __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
 
 
+class RevokedLogin(Base):
+    """A panel login that logged out before its cookie expired.
+
+    The cookie is signed, not stored, so logout keeps its nonce here until the
+    cookie would have expired anyway (``auth/logins.py`` drops the row then).
+    """
+
+    __tablename__ = "revoked_logins"
+
+    login_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(Timestamp)
+
+
 # --- the Board (tasks, leases, directives, tool grants) -----------------------
 
 

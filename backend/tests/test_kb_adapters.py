@@ -1,13 +1,14 @@
 """The KnowledgeBase adapters against the fake SilverBullet ``.fs`` API."""
 
 import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import httpx2
 import pytest
 from pydantic import ValidationError
 
 from beacon.config import Settings
-from beacon.kb import build_kb
+from beacon.kb import build_kb, silverbullet
 from beacon.kb.base import KbConflict, KbError, KbReadOnly, KnowledgeBase, ReadOnlyKb, SplitKb
 from beacon.kb.silverbullet import SilverBulletKb
 from tests.fakes.fake_kb import BASE_URL, FakeKb
@@ -50,6 +51,47 @@ def test_unreachable_kb_is_a_kb_error() -> None:
         asyncio.run(kb.list_pages())
     with pytest.raises(KbError):
         asyncio.run(kb.read("x"))
+
+
+CHUNK = 64 * 1024
+
+
+class _Endless:
+    """A KB that answers with a body that never ends, and counts what it sent."""
+
+    def __init__(self) -> None:
+        self.sent = 0
+
+    async def body(self) -> AsyncIterator[bytes]:
+        while True:
+            self.sent += CHUNK
+            yield b"x" * CHUNK
+
+    async def handler(self, request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers={"X-Last-Modified": "1"}, content=self.body())
+
+
+@pytest.mark.parametrize(
+    ("call", "limit"),
+    [
+        (lambda kb: kb.read("big"), silverbullet.MAX_PAGE_BYTES),
+        (lambda kb: kb.list_pages(), silverbullet.MAX_LISTING_BYTES),
+    ],
+    ids=["page", "listing"],
+)
+def test_an_oversized_answer_is_refused_while_it_streams(
+    call: Callable[[SilverBulletKb], Awaitable[object]], limit: int
+) -> None:
+    endless = _Endless()
+    kb = SilverBulletKb(BASE_URL, transport=httpx2.MockTransport(endless.handler))
+
+    async def go() -> object:
+        return await call(kb)
+
+    with pytest.raises(KbError, match="over"):
+        asyncio.run(go())
+
+    assert endless.sent <= limit + CHUNK
 
 
 def test_read_missing_is_none(fake: FakeKb) -> None:

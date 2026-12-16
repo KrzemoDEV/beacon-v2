@@ -10,6 +10,7 @@ The image on the host is whatever `BEACON_IMAGE` names (a published image, or th
 
 ```bash
 docker/backup.sh                      # always first: a migration cannot be undone by a rollback
+docker/upgrade-env.sh                 # adds to .env what keeps this install working as before
 docker compose pull                   # skip if you build the image yourself
 docker compose up -d --wait
 ```
@@ -18,6 +19,23 @@ Only the app runs migrations, when it starts; the worker waits until the app is 
 refuses to run on a schema that is not at the head the image expects. A migration can delete or
 reshape data (migration 0022, for one, deleted the sessions that belonged to no project), and the dump from
 before it is the way back: restore it and start the older image.
+
+`docker/upgrade-env.sh` changes nothing when `.env` is up to date, and says what it added
+otherwise. It never changes a line that is there.
+
+**Upgrading to loopback-published ports** (`BEACON_BIND_ADDRESS`, `PHOENIX_BIND_ADDRESS`):
+compose now publishes Beacon's port, and Phoenix's, on `127.0.0.1` unless told otherwise. An
+`.env` from before has neither variable, so `docker/upgrade-env.sh` sets them to `0.0.0.0` (Phoenix's
+only when the tracing profile is set up): machines and a model proxy on the network keep
+reaching them as before. To close the plain-HTTP port, put a TLS proxy in front (next section),
+point the machines at it, then set `BEACON_BIND_ADDRESS=127.0.0.1`.
+
+**Upgrading to Phoenix's own database:** the first `docker compose --profile tracing up -d`
+after the upgrade moves Phoenix's data (traces, projects, users and API keys) out of the
+`phoenix` schema of Beacon's database into a database of its own, `phoenix`, and Phoenix restarts
+there; the keys in `.env` keep working. `docker compose logs phoenix-db-init` says when it moved
+something. From then on `docker/backup.sh` no longer includes Phoenix's data
+([`observability.md`](observability.md)).
 
 **Upgrading past migration 0028** (two ledger visibilities instead of three, and no machine
 audiences):
@@ -42,6 +60,42 @@ Check what is running:
 curl -fsS http://localhost:8000/api/health     # status, version, and when the worker was last seen
 docker compose ps                              # db, app and worker should be healthy
 ```
+
+## Reaching Beacon from other machines
+
+Beacon speaks plain HTTP, and machines send their tokens and the panel its password over it. So
+compose publishes the port on this host only, and other machines reach Beacon through a reverse
+proxy that terminates TLS. With [Caddy](https://caddyserver.com) on the same host, for example
+(it gets a certificate for the name and passes server-sent events through as they come):
+
+```
+beacon.example {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+Then, in `.env`:
+
+```
+# The address machines and the panel use:
+BEACON_PUBLIC_URL=https://beacon.example
+# The login cookie travels over HTTPS only:
+BEACON_COOKIE_SECURE=true
+```
+
+and `docker compose up -d`. Enroll machines (or re-run their install command) with the `https://`
+address. Login throttling counts failures per client address: for it to see the real one, set
+`FORWARDED_ALLOW_IPS` to the address the proxy's connections arrive from, which for a proxy on the
+Docker host is the gateway of the compose network
+(`docker network inspect <project>_default --format '{{(index .IPAM.Config 0).Gateway}}'`).
+
+`BEACON_COOKIE_SECURE` is off by default because a browser drops a `Secure` cookie on plain HTTP,
+and an install on a LAN without TLS could then never log in. Off, the cookie is still `Secure`
+whenever the request reached Beacon over HTTPS as uvicorn sees it (only through a proxy listed in
+`FORWARDED_ALLOW_IPS`).
+
+Only if every machine is on a network you trust can you publish the port itself instead:
+`BEACON_BIND_ADDRESS=0.0.0.0`.
 
 ## Backup
 

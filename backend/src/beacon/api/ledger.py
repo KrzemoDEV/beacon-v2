@@ -19,7 +19,6 @@ routes under ``/api/ledger`` (``entries``, ``digest``, ``search``) mean "the
 calling session's project", so ``beacon-log`` needs only a session id.
 """
 
-import time
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal, get_args
@@ -42,10 +41,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
-from beacon.api.deps import Db, HumanPrincipal, SettingsDep, get_settings, login_key
+from beacon.api.deps import Db, HumanPrincipal, SettingsDep, current_login
 from beacon.api.kb import Kb
 from beacon.api.params import UrlText
-from beacon.auth import cookies
 from beacon.auth.principals import (
     OWNER,
     Principal,
@@ -87,10 +85,7 @@ async def ledger_principal(
     ``principal: LedgerPrincipal`` gets the typed result, and the route
     never runs when this raises.
     """
-    settings = get_settings(request)
-    key = login_key(settings)
-    cookie = request.cookies.get(cookies.COOKIE_NAME)
-    if key is not None and cookie is not None and cookies.is_valid(key, cookie, int(time.time())):
+    if await current_login(request) is not None:
         return OWNER
 
     token = bearer_token(authorization)

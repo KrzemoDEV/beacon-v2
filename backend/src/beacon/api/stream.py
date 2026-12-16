@@ -15,9 +15,9 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
-from beacon.api.deps import CurrentUser, HubDep
+from beacon.api.deps import CurrentLogin, CurrentUser, HubDep
 from beacon.clock import utcnow
-from beacon.hub import Hub
+from beacon.hub import CLOSED, Hub
 
 router = APIRouter(tags=["stream"], dependencies=[CurrentUser])
 
@@ -29,12 +29,14 @@ def sse_frame(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
 
 
-async def event_stream(hub: Hub, heartbeat: float = HEARTBEAT_SECONDS) -> AsyncIterator[str]:
+async def event_stream(
+    hub: Hub, login: str | None = None, heartbeat: float = HEARTBEAT_SECONDS
+) -> AsyncIterator[str]:
     """The response body: an async generator, so each ``yield`` is sent to
-    the browser as soon as it is produced. It never ends on its own; it is
-    cancelled when the client disconnects, and ``subscribe``'s ``finally``
-    then removes the queue."""
-    with hub.subscribe() as queue:
+    the browser as soon as it is produced. It ends when its login logs out
+    (``Hub.end_login``); otherwise it is cancelled when the client
+    disconnects, and ``subscribe``'s ``finally`` then removes the queue."""
+    with hub.subscribe(login) as queue:
         # How long EventSource waits before reconnecting after a drop.
         yield "retry: 3000\n\n"
         yield sse_frame("hello", {"sent_at": utcnow().isoformat()})
@@ -44,13 +46,17 @@ async def event_stream(hub: Hub, heartbeat: float = HEARTBEAT_SECONDS) -> AsyncI
             except TimeoutError:
                 yield sse_frame("heartbeat", {"sent_at": utcnow().isoformat()})
                 continue
+            if message is CLOSED:
+                # The response ends here. The browser reconnects, and that
+                # request, with the revoked cookie, gets a 401.
+                return
             yield sse_frame(str(message.get("type", "message")), message)
 
 
 @router.get("/stream")
-async def stream(hub: HubDep) -> StreamingResponse:
+async def stream(hub: HubDep, login: CurrentLogin) -> StreamingResponse:
     return StreamingResponse(
-        event_stream(hub),
+        event_stream(hub, login.id),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

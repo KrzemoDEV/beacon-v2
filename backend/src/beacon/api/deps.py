@@ -13,7 +13,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.auth import cookies
+from beacon.auth import cookies, logins
 from beacon.auth.principals import OWNER, Principal
 from beacon.config import Settings
 from beacon.github.client import GitHubClient
@@ -54,34 +54,58 @@ def login_key(settings: Settings) -> bytes | None:
     )
 
 
-def require_human(request: Request) -> Principal:
-    """The panel user's principal, from a valid login cookie.
+async def current_login(request: Request) -> cookies.Login | None:
+    """The login the request's cookie stands for: signed, not expired and not
+    logged out. None for anything else, login not configured included."""
+    key = login_key(get_settings(request))
+    value = request.cookies.get(cookies.COOKIE_NAME)
+    if key is None or value is None:
+        return None
+    login = cookies.verify(key, value, int(time.time()))
+    if login is None:
+        return None
+    # A session of its own, closed again before the route runs. The request's
+    # `Db` stays open until the response is sent, and for a live stream that
+    # would hold a pooled connection, idle in a transaction, for hours.
+    async with request.app.state.session_factory() as db:
+        if await logins.is_revoked(db, login):
+            return None
+    return login
+
+
+async def require_login(request: Request) -> cookies.Login:
+    """The panel user's login, from a valid cookie.
 
     503, not 401, when login is not configured at all: the fix is on the
     server, and the panel shows a different message for it.
     """
-    key = login_key(get_settings(request))
-    if key is None:
+    if login_key(get_settings(request)) is None:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "panel login is not configured (BEACON_PANEL_PASSWORD_HASH, BEACON_SECRET_KEY)",
         )
-    value = request.cookies.get(cookies.COOKIE_NAME)
-    if value is None or not cookies.is_valid(key, value, int(time.time())):
+    login = await current_login(request)
+    if login is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not logged in")
+    return login
+
+
+# For routes that need the login itself (its id): `login: CurrentLogin`.
+CurrentLogin = Annotated[cookies.Login, Depends(require_login)]
+
+
+async def require_human(_login: CurrentLogin) -> Principal:
+    """``require_login`` for routes that record who did something. FastAPI
+    runs a dependency once per request, so a route with both checks the
+    cookie once."""
     return OWNER
-
-
-def require_user(request: Request) -> None:
-    """``require_human`` for routes that need the check but not the value."""
-    require_human(request)
 
 
 Db = Annotated[AsyncSession, Depends(get_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 HubDep = Annotated[Hub, Depends(get_hub)]
 GitHubDep = Annotated[GitHubClient, Depends(get_github)]
-# For routes that need the check but no value: `dependencies=[Depends(require_user)]`.
-CurrentUser = Depends(require_user)
+# For routes that need the check but no value: `dependencies=[CurrentUser]`.
+CurrentUser = Depends(require_login)
 # For routes that record who did something: `actor: HumanPrincipal`.
 HumanPrincipal = Annotated[Principal, Depends(require_human)]

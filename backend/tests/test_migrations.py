@@ -1078,6 +1078,8 @@ def test_a_database_stamped_before_the_verdict_columns_existed_is_repaired(
     get them. 0039 adds what is missing, and does nothing where it is there."""
     try:
         # What such a database looks like: at 0038, the columns never added.
+        # (Down to 0039 first: the revisions after it are not part of the picture.)
+        run_migrations(settings.database_url, "0039", downgrade=True)
         execute(settings, "ALTER TABLE review_runs DROP CONSTRAINT ck_review_runs_verdict")
         execute(settings, "ALTER TABLE review_runs DROP COLUMN verdict, DROP COLUMN plan")
         execute(settings, "UPDATE alembic_version SET version_num = '0038'")

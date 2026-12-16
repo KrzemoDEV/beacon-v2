@@ -34,7 +34,9 @@ def put(path: str, text: str) -> None:
 put("projects/smoke/index", "---\ntitle: Smoke project\n---\n# Smoke\n")
 put(
     "projects/smoke/30-Decisions/ADR-001-use-postgres",
-    "---\ndecision_id: ADR-001\nstatus: accepted\n---\n# ADR-001: Use Postgres\n",
+    # Shared by its owner: kb_search hands agents shared pages only (kb/share.py).
+    "---\ndecision_id: ADR-001\nstatus: accepted\nvisibility: shared\n---\n"
+    "# ADR-001: Use Postgres\n",
 )
 
 

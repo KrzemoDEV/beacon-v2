@@ -69,6 +69,8 @@ x-beacon-env: &beacon-env
   TZ: ${TZ:-UTC}
   # Addresses of reverse proxies whose X-Forwarded-For uvicorn trusts.
   FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+  # Mark the login cookie Secure (HTTPS only) on every request: set it behind a TLS proxy.
+  BEACON_COOKIE_SECURE: ${BEACON_COOKIE_SECURE:-false}
 
 # Docker keeps a container's log forever by default and fills the disk of a long-lived host. Keep
 # the last 30 MB per service (3 files of 10 MB); `docker compose logs` shows only these.
@@ -109,7 +111,9 @@ services:
     volumes:
       - ${BEACON_GITHUB_KEY_DIR:-./secrets}:/run/beacon-secrets:ro
     ports:
-      - "${BEACON_PORT:-8000}:8000"
+      # This host only, unless BEACON_BIND_ADDRESS says otherwise: Beacon speaks plain HTTP, so
+      # reach it from other machines through a TLS proxy (docs/operations.md).
+      - "${BEACON_BIND_ADDRESS:-127.0.0.1}:${BEACON_PORT:-8000}:8000"
 
   # Background jobs: the same image with another command. It waits until the
   # app is healthy, because only the app runs the migrations.
@@ -140,9 +144,11 @@ services:
   # check (`:?`) in these two would stop a plain `docker compose up`. Instead the tracing secrets
   # default to empty and phoenix-db-init refuses to go on without them, so Phoenix never starts.
 
-  # Runs before every Phoenix start, then exits: checks the tracing secrets, and gives Phoenix a
-  # Postgres role of its own (`phoenix`) that can use only the `phoenix` schema, never Beacon's
-  # tables. It connects as Beacon's superuser; the script is docker/phoenix-db-init.sql.
+  # Runs before every Phoenix start, then exits: checks the tracing secrets, gives Phoenix a
+  # Postgres role of its own (`phoenix`) and a database of its own (`phoenix`), and shuts that
+  # role out of Beacon's database (LISTEN and NOTIFY need no privilege but a connection). An
+  # install whose Phoenix data is still in Beacon's database has it moved over. It connects as
+  # Beacon's superuser; the scripts are in docker/phoenix-db-init/.
   phoenix-db-init:
     profiles: ["tracing"]
     image: pgvector/pgvector:pg17
@@ -159,8 +165,8 @@ services:
       PHOENIX_ADMIN_PASSWORD: ${PHOENIX_ADMIN_PASSWORD:-}
       PHOENIX_SECRET: ${PHOENIX_SECRET:-}
     volumes:
-      - ./docker/phoenix-db-init.sql:/phoenix-db-init.sql:ro
-    command: ["psql", "--no-psqlrc", "--quiet", "--file=/phoenix-db-init.sql"]
+      - ./docker/phoenix-db-init:/phoenix-db-init:ro
+    command: ["bash", "/phoenix-db-init/init.sh"]
 
   phoenix:
     profiles: ["tracing"]
@@ -174,11 +180,11 @@ services:
       phoenix-db-init:
         condition: service_completed_successfully
     environment:
-      # Beacon's own Postgres server, as the role phoenix-db-init made: no second database
-      # container. The password goes into this URL, so use a hex one (openssl rand -hex 32).
-      # No PHOENIX_SQL_DATABASE_SCHEMA: the role's search_path puts Phoenix in the `phoenix`
-      # schema (docker/phoenix-db-init.sql says why).
-      PHOENIX_SQL_DATABASE_URL: postgresql://phoenix:${PHOENIX_DB_PASSWORD:-}@db:5432/${POSTGRES_DB:-beacon}
+      # Beacon's Postgres server, in a database of its own that phoenix-db-init made, as the role
+      # it made: no second database container. The password goes into this URL, so use a hex one
+      # (openssl rand -hex 32). No PHOENIX_SQL_DATABASE_SCHEMA: the role's search_path puts
+      # Phoenix in the `phoenix` schema (docker/phoenix-db-init/beacon-db.sql says why).
+      PHOENIX_SQL_DATABASE_URL: postgresql://phoenix:${PHOENIX_DB_PASSWORD:-}@db:5432/phoenix
       PHOENIX_SECRET: ${PHOENIX_SECRET:-}
       # The built-in admin's first password, required. Phoenix's own default, "admin", would let
       # anyone on the network reset the admin account.
@@ -188,8 +194,9 @@ services:
       PHOENIX_TELEMETRY_ENABLED: "false"
       PHOENIX_ALLOW_EXTERNAL_RESOURCES: "false"
     ports:
-      # The UI, the REST API and the OTLP/HTTP collector (/v1/traces) are all this one port.
-      - "${PHOENIX_PORT:-6006}:6006"
+      # The UI, the REST API and the OTLP/HTTP collector (/v1/traces) are all this one port. This
+      # host only, unless PHOENIX_BIND_ADDRESS says otherwise (a model proxy on another machine).
+      - "${PHOENIX_BIND_ADDRESS:-127.0.0.1}:${PHOENIX_PORT:-6006}:6006"
     healthcheck:
       # The image has no shell and no curl; it does have Python.
       test: ["CMD", "/usr/bin/python3.13", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6006/healthz', timeout=3)"]

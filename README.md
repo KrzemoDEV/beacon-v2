@@ -713,10 +713,12 @@ the limits that come with them.
 **Who a request is from**
 
 - **The panel:** one password, stored as an scrypt hash (`BEACON_PANEL_PASSWORD_HASH`), and a
-  stateless login cookie signed with HMAC-SHA256 (`HttpOnly`, `SameSite=Lax`, `Secure` over
-  HTTPS). Five wrong passwords lock a client address out for 15 minutes. State-changing requests
-  with a foreign `Origin` are refused, and responses carry a content security policy and
-  `X-Frame-Options: DENY`. The API's `/docs` and `/openapi.json` are not served.
+  login cookie signed with HMAC-SHA256 (`HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS or with
+  `BEACON_COOKIE_SECURE=true`). Logout revokes that login on the server: a copy of its cookie is
+  refused from then on and its open live streams end; other logins stay. Five wrong passwords
+  lock a client address out for 15 minutes. State-changing requests with a foreign `Origin` are
+  refused, and responses carry a content security policy and `X-Frame-Options: DENY`. The API's
+  `/docs` and `/openapi.json` are not served.
 - **Machines:** a per-machine token created at enrollment (only its SHA-256 is stored, and you
   can revoke it), or a session-bound HMAC-SHA256 token minted from the shared
   `BEACON_INGEST_SECRET`, byte-compatible with Beacon v1's reporter and valid for a few minutes.
@@ -778,14 +780,14 @@ the limits that come with them.
 
 **Limits worth knowing**
 
-- The login cookie is stateless: one login cannot be revoked on its own. Changing the password
-  or the secret key logs everyone out.
+- Changing the password or the secret key logs everyone out; a single login ends by logging out
+  with it.
 - Treat a machine token as a credential for every project its repositories map to
   ([`docs/ledger.md`](docs/ledger.md)).
 - The machine agent uses the reporter's token; it has no credential of its own yet
   ([`docs/agent.md`](docs/agent.md)).
-- Beacon serves plain HTTP on its port. For TLS, put a reverse proxy in front and set
-  `BEACON_PUBLIC_URL`.
+- Beacon serves plain HTTP on its port, which compose publishes on `127.0.0.1` only. For other
+  machines, put a TLS proxy in front ([`docs/operations.md`](docs/operations.md)).
 - Never point the chat at an "abliterated" (refusal-removed) model: it reads text that other
   agents and repositories produced.
 
@@ -859,7 +861,7 @@ backend/
                      the action and agent vocabularies, git remotes
     api/             HTTP routes
     ingest/          HMAC ingest tokens (compatible with the v1 reporter), hook text redaction
-    auth/            password hashing, login cookie, login throttle, principals
+    auth/            password hashing, login cookie and its revocation, login throttle, principals
     security.py      Origin check and security headers
     secret_scan.py   the one secret scanner (ledger entries, hook text, KB pages, embeddings)
     machines.py      enrollment and per-machine tokens
@@ -930,7 +932,9 @@ curl http://localhost:8000/api/health
 Open `http://localhost:8000` and log in. Migrations run automatically when the `app` service
 starts. Without a password hash and a secret key the panel stays locked (fail closed). Without an
 ingest secret, reporters that sign with the shared secret are refused; machines enrolled from the
-panel report with their own token.
+panel report with their own token. The port is published on this host only
+(`BEACON_BIND_ADDRESS=127.0.0.1`): before other machines connect, put a TLS proxy in front
+([`docs/operations.md`](docs/operations.md), "Reaching Beacon from other machines").
 
 **Pull the image instead of building it.** After CI is green, every merge to `main` publishes an
 amd64 and arm64 image to `ghcr.io/krzemooo/beacon-v2` as `latest` and `sha-<short commit>`, and
@@ -1015,7 +1019,9 @@ you configure it, and each has its own design and safety notes:
 Machines use it in the install command, and the panel's POSTs are accepted only from that origin
 or from the request's own `Host`: a proxy that rewrites `Host` makes every panel POST (login
 included) fail with 403 until it is set. Set `FORWARDED_ALLOW_IPS` to the proxy's address so
-login throttling sees the real client address.
+login throttling sees the real client address, and `BEACON_COOKIE_SECURE=true` behind TLS so the
+login cookie is never sent over plain HTTP. Compose publishes the port on `127.0.0.1` only
+(`BEACON_BIND_ADDRESS`); [`docs/operations.md`](docs/operations.md) shows a TLS proxy in front.
 
 **Staleness.** A live session that has not reported for `BEACON_STALE_AFTER_SECONDS` (900) is
 shown as **stale**. That is the server default; a project can set its own threshold, between

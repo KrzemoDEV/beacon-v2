@@ -1,17 +1,19 @@
-"""Panel login: one password, one signed cookie."""
+"""Panel login: one password, one signed cookie, revoked on logout."""
 
 import asyncio
 import time
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from beacon import audit
-from beacon.api.deps import Db, SettingsDep, login_key
-from beacon.auth import cookies
+from beacon.api.deps import Db, HubDep, SettingsDep, current_login, login_key
+from beacon.auth import cookies, logins
 from beacon.auth.passwords import verify_password
 from beacon.auth.principals import OWNER, Principal
 from beacon.auth.throttle import LoginThrottle
+from beacon.config import Settings
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -30,16 +32,24 @@ class AuthState(BaseModel):
 
 
 @router.get("/me", response_model=AuthState)
-def me(request: Request, settings: SettingsDep) -> AuthState:
+async def me(request: Request, settings: SettingsDep) -> AuthState:
     """Always 200: the panel uses this to choose which screen to show."""
-    key = login_key(settings)
-    value = request.cookies.get(cookies.COOKIE_NAME)
     return AuthState(
-        configured=key is not None,
-        authenticated=key is not None
-        and value is not None
-        and cookies.is_valid(key, value, int(time.time())),
+        configured=login_key(settings) is not None,
+        authenticated=await current_login(request) is not None,
     )
+
+
+def _secure(request: Request, settings: Settings) -> bool:
+    """Whether the cookie is marked Secure (sent over HTTPS only).
+
+    Over HTTPS always. Over plain http only with BEACON_COOKIE_SECURE=true: a
+    Secure cookie on plain http is silently dropped by the browser and login
+    never sticks (a v1 lesson), which would lock out an install on a LAN. The
+    setting is for a TLS proxy whose address uvicorn does not trust: then every
+    request looks like plain http here.
+    """
+    return settings.cookie_secure or request.url.scheme == "https"
 
 
 @router.post("/login", status_code=status.HTTP_204_NO_CONTENT)
@@ -97,12 +107,23 @@ async def login(
         max_age=max_age,
         httponly=True,  # not readable from JavaScript
         samesite="lax",  # not sent on cross-site POSTs (CSRF)
-        # Secure only over HTTPS: a Secure cookie on plain http is silently
-        # dropped by the browser and login never sticks (a v1 lesson).
-        secure=request.url.scheme == "https",
+        secure=_secure(request, settings),
     )
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(response: Response) -> None:
-    response.delete_cookie(cookies.COOKIE_NAME)
+async def logout(
+    request: Request, response: Response, settings: SettingsDep, db: Db, hub: HubDep
+) -> None:
+    """Ends this login everywhere: its cookie is refused from now on, wherever
+    a copy of it is, and its open live streams end. Other logins stay."""
+    login = await current_login(request)
+    if login is not None:
+        await logins.revoke(db, login, datetime.now(UTC))
+        client = request.client.host if request.client else "unknown"
+        audit.record(db, OWNER, "auth.logout", target=client)
+        await db.commit()
+        hub.end_login(login.id)
+    response.delete_cookie(
+        cookies.COOKIE_NAME, httponly=True, samesite="lax", secure=_secure(request, settings)
+    )

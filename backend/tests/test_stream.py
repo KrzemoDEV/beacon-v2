@@ -1,5 +1,6 @@
 import asyncio
 
+import pytest
 from fastapi.testclient import TestClient
 
 from beacon.api.stream import event_stream
@@ -27,6 +28,27 @@ def test_stream_sends_hello_messages_and_heartbeats() -> None:
     assert hello.startswith("event: hello\n")
     assert message == ('event: session\ndata: {"type":"session","session":{"session_id":"s1"}}\n\n')
     assert heartbeat.startswith("event: heartbeat\n")
+
+
+def test_ending_a_login_ends_its_streams_and_no_other() -> None:
+    async def scenario() -> None:
+        hub = Hub()
+        mine = event_stream(hub, login="a", heartbeat=60)
+        other = event_stream(hub, login="b", heartbeat=60)
+        for stream in (mine, other):
+            await anext(stream)  # retry
+            await anext(stream)  # hello
+        hub.publish({"type": "session"})  # queued before the logout: dropped with it
+
+        hub.end_login("a")
+
+        with pytest.raises(StopAsyncIteration):
+            await anext(mine)
+        assert (await anext(other)).startswith("event: session\n")
+        assert len(hub) == 1
+        await other.aclose()
+
+    asyncio.run(scenario())
 
 
 def test_an_overflowing_queue_is_replaced_by_a_single_resync() -> None:

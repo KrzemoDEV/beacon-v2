@@ -63,6 +63,8 @@ expect_code() {  # expect_code <code> <curl args...>
 }
 
 step "health, panel, SPA fallback, real 404 for unknown API routes"
+# Published on this host only (BEACON_BIND_ADDRESS is not set).
+[ "$(compose port app 8000)" = "127.0.0.1:${BEACON_PORT:-8000}" ]
 curl -fsS "$URL/api/health" | grep -q '"status":"ok"'
 curl -fsS "$URL/" | grep -q '<div id="root">'
 # Deep links into the routed panel serve index.html; React Router does the rest.
@@ -243,6 +245,31 @@ curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"project.repo_add"'
 wait_for_stream '"session_id":"project-session".*"project_id":"[0-9a-f]'
 if grep -q 'stray-session' "$STREAM"; then echo "a session of no project reached the stream" >&2; exit 1; fi
 kill "$STREAM_PID"; STREAM_PID=""
+
+step "logout ends that login on the server: its old cookie is refused, its live stream closes"
+LOGOUT_JAR="$FAKE_HOME/logout-jar"
+expect_code 204 -c "$LOGOUT_JAR" -X POST "$URL/api/auth/login" \
+  -H 'Content-Type: application/json' -d "{\"password\":\"$PASSWORD\"}"
+# A copy of the cookie, as a second tab or a thief would keep it.
+OLD_COOKIE=$(awk '$6 == "beacon_login" { print $7 }' "$LOGOUT_JAR")
+[ -n "$OLD_COOKIE" ]
+: > "$STREAM"
+curl -sN -b "$LOGOUT_JAR" "$URL/api/stream" > "$STREAM" &
+STREAM_PID=$!
+wait_for_stream '^event: hello'
+expect_code 204 -b "$LOGOUT_JAR" -c "$LOGOUT_JAR" -X POST "$URL/api/auth/logout"
+# The server ends the response, so curl exits on its own.
+for _ in $(seq 1 20); do
+  kill -0 "$STREAM_PID" 2>/dev/null || break
+  sleep 0.5
+done
+if kill -0 "$STREAM_PID" 2>/dev/null; then echo "the stream outlived the logout" >&2; exit 1; fi
+STREAM_PID=""
+expect_code 401 -H "Cookie: beacon_login=$OLD_COOKIE" "$URL/api/sessions"
+expect_code 401 -H "Cookie: beacon_login=$OLD_COOKIE" "$URL/api/stream"
+# Other logins stay.
+expect_code 200 -b "$JAR" "$URL/api/sessions"
+curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"auth.logout"'
 
 step "the task board: closed without a login, migration applied"
 expect_code 401 "$URL/api/tasks"
@@ -562,5 +589,23 @@ step "the enrollment token was single use"
 TOKEN=${COMMAND##* }
 expect_code 401 -X POST "$URL/enroll" -H 'Content-Type: application/json' \
   -d "{\"token\":\"$TOKEN\",\"machine\":\"again\"}"
+
+step "tracing: Phoenix's role gets its own database and cannot connect to Beacon's"
+PHOENIX_DB_PASSWORD=$(openssl rand -hex 16)
+{
+  echo "PHOENIX_SECRET=$(openssl rand -hex 16)"
+  echo "PHOENIX_DB_PASSWORD=$PHOENIX_DB_PASSWORD"
+  echo "PHOENIX_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+} >> "$ENV_FILE"
+compose --profile tracing run --rm -T phoenix-db-init
+as_phoenix() {  # as_phoenix <database>: connect over TCP with the role's password, as Phoenix does
+  compose exec -T -e PGPASSWORD="$PHOENIX_DB_PASSWORD" db \
+    psql -h 127.0.0.1 -U phoenix -d "$1" -tAc 'SELECT current_database()' 2>&1
+}
+[ "$(as_phoenix phoenix)" = phoenix ]
+REFUSED=$(as_phoenix beacon || true)
+echo "$REFUSED"
+printf '%s' "$REFUSED" | grep -q 'permission denied for database "beacon"'
+expect_code 200 -b "$JAR" "$URL/api/sessions"
 
 echo; echo "smoke test passed"

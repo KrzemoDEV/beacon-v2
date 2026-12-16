@@ -1,11 +1,13 @@
--- The Postgres role Phoenix connects as (compose profile `tracing`, docs/observability.md).
+-- The Postgres role Phoenix connects as, and its own database (compose profile `tracing`,
+-- docs/observability.md).
 --
--- Run by the one-shot `phoenix-db-init` service before every Phoenix start, with psql as Beacon's
--- database superuser. It refuses to run without the tracing secrets, then makes sure that:
+-- Run by init.sh in Beacon's database, as Beacon's database superuser, before every Phoenix
+-- start. It refuses to run without the tracing secrets, then makes sure that:
 --   * the role `phoenix` exists, can log in with PHOENIX_DB_PASSWORD and has no special powers;
---   * the schema `phoenix` and everything in it belongs to that role (an install that ran
---     Phoenix as the superuser before has its tables there, owned by the superuser);
---   * nothing else in the database is open to it: Beacon's tables in `public` are not.
+--   * it cannot connect to Beacon's database, and neither can any other role that is not a
+--     superuser (LISTEN and NOTIFY need no privilege: whoever connects could read and forge
+--     the panel's live updates), nor reach anything in it: grants it got before are taken back;
+--   * the database `phoenix` exists and belongs to it.
 -- Running it again changes nothing, except a new PHOENIX_DB_PASSWORD (that is how it rotates).
 --
 -- The secrets come from the environment through \getenv (psql 15+), so they never appear on a
@@ -48,6 +50,8 @@ SELECT CASE
         'PHOENIX_ADMIN_PASSWORD must differ from PHOENIX_SECRET'
     WHEN :'admin_password' = :'db_password' THEN
         'PHOENIX_ADMIN_PASSWORD must differ from PHOENIX_DB_PASSWORD'
+    WHEN :'DBNAME' = 'phoenix' THEN
+        'Beacon''s database must not be called phoenix: that is the name of Phoenix''s own'
 END AS refusal \gset
 \if :{?refusal}
   -- psql cannot exit with an error by itself: raise one, which ON_ERROR_STOP turns into exit 3.
@@ -69,20 +73,17 @@ $$;
 ALTER ROLE phoenix WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
     PASSWORD :'db_password';
 
--- Phoenix finds its schema through the role's search_path, not through its
--- PHOENIX_SQL_DATABASE_SCHEMA setting: with that setting Phoenix runs CREATE SCHEMA IF NOT
--- EXISTS on every start, which needs CREATE on the whole database, and a role that may create
--- schemas could create one that comes before `public` in the search_path of Beacon's own role.
+-- Phoenix finds its schema (`phoenix`, in its own database) through the role's search_path, not
+-- through its PHOENIX_SQL_DATABASE_SCHEMA setting, which would make it run CREATE SCHEMA IF NOT
+-- EXISTS on every start. Installs from before Phoenix had a database of its own keep the schema
+-- their data was in.
 ALTER ROLE phoenix SET search_path = phoenix;
 -- A setting for this role in this database alone (ALTER ROLE ... IN DATABASE) would win over the
 -- one above, so there must be none. :"DBNAME" is psql's name of the current database, quoted.
 ALTER ROLE phoenix IN DATABASE :"DBNAME" RESET ALL;
 
-CREATE SCHEMA IF NOT EXISTS phoenix AUTHORIZATION phoenix;
-ALTER SCHEMA phoenix OWNER TO phoenix;
-
 -- A role of this name may have been given memberships or grants before (pg_read_all_data, say).
--- Take them all back: the only way in is the schema above. Only grants that exist are revoked,
+-- Take them all back: Phoenix's way in is its own database. Only grants that exist are revoked,
 -- so the privileges of everything else stay exactly as they were. Whatever this cannot take
 -- back stops the run (the check at the end).
 DO $$
@@ -117,7 +118,7 @@ BEGIN
     FOR item IN
         SELECT c.oid::regclass AS name, c.relkind = 'S' AS is_sequence
         FROM pg_class AS c
-        WHERE c.relnamespace <> 'phoenix'::regnamespace
+        WHERE c.relnamespace IS DISTINCT FROM to_regnamespace('phoenix')
           AND (
               EXISTS (
                   SELECT FROM aclexplode(c.relacl) AS acl WHERE acl.grantee = 'phoenix'::regrole
@@ -138,7 +139,8 @@ BEGIN
     FOR item IN
         SELECT DISTINCT p.oid::regprocedure AS name
         FROM pg_proc AS p, aclexplode(p.proacl) AS acl
-        WHERE acl.grantee = 'phoenix'::regrole AND p.pronamespace <> 'phoenix'::regnamespace
+        WHERE acl.grantee = 'phoenix'::regrole
+          AND p.pronamespace IS DISTINCT FROM to_regnamespace('phoenix')
     LOOP
         EXECUTE format('REVOKE ALL ON ROUTINE %s FROM phoenix', item.name);
     END LOOP;
@@ -179,74 +181,28 @@ END
 $$;
 
 -- What every role gets: databases created by PostgreSQL 14 or older let anyone create tables in
--- `public`. Beacon connects as the superuser, which does not need it.
+-- `public`, and every database lets anyone connect. Beacon connects as the superuser, which needs
+-- neither grant.
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE CONNECT, TEMPORARY ON DATABASE :"DBNAME" FROM PUBLIC;
 
--- Hand over what an earlier Phoenix, connected as the superuser, created in the schema.
--- Indexes, row types and sequences that belong to a column (serial, identity) follow their table
--- and cannot be given away on their own.
-DO $$
-DECLARE
-    item record;
-BEGIN
-    FOR item IN
-        SELECT
-            c.oid::regclass AS name,
-            CASE c.relkind
-                WHEN 'v' THEN 'VIEW'
-                WHEN 'm' THEN 'MATERIALIZED VIEW'
-                WHEN 'S' THEN 'SEQUENCE'
-                WHEN 'f' THEN 'FOREIGN TABLE'
-                ELSE 'TABLE'
-            END AS kind
-        FROM pg_class AS c
-        WHERE c.relnamespace = 'phoenix'::regnamespace
-          AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
-          AND c.relowner <> 'phoenix'::regrole
-          AND NOT EXISTS (
-              SELECT FROM pg_depend AS d
-              WHERE d.classid = 'pg_class'::regclass
-                AND d.objid = c.oid
-                AND d.deptype IN ('a', 'i')
-          )
-    LOOP
-        EXECUTE format('ALTER %s %s OWNER TO phoenix', item.kind, item.name);
-    END LOOP;
-
-    -- Enums, domains, ranges and standalone composite types.
-    FOR item IN
-        SELECT t.oid::regtype AS name, CASE t.typtype WHEN 'd' THEN 'DOMAIN' ELSE 'TYPE' END AS kind
-        FROM pg_type AS t
-        LEFT JOIN pg_class AS c ON c.oid = t.typrelid
-        WHERE t.typnamespace = 'phoenix'::regnamespace
-          AND t.typowner <> 'phoenix'::regrole
-          AND t.typtype IN ('c', 'd', 'e', 'r')
-          AND (t.typtype <> 'c' OR c.relkind = 'c')
-    LOOP
-        EXECUTE format('ALTER %s %s OWNER TO phoenix', item.kind, item.name);
-    END LOOP;
-
-    -- Functions, procedures and aggregates.
-    FOR item IN
-        SELECT p.oid::regprocedure AS name
-        FROM pg_proc AS p
-        WHERE p.pronamespace = 'phoenix'::regnamespace
-          AND p.proowner <> 'phoenix'::regrole
-    LOOP
-        EXECUTE format('ALTER ROUTINE %s OWNER TO phoenix', item.name);
-    END LOOP;
-END
-$$;
-
--- Refuse to go on if the role still reaches anything outside its schema. pg_shdepend lists every
--- object a role owns or holds a grant on (it is what stops DROP ROLE). What can still be there:
--- a grant made by another role than the object's owner (only that role can take it back), a kind
--- of grant the block above does not revoke, or an object the role owns elsewhere (a schema named
--- like Beacon's role, say, would come first in Beacon's search_path).
+-- Refuse to go on if the role can still connect here, or still reaches anything in this database.
+-- pg_shdepend lists every object a role owns or holds a grant on (it is what stops DROP ROLE).
+-- What can still be there: a grant made by another role than the object's owner (only that role
+-- can take it back), a kind of grant the block above does not revoke, or an object the role owns
+-- (a schema named like Beacon's role, say, would come first in Beacon's search_path). The schema
+-- `phoenix` of an install from before Phoenix had its own database is allowed: init.sh moves it
+-- out next.
 DO $$
 DECLARE
     leftover text;
 BEGIN
+    IF has_database_privilege('phoenix', current_database(), 'CONNECT') THEN
+        RAISE EXCEPTION USING MESSAGE = format(
+            'the role phoenix can still connect to the database %s; revoke that (as the role '
+            'that granted it), then run this again', current_database());
+    END IF;
+
     SELECT string_agg(DISTINCT format('%s %s', o.type, o.identity), ', ')
     INTO leftover
     FROM (
@@ -260,7 +216,8 @@ BEGIN
               d.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
               OR (d.dbid = 0 AND d.classid = 'pg_parameter_acl'::regclass)
           )
-          -- Its own large objects and the default privileges of its own future objects.
+          -- Its own large objects and the default privileges of its own future objects, from an
+          -- install that ran Phoenix in this database (harmless once it cannot connect).
           AND NOT (
               d.deptype = 'o'
               AND d.classid IN ('pg_largeobject'::regclass, 'pg_default_acl'::regclass)
@@ -270,7 +227,7 @@ BEGIN
     pg_identify_object(d.classid, d.objid, d.objsubid) AS o
     WHERE o.schema IS DISTINCT FROM 'phoenix'
       AND NOT (o.type = 'schema' AND o.identity = 'phoenix')
-      -- Its own sessions' temporary tables.
+      -- Its own sessions' temporary tables (an older Phoenix still connected: ended below).
       AND coalesce(o.schema, '') !~ '^pg_(toast_)?temp_';
 
     IF leftover IS NOT NULL THEN
@@ -282,3 +239,20 @@ END
 $$;
 
 COMMIT;
+
+-- Phoenix's own database. CREATE DATABASE cannot run in a transaction, nor say IF NOT EXISTS:
+-- \gexec runs the statement the query returns, if it returns one. template0, so that nothing
+-- added to template1 comes along.
+SELECT 'CREATE DATABASE phoenix OWNER phoenix TEMPLATE template0'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'phoenix') \gexec
+ALTER DATABASE phoenix OWNER TO phoenix;
+
+-- Taking back the right to connect does not end a session that is already open: an older
+-- Phoenix, still running in Beacon's database, is disconnected here.
+DO $$
+BEGIN
+    PERFORM pg_terminate_backend(pid)
+    FROM pg_stat_activity
+    WHERE usename = 'phoenix' AND datname = current_database();
+END
+$$;

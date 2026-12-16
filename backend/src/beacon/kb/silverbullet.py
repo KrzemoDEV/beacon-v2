@@ -12,9 +12,12 @@ What the API does (probed read-only before this was written):
   the guard is our own read-before and read-back-after.
 
 Every request has a 10 s timeout and a fresh client (one poll a minute does
-not need a connection pool).
+not need a connection pool). Bodies are read in chunks and refused as soon as
+they pass their limit, so a KB that answers with gigabytes never has them held
+in memory.
 """
 
+import json
 from urllib.parse import quote
 
 import httpx2
@@ -24,6 +27,8 @@ from beacon.kb.base import KbConflict, KbError, Page, PageMeta
 TIMEOUT_SECONDS = 10.0
 # A page bigger than this is not read (the listing says how big it is).
 MAX_PAGE_BYTES = 2 * 1024 * 1024
+# The listing names every file of the space, at about 150 bytes each.
+MAX_LISTING_BYTES = 16 * 1024 * 1024
 
 
 class SilverBulletKb:
@@ -44,21 +49,37 @@ class SilverBulletKb:
         # quote() keeps "/" and escapes spaces and the like.
         return f"{self.base_url}/{quote(path)}.md"
 
-    async def list_pages(self) -> list[PageMeta]:
+    async def _get(
+        self, url: str, limit: int, what: str, headers: dict[str, str] | None = None
+    ) -> tuple[int, httpx2.Headers, bytes]:
+        """GET ``url``: the status, the headers and, for a 200, the body (at
+        most ``limit`` bytes; more is a KbError). Other answers' bodies are not
+        read."""
         try:
-            async with self._client() as client:
-                response = await client.get(f"{self.base_url}/", headers={"X-Sync-Mode": "true"})
+            async with (
+                self._client() as client,
+                client.stream("GET", url, headers=headers) as response,
+            ):
+                body = b""
+                if response.status_code == 200:
+                    body = await _read_capped(response, limit, what)
         except httpx2.HTTPError as exc:
-            raise KbError(f"KB listing failed: {exc.__class__.__name__}") from None
-        if response.is_redirect:
+            raise KbError(f"{what} failed: {exc.__class__.__name__}") from None
+        return response.status_code, response.headers, body
+
+    async def list_pages(self) -> list[PageMeta]:
+        status, _, body = await self._get(
+            f"{self.base_url}/", MAX_LISTING_BYTES, "KB listing", {"X-Sync-Mode": "true"}
+        )
+        if 300 <= status < 400:
             raise KbError(
-                f"the KB answered {response.status_code} to the listing: is "
+                f"the KB answered {status} to the listing: is "
                 "BEACON_KB_URL a SilverBullet .fs address (ending in /.fs)?"
             )
-        if response.status_code != 200:
-            raise KbError(f"KB listing answered HTTP {response.status_code}")
+        if status != 200:
+            raise KbError(f"KB listing answered HTTP {status}")
         try:
-            items = response.json()
+            items = json.loads(body)
         except ValueError:
             raise KbError("KB listing is not JSON") from None
         if not isinstance(items, list):
@@ -80,37 +101,33 @@ class SilverBulletKb:
         return pages
 
     async def read(self, path: str) -> Page | None:
-        try:
-            async with self._client() as client:
-                response = await client.get(self._url(path))
-        except httpx2.HTTPError as exc:
-            raise KbError(f"reading {path} failed: {exc.__class__.__name__}") from None
-        if response.status_code == 404:
+        status, headers, body = await self._get(self._url(path), MAX_PAGE_BYTES, f"reading {path}")
+        if status == 404:
             return None
-        if response.status_code != 200:
-            raise KbError(f"reading {path} answered HTTP {response.status_code}")
-        header = response.headers.get("X-Last-Modified")
+        if status != 200:
+            raise KbError(f"reading {path} answered HTTP {status}")
+        header = headers.get("X-Last-Modified")
         if header is None or not header.strip().isdigit():
             raise KbError(f"reading {path}: no X-Last-Modified header")
-        if len(response.content) > MAX_PAGE_BYTES:
-            raise KbError(f"{path} is over {MAX_PAGE_BYTES} bytes")
-        return Page(
-            text=response.content.decode("utf-8", errors="replace"),
-            last_modified=int(header),
-        )
+        return Page(text=body.decode("utf-8", errors="replace"), last_modified=int(header))
 
     async def _put(self, path: str, data: bytes) -> None:
         try:
-            async with self._client() as client:
-                response = await client.put(
+            # Streamed so that the answer's body, which says nothing we use, is never read.
+            async with (
+                self._client() as client,
+                client.stream(
+                    "PUT",
                     self._url(path),
                     content=data,
                     headers={"Content-Type": "text/markdown; charset=utf-8"},
-                )
+                ) as response,
+            ):
+                status = response.status_code
         except httpx2.HTTPError as exc:
             raise KbError(f"writing {path} failed: {exc.__class__.__name__}") from None
-        if response.status_code not in (200, 201, 204):
-            raise KbError(f"writing {path} answered HTTP {response.status_code}")
+        if status not in (200, 201, 204):
+            raise KbError(f"writing {path} answered HTTP {status}")
 
     async def _read_back(self, path: str, data: bytes) -> int:
         """The page's new last_modified, if it holds exactly what we sent."""
@@ -137,3 +154,15 @@ class SilverBulletKb:
         data = text.encode()
         await self._put(path, data)
         return await self._read_back(path, data)
+
+
+async def _read_capped(response: httpx2.Response, limit: int, what: str) -> bytes:
+    """The body, refused as soon as it passes ``limit`` bytes."""
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in response.aiter_bytes():
+        size += len(chunk)
+        if size > limit:
+            raise KbError(f"{what}: the answer is over {limit} bytes")
+        chunks.append(chunk)
+    return b"".join(chunks)

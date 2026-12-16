@@ -1,8 +1,9 @@
-"""The Postgres role Phoenix connects as: docker/phoenix-db-init.sql.
+"""Phoenix's Postgres role and database: docker/phoenix-db-init/.
 
-The script runs the way compose runs it (psql inside a Postgres container, as the superuser, the
-secrets in the environment), and every claim about the role is checked by connecting AS that
-role. The tests have a server of their own: they create roles, which are global to a server.
+The scripts run the way compose runs them (init.sh inside a Postgres container, as the superuser,
+the secrets in the environment), and every claim about the role is checked by connecting AS that
+role. The tests have a server of their own: they create roles and the database `phoenix`, which
+are global to a server.
 """
 
 import asyncio
@@ -17,8 +18,9 @@ from testcontainers.core.container import ExecConfig
 
 from tests.conftest import BACKEND_DIR, PGVECTOR_IMAGE
 
-SCRIPT = BACKEND_DIR.parent / "docker" / "phoenix-db-init.sql"
+SCRIPTS = BACKEND_DIR.parent / "docker" / "phoenix-db-init"
 SUPERUSER = "test"
+PHOENIX_DB = "phoenix"
 
 DB_PASSWORD = "0123456789abcdef0123456789abcdef"
 ADMIN_PASSWORD = "fedcba9876543210fedcba9876543210"
@@ -33,7 +35,7 @@ GOOD_ENV = {
 @pytest.fixture(scope="module")
 def server() -> Iterator[PostgresContainer]:
     container = PostgresContainer(PGVECTOR_IMAGE, username=SUPERUSER, driver=None)
-    container.with_volume_mapping(SCRIPT, "/phoenix-db-init.sql", mode="ro")
+    container.with_volume_mapping(SCRIPTS, "/phoenix-db-init", mode="ro")
     with container:
         yield container
 
@@ -62,6 +64,7 @@ def database(server: PostgresContainer) -> Iterator[str]:
         "GRANT CREATE ON SCHEMA public TO PUBLIC;",
     )
     yield name
+    superuser_sql(server, "postgres", f"DROP DATABASE IF EXISTS {PHOENIX_DB} WITH (FORCE)")
     # DROP OWNED also takes back the role's grants on objects every database shares (a server
     # setting, say): a test that failed before the script revoked one must not leave the role
     # undroppable for the next test.
@@ -78,10 +81,10 @@ def database(server: PostgresContainer) -> Iterator[str]:
 def run_init(
     server: PostgresContainer, database: str, env: dict[str, str] = GOOD_ENV
 ) -> tuple[int, str]:
-    """The script, the way the phoenix-db-init service runs it."""
+    """The scripts, the way the phoenix-db-init service runs them."""
     result = server.exec(
         ExecConfig(
-            command=["psql", "--no-psqlrc", "--quiet", "--file=/phoenix-db-init.sql"],
+            command=["bash", "/phoenix-db-init/init.sh"],
             environment={"PGUSER": SUPERUSER, "PGDATABASE": database, **env},
         )
     )
@@ -93,16 +96,16 @@ def init(server: PostgresContainer, database: str, env: dict[str, str] = GOOD_EN
     assert exit_code == 0, output
 
 
-def as_phoenix(
-    server: PostgresContainer, database: str, sql: str, password: str = DB_PASSWORD
+def connect_as(
+    server: PostgresContainer, user: str, password: str, database: str, sql: str
 ) -> list[Any]:
-    """Run SQL as the role, over TCP with its password (as Phoenix connects)."""
+    """Run SQL as ``user``, over TCP with its password (as Phoenix connects)."""
 
     async def run() -> list[Any]:
         conn = await asyncpg.connect(
             host=server.get_container_host_ip(),
             port=int(server.get_exposed_port(5432)),
-            user="phoenix",
+            user=user,
             password=password,
             database=database,
         )
@@ -114,21 +117,88 @@ def as_phoenix(
     return asyncio.run(run())
 
 
-def test_the_role_creates_and_uses_tables_in_its_own_schema(
+def as_phoenix(
+    server: PostgresContainer, sql: str, database: str = PHOENIX_DB, password: str = DB_PASSWORD
+) -> list[Any]:
+    return connect_as(server, "phoenix", password, database, sql)
+
+
+def legacy_schema(server: PostgresContainer, database: str) -> str:
+    """Whether Beacon's database still has a schema `phoenix` (count)."""
+    return superuser_sql(
+        server, database, "SELECT count(*) FROM pg_namespace WHERE nspname = 'phoenix'"
+    )
+
+
+def test_phoenix_gets_a_database_of_its_own_and_its_own_schema_in_it(
     server: PostgresContainer, database: str
 ) -> None:
     init(server, database)
 
-    as_phoenix(server, database, "CREATE TABLE spans (id serial PRIMARY KEY, name text)")
-    as_phoenix(server, database, "INSERT INTO spans (name) VALUES ('chat')")
+    as_phoenix(server, "CREATE TABLE spans (id serial PRIMARY KEY, name text)")
+    as_phoenix(server, "INSERT INTO spans (name) VALUES ('chat')")
 
-    assert as_phoenix(server, database, "SELECT id, name FROM spans") == [(1, "chat")]
-    # Unqualified names land in `phoenix` and never resolve to Beacon's tables: the role's
-    # search_path. (Phoenix looks for its alembic_version table by an unqualified name, and
-    # Beacon has one in `public`.)
+    assert as_phoenix(server, "SELECT id, name FROM spans") == [(1, "chat")]
+    # Unqualified names land in `phoenix`: the role's search_path.
     owner = "SELECT schemaname || ' ' || tableowner FROM pg_tables WHERE tablename = 'spans'"
-    assert superuser_sql(server, database, owner) == "phoenix phoenix"
-    assert as_phoenix(server, database, "SELECT to_regclass('sessions')") == [(None,)]
+    assert superuser_sql(server, PHOENIX_DB, owner) == "phoenix phoenix"
+    assert (
+        superuser_sql(
+            server,
+            PHOENIX_DB,
+            f"SELECT datdba::regrole FROM pg_database WHERE datname = '{PHOENIX_DB}'",
+        )
+        == "phoenix"
+    )
+    assert legacy_schema(server, database) == "0"
+
+
+def test_only_superusers_can_connect_to_beacons_database(
+    server: PostgresContainer, database: str
+) -> None:
+    """LISTEN and NOTIFY need no privilege: a role that connects could read the panel's live
+    updates and forge them. So no role but a superuser may connect at all."""
+    bystander = f"{database}_bystander"
+    superuser_sql(server, database, f"CREATE ROLE {bystander} LOGIN PASSWORD 'bystander'")
+    try:
+        init(server, database)
+
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            as_phoenix(server, "LISTEN beacon_events", database=database)
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            connect_as(server, bystander, "bystander", database, "SELECT 1")
+        # Nor into Phoenix's: it is the role's alone.
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            connect_as(server, bystander, "bystander", PHOENIX_DB, "SELECT 1")
+        assert superuser_sql(server, database, "SELECT title FROM public.sessions") == "a session"
+    finally:
+        superuser_sql(server, "postgres", f"DROP ROLE {bystander}")
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "CREATE ROLE intruder",
+        "CREATE DATABASE intruder",
+        "SELECT rolpassword FROM pg_authid",
+        "ALTER ROLE phoenix SUPERUSER",
+        f"SET ROLE {SUPERUSER}",
+    ],
+    ids=[
+        "create-role",
+        "create-database",
+        "read-password-hashes",
+        "become-superuser",
+        "set-role-superuser",
+    ],
+)
+def test_the_role_has_no_powers_in_its_own_database(
+    server: PostgresContainer, database: str, statement: str
+) -> None:
+    init(server, database)
+
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        as_phoenix(server, statement)
 
 
 @pytest.mark.parametrize(
@@ -142,34 +212,18 @@ def test_the_role_creates_and_uses_tables_in_its_own_schema(
         "CREATE TABLE public.planted (id int)",
         # A schema named like Beacon's role would come first in Beacon's search_path.
         f"CREATE SCHEMA {SUPERUSER}",
-        "CREATE ROLE intruder",
-        "CREATE DATABASE intruder",
-        "SELECT rolpassword FROM pg_authid",
-        "ALTER ROLE phoenix SUPERUSER",
-        f"SET ROLE {SUPERUSER}",
     ],
-    ids=[
-        "read-beacon-table",
-        "insert",
-        "update",
-        "delete",
-        "truncate",
-        "create-in-public",
-        "create-schema",
-        "create-role",
-        "create-database",
-        "read-password-hashes",
-        "become-superuser",
-        "set-role-superuser",
-    ],
+    ids=["read", "insert", "update", "delete", "truncate", "create-in-public", "create-schema"],
 )
-def test_the_role_cannot_reach_anything_else(
+def test_beacons_tables_stay_closed_even_to_a_connection(
     server: PostgresContainer, database: str, statement: str
 ) -> None:
+    """Were the right to connect given back by hand, the role would still reach nothing."""
     init(server, database)
+    superuser_sql(server, database, f"GRANT CONNECT ON DATABASE {database} TO phoenix")
 
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
-        as_phoenix(server, database, statement)
+        as_phoenix(server, statement, database=database)
 
     assert superuser_sql(server, database, "SELECT title FROM public.sessions") == "a session"
 
@@ -183,7 +237,7 @@ def test_a_role_of_that_name_from_before_loses_its_powers(
         "CREATE ROLE phoenix LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS;"
         "GRANT pg_read_all_data TO phoenix;"
         "GRANT SELECT ON public.sessions TO phoenix;"
-        f"GRANT CREATE ON DATABASE {database} TO phoenix;"
+        f"GRANT CREATE, CONNECT ON DATABASE {database} TO phoenix;"
         "GRANT CREATE ON SCHEMA public TO phoenix;"
         # Would win over the role's own search_path, in this database.
         f"ALTER ROLE phoenix IN DATABASE {database} SET search_path = public;",
@@ -196,10 +250,13 @@ def test_a_role_of_that_name_from_before_loses_its_powers(
         "FROM pg_roles WHERE rolname = 'phoenix'"
     )
     assert superuser_sql(server, database, attributes) == "f|f|f|f|f|t"
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        as_phoenix(server, "SELECT 1", database=database)
+    superuser_sql(server, database, f"GRANT CONNECT ON DATABASE {database} TO phoenix")
     for statement in ["SELECT * FROM public.sessions", "CREATE SCHEMA other"]:
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
-            as_phoenix(server, database, statement)
-    assert as_phoenix(server, database, "SHOW search_path") == [("phoenix",)]
+            as_phoenix(server, statement, database=database)
+    assert as_phoenix(server, "SHOW search_path") == [("phoenix",)]
 
 
 @pytest.mark.parametrize(
@@ -243,8 +300,10 @@ def test_grants_of_a_role_from_before_are_taken_back(
     if after_init:
         superuser_sql(server, database, after_init)
 
+    # Through a connection given back by hand: the grant itself must be gone.
+    superuser_sql(server, database, f"GRANT CONNECT ON DATABASE {database} TO phoenix")
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
-        as_phoenix(server, database, probe)
+        as_phoenix(server, probe, database=database)
 
 
 def test_it_refuses_a_role_that_owns_something_outside_its_schema(
@@ -260,44 +319,63 @@ def test_it_refuses_a_role_that_owns_something_outside_its_schema(
 
     assert exit_code != 0
     assert f"schema {SUPERUSER}" in output
-    # Nothing of the run is kept: the role still cannot log in.
+    # Nothing of the run is kept: the role still cannot log in, and has no database.
     login = "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'phoenix'"
     assert superuser_sql(server, database, login) == "f"
+    exists = f"SELECT count(*) FROM pg_database WHERE datname = '{PHOENIX_DB}'"
+    assert superuser_sql(server, database, exists) == "0"
 
 
+@pytest.mark.parametrize(
+    ("grant", "refusal"),
+    [
+        # A REVOKE by the superuser acts as the table's owner, and leaves a grant made by a role
+        # that had the grant option.
+        (
+            "GRANT SELECT ON public.sessions TO {granter} WITH GRANT OPTION;"
+            "SET ROLE {granter}; GRANT SELECT ON public.sessions TO phoenix; RESET ROLE;",
+            "table public.sessions",
+        ),
+        # The same for the right to connect.
+        (
+            "GRANT CONNECT ON DATABASE {database} TO {granter} WITH GRANT OPTION;"
+            "SET ROLE {granter}; GRANT CONNECT ON DATABASE {database} TO phoenix; RESET ROLE;",
+            "can still connect",
+        ),
+    ],
+    ids=["table", "connect"],
+)
 def test_it_refuses_a_grant_only_another_role_can_take_back(
-    server: PostgresContainer, database: str
+    server: PostgresContainer, database: str, grant: str, refusal: str
 ) -> None:
-    # A REVOKE by the superuser acts as the table's owner, and leaves a grant made by a role
-    # that had the grant option.
     granter = f"{database}_granter"
     superuser_sql(
         server,
         database,
         f"CREATE ROLE phoenix; CREATE ROLE {granter};"
-        f"GRANT SELECT ON public.sessions TO {granter} WITH GRANT OPTION;"
-        f"SET ROLE {granter}; GRANT SELECT ON public.sessions TO phoenix; RESET ROLE;",
+        + grant.format(granter=granter, database=database),
     )
     try:
         exit_code, output = run_init(server, database)
 
         assert exit_code != 0
-        assert "table public.sessions" in output
+        assert refusal in output
     finally:
         superuser_sql(
             server,
             database,
-            f"REVOKE ALL ON public.sessions FROM {granter} CASCADE; DROP ROLE {granter}",
+            f"REVOKE ALL ON public.sessions FROM {granter} CASCADE;"
+            f"REVOKE ALL ON DATABASE {database} FROM {granter} CASCADE; DROP ROLE {granter}",
         )
 
 
 def test_its_own_large_objects_temporary_tables_and_defaults_are_no_obstacle(
     server: PostgresContainer, database: str
 ) -> None:
-    """What Phoenix may make outside its schema while it runs does not stop the next start."""
+    """What Phoenix may make while it runs does not stop the next start."""
     init(server, database)
-    as_phoenix(server, database, "SELECT lo_create(0)")
-    as_phoenix(server, database, "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC")
+    as_phoenix(server, "SELECT lo_create(0)")
+    as_phoenix(server, "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC")
 
     async def init_while_a_session_holds_a_temporary_table() -> tuple[int, str]:
         conn = await asyncpg.connect(
@@ -305,7 +383,7 @@ def test_its_own_large_objects_temporary_tables_and_defaults_are_no_obstacle(
             port=int(server.get_exposed_port(5432)),
             user="phoenix",
             password=DB_PASSWORD,
-            database=database,
+            database=PHOENIX_DB,
         )
         try:
             await conn.execute("CREATE TEMP TABLE scratch (id int)")
@@ -317,11 +395,44 @@ def test_its_own_large_objects_temporary_tables_and_defaults_are_no_obstacle(
     assert exit_code == 0, output
 
 
+def test_phoenix_data_in_beacons_database_moves_to_its_own(
+    server: PostgresContainer, database: str
+) -> None:
+    """An install from before Phoenix had a database of its own: its data, keys and users
+    included, sits in the schema `phoenix` of Beacon's database, owned by the role."""
+    superuser_sql(
+        server,
+        database,
+        f"CREATE ROLE phoenix LOGIN PASSWORD '{DB_PASSWORD}';"
+        "CREATE SCHEMA phoenix AUTHORIZATION phoenix;"
+        "SET ROLE phoenix;"
+        "CREATE TABLE phoenix.alembic_version (version_num text PRIMARY KEY);"
+        "INSERT INTO phoenix.alembic_version VALUES ('abc123');"
+        "CREATE TABLE phoenix.api_keys (id serial PRIMARY KEY, name text);"
+        "INSERT INTO phoenix.api_keys (name) VALUES ('exporter');"
+        "RESET ROLE;",
+    )
+
+    init(server, database)
+
+    assert legacy_schema(server, database) == "0"
+    assert as_phoenix(server, "SELECT version_num FROM alembic_version") == [("abc123",)]
+    assert as_phoenix(server, "SELECT id, name FROM api_keys") == [(1, "exporter")]
+    # The serial keeps counting where it was.
+    assert as_phoenix(server, "INSERT INTO api_keys (name) VALUES ('reader') RETURNING id") == [
+        (2,)
+    ]
+
+    init(server, database)
+
+    assert as_phoenix(server, "SELECT count(*) FROM api_keys") == [(2,)]
+
+
 def test_objects_made_by_the_superuser_move_to_the_role_and_keep_working(
     server: PostgresContainer, database: str
 ) -> None:
-    # What an earlier Phoenix, connected as the superuser, leaves behind; plus the other kinds
-    # of object the script hands over.
+    # What an earlier Phoenix, connected as the superuser, leaves behind in Beacon's database;
+    # plus the other kinds of object the scripts hand over.
     superuser_sql(
         server,
         database,
@@ -339,6 +450,7 @@ def test_objects_made_by_the_superuser_move_to_the_role_and_keep_working(
 
     init(server, database)
 
+    assert legacy_schema(server, database) == "0"
     not_owned = """
         SELECT relname FROM pg_class
         WHERE relnamespace = 'phoenix'::regnamespace AND relowner <> 'phoenix'::regrole
@@ -352,44 +464,87 @@ def test_objects_made_by_the_superuser_move_to_the_role_and_keep_working(
         SELECT nspname FROM pg_namespace
         WHERE nspname = 'phoenix' AND nspowner <> 'phoenix'::regrole
     """
-    assert superuser_sql(server, database, not_owned) == ""
-    as_phoenix(server, database, "INSERT INTO spans (name) VALUES ('new')")
-    as_phoenix(server, database, "INSERT INTO traces DEFAULT VALUES")
-    as_phoenix(server, database, "REFRESH MATERIALIZED VIEW span_count")
-    as_phoenix(server, database, "ALTER TABLE spans ADD COLUMN kind text")
+    assert superuser_sql(server, PHOENIX_DB, not_owned) == ""
+    as_phoenix(server, "INSERT INTO spans (name) VALUES ('new')")
+    as_phoenix(server, "INSERT INTO traces DEFAULT VALUES")
+    as_phoenix(server, "REFRESH MATERIALIZED VIEW span_count")
+    as_phoenix(server, "ALTER TABLE spans ADD COLUMN kind text")
     checks = "SELECT n, nextval('standalone'), 'ok'::mood, 2::positive, one() FROM span_count"
-    assert as_phoenix(server, database, checks) == [(2, 1, "ok", 2, 1)]
-    assert as_phoenix(server, database, "SELECT name FROM span_names ORDER BY name") == [
-        ("new",),
-        ("old",),
-    ]
+    assert as_phoenix(server, checks) == [(2, 1, "ok", 2, 1)]
+    assert as_phoenix(server, "SELECT name FROM span_names ORDER BY name") == [("new",), ("old",)]
+
+
+def test_a_copy_that_fails_keeps_the_data_where_it_was(
+    server: PostgresContainer, database: str
+) -> None:
+    # A column of a type outside the schema: the copy cannot be restored without it.
+    superuser_sql(
+        server,
+        database,
+        "CREATE TYPE public.colour AS ENUM ('red');"
+        "CREATE SCHEMA phoenix;"
+        "CREATE TABLE phoenix.spans (id int, colour public.colour);"
+        "INSERT INTO phoenix.spans VALUES (1, 'red');",
+    )
+
+    exit_code, output = run_init(server, database)
+
+    assert exit_code != 0, output
+    assert superuser_sql(server, database, "SELECT id FROM phoenix.spans") == "1"
+    copied = "SELECT count(*) FROM pg_class WHERE relnamespace = to_regnamespace('phoenix')"
+    assert superuser_sql(server, PHOENIX_DB, copied) == "0"
+
+
+def test_a_move_that_stopped_before_the_drop_is_finished(
+    server: PostgresContainer, database: str
+) -> None:
+    superuser_sql(
+        server,
+        database,
+        "CREATE SCHEMA phoenix; CREATE TABLE phoenix.spans (name text);"
+        "INSERT INTO phoenix.spans VALUES ('moved');",
+    )
+    init(server, database)
+    # What Beacon's database holds when a run stopped between the copy and the drop.
+    superuser_sql(
+        server,
+        database,
+        "CREATE SCHEMA phoenix; CREATE TABLE phoenix.spans (name text);"
+        "INSERT INTO phoenix.spans VALUES ('moved');",
+    )
+
+    init(server, database)
+
+    assert legacy_schema(server, database) == "0"
+    assert as_phoenix(server, "SELECT name FROM spans") == [("moved",)]
 
 
 def test_running_it_again_changes_nothing(server: PostgresContainer, database: str) -> None:
     init(server, database)
-    as_phoenix(server, database, "CREATE TABLE spans (id serial PRIMARY KEY, name text)")
-    as_phoenix(server, database, "INSERT INTO spans (name) VALUES ('kept')")
-    # Everything the script decides, except the password hash: SCRAM salts it anew each time.
-    state = f"""
+    as_phoenix(server, "CREATE TABLE spans (id serial PRIMARY KEY, name text)")
+    as_phoenix(server, "INSERT INTO spans (name) VALUES ('kept')")
+    # Everything the scripts decide, except the password hash: SCRAM salts it anew each time.
+    state = """
         SELECT concat_ws(' ', rolsuper, rolcreatedb, rolcreaterole, rolreplication,
                          rolbypassrls, rolcanlogin, rolconfig)
         FROM pg_roles WHERE rolname = 'phoenix'
         UNION ALL
-        SELECT concat_ws(' ', datname, datacl) FROM pg_database WHERE datname = '{database}'
+        SELECT concat_ws(' ', datname, datdba::regrole, datacl) FROM pg_database
+        WHERE datname = current_database()
         UNION ALL
         SELECT concat_ws(' ', nspname, nspowner::regrole, nspacl) FROM pg_namespace
         WHERE nspname IN ('public', 'phoenix')
         UNION ALL
         SELECT concat_ws(' ', oid::regclass, relowner::regrole, relacl) FROM pg_class
-        WHERE relnamespace IN ('public'::regnamespace, 'phoenix'::regnamespace)
+        WHERE relnamespace IN ('public'::regnamespace, to_regnamespace('phoenix'))
         ORDER BY 1
     """
-    before = superuser_sql(server, database, state)
+    before = [superuser_sql(server, db, state) for db in (database, PHOENIX_DB)]
 
     init(server, database)
 
-    assert superuser_sql(server, database, state) == before
-    assert as_phoenix(server, database, "SELECT name FROM spans") == [("kept",)]
+    assert [superuser_sql(server, db, state) for db in (database, PHOENIX_DB)] == before
+    assert as_phoenix(server, "SELECT name FROM spans") == [("kept",)]
 
 
 def test_a_new_password_replaces_the_old_one(server: PostgresContainer, database: str) -> None:
@@ -399,8 +554,8 @@ def test_a_new_password_replaces_the_old_one(server: PostgresContainer, database
     init(server, database, {**GOOD_ENV, "PHOENIX_DB_PASSWORD": new_password})
 
     with pytest.raises(asyncpg.InvalidPasswordError):
-        as_phoenix(server, database, "SELECT 1", password=DB_PASSWORD)
-    assert as_phoenix(server, database, "SELECT 1", password=new_password) == [(1,)]
+        as_phoenix(server, "SELECT 1", password=DB_PASSWORD)
+    assert as_phoenix(server, "SELECT 1", password=new_password) == [(1,)]
 
 
 @pytest.mark.parametrize(
@@ -447,6 +602,6 @@ def test_it_refuses_missing_or_unsafe_secrets_and_changes_nothing(
         assert secret not in output
     left_behind = (
         "SELECT count(*) FROM pg_roles WHERE rolname = 'phoenix'"
-        " UNION ALL SELECT count(*) FROM pg_namespace WHERE nspname = 'phoenix'"
+        f" UNION ALL SELECT count(*) FROM pg_database WHERE datname = '{PHOENIX_DB}'"
     )
     assert superuser_sql(server, database, left_behind) == "0\n0"

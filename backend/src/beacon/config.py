@@ -96,6 +96,10 @@ class Settings(BaseSettings):
     # Changing it logs everyone out.
     secret_key: SecretStr | None = None
     login_max_age_days: int = 30
+    # Mark the login cookie Secure (HTTPS only) even when the request looks like
+    # plain http: set it behind a TLS proxy. Off, the cookie is Secure whenever
+    # the request came over HTTPS, so a plain-http LAN install can still log in.
+    cookie_secure: bool = False
 
     # --- request limits -----------------------------------------------------
     # Largest accepted request body. See beacon.limits for how the default
