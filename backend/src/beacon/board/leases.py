@@ -138,6 +138,40 @@ async def _assign(
     indexes, so of two concurrent assigns exactly one wins.
     """
     task = await tasks.lock_task(db, task_id)
+    _check_assignable(task, actor, task_id, claimed_by_session=claimed_by_session)
+    session = await db.get(AgentSession, session_id, populate_existing=True)
+    if session is None:
+        raise NotFound(f"no session {session_id!r}")
+    now = utcnow()
+    await _check_session_live(db, session, now, settings)
+    _check_session_fits(task, session)
+    await _check_task_ready(db, task)
+    await _check_session_free(db, session_id)
+
+    assignment, directive = await _claim(
+        db, actor, task, session, settings=settings, now=now, knowledge=knowledge
+    )
+    await _clear_session_ticks(db, task)
+    if claimed_by_session and directive is not None:
+        await _deliver_now(db, task, assignment, directive, now)
+    audit.record(
+        db,
+        actor,
+        "task.claim" if claimed_by_session else "task.assign",
+        target=task_id,
+        payload={"session_id": session_id},
+        # Session ids are the reporter's choice: named only when id-shaped.
+        detail=audit.detail(session=audit.if_matches(session_id)),
+    )
+    await tasks.announce(db, task)
+    return task, directive
+
+
+def _check_assignable(
+    task: Task, actor: Principal, task_id: str, *, claimed_by_session: bool
+) -> None:
+    """The task itself may be handed out: it is queued and, when a session
+    claims it, pinned to that session's machine and free of tool grants."""
     if claimed_by_session and (task.machine is None or task.machine != actor.machine_name):
         # Not "wrong machine": work pinned elsewhere, or to nobody, is simply
         # not visible to this session, so nothing can be learned about it.
@@ -147,21 +181,32 @@ async def _assign(
     if task.status is not TaskStatus.QUEUED:
         raise Conflict(f"only a queued task can be assigned (this one is {task.status.value})")
 
-    session = await db.get(AgentSession, session_id, populate_existing=True)
-    if session is None:
-        raise NotFound(f"no session {session_id!r}")
-    now = utcnow()
+
+async def _check_session_live(
+    db: AsyncSession, session: AgentSession, now: datetime, settings: Settings
+) -> None:
+    """The session has not ended and has reported recently enough (by its
+    project's staleness threshold)."""
     if session.status is SessionStatus.DONE:
         raise Conflict("that session has ended")
     stale_after = await project_counts.stale_after_for(db, session.project_id, settings.stale_after)
     if is_stale(session.status, session.last_event_received_at, now, stale_after):
         raise Conflict("that session is stale (it has not reported recently)")
+
+
+def _check_session_fits(task: Task, session: AgentSession) -> None:
+    """The session runs on the task's machine and in its project, when the
+    task names them."""
     if task.machine is not None and task.machine != session.machine:
         raise Conflict(
             f"task is pinned to machine {task.machine!r}, session is on {session.machine!r}"
         )
     if task.project_id is not None and task.project_id != session.project_id:
         raise Conflict("the session belongs to a different project than the task")
+
+
+async def _check_task_ready(db: AsyncSession, task: Task) -> None:
+    """The task's dependency (if any) is done and it has attempts left."""
     if task.depends_on is not None:
         parent = await db.scalar(select(Task.status).where(Task.task_id == task.depends_on))
         if parent is not TaskStatus.DONE:
@@ -171,6 +216,10 @@ async def _assign(
         raise Conflict(
             f"already attempted {task.attempts} times (max_attempts={task.max_attempts})"
         )
+
+
+async def _check_session_free(db: AsyncSession, session_id: str) -> None:
+    """The session holds no other task."""
     held = await db.scalar(
         select(Assignment.task_id).where(
             Assignment.session_id == session_id, Assignment.released_at.is_(None)
@@ -179,6 +228,19 @@ async def _assign(
     if held is not None:
         raise Conflict(f"that session already holds task {held}")
 
+
+async def _claim(
+    db: AsyncSession,
+    actor: Principal,
+    task: Task,
+    session: AgentSession,
+    *,
+    settings: Settings,
+    now: datetime,
+    knowledge: str | None,
+) -> tuple[Assignment, Directive | None]:
+    """Move the task to assigned and create its assignment (and the brief and
+    grants, ``_on_assigned``), all or nothing; a lost race is a Conflict."""
     # A SAVEPOINT around every write: if the insert below loses a race on a
     # unique index, the task's UPDATE is undone with it, even for a caller
     # that catches the Conflict and commits something else.
@@ -186,7 +248,7 @@ async def _assign(
         async with db.begin_nested():
             claimed = await db.scalar(
                 update(Task)
-                .where(Task.task_id == task_id, Task.status == TaskStatus.QUEUED)
+                .where(Task.task_id == task.task_id, Task.status == TaskStatus.QUEUED)
                 .values(status=TaskStatus.ASSIGNED, attempts=Task.attempts + 1, updated_at=now)
                 .returning(Task.task_id)
             )
@@ -194,8 +256,8 @@ async def _assign(
                 raise Conflict("the task was claimed by someone else")
             assignment = Assignment(
                 assignment_id=new_id(),
-                task_id=task_id,
-                session_id=session_id,
+                task_id=task.task_id,
+                session_id=session.session_id,
                 machine=session.machine,
                 claimed_at=now,
             )
@@ -213,26 +275,17 @@ async def _assign(
             )
     except IntegrityError:
         raise Conflict("the task or the session was assigned at the same moment") from None
+    return assignment, directive
 
+
+async def _clear_session_ticks(db: AsyncSession, task: Task) -> None:
+    """Reload the task after the claim's UPDATE and clear the session's
+    ticks on its acceptance checks: they spoke for the work of an earlier
+    attempt. The owner's checks stay."""
     await db.refresh(task)
     if task.acceptance_checks:
-        # A new attempt starts with the session's ticks cleared: they spoke
-        # for the work of an earlier attempt. The owner's checks stay.
         task.acceptance_checks = criteria.clear_session_ticks(task.acceptance_checks)
         await db.flush()
-    if claimed_by_session and directive is not None:
-        await _deliver_now(db, task, assignment, directive, now)
-    audit.record(
-        db,
-        actor,
-        "task.claim" if claimed_by_session else "task.assign",
-        target=task_id,
-        payload={"session_id": session_id},
-        # Session ids are the reporter's choice: named only when id-shaped.
-        detail=audit.detail(session=audit.if_matches(session_id)),
-    )
-    await tasks.announce(db, task)
-    return task, directive
 
 
 async def _deliver_now(

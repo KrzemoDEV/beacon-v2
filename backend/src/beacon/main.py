@@ -7,8 +7,8 @@ module-level ``app``, so tests can build an app with their own settings.
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -97,44 +97,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # One MCP server per app: its session manager can run only once.
     mcp = McpFacade(settings) if settings.mcp_enabled else None
 
+    # No /docs, /redoc or /openapi.json: they would describe every route to
+    # anyone, unauthenticated, and Swagger UI loads scripts from a CDN. The
+    # panel's schema is generated offline (beacon.openapi).
+    app = FastAPI(
+        title="Beacon",
+        lifespan=_lifespan(settings, mcp),
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    # The knowledge-base adapter, or None when the KB link is off. Building
+    # it opens no connection (each call uses a short-lived client).
+    app.state.kb = build_kb(settings)
+    # The tracing server's client (LLM calls view); inert with Phoenix off.
+    app.state.phoenix = PhoenixClient(settings)
+    _add_middleware(app, settings)
+    _add_error_handlers(app)
+    _include_routes(app, mcp)
+    # Mounted last: routes registered above win, everything else is the panel.
+    if settings.static_dir is not None and settings.static_dir.is_dir():
+        app.mount("/", SpaStaticFiles(settings.static_dir), name="panel")
+    return app
+
+
+def _lifespan(
+    settings: Settings, mcp: McpFacade | None
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """The app's startup and shutdown, as FastAPI's ``lifespan``."""
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         # Runs once at startup (before the yield) and once at shutdown (after).
         # Resources created here live on app.state for the whole process.
-        app.state.settings = settings
-        app.state.engine = create_engine(settings.database_url)
-        app.state.session_factory = create_session_factory(app.state.engine)
-        app.state.hub = Hub()
-        app.state.login_throttle = LoginThrottle()
-        # The model endpoint's client; builds nothing until the first call,
-        # so with AI off it is inert.
-        app.state.ai = AiClient(settings)
-        # The GitHub App's client; reads no key and sends nothing until the
-        # first call, and every call refuses while GitHub is off.
-        app.state.github = GitHubClient(settings)
-        # Runs chat turns in background tasks (see ai/runner.py).
-        app.state.chat = ChatRunner(
-            app.state.engine, app.state.session_factory, app.state.ai, settings
-        )
+        _open_clients(app, settings)
         await _reconcile_ledger(app)
-        # Machine agents' sockets (PLAN-009); the dispatch listener wakes this
-        # process when an action is queued anywhere.
+        # Machine agents' sockets (PLAN-009).
         app.state.agents = AgentGateway(app.state.session_factory, settings)
         await _reset_agent_presence(app)
-        app.state.dispatch_listener = DispatchListener(
-            settings.database_url,
-            app.state.agents,
-            app.state.hub,
-            app.state.session_factory,
-            settings,
-        )
-        dispatching = asyncio.create_task(app.state.dispatch_listener.run())
-        # Receives every NOTIFY on beacon_events (from this process or the
-        # worker) and hands it to the hub, which feeds the SSE connections.
-        app.state.listener = Listener(
-            settings.database_url, app.state.hub, app.state.session_factory, settings
-        )
-        listening = asyncio.create_task(app.state.listener.run())
+        listening = _start_listeners(app, settings)
         # The MCP SDK needs its own task group running for as long as the
         # app serves requests. nullcontext() is an "async with" that does
         # nothing, for when MCP is off.
@@ -143,34 +144,77 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with mcp_running:
                 yield
         finally:
-            # The listeners first, so nothing new is handed to the agent
-            # gateway while it closes its sockets and cancels its tasks.
-            for task in (listening, dispatching):
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
-            await app.state.agents.shutdown()
-            await app.state.chat.shutdown()
-            await app.state.ai.close()
-            await app.state.github.close()
-            await app.state.engine.dispose()
+            await _shut_down(app, listening)
 
-    # No /docs, /redoc or /openapi.json: they would describe every route to
-    # anyone, unauthenticated, and Swagger UI loads scripts from a CDN. The
-    # panel's schema is generated offline (beacon.openapi).
-    app = FastAPI(
-        title="Beacon", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+    return lifespan
+
+
+def _open_clients(app: FastAPI, settings: Settings) -> None:
+    """The database, the hub and the outbound clients, on ``app.state``.
+    Nothing here connects yet."""
+    app.state.settings = settings
+    app.state.engine = create_engine(settings.database_url)
+    app.state.session_factory = create_session_factory(app.state.engine)
+    app.state.hub = Hub()
+    app.state.login_throttle = LoginThrottle()
+    # The model endpoint's client; builds nothing until the first call,
+    # so with AI off it is inert.
+    app.state.ai = AiClient(settings)
+    # The GitHub App's client; reads no key and sends nothing until the
+    # first call, and every call refuses while GitHub is off.
+    app.state.github = GitHubClient(settings)
+    # Runs chat turns in background tasks (see ai/runner.py).
+    app.state.chat = ChatRunner(app.state.engine, app.state.session_factory, app.state.ai, settings)
+
+
+def _start_listeners(app: FastAPI, settings: Settings) -> tuple[asyncio.Task[None], ...]:
+    """Start the two Postgres listeners as background tasks; returns the
+    tasks, the last started first, in the order they are to be stopped."""
+    # The dispatch listener wakes this process when an action is queued
+    # anywhere, for the agent gateway.
+    app.state.dispatch_listener = DispatchListener(
+        settings.database_url,
+        app.state.agents,
+        app.state.hub,
+        app.state.session_factory,
+        settings,
     )
-    # The knowledge-base adapter, or None when the KB link is off. Building
-    # it opens no connection (each call uses a short-lived client).
-    app.state.kb = build_kb(settings)
-    # The tracing server's client (LLM calls view); inert with Phoenix off.
-    app.state.phoenix = PhoenixClient(settings)
+    dispatching = asyncio.create_task(app.state.dispatch_listener.run())
+    # Receives every NOTIFY on beacon_events (from this process or the
+    # worker) and hands it to the hub, which feeds the SSE connections.
+    app.state.listener = Listener(
+        settings.database_url, app.state.hub, app.state.session_factory, settings
+    )
+    listening = asyncio.create_task(app.state.listener.run())
+    return listening, dispatching
+
+
+async def _shut_down(app: FastAPI, listening: tuple[asyncio.Task[None], ...]) -> None:
+    """Stop the listener tasks, then close what ``lifespan`` opened."""
+    # The listeners first, so nothing new is handed to the agent
+    # gateway while it closes its sockets and cancels its tasks.
+    for task in listening:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    await app.state.agents.shutdown()
+    await app.state.chat.shutdown()
+    await app.state.ai.close()
+    await app.state.github.close()
+    await app.state.engine.dispose()
+
+
+def _add_middleware(app: FastAPI, settings: Settings) -> None:
+    """Body limit, origin check and security headers."""
     # add_middleware wraps: the last one added runs first. Headers outermost,
     # so even a refused request (403, 413) carries them.
     app.add_middleware(BodyLimitMiddleware, max_body_bytes=settings.max_body_bytes)
     app.add_middleware(OriginCheckMiddleware, public_url=settings.public_url)
     app.add_middleware(SecurityHeadersMiddleware)
+
+
+def _add_error_handlers(app: FastAPI) -> None:
+    """Turn the services' ``DomainError`` into an HTTP answer."""
 
     @app.exception_handler(DomainError)
     async def domain_error(request: Request, exc: DomainError) -> JSONResponse:
@@ -183,6 +227,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             body["code"] = exc.code
         return JSONResponse(body, status_code=exc.status_code)
 
+
+def _include_routes(app: FastAPI, mcp: McpFacade | None) -> None:
+    """Every API router under ``/api``, the legacy and install routes at the
+    root, and the MCP endpoint when MCP is on."""
     for router in (
         health.router,
         auth.router,
@@ -224,9 +272,3 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # A Route given an ASGI app (not a function) passes every method
         # through to it unchanged.
         app.router.routes.append(Route("/mcp", McpAuth(mcp.endpoint), include_in_schema=False))
-
-    # Mounted last: routes registered above win, everything else is the panel.
-    if settings.static_dir is not None and settings.static_dir.is_dir():
-        app.mount("/", SpaStaticFiles(settings.static_dir), name="panel")
-
-    return app

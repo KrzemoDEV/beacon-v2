@@ -26,7 +26,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Unpack
 
@@ -297,6 +297,20 @@ async def dispatch(state: TurnState, call: _Call) -> tuple[read.ToolOutput, list
     return read.refused(f"there is no tool {call.name!r}; the tools are: {names}"), []
 
 
+@dataclass
+class _Reply:
+    """What the model has streamed so far in one round: its text, its tool
+    calls (keyed by the index the pieces arrive with) and the token usage."""
+
+    text: list[str] = field(default_factory=list)
+    calls: dict[int, _Call] = field(default_factory=dict)
+    usage: Any = None
+
+    @property
+    def content(self) -> str:
+        return "".join(self.text)
+
+
 async def run_turn(state: TurnState, user_text: str | None) -> AsyncIterator[TurnEvent]:
     """One turn. ``user_text`` None continues the conversation as it is (after
     a proposal was decided, so the model can react)."""
@@ -317,138 +331,193 @@ async def run_turn(state: TurnState, user_text: str | None) -> AsyncIterator[Tur
         answer = await _append(state, "assistant", "", model=state.model, state="interrupted")
         state.message_id = answer.message_id
 
-        text: list[str] = []
-        calls: dict[int, _Call] = {}
-        usage: Any = None
-        last_save = time.monotonic()
+        reply = _Reply()
         try:
-            stream = state.ai.stream_chat(
-                model=state.model,
-                messages=messages,
-                tools=tool_schemas(state.settings),
-                max_tokens=budget.RESERVE_TOKENS,
-            )
-            async for item in _timed(stream, state.cancel):
-                if isinstance(item, _Loading):
-                    yield TurnEvent(
-                        "status", {"state": "loading_model", "detail": "the model is loading"}
-                    )
-                    continue
-                if item.usage is not None:
-                    usage = item.usage
-                for choice in item.choices:
-                    delta = choice.delta
-                    if delta.content:
-                        text.append(delta.content)
-                        yield TurnEvent("delta", {"text": delta.content})
-                    for piece in delta.tool_calls or []:
-                        call = calls.setdefault(piece.index, _Call())
-                        call.id = piece.id or call.id
-                        if piece.function is not None:
-                            call.name = _tool_name(piece.function.name or call.name)
-                            call.arguments += piece.function.arguments or ""
-                if time.monotonic() - last_save > SAVE_EVERY_SECONDS:
-                    last_save = time.monotonic()
-                    await _save(state, answer.message_id, content="".join(text))
+            async for event in _stream_reply(state, messages, answer.message_id, reply):
+                yield event
         except TurnCancelled:
-            await _save(state, answer.message_id, content="".join(text), state="interrupted")
+            await _save(state, answer.message_id, content=reply.content, state="interrupted")
             return
         except (AiFailed, AiUnavailable) as exc:
-            await _save(state, answer.message_id, content="".join(text), state="error")
-            if isinstance(exc, AiUnavailable):
-                yield TurnEvent("status", {"state": "unconfigured", "detail": str(exc)})
-            elif exc.offline:
-                yield TurnEvent("status", {"state": "offline", "detail": exc.message})
-            else:
-                yield TurnEvent("error", {"kind": "ai_failed", "detail": exc.message})
+            await _save(state, answer.message_id, content=reply.content, state="error")
+            yield _failure_event(exc)
             return
 
-        ordered = [calls[i] for i in sorted(calls)]
-        for call in ordered:
-            # Some local servers leave the id out; the API needs one to match
-            # each result to its call.
-            call.id = call.id or f"call_{secrets.token_hex(6)}"
-        wire_calls = [
-            {
-                "id": c.id,
-                "type": "function",
-                "function": {"name": c.name, "arguments": c.arguments},
-            }
-            for c in ordered
-        ]
-        prompt_tokens = getattr(usage, "prompt_tokens", None)
-        budget.calibrate(state.model, estimated, prompt_tokens)
-        await _save(
-            state,
-            answer.message_id,
-            content="".join(text),
-            tool_calls=wire_calls or None,
-            state="complete",
-            prompt_tokens=prompt_tokens,
-            completion_tokens=getattr(usage, "completion_tokens", None),
-        )
-        if not ordered:
-            yield TurnEvent(
-                "done",
-                {
-                    "message_id": answer.message_id,
-                    "model": state.model,
-                    "usage": {
-                        "prompt_tokens": prompt_tokens,
-                        "completion_tokens": getattr(usage, "completion_tokens", None),
-                    },
-                },
-            )
+        calls = _ordered_calls(reply.calls)
+        await _save_complete(state, answer.message_id, reply, calls, estimated)
+        if not calls:
+            yield _done_event(state.model, answer.message_id, reply.usage)
             return
 
-        for call in ordered:
-            if state.cancel.is_set():
-                # The calls not run yet get a result too, or the history
-                # would hold calls without answers.
-                skipped = read.refused("not run: the operator left")
-                await _append(
-                    state,
-                    "tool",
-                    skipped.content,
-                    tool_call_id=call.id,
-                    tool_name=call.name,
-                    preview=skipped.preview,
-                    tool_ok=skipped.ok,
-                )
-                continue
-            yield TurnEvent(
-                "tool_call",
-                {"id": call.id, "name": call.name, "args_preview": _preview(call.arguments)},
-            )
-            try:
-                output, events = await dispatch(state, call)
-            except DomainError as exc:
-                output, events = read.refused(exc.message, code=exc.code), []
-            if output.untrusted:
-                state.read_untrusted = True
-            # Stored and streamed alike, so a reload shows the same line.
-            # One line, clipped: refusals quote error messages of any length.
-            preview = _preview(output.preview)
-            await _append(
-                state,
-                "tool",
-                output.content,
-                tool_call_id=call.id,
-                tool_name=call.name,
-                untrusted=output.untrusted,
-                preview=preview,
-                tool_ok=output.ok,
-            )
-            yield TurnEvent(
-                "tool_result",
-                {"id": call.id, "name": call.name, "ok": output.ok, "preview": preview},
-            )
-            for event in events:
-                yield event
+        async for event in _run_calls(state, calls):
+            yield event
         if state.cancel.is_set():
             return
 
     yield TurnEvent(
         "error",
         {"kind": "loop_limit", "detail": f"stopped after {MAX_ROUNDS} rounds of tool calls"},
+    )
+
+
+async def _stream_reply(
+    state: TurnState, messages: list[dict[str, Any]], message_id: str, reply: _Reply
+) -> AsyncIterator[TurnEvent]:
+    """Ask the model and stream its answer into ``reply``, yielding a status
+    while the model loads and each text delta as it arrives. The growing text
+    is saved every ``SAVE_EVERY_SECONDS``. TurnCancelled, AiFailed and
+    AiUnavailable reach the caller, which still has the text in ``reply``."""
+    last_save = time.monotonic()
+    stream = state.ai.stream_chat(
+        model=state.model,
+        messages=messages,
+        tools=tool_schemas(state.settings),
+        max_tokens=budget.RESERVE_TOKENS,
+    )
+    async for item in _timed(stream, state.cancel):
+        if isinstance(item, _Loading):
+            yield TurnEvent("status", {"state": "loading_model", "detail": "the model is loading"})
+            continue
+        for text in _absorb(reply, item):
+            yield TurnEvent("delta", {"text": text})
+        if time.monotonic() - last_save > SAVE_EVERY_SECONDS:
+            last_save = time.monotonic()
+            await _save(state, message_id, content=reply.content)
+
+
+def _absorb(reply: _Reply, chunk: ChatCompletionChunk) -> Iterator[str]:
+    """Add one streamed chunk to ``reply``, yielding each new piece of text.
+    A tool call arrives in pieces: its id and name once, its arguments in parts."""
+    if chunk.usage is not None:
+        reply.usage = chunk.usage
+    for choice in chunk.choices:
+        delta = choice.delta
+        if delta.content:
+            reply.text.append(delta.content)
+            yield delta.content
+        for piece in delta.tool_calls or []:
+            call = reply.calls.setdefault(piece.index, _Call())
+            call.id = piece.id or call.id
+            if piece.function is not None:
+                call.name = _tool_name(piece.function.name or call.name)
+                call.arguments += piece.function.arguments or ""
+
+
+def _failure_event(exc: AiFailed | AiUnavailable) -> TurnEvent:
+    """The event that tells the operator why the model gave no answer."""
+    if isinstance(exc, AiUnavailable):
+        return TurnEvent("status", {"state": "unconfigured", "detail": str(exc)})
+    if exc.offline:
+        return TurnEvent("status", {"state": "offline", "detail": exc.message})
+    return TurnEvent("error", {"kind": "ai_failed", "detail": exc.message})
+
+
+def _ordered_calls(calls: dict[int, _Call]) -> list[_Call]:
+    """The tool calls in the order the model made them, each with an id."""
+    ordered = [calls[i] for i in sorted(calls)]
+    for call in ordered:
+        # Some local servers leave the id out; the API needs one to match
+        # each result to its call.
+        call.id = call.id or f"call_{secrets.token_hex(6)}"
+    return ordered
+
+
+async def _save_complete(
+    state: TurnState, message_id: str, reply: _Reply, calls: list[_Call], estimated: int
+) -> None:
+    """Store the finished answer with its tool calls and token counts, after
+    teaching the token estimate the prompt size the server reported."""
+    wire_calls = [
+        {
+            "id": c.id,
+            "type": "function",
+            "function": {"name": c.name, "arguments": c.arguments},
+        }
+        for c in calls
+    ]
+    prompt_tokens = getattr(reply.usage, "prompt_tokens", None)
+    budget.calibrate(state.model, estimated, prompt_tokens)
+    await _save(
+        state,
+        message_id,
+        content=reply.content,
+        tool_calls=wire_calls or None,
+        state="complete",
+        prompt_tokens=prompt_tokens,
+        completion_tokens=getattr(reply.usage, "completion_tokens", None),
+    )
+
+
+def _done_event(model: str, message_id: str, usage: Any) -> TurnEvent:
+    """The last event of a turn that ended with an answer, not a tool call."""
+    return TurnEvent(
+        "done",
+        {
+            "message_id": message_id,
+            "model": model,
+            "usage": {
+                "prompt_tokens": getattr(usage, "prompt_tokens", None),
+                "completion_tokens": getattr(usage, "completion_tokens", None),
+            },
+        },
+    )
+
+
+async def _run_calls(state: TurnState, calls: list[_Call]) -> AsyncIterator[TurnEvent]:
+    """Run the tool calls one by one, storing each result and yielding the
+    call, its result and whatever events the tool adds. Once the operator
+    has left, the calls not run yet are stored as refused."""
+    for call in calls:
+        if state.cancel.is_set():
+            await _skip_call(state, call)
+            continue
+        yield TurnEvent(
+            "tool_call",
+            {"id": call.id, "name": call.name, "args_preview": _preview(call.arguments)},
+        )
+        try:
+            output, events = await dispatch(state, call)
+        except DomainError as exc:
+            output, events = read.refused(exc.message, code=exc.code), []
+        result = await _store_result(state, call, output)
+        yield result
+        for event in events:
+            yield event
+
+
+async def _skip_call(state: TurnState, call: _Call) -> None:
+    """Store a refusal for a call that was not run: every call needs a
+    result, or the history would hold calls without answers."""
+    skipped = read.refused("not run: the operator left")
+    await _append(
+        state,
+        "tool",
+        skipped.content,
+        tool_call_id=call.id,
+        tool_name=call.name,
+        preview=skipped.preview,
+        tool_ok=skipped.ok,
+    )
+
+
+async def _store_result(state: TurnState, call: _Call, output: read.ToolOutput) -> TurnEvent:
+    """Store a tool's result as a message; returns the ``tool_result`` event."""
+    if output.untrusted:
+        state.read_untrusted = True
+    # Stored and streamed alike, so a reload shows the same line.
+    # One line, clipped: refusals quote error messages of any length.
+    preview = _preview(output.preview)
+    await _append(
+        state,
+        "tool",
+        output.content,
+        tool_call_id=call.id,
+        tool_name=call.name,
+        untrusted=output.untrusted,
+        preview=preview,
+        tool_ok=output.ok,
+    )
+    return TurnEvent(
+        "tool_result",
+        {"id": call.id, "name": call.name, "ok": output.ok, "preview": preview},
     )

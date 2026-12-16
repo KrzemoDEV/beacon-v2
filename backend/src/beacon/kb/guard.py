@@ -93,87 +93,132 @@ async def write_owned_page(
     if row is not None and row.state in HANDS_OFF:
         return GuardResult("skipped", row.state, row)
     if row is None:
-        row = KbWrite(
-            path=path,
-            project_id=project_id,
-            kind=kind,
-            day=day,
-            state="ok",
-            state_changed_at=now,
-            withheld_count=0,
-            private_left_out=0,
-        )
-        db.add(row)
-        await db.flush()
+        row = await _new_row(db, path, project_id=project_id, kind=kind, day=day, now=now)
     row.withheld_count = withheld
     row.private_left_out = private_left_out
 
-    rule = secret_scan.scan([text])
-    if rule is not None:
-        reason = f"the page matched the secret rule {rule.name!r}"
-        row.last_error = reason
-        audit.record(
-            db,
-            writes.WRITER,
-            writes.WRITE,
-            target=path,
-            payload={"refused": reason},
-            outcome="refused",
-            detail=audit.detail(f"refused: matched secret rule {rule.name}"),
-        )
-        return GuardResult("refused", reason, row)
+    refused = _refuse_secrets(db, row, path, text)
+    if refused is not None:
+        return refused
 
-    data = text.encode()
-    digest = sha256(data)
+    digest = sha256(text.encode())
     try:
-        page = await kb.read(path)
-        if page is not None and _is_our_unconfirmed_write(row, page, digest):
-            # The interrupted write landed: its bytes and last-modified are the
-            # baseline now. If they already are the new text, the unchanged branch
-            # below finishes; if not, the replace below builds on this baseline.
-            await _record_written(db, row, page.last_modified, sha256(page.text.encode()), now)
-        if page is None:
-            if row.recorded_last_modified is not None:
-                return await _conflict(db, row, "deleted", "deleted outside Beacon", now)
-            await _write_ahead(db, row, digest)
-            stamp = await kb.create(path, text)
-            outcome: Outcome = "created"
-        else:
-            if row.recorded_last_modified is None:
-                return await _conflict(
-                    db, row, "edited", "a page Beacon did not write is in the way", now
-                )
-            if page.last_modified != row.recorded_last_modified:
-                return await _conflict(db, row, "edited", "edited outside Beacon", now)
-            if row.content_sha256 == digest:
-                # Nothing is pending: the page is exactly Beacon's last write.
-                writes.set_state(row, "ok", now)
-                row.last_error, row.attempt_sha256 = None, None
-                return GuardResult("unchanged", None, row)
-            await _write_ahead(db, row, digest)
-            stamp = await kb.replace(path, text, row.recorded_last_modified)
-            outcome = "replaced"
+        sent = await _send(db, kb, row, path, text, digest, now)
     except KbConflict as exc:
         # Someone wrote in the same instant (the read-back differed).
         return await _conflict(db, row, "edited", str(exc), now)
     except KbError as exc:
-        # The KB is down or answered oddly: try again next cycle.
-        writes.set_state(row, "error", now)
-        row.last_error = str(exc)[:500]
-        audit.record(
-            db,
-            writes.WRITER,
-            writes.WRITE,
-            target=path,
-            payload={"error": row.last_error},
-            outcome="error",
-            # Not the error text: it can carry the KB's address or its answer.
-            detail=audit.detail("kb error, retried next cycle"),
-        )
-        return GuardResult("error", row.last_error, row)
+        return _kb_error(db, row, path, exc, now)
+    if isinstance(sent, GuardResult):
+        return sent
+    await _record_written(db, row, sent.stamp, digest, now)
+    return GuardResult(sent.outcome, None, row)
 
-    await _record_written(db, row, stamp, digest, now)
-    return GuardResult(outcome, None, row)
+
+@dataclass(frozen=True)
+class _Sent:
+    """The KB took the new text: how (created or replaced), and the page's
+    new last-modified stamp."""
+
+    outcome: Outcome
+    stamp: int
+
+
+async def _new_row(
+    db: AsyncSession, path: str, *, project_id: str, kind: str, day: date | None, now: datetime
+) -> KbWrite:
+    """The guard's first record of a page it is about to write."""
+    row = KbWrite(
+        path=path,
+        project_id=project_id,
+        kind=kind,
+        day=day,
+        state="ok",
+        state_changed_at=now,
+        withheld_count=0,
+        private_left_out=0,
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+def _refuse_secrets(db: AsyncSession, row: KbWrite, path: str, text: str) -> GuardResult | None:
+    """The ``refused`` result (audited) when the page matches a secret rule,
+    else None."""
+    rule = secret_scan.scan([text])
+    if rule is None:
+        return None
+    reason = f"the page matched the secret rule {rule.name!r}"
+    row.last_error = reason
+    audit.record(
+        db,
+        writes.WRITER,
+        writes.WRITE,
+        target=path,
+        payload={"refused": reason},
+        outcome="refused",
+        detail=audit.detail(f"refused: matched secret rule {rule.name}"),
+    )
+    return GuardResult("refused", reason, row)
+
+
+async def _send(
+    db: AsyncSession,
+    kb: KnowledgeBase,
+    row: KbWrite,
+    path: str,
+    text: str,
+    digest: str,
+    now: datetime,
+) -> _Sent | GuardResult:
+    """Read the live page and, if it is still Beacon's, create or replace it.
+    Returns what was sent, or the final result when nothing may be (a
+    conflict, or the page is unchanged). KB errors reach the caller."""
+    page = await kb.read(path)
+    if page is not None and _is_our_unconfirmed_write(row, page, digest):
+        # The interrupted write landed: its bytes and last-modified are the
+        # baseline now. If they already are the new text, the unchanged branch
+        # below finishes; if not, the replace below builds on this baseline.
+        await _record_written(db, row, page.last_modified, sha256(page.text.encode()), now)
+    if page is None:
+        if row.recorded_last_modified is not None:
+            return await _conflict(db, row, "deleted", "deleted outside Beacon", now)
+        await _write_ahead(db, row, digest)
+        stamp = await kb.create(path, text)
+        return _Sent("created", stamp)
+    if row.recorded_last_modified is None:
+        return await _conflict(db, row, "edited", "a page Beacon did not write is in the way", now)
+    if page.last_modified != row.recorded_last_modified:
+        return await _conflict(db, row, "edited", "edited outside Beacon", now)
+    if row.content_sha256 == digest:
+        # Nothing is pending: the page is exactly Beacon's last write.
+        writes.set_state(row, "ok", now)
+        row.last_error, row.attempt_sha256 = None, None
+        return GuardResult("unchanged", None, row)
+    await _write_ahead(db, row, digest)
+    stamp = await kb.replace(path, text, row.recorded_last_modified)
+    return _Sent("replaced", stamp)
+
+
+def _kb_error(
+    db: AsyncSession, row: KbWrite, path: str, exc: KbError, now: datetime
+) -> GuardResult:
+    """The KB is down or answered oddly: mark the row, audit it, and try
+    again next cycle."""
+    writes.set_state(row, "error", now)
+    row.last_error = str(exc)[:500]
+    audit.record(
+        db,
+        writes.WRITER,
+        writes.WRITE,
+        target=path,
+        payload={"error": row.last_error},
+        outcome="error",
+        # Not the error text: it can carry the KB's address or its answer.
+        detail=audit.detail("kb error, retried next cycle"),
+    )
+    return GuardResult("error", row.last_error, row)
 
 
 def _is_our_unconfirmed_write(row: KbWrite, page: Page, digest: str) -> bool:
