@@ -14,7 +14,8 @@ drain:
   signal to the agent's group never reaches it; stopping it signals its
   whole group.
 * Windows: ``CREATE_NEW_PROCESS_GROUP`` (so ``CTRL_BREAK_EVENT`` can be sent
-  to it) and ``CREATE_BREAKAWAY_FROM_JOB`` (so the Scheduled Task's job
+  to it, by a helper on its console: see ``winbreak.py``)
+  and ``CREATE_BREAKAWAY_FROM_JOB`` (so the Scheduled Task's job
   object, which is killed when the task restarts, does not take it along).
   If the job forbids breakaway, the spawn is retried without it and the
   agent reports ``orphan_on_restart`` in its hello.
@@ -156,15 +157,20 @@ def _windows_pid_alive(pid: int) -> bool:
         kernel32.CloseHandle(handle)
 
 
-def interrupt(pid: int) -> None:
+async def interrupt(pid: int) -> None:
     """The polite stop: SIGINT to the group (POSIX), CTRL_BREAK (Windows)."""
+    # Literal ``sys.platform`` tests (not IS_WINDOWS): mypy narrows on
+    # these, so each OS type-checks only the calls it really has.
+    if sys.platform == "win32":
+        # Not os.kill: the run is on a console of its own, which an event
+        # sent from here never reaches (see winbreak.py).
+        found = await run_capture([sys.executable, "-m", "beacon_agent.winbreak", str(pid)])
+        if found is None or found[0] != 0:
+            why = found[1].strip() if found is not None else "the helper did not run"
+            log.warning("cannot send CTRL_BREAK to %s: %s", pid, why)
+        return
     with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-        # Literal ``sys.platform`` tests (not IS_WINDOWS): mypy narrows on
-        # these, so each OS type-checks only the calls it really has.
-        if sys.platform == "win32":
-            os.kill(pid, signal.CTRL_BREAK_EVENT)
-        else:
-            os.killpg(pid, signal.SIGINT)
+        os.killpg(pid, signal.SIGINT)
 
 
 def terminate(pid: int) -> None:
@@ -218,7 +224,7 @@ async def wait_gone(pid: int, seconds: float, proc: asyncio.subprocess.Process |
 
 async def stop(pid: int, grace_s: float, proc: asyncio.subprocess.Process | None = None) -> None:
     """Interrupt, then after ``grace_s`` terminate, then after 5 s more kill."""
-    interrupt(pid)
+    await interrupt(pid)
     if await wait_gone(pid, grace_s, proc):
         return
     terminate(pid)

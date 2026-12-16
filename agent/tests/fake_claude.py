@@ -7,7 +7,7 @@
 Headless prompts steer it: ``SLEEP n`` runs for n seconds, ``FAIL`` ends
 with an error result. Every invocation is appended to $FAKE_CLAUDE_LOG as
 one JSON line (argv, cwd, the prompt or the lines typed in).
-FAKE_CLAUDE_IGNORE_INT=1 makes it ignore SIGINT (so a stop must escalate);
+FAKE_CLAUDE_IGNORE_INT=1 makes it ignore SIGINT and CTRL_BREAK (so a stop must escalate);
 FAKE_CLAUDE_OLD=1 makes --help look like a claude without --session-id.
 """
 
@@ -47,8 +47,12 @@ def headless(argv: list) -> int:
     signal.signal(signal.SIGTERM, on_term)
     if os.environ.get("FAKE_CLAUDE_IGNORE_INT") == "1":
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-    if sys.platform == "win32" and hasattr(signal, "SIGBREAK"):
-        signal.signal(signal.SIGBREAK, lambda s, f: sys.exit(130))
+        if sys.platform == "win32":
+            signal.signal(signal.SIGBREAK, signal.SIG_IGN)
+    elif sys.platform == "win32":
+        # The agent interrupts with CTRL_BREAK on Windows: the same polite
+        # stop as SIGINT, so it ends the same way (KeyboardInterrupt below).
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
     emit({"type": "system", "subtype": "init", "session_id": session})
 
     try:

@@ -302,12 +302,21 @@ def test_stop_interrupts_then_terminates(
 
     for path in (tmp_path / "False", tmp_path / "True"):
         path.mkdir()
+    # The interrupt (SIGINT, or CTRL_BREAK on Windows) reaches claude, which
+    # writes its own result and exits with its own code.
     stopped, exits = run(scenario(False))
-    assert stopped["exit_code"] == (130 if sys.platform != "win32" else stopped["exit_code"])
+    assert stopped["exit_code"] == 130
     assert exits[0]["result_text"] == "interrupted"
+    # It ignores the interrupt, so the stop escalates. SIGTERM is Claude
+    # Code's SessionEnd path; Windows has only TerminateProcess, which ends
+    # the process (exit code 1) before it can write anything.
     stopped, exits = run(scenario(True))
-    if sys.platform != "win32":
-        assert stopped["exit_code"] == 143  # SIGTERM, Claude Code's SessionEnd path
+    if sys.platform == "win32":
+        assert stopped["exit_code"] == 1
+        assert "result_text" not in exits[0]
+    else:
+        assert stopped["exit_code"] == 143
+        assert exits[0]["result_text"] == "terminated"
 
 
 def test_unknown_sessions_are_not_managed(tmp_path: Path, fake_claude: Path) -> None:
