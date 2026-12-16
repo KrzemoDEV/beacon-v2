@@ -36,7 +36,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.kb import events, frontmatter, paths, share, writes
-from beacon.kb.base import KbError, KnowledgeBase, PageMeta
+from beacon.kb.base import KbError, KnowledgeBase, Page, PageMeta
 from beacon.ledger import append
 from beacon.ledger.digest import clean
 from beacon.models import (
@@ -139,24 +139,32 @@ def _metadata_only(row: KbPage, meta: PageMeta, project_id: str | None, now: dat
         _set_shared(row, None, now)
 
 
-async def _index_page(
+async def _read_bodies(kb: KnowledgeBase, metas: list[PageMeta]) -> dict[str, Page]:
+    """The bodies of these pages, by path. One that cannot be read is logged
+    and left out; so is one removed between the listing and the read."""
+    bodies: dict[str, Page] = {}
+    for meta in metas:
+        try:
+            page = await kb.read(meta.path)
+        except KbError as exc:
+            log.warning("KB poll: skipped %s: %s", meta.path, exc)
+            continue
+        if page is not None:
+            bodies[meta.path] = page
+    return bodies
+
+
+def _index_page(
     db: AsyncSession,
-    kb: KnowledgeBase,
+    page: Page,
     row: KbPage | None,
     meta: PageMeta,
     linked: Linked,
     now: datetime,
     report: PollReport,
-) -> KbPage | None:
-    """Read one page of a linked project and store what it says. Returns
-    the row (new or updated); None when the page could not be read."""
-    try:
-        page = await kb.read(meta.path)
-    except KbError as exc:
-        log.warning("KB poll: skipped %s: %s", meta.path, exc)
-        return None
-    if page is None:
-        return None  # removed between the listing and the read
+) -> KbPage:
+    """Store what one page of a linked project says. Returns the row (new
+    or updated)."""
     report.read += 1
     kind = paths.kind_of(meta.path, linked.kb_path)
     try:
@@ -189,14 +197,52 @@ async def _index_page(
     return row
 
 
+def _needs_read(row: KbPage | None, meta: PageMeta, project_id: str) -> bool:
+    """Whether a page of a linked project must be read: new, changed,
+    newly linked, back from deleted, or due a share pass."""
+    return not (
+        row is not None
+        and row.content_sha256 is not None
+        and row.project_id == project_id
+        and row.last_modified == meta.last_modified
+        and row.deleted_at is None
+        and not _needs_share_pass(row)
+    )
+
+
+def _body_owner(meta: PageMeta, owner_of: dict[str, str]) -> str | None:
+    """The linked project whose page body Beacon reads; None for a page
+    kept as metadata only."""
+    project_id = paths.owner(meta.path, owner_of)
+    return None if project_id is None or paths.is_owned(meta.path) else project_id
+
+
+async def _pages_to_read(db: AsyncSession, listing: list[PageMeta]) -> list[PageMeta]:
+    owner_of = {p.kb_path: p.project_id for p in await linked_projects(db)}
+    rows = {row.path: row for row in await db.scalars(select(KbPage))}
+    return [
+        meta
+        for meta in listing
+        if (project_id := _body_owner(meta, owner_of)) is not None
+        and _needs_read(rows.get(meta.path), meta, project_id)
+    ]
+
+
 async def poll(db: AsyncSession, kb: KnowledgeBase, *, now: datetime) -> PollReport:
-    """One poll. Writes to ``db`` only; the caller commits."""
+    """One poll. Writes to ``db`` only; the caller commits.
+
+    No transaction is open while the KB answers (a project delete's DDL
+    would wait for it, and every reader of ``projects`` behind the DDL): the
+    listing comes first, a short read decides which bodies to fetch and
+    ends, the bodies are fetched, and only then is anything written, from a
+    fresh read. A page that changed in between is read at the next poll.
+    """
     report = PollReport()
-    state = await sync_state(db)
-    state.last_poll_at = now
     try:
         listing = await kb.list_pages()
     except KbError as exc:
+        state = await sync_state(db)
+        state.last_poll_at = now
         report.error = str(exc)[:500]
         state.last_error = report.error
         log.warning("KB poll failed: %s", report.error)
@@ -204,6 +250,14 @@ async def poll(db: AsyncSession, kb: KnowledgeBase, *, now: datetime) -> PollRep
         return report
     report.listed = len(listing)
 
+    to_read = await _pages_to_read(db, listing)
+    # Ends the read (nothing of the poll's is written yet): no snapshot or
+    # lock is held while the pages are fetched.
+    await db.commit()
+    bodies = await _read_bodies(kb, to_read)
+
+    state = await sync_state(db)
+    state.last_poll_at = now
     projects = await linked_projects(db)
     owner_of = {p.kb_path: p.project_id for p in projects}
     by_id = {p.project_id: p for p in projects}
@@ -211,13 +265,14 @@ async def poll(db: AsyncSession, kb: KnowledgeBase, *, now: datetime) -> PollRep
 
     for meta in listing:
         row = rows.get(meta.path)
-        project_id = paths.owner(meta.path, owner_of)
-        if project_id is None or paths.is_owned(meta.path):
+        project_id = _body_owner(meta, owner_of)
+        if project_id is None:
+            owner = paths.owner(meta.path, owner_of)
             if row is None:
                 db.add(
                     KbPage(
                         path=meta.path,
-                        project_id=project_id,
+                        project_id=owner,
                         kind="other",
                         last_modified=meta.last_modified,
                         size=meta.size,
@@ -225,25 +280,17 @@ async def poll(db: AsyncSession, kb: KnowledgeBase, *, now: datetime) -> PollRep
                     )
                 )
             else:
-                _metadata_only(row, meta, project_id, now)
+                _metadata_only(row, meta, owner, now)
             continue
-        if (
-            row is not None
-            and row.content_sha256 is not None
-            and row.project_id == project_id
-            and row.last_modified == meta.last_modified
-            and row.deleted_at is None
-            and not _needs_share_pass(row)
-        ):
-            continue  # unchanged: no read
+        page = bodies.get(meta.path)
+        if page is None or not _needs_read(row, meta, project_id):
+            continue  # unchanged, or not fetched (unreadable, or changed since)
         linked = by_id[project_id]
         # The first read after a page joins a project is its baseline: a
         # status seen for the first time is not a change.
         baseline = row is None or row.content_sha256 is None or row.project_id != project_id
         old_status = None if baseline or row is None else row.status
-        indexed = await _index_page(db, kb, row, meta, linked, now, report)
-        if indexed is None:
-            continue
+        indexed = _index_page(db, page, row, meta, linked, now, report)
         rows[meta.path] = indexed
         new_status = indexed.status
         if indexed.kind == "adr" and old_status and new_status and old_status != new_status:

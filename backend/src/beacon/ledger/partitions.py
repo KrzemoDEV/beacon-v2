@@ -21,17 +21,23 @@ the one that covers ``project_id`` in ``FOR VALUES IN (...)``.
 
 **Locks.** Creating or dropping a partition takes a strong lock on the
 parent table until the transaction commits, briefly blocking reads of every
-project's ledger. Project create/delete and the nightly job are rare and
-short, so that is accepted; nothing on the append path does DDL except the
-very first append to a project that predates the ledger.
+project's ledger (a drop also locks ``projects``, for the foreign key). A
+request waiting for such a lock makes every later reader queue behind it,
+so the project listeners take their table locks first, in short tries with
+pauses between them (``_lock_for_ddl``), and give up after
+``projects.LOCK_WAIT_SECONDS``. Nothing on the append path does DDL except
+the very first append to a project that predates the ledger.
 """
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from time import monotonic
 
 from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, projects
@@ -46,6 +52,20 @@ DAY_PARTITION = re.compile(r"^ephemeral_d_(\d{8})$")
 DAYS_AHEAD = 7
 # The tables partitioned per project, in the order of project_partition_names.
 PARENTS = ("ledger", "ledger_current")
+
+# The table locks of a project's partition DDL (verified in pg_locks): a
+# CREATE ... PARTITION OF locks the parents and, for the foreign key it
+# clones, blocks writes to ``projects``; a DETACH + DROP locks all three.
+# ONLY: the parents alone; the DDL locks the one partition it touches.
+CREATE_LOCKS = (
+    "LOCK TABLE ONLY ledger, ONLY ledger_current IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE projects IN SHARE ROW EXCLUSIVE MODE",
+)
+DROP_LOCKS = ("LOCK TABLE ONLY ledger, ONLY ledger_current, projects IN ACCESS EXCLUSIVE MODE",)
+# One try waits this long; between tries the lock is not asked for at all,
+# so the readers that queued behind the try go ahead.
+LOCK_TRY = "50ms"
+LOCK_PAUSE_SECONDS = 0.2
 
 
 def project_partition_names(partition_no: int) -> tuple[str, str]:
@@ -73,6 +93,36 @@ async def _run_ddl(db: AsyncSession, template: str, *args: str) -> None:
     assert isinstance(statement, str)
     connection = await db.connection()
     await connection.exec_driver_sql(statement)
+
+
+async def _lock_for_ddl(db: AsyncSession, statements: tuple[str, ...]) -> None:
+    """Take the table locks of the DDL that follows, without making every
+    reader of those tables wait while we do.
+
+    A lock request that waits is queued, and every later request for the
+    same table queues behind it, even a plain read: one DDL waiting for a
+    slow job's read would stall every hook from every machine. So each try
+    waits ``LOCK_TRY`` at most (a savepoint undoes a failed one), with a
+    pause between tries, until ``projects.LOCK_WAIT_SECONDS`` have passed;
+    then the last refusal is raised (the caller answers 409).
+    """
+    previous = await db.scalar(text("SELECT current_setting('lock_timeout')"))
+    deadline = monotonic() + projects.LOCK_WAIT_SECONDS
+    # set_config(..., true) is SET LOCAL with a bind parameter.
+    await db.execute(text("SELECT set_config('lock_timeout', :t, true)"), {"t": LOCK_TRY})
+    while True:
+        try:
+            async with db.begin_nested():
+                for statement in statements:
+                    await db.execute(text(statement))
+            break
+        except DBAPIError as err:
+            if projects.sqlstate(err) != projects.LOCK_NOT_AVAILABLE:
+                raise
+            if monotonic() >= deadline:
+                raise
+        await asyncio.sleep(LOCK_PAUSE_SECONDS)
+    await db.execute(text("SELECT set_config('lock_timeout', :t, true)"), {"t": previous})
 
 
 async def _exists(db: AsyncSession, name: str) -> bool:
@@ -115,11 +165,16 @@ async def ensure_project_partitions(db: AsyncSession, project_id: str) -> int:
 async def drop_project_partitions(db: AsyncSession, project_id: str) -> bool:
     """Drop the project's partitions and counter, and its ephemeral rows.
     False when it had none."""
+    # The counter row first, then the table locks: an append locks this row
+    # and then reads the ledger, so the other order would deadlock with it.
     partition_no = await db.scalar(
-        select(LedgerCounter.partition_no).where(LedgerCounter.project_id == project_id)
+        select(LedgerCounter.partition_no)
+        .where(LedgerCounter.project_id == project_id)
+        .with_for_update()
     )
     if partition_no is None:
         return False
+    await _lock_for_ddl(db, DROP_LOCKS)
     for parent, name in zip(PARENTS, project_partition_names(partition_no), strict=True):
         if await _exists(db, name):
             # DETACH first: the partition becomes a plain table, so DROP
@@ -289,6 +344,7 @@ async def maintain(
 
 @projects.on_created
 async def _on_project_created(db: AsyncSession, project: Project) -> None:
+    await _lock_for_ddl(db, CREATE_LOCKS)
     await ensure_project_partitions(db, project.project_id)
 
 

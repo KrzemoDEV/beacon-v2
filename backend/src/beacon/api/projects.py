@@ -15,6 +15,7 @@ from sqlalchemy import exists, select
 from beacon import projects
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal
 from beacon.api.kb import Kb
+from beacon.api.params import UrlText
 from beacon.api.schemas import StatusCounts
 from beacon.domain.status import MAX_STALE_AFTER_SECONDS, MIN_STALE_AFTER_SECONDS
 from beacon.kb import link
@@ -146,8 +147,9 @@ async def create_project(body: ProjectCreate, db: Db, actor: HumanPrincipal, kb:
     kb_path = None
     if body.kb_path is not None:
         # Checked against the KB itself: 409 when the KB link is off, 422
-        # for a path that does not exist or overlaps another project's.
-        kb_path = await link.check_kb_path(db, kb, body.kb_path)
+        # for a path that does not exist. Overlap with another project's is
+        # checked by the service, under its lock (also a 422).
+        kb_path = await link.check_kb_path(kb, body.kb_path)
     project = await projects.create_project(
         db, actor, slug=body.slug, name=body.name, kb_path=kb_path
     )
@@ -162,21 +164,23 @@ async def create_project(body: ProjectCreate, db: Db, actor: HumanPrincipal, kb:
 
 
 @router.get("/projects/{slug}", response_model=ProjectOut)
-async def get_project(slug: str, db: Db) -> ProjectOut:
+async def get_project(slug: UrlText, db: Db) -> ProjectOut:
     return await _out(db, await projects.get_by_slug(db, slug))
 
 
 @router.patch("/projects/{slug}", response_model=ProjectOut)
 async def update_project(
-    slug: str, body: ProjectPatch, db: Db, actor: HumanPrincipal, kb: Kb
+    slug: UrlText, body: ProjectPatch, db: Db, actor: HumanPrincipal, kb: Kb
 ) -> ProjectOut:
     kb_path = None
     if body.kb_path is not None:
         current = await projects.get_by_slug(db, slug)
-        if body.kb_path != current.kb_path:
-            kb_path = await link.check_kb_path(
-                db, kb, body.kb_path, except_project=current.project_id
-            )
+        changed = body.kb_path != current.kb_path
+        # End the read before the KB is asked: a project delete's DDL waits
+        # for every open transaction that has read ``projects``.
+        await db.rollback()
+        if changed:
+            kb_path = await link.check_kb_path(kb, body.kb_path)
     # model_fields_set: the fields the client actually sent, which is how
     # "kb_path: null" (clear it) differs from no kb_path at all (keep it).
     # Clearing needs no KB: unlinking works even with the KB link off.
@@ -197,14 +201,14 @@ async def update_project(
 
 
 @router.post("/projects/{slug}/archive", response_model=ProjectOut)
-async def archive_project(slug: str, db: Db, actor: HumanPrincipal) -> ProjectOut:
+async def archive_project(slug: UrlText, db: Db, actor: HumanPrincipal) -> ProjectOut:
     project = await projects.archive_project(db, actor, slug)
     await db.commit()
     return await _out(db, project)
 
 
 @router.post("/projects/{slug}/unarchive", response_model=ProjectOut)
-async def unarchive_project(slug: str, db: Db, actor: HumanPrincipal) -> ProjectOut:
+async def unarchive_project(slug: UrlText, db: Db, actor: HumanPrincipal) -> ProjectOut:
     project = await projects.unarchive_project(db, actor, slug)
     await db.commit()
     return await _out(db, project)
@@ -212,14 +216,14 @@ async def unarchive_project(slug: str, db: Db, actor: HumanPrincipal) -> Project
 
 @router.delete("/projects/{slug}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_project(
-    slug: str, db: Db, actor: HumanPrincipal, confirm: Annotated[str, Query()] = ""
+    slug: UrlText, db: Db, actor: HumanPrincipal, confirm: Annotated[UrlText, Query()] = ""
 ) -> None:
     await projects.delete_project(db, actor, slug, confirm=confirm)
     await db.commit()
 
 
 @router.post("/projects/{slug}/repos", response_model=ProjectOut)
-async def add_repo(slug: str, body: RepoAdd, db: Db, actor: HumanPrincipal) -> ProjectOut:
+async def add_repo(slug: UrlText, body: RepoAdd, db: Db, actor: HumanPrincipal) -> ProjectOut:
     await projects.add_repo(db, actor, slug, body.remote_url)
     await db.commit()
     return await _out(db, await projects.get_by_slug(db, slug))
@@ -227,7 +231,7 @@ async def add_repo(slug: str, body: RepoAdd, db: Db, actor: HumanPrincipal) -> P
 
 @router.delete("/projects/{slug}/repos", response_model=ProjectOut)
 async def remove_repo(
-    slug: str, db: Db, actor: HumanPrincipal, remote: Annotated[str, Query(max_length=500)]
+    slug: UrlText, db: Db, actor: HumanPrincipal, remote: Annotated[UrlText, Query(max_length=500)]
 ) -> ProjectOut:
     await projects.remove_repo(db, actor, slug, remote)
     await db.commit()

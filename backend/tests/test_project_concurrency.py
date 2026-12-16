@@ -1,4 +1,4 @@
-"""Creating projects and attaching repositories under real concurrency.
+"""Creating, changing and deleting projects under real concurrency.
 
 Every create path checks for a duplicate before it inserts. Two requests that
 both pass the check before either inserts must still end in the same clean
@@ -6,24 +6,37 @@ refusal the sequential duplicate gets, never a 500 from the unique index. As
 in ``test_enroll_concurrency``, an async client talks to the app in-process,
 so each request has its own connection and transaction, and a barrier holds
 both inside their transactions until both have checked.
+
+A project delete (and a create) runs partition DDL, which takes table locks
+on ``projects`` and ``ledger``. The tests at the end hold another request at
+a fixed point, with its row lock or its read taken, and check that the two
+end in answers, never in a deadlock's 500 or a stall of everyone else.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx2
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
+from beacon.api import events as events_api
 from beacon.config import Settings
-from beacon.models import AuditEntry, Project, ProjectRepo
+from beacon.domain.tasks import TaskStatus
+from beacon.models import AgentSession, AuditEntry, Event, Project, ProjectRepo, Task
+from tests import board_helpers
+from tests.conftest import auth_for, make_event
 from tests.kb_helpers import seeded_kb
 from tests.test_enroll_concurrency import run
 
 REMOTE = "github.com/example/demo"
+REMOTE_URL = f"https://{REMOTE}.git"
+OTHER_URL = "https://github.com/example/other.git"
 
 
 def hold_writes_until_both_arrive(monkeypatch: pytest.MonkeyPatch, kind: type) -> None:
@@ -326,5 +339,297 @@ def test_two_projects_linking_nested_kb_paths_at_once_link_one_of_them(
                 await db.scalars(select(Project.slug).where(Project.kb_path.is_not(None)))
             )
         assert linked == [winner["slug"]]
+
+    run(settings, scenario)
+
+
+def test_a_create_and_an_update_with_nested_kb_paths_link_one_of_them(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mix the lock order in ``_claim_kb_path`` is written for: a create
+    (which also runs partition DDL) against a KB path change."""
+
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        app.state.kb = seeded_kb().kb(writable=False)
+        assert (await create(client, "a")).status_code == 201
+        enter_together(monkeypatch, "create_project", "update_project")
+
+        created, updated = await asyncio.gather(
+            create(client, "b", kb_path="projects/demo/20-Research"),
+            client.patch("/api/projects/a", json={"kb_path": "projects/demo"}),
+        )
+
+        # Either may win; the other gets the refusal it would get a moment later.
+        assert sorted([created.status_code, updated.status_code]) in ([200, 422], [201, 422])
+        winner = "b" if created.status_code == 201 else "a"
+        async with app.state.session_factory() as db:
+            linked = list(
+                await db.scalars(select(Project.slug).where(Project.kb_path.is_not(None)))
+            )
+        assert linked == [winner]
+
+    run(settings, scenario)
+
+
+# --- delete and create against other writers ----------------------------------
+
+# Connections of this test database that wait for a lock right now.
+LOCK_WAITS = (
+    "SELECT count(*) FROM pg_stat_activity "
+    "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+)
+
+
+class Gate:
+    """Holds the first call of a function until ``release()``; ``arrived()``
+    returns once that call is waiting (inside its request's transaction)."""
+
+    def __init__(self) -> None:
+        self._reached = asyncio.Event()
+        self._released = asyncio.Event()
+
+    async def hold(self) -> None:
+        if self._reached.is_set():
+            return  # only the first call
+        self._reached.set()
+        async with asyncio.timeout(10):
+            await self._released.wait()
+
+    async def arrived(self) -> None:
+        async with asyncio.timeout(10):
+            await self._reached.wait()
+
+    def release(self) -> None:
+        self._released.set()
+
+
+def hold_first_call(monkeypatch: pytest.MonkeyPatch, module: Any, name: str) -> Gate:
+    gate = Gate()
+    real = getattr(module, name)
+
+    async def held(*args: Any, **kwargs: Any) -> Any:
+        await gate.hold()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, held)
+    return gate
+
+
+async def until_finished_or_waiting(app: Any, request: "asyncio.Task[Any]") -> None:
+    """Return once ``request`` has finished or some connection waits for a
+    lock. A deadline, not a sleep, decides the order."""
+    deadline = time.monotonic() + 10
+    async with app.state.session_factory() as db:
+        while not request.done():
+            waiting = await db.scalar(text(LOCK_WAITS))
+            # A new transaction each round: pg_stat_activity is read once per transaction.
+            await db.rollback()
+            if waiting:
+                return
+            assert time.monotonic() < deadline, "the request neither finished nor waited"
+            await asyncio.sleep(0.02)
+
+
+@asynccontextmanager
+async def a_long_read_of(app: Any, table: str) -> AsyncIterator[None]:
+    """Another connection that has read ``table`` and keeps its transaction
+    open (a slow job, say): it holds the lightest lock there is on it."""
+    async with app.state.session_factory() as reader:
+        await reader.execute(text(f"SELECT 1 FROM {table} LIMIT 1"))
+        yield
+        await reader.rollback()
+
+
+async def post_event(client: httpx2.AsyncClient, remote: str, session_id: str) -> httpx2.Response:
+    event = make_event(git_remote=remote, session_id=session_id)
+    return await client.post("/events", json=event, headers=auth_for(event))
+
+
+async def project_with_a_session(client: httpx2.AsyncClient, slug: str, remote: str) -> str:
+    """A project owning ``remote``, and a session of it that has reported."""
+    project_id: str = (await create(client, slug)).json()["project_id"]
+    added = await client.post(f"/api/projects/{slug}/repos", json={"remote_url": remote})
+    assert added.status_code == 200, added.text
+    assert (await post_event(client, remote, f"session-{slug}")).status_code == 204
+    return project_id
+
+
+async def project_of(app: Any, session_id: str) -> str | None:
+    async with app.state.session_factory() as db:
+        project_id = await db.scalar(
+            select(AgentSession.project_id).where(AgentSession.session_id == session_id)
+        )
+    return project_id
+
+
+def test_a_delete_waits_for_an_event_that_holds_its_session(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The event has written its session row and is about to read
+    ``projects``. The delete takes that row before its table locks, so it
+    waits for the event instead of the two waiting for each other."""
+
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        await project_with_a_session(client, "demo", REMOTE_URL)
+        gate = hold_first_call(monkeypatch, events_api, "announce")
+        ingest = asyncio.create_task(post_event(client, REMOTE_URL, "session-demo"))
+        await gate.arrived()
+        deleting = asyncio.create_task(delete(client, "demo"))
+        await until_finished_or_waiting(app, deleting)
+        gate.release()
+
+        ingested, deleted = await ingest, await deleting
+
+        assert (ingested.status_code, deleted.status_code) == (204, 204), deleted.text
+        assert await project_of(app, "session-demo") is None
+
+    run(settings, scenario)
+
+
+def test_an_event_waits_for_a_delete_that_holds_its_session(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other order: the delete has unlinked the session (row locked)
+    and not committed yet when the session's next event arrives."""
+
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        await project_with_a_session(client, "demo", REMOTE_URL)
+        gate = hold_first_call(monkeypatch, projects, "_announce_sessions")
+        deleting = asyncio.create_task(delete(client, "demo"))
+        await gate.arrived()
+        ingest = asyncio.create_task(post_event(client, REMOTE_URL, "session-demo"))
+        await until_finished_or_waiting(app, ingest)
+        gate.release()
+
+        deleted, ingested = await deleting, await ingest
+
+        assert (deleted.status_code, ingested.status_code) == (204, 204), ingested.text
+        # Stored, for a session that now belongs to no project.
+        assert await project_of(app, "session-demo") is None
+        async with app.state.session_factory() as db:
+            events = list(await db.scalars(select(Event.session_id)))
+        assert events == ["session-demo", "session-demo"]
+
+    run(settings, scenario)
+
+
+def test_a_delete_during_an_assign_is_refused_for_the_open_task(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The assign holds the task row and is about to read ``projects``. The
+    delete waits for the row, then finds the task assigned: still open."""
+
+    async def setup(client: httpx2.AsyncClient, app: Any) -> None:
+        assert (await create(client, "demo")).status_code == 201
+
+    run(settings, setup)
+    [(project_id,)] = board_helpers.fetch(settings, "SELECT project_id FROM projects")
+    board_helpers.add_session(settings, "s1", project_id=project_id)
+    task_id = board_helpers.create(settings, project_id=project_id)
+
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        gate = hold_first_call(monkeypatch, projects, "stale_after_for")
+        assigning = asyncio.create_task(
+            client.post(f"/api/tasks/{task_id}/assign", json={"session_id": "s1"})
+        )
+        await gate.arrived()
+        deleting = asyncio.create_task(delete(client, "demo"))
+        await until_finished_or_waiting(app, deleting)
+        gate.release()
+
+        assigned, deleted = await assigning, await deleting
+
+        assert assigned.status_code == 200, assigned.text
+        assert deleted.status_code == 409, deleted.text
+        assert deleted.json()["code"] == "project_has_open_tasks"
+        async with app.state.session_factory() as db:
+            task = await db.get_one(Task, task_id)
+        assert (task.project_id, task.status) == (project_id, TaskStatus.ASSIGNED)
+
+    run(settings, scenario)
+
+
+def test_a_create_with_a_kb_path_and_a_delete_at_once_both_succeed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The create has checked its KB path and waits to enter the service
+    while a delete runs: the check must not leave it holding a read of
+    ``projects``, which the delete's DDL would wait for."""
+
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        app.state.kb = seeded_kb().kb(writable=False)
+        assert (await create(client, "old")).status_code == 201
+        gate = hold_first_call(monkeypatch, projects, "create_project")
+        creating = asyncio.create_task(create(client, "new", kb_path="projects/demo"))
+        await gate.arrived()
+        deleting = asyncio.create_task(delete(client, "old"))
+        await until_finished_or_waiting(app, deleting)
+        gate.release()
+
+        created, deleted = await creating, await deleting
+
+        assert (created.status_code, deleted.status_code) == (201, 204), created.text
+        assert created.json()["kb_path"] == "projects/demo"
+
+    run(settings, scenario)
+
+
+def test_a_delete_behind_a_long_read_answers_busy_and_events_go_on(
+    settings: Settings,
+) -> None:
+    """While the delete waits for its table locks, no other request may
+    queue behind it: hooks from every machine read ``projects``."""
+
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        await project_with_a_session(client, "demo", REMOTE_URL)
+        await project_with_a_session(client, "other", OTHER_URL)
+        async with a_long_read_of(app, "projects"):
+            started = time.monotonic()
+            deleting = asyncio.create_task(delete(client, "demo"))
+            await until_finished_or_waiting(app, deleting)
+
+            sent = time.monotonic()
+            async with asyncio.timeout(5):
+                ingested = await post_event(client, OTHER_URL, "session-other")
+            assert ingested.status_code == 204
+            assert time.monotonic() - sent < 1
+
+            async with asyncio.timeout(10):
+                deleted = await deleting
+            assert time.monotonic() - started < projects.LOCK_WAIT_SECONDS + 2
+
+        assert deleted.status_code == 409, deleted.text
+        assert deleted.json()["code"] == "project_busy"
+        # Nothing of it happened: the project and its session's link are there.
+        assert (await client.get("/api/projects/demo")).status_code == 200
+        assert await project_of(app, "session-demo") is not None
+
+    run(settings, scenario)
+
+
+def test_a_create_behind_a_long_ledger_read_answers_busy(settings: Settings) -> None:
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        async with a_long_read_of(app, "ledger"), asyncio.timeout(10):
+            created = await create(client, "new")
+
+        assert created.status_code == 409, created.text
+        assert created.json()["code"] == "project_busy"
+        assert (await client.get("/api/projects/new")).status_code == 404
+
+    run(settings, scenario)
+
+
+def test_a_create_behind_a_short_ledger_read_waits_for_it(settings: Settings) -> None:
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        async with app.state.session_factory() as reader:
+            await reader.execute(text("SELECT 1 FROM ledger LIMIT 1"))
+            creating = asyncio.create_task(create(client, "new", repos=[REMOTE_URL]))
+            await until_finished_or_waiting(app, creating)
+            await reader.rollback()
+
+        created = await creating
+
+        assert created.status_code == 201, created.text
+        assert created.json()["repos"] == [REMOTE]
 
     run(settings, scenario)

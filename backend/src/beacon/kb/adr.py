@@ -462,7 +462,6 @@ async def _entries(db: AsyncSession, request: KbAdrRequest) -> tuple[Entry, Entr
 
 
 async def draft(
-    db: AsyncSession,
     kb: KnowledgeBase,
     project: Project,
     accepted: Entry,
@@ -510,28 +509,26 @@ async def _earlier_page(
 
 
 async def create(
-    db: AsyncSession,
     kb: KnowledgeBase,
     project: Project,
-    request: KbAdrRequest,
+    accepted: Entry,
+    proposal: Entry | None,
     *,
+    entry_id: str,
+    supersedes_ref: str | None,
     today: date,
     panel_url: str | None,
 ) -> tuple[str, int, str | None]:
-    """Create the page; returns (path, number, sha256 of what was written,
-    or None when an earlier attempt's page was adopted)."""
+    """Create the page (KB calls only); returns (path, number, sha256 of
+    what was written, or None when an earlier attempt's page was adopted)."""
     assert project.kb_path is not None
-    accepted, proposal = await _entries(db, request)
-    # Looked up now, not at acceptance: the replaced decision's own page may
-    # have been created since (two acceptances close together).
-    supersedes_ref = await adr_page_of(db, request.project_id, request.supersedes_entry_id)
     for _ in range(NUMBER_TRIES):
         page_paths = {meta.path for meta in await kb.list_pages()}
-        earlier = await _earlier_page(kb, page_paths, project.kb_path, request.entry_id)
+        earlier = await _earlier_page(kb, page_paths, project.kb_path, entry_id)
         if earlier is not None:
             return earlier[0], earlier[1], None
+        # The listing is passed in, so draft() reads only the template.
         planned = await draft(
-            db,
             kb,
             project,
             accepted,
@@ -547,7 +544,6 @@ async def create(
             # The number was taken between the listing and the write (or the
             # read-back differed): list again and take the next one.
             continue
-        request.supersedes_ref = supersedes_ref
         return planned.path, planned.number, guard.sha256(planned.text.encode())
     raise KbError(f"no free ADR number after {NUMBER_TRIES} tries")
 
@@ -561,7 +557,13 @@ async def run_request(
     panel_url: str | None,
 ) -> KbAdrRequest | None:
     """One attempt at a request (the ``kb.create_adr`` job). The caller
-    commits; failures are recorded, never raised, so they commit too."""
+    commits; failures are recorded, never raised, so they commit too.
+
+    Read, then the KB, then write: the read transaction ends before the
+    first KB call, so nothing is held while the KB answers (no row lock, no
+    read of ``projects`` or the ledger, which a project delete's DDL waits
+    for). The request is locked and checked again before the outcome is
+    written."""
     request = await db.get(KbAdrRequest, request_id, with_for_update=True)
     if request is None or request.state != "pending":
         return request  # done, failed, or gone: retries are no-ops
@@ -570,15 +572,38 @@ async def run_request(
         return await _fail(db, request, "the project has no KB path any more", now)
     if kb is None or not kb.writable:
         return await _fail(db, request, "KB writes are off (BEACON_KB_WRITE_URL is not set)", now)
-    request.attempts += 1
     try:
-        path, number, digest = await create(
-            db, kb, project, request, today=now.date(), panel_url=panel_url
-        )
+        accepted, proposal = await _entries(db, request)
     except NotFound as exc:
         return await _fail(db, request, exc.message, now)
+    # Looked up now, not at acceptance: the replaced decision's own page may
+    # have been created since (two acceptances close together).
+    supersedes_ref = await adr_page_of(db, request.project_id, request.supersedes_entry_id)
+    entry_id = request.entry_id
+    # Nothing is written yet: this only ends the read. The rows read stay
+    # loaded (the sessions do not expire them on commit).
+    await db.commit()
+    failure: KbError | None = None
+    try:
+        path, number, digest = await create(
+            kb,
+            project,
+            accepted,
+            proposal,
+            entry_id=entry_id,
+            supersedes_ref=supersedes_ref,
+            today=now.date(),
+            panel_url=panel_url,
+        )
     except KbError as exc:
-        request.error = str(exc)[:500]
+        failure = exc
+
+    request = await db.get(KbAdrRequest, request_id, with_for_update=True, populate_existing=True)
+    if request is None or request.state != "pending":
+        return request  # deleted with its project, or finished by another attempt
+    request.attempts += 1
+    if failure is not None:
+        request.error = str(failure)[:500]
         if request.attempts >= MAX_ATTEMPTS:
             return await _fail(db, request, request.error, now)
         # 1, 2, 4, 8 minutes.
@@ -586,6 +611,7 @@ async def run_request(
         await enqueue(db, request.id, f"attempt-{request.attempts + 1}", delay=delay)
         return request
 
+    request.supersedes_ref = supersedes_ref
     request.state = "created"
     request.kb_ref = path
     request.adr_number = number

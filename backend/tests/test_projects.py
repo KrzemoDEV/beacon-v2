@@ -19,8 +19,8 @@ from beacon.domain.status import SessionStatus
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import Invalid
 from beacon.models import KbPage, Project, Task
-from tests.board_helpers import add_project, add_session, create, run_db
-from tests.conftest import post_event
+from tests.board_helpers import add_project, add_session, create, run_db, task_row
+from tests.conftest import live_stream, post_event
 from tests.ledger_helpers import REMOTE, body, login, s_headers, world
 
 TOKEN_URL = "https://user:tok_SECRET@github.com/Example/Demo.git"
@@ -193,6 +193,62 @@ def test_archive_unarchive_and_typed_confirm_delete(user_client: TestClient) -> 
     assert user_client.get("/api/projects").json() == []
     # The session outlives its project.
     assert _session(user_client)["project_id"] is None
+
+
+def test_a_delete_tells_open_panels_about_the_sessions_it_unlinks(user_client: TestClient) -> None:
+    _create(user_client)
+    user_client.post("/api/projects/demo/repos", json={"remote_url": TOKEN_URL})
+    post_event(user_client, git_remote=TOKEN_URL)
+
+    with live_stream(user_client) as next_message:
+        response = user_client.delete("/api/projects/demo", params={"confirm": "demo"})
+        assert response.status_code == 204
+        while (message := next_message())["type"] != "session":
+            pass
+
+    assert (message["session"]["session_id"], message["session"]["project_id"]) == (
+        "session-1",
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "status",
+    [TaskStatus.QUEUED, TaskStatus.BLOCKED, TaskStatus.REVIEW, TaskStatus.FAILED],
+)
+def test_a_project_with_unfinished_tasks_is_not_deleted(
+    user_client: TestClient, settings: Settings, status: TaskStatus
+) -> None:
+    """Its tasks would lose their project and with it the only thing that
+    keeps them from being assigned to a session of any other project."""
+    project_id = _create(user_client)["project_id"]
+    task_id = create(settings, project_id=project_id)
+    _set_task_status(settings, task_id, status)
+
+    response = user_client.delete("/api/projects/demo", params={"confirm": "demo"})
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "project_has_open_tasks"
+    assert user_client.get("/api/projects/demo").status_code == 200
+    assert task_row(settings, task_id).project_id == project_id
+
+
+@pytest.mark.parametrize("status", [TaskStatus.DONE, TaskStatus.CANCELLED])
+def test_finished_tasks_do_not_hold_a_delete_back(
+    user_client: TestClient, settings: Settings, status: TaskStatus
+) -> None:
+    project_id = _create(user_client)["project_id"]
+    task_id = create(settings, project_id=project_id)
+    _set_task_status(settings, task_id, status)
+
+    response = user_client.delete("/api/projects/demo", params={"confirm": "demo"})
+
+    assert response.status_code == 204
+    # The task outlives its project, in none, as finished as it was.
+    assert (task_row(settings, task_id).project_id, task_row(settings, task_id).status) == (
+        None,
+        status,
+    )
 
 
 def test_project_writes_are_audited_as_the_logged_in_human(user_client: TestClient) -> None:

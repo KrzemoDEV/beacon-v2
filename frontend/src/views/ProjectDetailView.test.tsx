@@ -423,6 +423,23 @@ test("delete needs the slug typed, then returns to the list", async () => {
   expect(call.query.get("confirm")).toBe("demo");
 });
 
+test("a refused delete stays on the page and says why", async () => {
+  serveProject({
+    project: project(),
+    routes: {
+      "DELETE /api/projects/demo": () => json(409, { detail: "project 'demo' has 1 unfinished task(s)", code: "project_has_open_tasks" }),
+    },
+  });
+  const { router } = renderWithProviders("/projects/demo");
+  await userEvent.type(await screen.findByRole("textbox", { name: "Type demo to confirm" }), "demo");
+  await userEvent.click(screen.getByRole("button", { name: "Delete project" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This project still has unfinished tasks. Cancel or finish them on the board, then delete it.",
+  );
+  expect(router.state.location.pathname).toBe("/projects/demo");
+});
+
 // ---- repositories ------------------------------------------------------------------------------
 
 test("a repository is added by its remote, and one already in another project is refused with the reason", async () => {

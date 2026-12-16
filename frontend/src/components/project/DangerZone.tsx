@@ -8,6 +8,7 @@ import { AlertIcon } from "../icons";
 import { Button, TextField } from "../ui";
 import { ArchiveConfirm } from "./ArchiveConfirm";
 import { OverviewSection } from "./OverviewSection";
+import { refusalText } from "./refusal";
 
 /**
  * Archive and delete. Archive opens its own confirmation (a destructive button in a popover or sheet);
@@ -81,7 +82,11 @@ export function DangerZone({ project }: { project: Project }) {
       </form>
       {remove.error && (
         <p role="alert" className="proj-error">
-          {remove.error.message}
+          {refusalText(remove.error, {
+            project_has_open_tasks:
+              "This project still has unfinished tasks. Cancel or finish them on the board, then delete it.",
+            project_busy: "The project is busy right now (another request is using it). Try again in a moment.",
+          })}
         </p>
       )}
     </OverviewSection>

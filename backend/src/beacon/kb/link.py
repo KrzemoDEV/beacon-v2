@@ -40,11 +40,10 @@ def require_kb(kb: KnowledgeBase | None) -> KnowledgeBase:
     return kb
 
 
-async def inspect_path(
-    db: AsyncSession, kb: KnowledgeBase | None, raw: str, *, except_project: str | None = None
-) -> PathCheck:
-    """What the KB has at ``raw`` (409 when the KB is off, 422 for a path
-    that can never be valid, 502 when the KB cannot be listed)."""
+async def _pages_under(kb: KnowledgeBase | None, raw: str) -> tuple[str, set[str]]:
+    """The normalised path and the KB's pages under it (409 when the KB is
+    off, 422 for a path that can never be valid, 502 when the KB cannot be
+    listed)."""
     kb = require_kb(kb)
     try:
         path = paths.normalise_kb_path(raw)
@@ -54,7 +53,14 @@ async def inspect_path(
         listing = await kb.list_pages()
     except KbError as exc:
         raise BadGateway(f"the KB could not be listed: {exc}") from None
-    under = {p.path for p in listing if paths.is_under(p.path, path)}
+    return path, {p.path for p in listing if paths.is_under(p.path, path)}
+
+
+async def inspect_path(
+    db: AsyncSession, kb: KnowledgeBase | None, raw: str, *, except_project: str | None = None
+) -> PathCheck:
+    """What the KB has at ``raw``, and which other projects it overlaps."""
+    path, under = await _pages_under(kb, raw)
     return PathCheck(
         path=path,
         exists=bool(under),
@@ -85,13 +91,16 @@ def overlap_refusal(path: str, slug: str) -> Unprocessable:
     )
 
 
-async def check_kb_path(
-    db: AsyncSession, kb: KnowledgeBase | None, raw: str, *, except_project: str | None = None
-) -> str:
-    """The normalised path, if it may be saved; else 409, 422 or 502."""
-    check = await inspect_path(db, kb, raw, except_project=except_project)
-    if not check.exists:
-        raise Unprocessable(f"the KB has no pages under {check.path!r}")
-    if check.overlaps:
-        raise overlap_refusal(check.path, check.overlaps[0])
-    return check.path
+async def check_kb_path(kb: KnowledgeBase | None, raw: str) -> str:
+    """The normalised path, if the KB has pages under it; else 409, 422 or 502.
+
+    It reads nothing from the database: whether the path overlaps another
+    project's is checked by the service, under its lock
+    (``projects._claim_kb_path``). A read of ``projects`` here would stay
+    locked by the request's transaction while the service waits for its
+    locks, and a project delete's DDL waits for that read: a deadlock.
+    """
+    path, under = await _pages_under(kb, raw)
+    if not under:
+        raise Unprocessable(f"the KB has no pages under {path!r}")
+    return path

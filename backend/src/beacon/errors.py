@@ -40,6 +40,8 @@ ErrorCode = Literal[
     "kb_no_path",  # the project has no KB path, so it has no pages in the KB
     # Projects
     "repo_taken",  # the repository already belongs to another project
+    "project_busy",  # a project create or delete waited too long for a lock: try again
+    "project_has_open_tasks",  # the project has unfinished tasks, so it cannot be deleted
     # Chat proposals
     "proposal_expired",  # the proposal passed its time before it was answered
     "proposal_not_pending",  # the proposal was approved, rejected or run already

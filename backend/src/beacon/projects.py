@@ -18,18 +18,26 @@ archived, restored or deleted (the agent ledger creates and drops its
 per-project partitions). They register with the decorators below and run
 inside the same transaction; a listener that raises rolls the whole change
 back.
+
+**Locks.** Create and delete run partition DDL, which locks ``projects`` and
+``ledger`` as whole tables. Delete first takes the row locks its cascade
+needs (the order of every other writer: rows first, tables last), and both
+wait for a lock at most ``LOCK_WAIT_SECONDS``: past that, a 409
+``project_busy`` asks the operator to try again, instead of everyone else's
+requests queueing behind the wait.
 """
 
 import re
 import secrets
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
 
 from sqlalchemy import and_, case, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
@@ -126,6 +134,40 @@ def _violated(err: IntegrityError) -> str | None:
     return getattr(driver_error, "constraint_name", None)
 
 
+# How long project create and delete wait for any one lock (and, in total,
+# for their partition DDL's table locks) before they give up.
+LOCK_WAIT_SECONDS = 3
+# The SQLSTATEs of "lock not granted in time" and "deadlock, this
+# transaction was chosen to end it": both mean "busy, try again".
+LOCK_NOT_AVAILABLE = "55P03"
+_BUSY = {LOCK_NOT_AVAILABLE, "40P01"}
+
+
+def sqlstate(err: DBAPIError) -> str | None:
+    """The SQLSTATE of a failed statement (see ``_violated`` for where the
+    driver's error is)."""
+    driver_error = err.orig.__cause__ if err.orig is not None else None
+    return getattr(driver_error, "sqlstate", None)
+
+
+@asynccontextmanager
+async def _bounded_lock_waits(db: AsyncSession) -> AsyncIterator[None]:
+    """Every lock taken inside waits at most ``LOCK_WAIT_SECONDS``; one not
+    granted by then is a 409 ``project_busy``, not a 500. Back to the
+    default (wait as long as it takes) afterwards."""
+    await db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_WAIT_SECONDS}s'"))
+    try:
+        yield
+    except DBAPIError as err:
+        if sqlstate(err) not in _BUSY:
+            raise
+        raise Conflict(
+            "the project is busy (another request is using it); try again in a moment",
+            code="project_busy",
+        ) from None
+    await db.execute(text("SET LOCAL lock_timeout = DEFAULT"))
+
+
 async def _claim_kb_path(db: AsyncSession, kb_path: str, project_id: str) -> None:
     """Refuse ``kb_path`` if it contains or sits in another project's, with
     every other KB path change held off until commit.
@@ -199,7 +241,8 @@ async def create_project(
         payload={"slug": slug},
         detail=audit.detail(slug=slug),
     )
-    await _fire("created", db, project)
+    async with _bounded_lock_waits(db):
+        await _fire("created", db, project)
     return project
 
 
@@ -347,25 +390,63 @@ async def unarchive_project(db: AsyncSession, actor: Principal, slug: str) -> Pr
     return project
 
 
+async def _refuse_open_tasks(db: AsyncSession, project: Project, *, lock: bool = False) -> None:
+    """Refuse the delete while the project has unfinished tasks. ``lock``:
+    lock all of its tasks (the delete's cascade writes them) until commit."""
+    statuses = select(Task.status).where(Task.project_id == project.project_id)
+    if lock:
+        statuses = statuses.with_for_update()
+    unfinished = sum(s not in TERMINAL_TASK_STATUSES for s in await db.scalars(statuses))
+    if unfinished:
+        raise Conflict(
+            f"project {project.slug!r} has {unfinished} unfinished task(s); "
+            "cancel or finish them before deleting it",
+            code="project_has_open_tasks",
+        )
+
+
 async def delete_project(db: AsyncSession, actor: Principal, slug: str, *, confirm: str) -> None:
     """Delete a project for good. ``confirm`` must repeat the slug: deleting
-    also drops whatever other packages keep per project."""
+    also drops whatever other packages keep per project.
+
+    Refused while the project has unfinished tasks: without their project
+    they would be assignable to a session of any project (409
+    ``project_has_open_tasks``; cancel or finish them first)."""
     if confirm != slug:
         raise Invalid("to delete a project, pass its slug again as `confirm`")
     await _lock_create_and_delete(db)
     project = await get_by_slug(db, slug)
-    await _fire("deleted", db, project)
-    audit.record(
-        db,
-        actor,
-        "project.delete",
-        target=project.project_id,
-        payload={"slug": slug},
-        detail=audit.detail(slug=slug),
-    )
-    # Repos go with it (ON DELETE CASCADE); sessions keep existing with
-    # project_id set to NULL (ON DELETE SET NULL).
-    await db.delete(project)
+    async with _bounded_lock_waits(db):
+        # The rows the cascade writes are locked here, before the listeners'
+        # DDL takes its table locks: ingest and assign lock their row first
+        # and read ``projects`` after, so the other order would deadlock.
+        await _refuse_open_tasks(db, project, lock=True)
+        # Sessions outlive the project, in none (what ON DELETE SET NULL
+        # would do at the end), and open panels are told.
+        unlinked = await db.scalars(
+            update(AgentSession)
+            .where(AgentSession.project_id == project.project_id)
+            .values(project_id=None)
+            .returning(AgentSession.session_id)
+        )
+        await _announce_sessions(db, list(unlinked))
+        await _fire("deleted", db, project)
+        # Again, now that the DDL holds ``projects``: a task filed while it
+        # waited has committed, and no new one can be filed until commit.
+        await _refuse_open_tasks(db, project)
+        audit.record(
+            db,
+            actor,
+            "project.delete",
+            target=project.project_id,
+            payload={"slug": slug},
+            detail=audit.detail(slug=slug),
+        )
+        # Repos go with it (ON DELETE CASCADE); finished tasks keep existing
+        # with project_id set to NULL (ON DELETE SET NULL). Flushed here, so
+        # a lock it waits for is bounded too.
+        await db.delete(project)
+        await db.flush()
 
 
 async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: str) -> str:

@@ -21,6 +21,7 @@ from tests.board_helpers import run_db
 from tests.fakes.fake_kb import FakeKb
 from tests.kb_helpers import ADR_TEMPLATE, seeded_kb, use_kb
 from tests.ledger_helpers import add, agent, make_project
+from tests.test_kb_poller import delete_project_now
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 TODAY = date(2026, 11, 28)
@@ -279,15 +280,36 @@ def test_a_crashed_attempt_is_adopted_not_duplicated(
     [request] = requests(settings)
 
     async def crash(db: AsyncSession) -> None:
-        project = await db.get_one(Project, demo)
-        row = await db.get_one(KbAdrRequest, request.id)
-        await adr.create(db, fake.kb(), project, row, today=TODAY, panel_url=None)
+        await adr.run_request(db, fake.kb(), request.id, now=NOW, panel_url=None)
         await db.rollback()  # the worker died before committing
 
     run_db(settings, crash)
     done = run(settings, fake.kb(), request.id)
     assert done is not None and done.kb_ref == "projects/demo/30-Decisions/ADR-004-pool-size-8"
     assert [p for p in fake.pages if "ADR-005" in p] == []
+
+
+def test_the_project_can_be_deleted_while_its_adr_is_being_written(
+    settings: Settings, fake: FakeKb, demo: str
+) -> None:
+    """Nothing is held while the KB answers, so the delete goes through (not
+    a 409 ``project_busy``), and the attempt then finds its request gone."""
+    propose_and_accept(settings, demo)
+    [request] = requests(settings)
+    outcomes: list[str | None] = []
+
+    class DeletingWhileWritten(SplitKb):
+        async def create(self, path: str, text: str) -> int:
+            outcomes.append(await delete_project_now(settings, "demo"))
+            return await super().create(path, text)
+
+    base = fake.kb()
+    assert isinstance(base, SplitKb)
+    done = run(settings, DeletingWhileWritten(base.reader, base.writer), request.id)
+
+    assert outcomes == [None]
+    assert done is None
+    assert requests(settings) == []
 
 
 def test_failures_retry_then_fail_then_retry_from_the_panel(

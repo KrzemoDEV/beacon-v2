@@ -7,17 +7,18 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import plugins
+from beacon import plugins, projects
 from beacon.auth.principals import OWNER
 from beacon.config import Settings
+from beacon.errors import Conflict
 from beacon.kb import poller
-from beacon.kb.base import KnowledgeBase
+from beacon.kb.base import KnowledgeBase, Page, SplitKb
 from beacon.kb.silverbullet import SilverBulletKb
 from beacon.ledger import append, queries, review
 from beacon.ledger.digest import DigestLine
 from beacon.models import KbAdrRequest, KbPage, KbSyncState, Project
 from beacon.worker.registry import schedule
-from tests.board_helpers import run_db
+from tests.board_helpers import in_db, run_db
 from tests.fakes.fake_kb import FakeKb
 from tests.kb_helpers import seeded_kb
 from tests.ledger_helpers import add, agent, make_project
@@ -286,3 +287,41 @@ def test_rejecting_a_beacon_adr_takes_the_decision_out_of_force(
     accepted_entry = decisions(settings, demo)[1]
     assert accepted_entry.status == "accepted"
     assert item.latest.supersedes == [accepted_entry.id]
+
+
+async def delete_project_now(settings: Settings, slug: str) -> str | None:
+    """Delete a project in a session of its own, as the panel would; the
+    refusal's code, or None when it was deleted."""
+
+    async def go(db: AsyncSession) -> str | None:
+        try:
+            await projects.delete_project(db, OWNER, slug, confirm=slug)
+        except Conflict as exc:
+            return exc.code
+        return None
+
+    return await in_db(settings, go)
+
+
+def test_a_project_delete_is_not_held_up_while_the_poll_reads_pages(
+    settings: Settings, fake: FakeKb
+) -> None:
+    """No transaction is open while the KB answers: the delete's DDL would
+    wait for it (and give up as busy), with every reader of ``projects``
+    queued behind that wait."""
+    link(settings, "demo", "projects/demo")
+    make_project(settings, "gone")
+    outcomes: list[str | None] = []
+
+    class DeletingWhileRead(SplitKb):
+        async def read(self, path: str) -> Page | None:
+            if not outcomes:
+                outcomes.append(await delete_project_now(settings, "gone"))
+            return await super().read(path)
+
+    base = fake.kb()
+    assert isinstance(base, SplitKb)
+    report = poll(settings, DeletingWhileRead(base.reader, base.writer))
+
+    assert outcomes == [None]
+    assert report.read > 0 and report.error is None

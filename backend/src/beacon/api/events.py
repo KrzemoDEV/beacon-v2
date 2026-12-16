@@ -35,6 +35,7 @@ from fastapi import APIRouter, Header, HTTPException, Response, status
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, model_validator
 from sqlalchemy import case, exists, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import machines, projects
@@ -373,18 +374,27 @@ async def ingest_event(
         if git_remote is not None
         else AgentSession.project_id
     )
-    claimed = (
-        await db.execute(
-            upsert.on_conflict_do_update(
-                index_elements=[AgentSession.session_id],
-                set_=set_,
-                # Only the machine that owns the session: the owner check above
-                # is a separate statement, so two machines posting the first event
-                # of one session can race past it.
-                where=AgentSession.machine == excluded.machine,
-            ).returning(AgentSession.session_id, AgentSession.project_id)
-        )
-    ).one_or_none()
+    upsert_session = upsert.on_conflict_do_update(
+        index_elements=[AgentSession.session_id],
+        set_=set_,
+        # Only the machine that owns the session: the owner check above
+        # is a separate statement, so two machines posting the first event
+        # of one session can race past it.
+        where=AgentSession.machine == excluded.machine,
+    ).returning(AgentSession.session_id, AgentSession.project_id)
+    try:
+        # A savepoint, so the one refusal below leaves the transaction usable.
+        async with db.begin_nested():
+            claimed = (await db.execute(upsert_session)).one_or_none()
+    except IntegrityError as err:
+        driver_error = err.orig.__cause__ if err.orig is not None else None
+        if getattr(driver_error, "constraint_name", None) != "fk_sessions_project_id_projects":
+            raise
+        # The project was deleted while this statement waited for the
+        # session row (or the table) the delete had locked: the project it
+        # read from the repo, before the wait, is gone. Once more, as a new
+        # statement: it sees the repo gone with its project.
+        claimed = (await db.execute(upsert_session)).one_or_none()
     if claimed is None:
         # Nothing written: either another machine owns the session, or this is
         # the first event of a session that belongs to no project.
