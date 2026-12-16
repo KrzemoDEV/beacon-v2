@@ -5,6 +5,7 @@ the user's own tmux server (PLAN-009 acceptance 5, 6, 7)."""
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import subprocess
 import sys
@@ -286,3 +287,33 @@ def test_a_tmux_session_that_only_has_the_name_is_not_typed_into(
     refused, pane = run(scenario())
     assert refused == "not_found"
     assert "echo typed" not in pane
+
+
+def test_a_cancelled_tmux_command_does_not_outlive_its_caller(tmp_path: Path) -> None:
+    """Cancelling a caller (the watcher at shutdown, a timed-out action) while
+    tmux runs must end and reap that tmux, not leave it running unawaited."""
+    pid_file = tmp_path / "pid"
+    slow_tmux = tmp_path / "slow-tmux"
+    # `-V` answers at once (the executor asks at start); anything else hangs.
+    slow_tmux.write_text(
+        f'#!/bin/sh\n[ "$1" = -V ] && {{ echo "tmux 3.4"; exit 0; }}\n'
+        f"echo $$ > {pid_file}\nexec sleep 30\n"
+    )
+    slow_tmux.chmod(0o755)
+
+    async def scenario() -> int:
+        async with Harness(tmp_path, None, tmux_path=str(slow_tmux)) as h:
+            call = asyncio.create_task(h.executor.tmux.tmux("list-sessions"))
+            async with asyncio.timeout(5):
+                while not pid_file.exists() or not pid_file.read_text().strip():  # noqa: ASYNC110
+                    await asyncio.sleep(0.02)
+            pid = int(pid_file.read_text())
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+            return pid
+
+    pid = run(scenario())
+    # A reaped process is gone; one left running (or a zombie) still answers.
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)

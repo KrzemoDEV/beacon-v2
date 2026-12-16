@@ -102,6 +102,12 @@ class Tmux:
         except TimeoutError:
             await procs.kill_and_reap(proc)
             return -1, "tmux timed out"
+        except asyncio.CancelledError:
+            # The caller was cancelled (the watcher at shutdown, an action
+            # that ran out of time): the child must not outlive it, running
+            # and never awaited.
+            await procs.kill_and_reap(proc)
+            raise
         return proc.returncode or 0, out.decode("utf-8", "replace")
 
     async def version(self) -> str | None:

@@ -44,3 +44,6 @@ addopts = "-ra --strict-markers"
 # pytest-timeout: a hung test (a tmux or socket wait) fails after this many
 # seconds instead of holding CI until the job's own timeout.
 timeout = 120
+# Any warning is a failure: a ResourceWarning ("unclosed transport", a child
+# process left running) is a leak the tests should not tolerate.
+filterwarnings = ["error"]
