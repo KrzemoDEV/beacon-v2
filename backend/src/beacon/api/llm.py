@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
 from beacon.api.deps import CurrentUser
+from beacon.api.params import UrlText
 from beacon.errors import BadGateway, Conflict, NotFound, Unprocessable
 from beacon.llm.masking import mask_calls, mask_detail
 from beacon.llm.phoenix import InvalidCursor, PhoenixClient, PhoenixError
@@ -209,7 +210,7 @@ async def llm_summary(request: Request, window: SummaryWindow = "24h") -> LlmSum
 async def list_calls(
     request: Request,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
-    cursor: Annotated[str | None, Query(min_length=1, max_length=MAX_CURSOR_CHARS)] = None,
+    cursor: Annotated[UrlText | None, Query(min_length=1, max_length=MAX_CURSOR_CHARS)] = None,
 ) -> LlmCallPage:
     """One page of calls, newest first, metadata only."""
     phoenix = _configured(request)

@@ -11,6 +11,7 @@ from fastapi import APIRouter, status
 from pydantic import BaseModel
 
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
+from beacon.api.params import UrlText
 from beacon.board import messages
 from beacon.board.messages import SessionMessageIn
 from beacon.clock import utcnow
@@ -54,7 +55,7 @@ class SessionMessage(BaseModel):
 
 
 @router.get("/{session_id}/messages")
-async def list_messages(session_id: str, db: Db) -> list[SessionMessage]:
+async def list_messages(session_id: UrlText, db: Db) -> list[SessionMessage]:
     """The session's replies, newest first, at most 50 (every pending one
     is always among them)."""
     rows = await messages.recent(db, session_id)
@@ -64,7 +65,11 @@ async def list_messages(session_id: str, db: Db) -> list[SessionMessage]:
 
 @router.post("/{session_id}/messages", status_code=status.HTTP_201_CREATED)
 async def send_message(
-    session_id: str, body: SessionMessageIn, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    session_id: UrlText,
+    body: SessionMessageIn,
+    db: Db,
+    settings: SettingsDep,
+    actor: HumanPrincipal,
 ) -> SessionMessage:
     """Reply to a session: the text reaches it with its next ``SessionStart``,
     ``Stop`` or ``UserPromptSubmit`` hook, if its machine accepts directives.
@@ -76,7 +81,7 @@ async def send_message(
 
 @router.post("/{session_id}/messages/{message_id}/cancel")
 async def cancel_message(
-    session_id: str, message_id: str, db: Db, actor: HumanPrincipal
+    session_id: UrlText, message_id: UrlText, db: Db, actor: HumanPrincipal
 ) -> SessionMessage:
     """Withdraw a reply that is still pending (409 once it was delivered,
     cancelled or expired)."""

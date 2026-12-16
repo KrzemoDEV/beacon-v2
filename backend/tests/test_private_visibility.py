@@ -25,7 +25,7 @@ from beacon.models import Project
 from beacon.retrieval import enqueue
 from tests.ai_helpers import run_tool
 from tests.board_helpers import fetch, run_db
-from tests.conftest import auth_for, make_event
+from tests.conftest import make_event, reporter_auth
 from tests.kb_helpers import seeded_kb
 from tests.ledger_helpers import REMOTE, body, login, s_headers, world
 from tests.test_mcp import call_tool
@@ -79,7 +79,7 @@ def test_the_session_start_digest_leaves_out_private_entries(app: TestClient, to
     )
 
     response = app.post(
-        "/events", json=event, headers={**auth_for(event), "X-Beacon-Hook-Output": "context"}
+        "/events", json=event, headers={**reporter_auth(event), "X-Beacon-Hook-Output": "context"}
     )
 
     assert response.status_code == 200, response.text

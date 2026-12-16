@@ -15,7 +15,7 @@ from beacon.config import Settings
 from beacon.ingest.hmac_tokens import mint_token
 from beacon.main import create_app
 from tests.board_helpers import fetch
-from tests.conftest import INGEST_SECRET, enroll_machine
+from tests.conftest import INGEST_SECRET, auth_for, enroll_machine, make_event
 from tests.ledger_helpers import login
 from tests.message_helpers import (
     TEXT,
@@ -158,10 +158,28 @@ def test_an_unknown_and_a_foreign_session_get_the_same_empty_answer(
 
 
 def test_a_v1_session_token_reads_its_own_session(app: tuple[TestClient, str]) -> None:
+    # A machine still wired to v1 (never enrolled) reports with the shared
+    # secret's session token, and reads its own session's replies with it.
     client, _ = app
-    reply = send(client)
+    body = make_event(machine="v1-box", session_id="v1-session")
+    response = client.post("/events", json=body, headers=auth_for(body))
+    assert response.status_code == 204, response.text
+    login(client)
+    reply = send(client, session_id="v1-session")
 
-    assert _waiting(client, _session_token("session-1")) == [reply["message_id"]]
+    token = _session_token("v1-session", machine="v1-box")
+    assert _waiting(client, token, "v1-session", machine="v1-box") == [reply["message_id"]]
+
+
+def test_a_v1_token_naming_an_enrolled_machine_is_refused(app: tuple[TestClient, str]) -> None:
+    # The shared secret never speaks for an enrolled machine's name.
+    client, _ = app
+    send(client)
+
+    response = _ask(client, _session_token("session-1"))
+
+    assert response.status_code == 403
+    assert "message_ids" not in response.text
 
 
 # --- who may ask ----------------------------------------------------------------

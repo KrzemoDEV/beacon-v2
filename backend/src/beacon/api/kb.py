@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
+from beacon.api.params import UrlText
 from beacon.errors import BadGateway, Conflict, NotFound
 from beacon.kb import adr, jobs, knowledge, link, panel_url, resolve, writes
 from beacon.kb.base import KbError, KnowledgeBase, modified_at
@@ -86,8 +87,8 @@ class PathCheckOut(BaseModel):
 async def kb_validate(
     db: Db,
     kb: Kb,
-    path: Annotated[str, Query(max_length=200)],
-    project: Annotated[str | None, Query(max_length=200, description="slug to ignore")] = None,
+    path: Annotated[UrlText, Query(max_length=200)],
+    project: Annotated[UrlText | None, Query(max_length=200, description="slug to ignore")] = None,
 ) -> PathCheckOut:
     """What the KB has under ``path``; 409 when the KB link is off."""
     except_project = None
@@ -117,7 +118,7 @@ class AdrPreview(BaseModel):
 
 
 @router.get("/projects/{slug}/decisions/{seq}/adr-preview", response_model=AdrPreview)
-async def adr_preview(slug: str, seq: int, db: Db, kb: Kb, settings: SettingsDep) -> AdrPreview:
+async def adr_preview(slug: UrlText, seq: int, db: Db, kb: Kb, settings: SettingsDep) -> AdrPreview:
     """The ADR page accepting decision ``seq`` would create (409 when the KB
     link is off, the project has no KB path, or the entry is private)."""
     kb = link.require_kb(kb)
@@ -132,9 +133,12 @@ async def adr_preview(slug: str, seq: int, db: Db, kb: Kb, settings: SettingsDep
     if entry.visibility == "private":
         raise Conflict("private decisions never go to the KB")
     supersedes = await adr.superseded_by_accepting(db, project.project_id, entry)
+    # End the read before the KB is asked (nothing was written; the rows
+    # read stay loaded): a project delete's DDL waits for every open
+    # transaction that has read ``projects`` or the ledger.
+    await db.commit()
     try:
         draft = await adr.draft(
-            db,
             kb,
             project,
             entry,
@@ -289,7 +293,7 @@ class KbRefreshOut(BaseModel):
 @router.post(
     "/projects/{slug}/kb/refresh", response_model=KbRefreshOut, status_code=status.HTTP_202_ACCEPTED
 )
-async def refresh_kb(slug: str, db: Db, kb: Kb, actor: HumanPrincipal) -> KbRefreshOut:
+async def refresh_kb(slug: UrlText, db: Db, kb: Kb, actor: HumanPrincipal) -> KbRefreshOut:
     """Re-read the KB now instead of at the next minute (409 `kb_off`,
     `kb_no_path` or `project_archived`). Clicking again while a poll is
     waiting or running adds nothing, so polls never stack; after it has
@@ -302,7 +306,7 @@ async def refresh_kb(slug: str, db: Db, kb: Kb, actor: HumanPrincipal) -> KbRefr
 
 
 @router.get("/projects/{slug}/kb", response_model=ProjectKb)
-async def project_kb(slug: str, db: Db, kb: Kb, settings: SettingsDep) -> ProjectKb:
+async def project_kb(slug: UrlText, db: Db, kb: Kb, settings: SettingsDep) -> ProjectKb:
     project = await projects.get_by_slug(db, slug)
     adrs, canonical = await knowledge.pages(db, project.project_id)
     owned = list(

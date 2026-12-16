@@ -19,6 +19,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
+from beacon.api.params import UrlText
 from beacon.api.task_specs import SpecOut, spec_out
 from beacon.board import deletion, grants, service
 from beacon.board.directives import SpecSent
@@ -391,9 +392,9 @@ async def list_tasks(
     db: Db,
     settings: SettingsDep,
     status: Annotated[TaskStatus | None, Query()] = None,
-    project_id: Annotated[str | None, Query(max_length=200)] = None,
-    machine: Annotated[str | None, Query(max_length=200)] = None,
-    session_id: Annotated[str | None, Query(max_length=200)] = None,
+    project_id: Annotated[UrlText | None, Query(max_length=200)] = None,
+    machine: Annotated[UrlText | None, Query(max_length=200)] = None,
+    session_id: Annotated[UrlText | None, Query(max_length=200)] = None,
 ) -> list[TaskSummary]:
     """Priority descending, then oldest first. Five queries in total,
     however many tasks there are (never one per task)."""
@@ -444,13 +445,13 @@ async def create_task(
 
 
 @router.get("/{task_id}", response_model=TaskDetail)
-async def get_task(task_id: str, db: Db, settings: SettingsDep) -> TaskDetail:
+async def get_task(task_id: UrlText, db: Db, settings: SettingsDep) -> TaskDetail:
     return await task_detail(db, task_id, settings)
 
 
 @router.patch("/{task_id}", response_model=TaskDetail)
 async def update_task(
-    task_id: str, body: TaskPatch, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    task_id: UrlText, body: TaskPatch, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> TaskDetail:
     await service.update_task(db, actor, task_id, body)
     await db.commit()
@@ -458,7 +459,7 @@ async def update_task(
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_task(task_id: str, db: Db, actor: HumanPrincipal) -> None:
+async def delete_task(task_id: UrlText, db: Db, actor: HumanPrincipal) -> None:
     """Delete the task with its attempts, grants, specs and review records
     (the audit log keeps its history). 409 while a session holds it
     (``task_held``), a model review of it is open (``run_open``), a review is
@@ -470,7 +471,7 @@ async def delete_task(task_id: str, db: Db, actor: HumanPrincipal) -> None:
 
 @router.put("/{task_id}/criteria/{n}", response_model=TaskDetail)
 async def check_criterion(
-    task_id: str,
+    task_id: UrlText,
     n: int,
     body: CriterionCheck,
     db: Db,
@@ -486,7 +487,7 @@ async def check_criterion(
 
 @router.post("/{task_id}/status", response_model=TaskDetail)
 async def set_status(
-    task_id: str, body: StatusChange, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    task_id: UrlText, body: StatusChange, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> TaskDetail:
     await service.set_task_status(db, actor, task_id, body.status, body.result, settings=settings)
     await db.commit()
@@ -495,7 +496,7 @@ async def set_status(
 
 @router.post("/{task_id}/assign", response_model=TaskDetail)
 async def assign_task(
-    task_id: str, body: AssignRequest, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    task_id: UrlText, body: AssignRequest, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> TaskDetail:
     knowledge = await pack.for_task(db, settings, task_id, body.session_id)
     await service.assign_task(
@@ -507,7 +508,7 @@ async def assign_task(
 
 @router.post("/{task_id}/release", response_model=TaskDetail)
 async def release_task(
-    task_id: str, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    task_id: UrlText, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> TaskDetail:
     await service.release_task(db, actor, task_id, settings=settings)
     await db.commit()
@@ -515,7 +516,7 @@ async def release_task(
 
 
 @router.get("/{task_id}/assignments", response_model=list[AssignmentOut])
-async def list_assignments(task_id: str, db: Db, settings: SettingsDep) -> list[AssignmentOut]:
+async def list_assignments(task_id: UrlText, db: Db, settings: SettingsDep) -> list[AssignmentOut]:
     """Every attempt, newest first: which session tried, and how it ended."""
     if await db.get(Task, task_id) is None:
         raise NotFound(f"no task {task_id!r}")
@@ -531,7 +532,7 @@ async def list_assignments(task_id: str, db: Db, settings: SettingsDep) -> list[
 
 @router.post("/{task_id}/grants", response_model=GrantOut, status_code=status.HTTP_201_CREATED)
 async def grant_tool(
-    task_id: str, body: GrantRequest, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    task_id: UrlText, body: GrantRequest, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> GrantOut:
     """``answer_permission``: let the session holding this task use one of
     its permitted tools without asking, for a short time. It affects the
@@ -555,7 +556,7 @@ async def grant_tool(
 
 
 @router.delete("/{task_id}/grants/{grant_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def revoke_grant(task_id: str, grant_id: str, db: Db, actor: HumanPrincipal) -> None:
+async def revoke_grant(task_id: UrlText, grant_id: UrlText, db: Db, actor: HumanPrincipal) -> None:
     """End a grant now. Idempotent."""
     await service.revoke_grant(db, actor, task_id, grant_id)
     await db.commit()

@@ -81,7 +81,7 @@ class ProposalOut(BaseModel):
     error: str | None
     created_at: datetime
     # answer_permission only: the newest permission request of the session
-    # the payload names, received before the proposal was made. None for
+    # and tool the payload names, received before the proposal was made. None for
     # other actions, or when there is none (or retention removed it).
     asks_for: PermissionAsk | None
 

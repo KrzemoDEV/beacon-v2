@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 
 from beacon.api.deps import SettingsDep
 from beacon.api.machines import base_url
+from beacon.api.params import UrlText
 
 router = APIRouter(tags=["install"], include_in_schema=False)
 
@@ -67,7 +68,7 @@ def install_script(request: Request, settings: SettingsDep) -> PlainTextResponse
 
 
 @router.get("/reporter/{name}")
-def reporter_file(name: str, settings: SettingsDep) -> FileResponse:
+def reporter_file(name: UrlText, settings: SettingsDep) -> FileResponse:
     media_type = REPORTER_FILES.get(name)
     path = settings.reporter_dir / name
     if media_type is None or not path.is_file():

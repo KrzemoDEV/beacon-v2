@@ -16,7 +16,8 @@ which need scrypt): these tokens are 32 random bytes, so there is nothing to
 guess and no dictionary to try.
 
 The shared ``BEACON_INGEST_SECRET`` (HMAC tokens, ``ingest/hmac_tokens.py``)
-keeps working alongside this, for machines wired to Beacon v1.
+keeps working alongside this, for machines wired to Beacon v1, but only under
+names no machine was ever enrolled with (``name_is_enrolled``).
 """
 
 import hashlib
@@ -136,6 +137,16 @@ async def authenticate(db: AsyncSession, token: str) -> Machine | None:
     return await db.scalar(
         select(Machine).where(Machine.token_hash == hash_token(token), Machine.revoked_at.is_(None))
     )
+
+
+async def name_is_enrolled(db: AsyncSession, name: str) -> bool:
+    """Whether a machine was ever enrolled under ``name``, revoked or not.
+
+    Such a name is reserved for its machine token: the shared ingest secret
+    (v1 tokens) may not speak for it, or anyone holding that secret could
+    pose as the machine, and revoking it would not stop them."""
+    found = await db.scalar(select(Machine.machine_id).where(Machine.name == name).limit(1))
+    return found is not None
 
 
 async def touch(db: AsyncSession, machine_id: str, now: datetime) -> None:

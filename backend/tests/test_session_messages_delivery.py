@@ -2,6 +2,7 @@
 session's own hooks, driven through the real POST /events with an enrolled
 machine's token. The sending side is in test_session_messages_api.py."""
 
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
@@ -13,8 +14,10 @@ from beacon import audit
 from beacon.board import directives, sweep
 from beacon.config import Settings
 from beacon.domain.directives import MessageStatus, clean_message_text, message_status
+from beacon.ingest.hmac_tokens import mint_token
 from beacon.models import Directive
 from tests.board_helpers import fetch, run_db
+from tests.conftest import INGEST_SECRET
 from tests.ledger_helpers import REMOTE, login, world
 from tests.message_helpers import (
     TEXT,
@@ -199,6 +202,58 @@ def test_on_stop_a_reply_is_alone_in_the_answer(settings: Settings) -> None:
 
     assert TEXT in with_reply and "Before stopping" not in with_reply
     assert next_stop.startswith("[Beacon] Before stopping")
+
+
+# --- the shared secret never speaks for an enrolled machine --------------------
+
+
+def _v1_token(machine: str = "mac-mini", session_id: str = "session-1") -> str:
+    return mint_token(machine, session_id, int(time.time()) + 300, INGEST_SECRET)
+
+
+@pytest.mark.parametrize("revoked", [False, True], ids=["live", "revoked"])
+def test_a_v1_token_naming_an_enrolled_machine_claims_nothing(
+    app: tuple[TestClient, str], settings: Settings, revoked: bool
+) -> None:
+    """Whoever holds BEACON_INGEST_SECRET can sign a v1 token for any name.
+    An enrolled machine's name (even after it was revoked) is reserved for
+    its own token: otherwise the shared secret could claim the session's
+    replies and briefs, forge its status, or outlive a revocation."""
+    client, token = app
+    send(client)
+    _assign(client)
+    if revoked:
+        machine_id = client.get("/api/machines").json()[0]["machine_id"]
+        assert client.post(f"/api/machines/{machine_id}/revoke").status_code == 200
+
+    for hook_name in ("Stop", "UserPromptSubmit", "SessionStart"):
+        response = post(client, _v1_token(), event(hook_name))
+        assert response.status_code == 403, response.text
+
+    delivered = fetch(
+        settings, "SELECT count(*) AS n FROM directives WHERE delivered_at IS NOT NULL"
+    )
+    assert delivered[0].n == 0
+    # Nothing it sent was stored either.
+    events = fetch(settings, "SELECT count(*) AS n FROM events WHERE hook_event_name = 'Stop'")
+    assert events[0].n == 0
+    if not revoked:
+        # The positive control: the machine's own token does claim them.
+        assert hook(client, token, "Stop").status_code == 200
+        claimed = fetch(
+            settings, "SELECT count(*) AS n FROM directives WHERE delivered_at IS NOT NULL"
+        )
+        assert claimed[0].n == 1
+
+
+def test_a_v1_token_for_a_name_never_enrolled_still_reports(app: tuple[TestClient, str]) -> None:
+    # The shared secret keeps working for the machines still wired to v1.
+    client, _ = app
+    body = event("Stop", machine="v1-box", session_id="v1-session")
+
+    response = post(client, _v1_token("v1-box", "v1-session"), body)
+
+    assert response.status_code == 204, response.text
 
 
 # --- task-less rows beside the board ------------------------------------------

@@ -16,6 +16,7 @@ from beacon.agents.presence import AgentStatus
 from beacon.agents.protocol import CLOSE_REVOKED
 from beacon.agents.wake import request_close
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
+from beacon.api.params import UrlText
 from beacon.api.schemas import StatusCounts
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
@@ -257,7 +258,7 @@ async def create_enrollment(
 
 @panel.get("/enrollments/{enrollment_id}", response_model=EnrollmentStatus)
 async def get_enrollment(
-    enrollment_id: str, db: Db, settings: SettingsDep, _actor: HumanPrincipal
+    enrollment_id: UrlText, db: Db, settings: SettingsDep, _actor: HumanPrincipal
 ) -> EnrollmentStatus:
     """Has the install command been run, and has its machine reported yet?
     The "Add machine" dialog polls this (and also hears `machine` frames)."""
@@ -293,7 +294,7 @@ async def list_machines(db: Db, settings: SettingsDep) -> list[MachineSummary]:
 
 @panel.post("/machines/{machine_id}/revoke", response_model=MachineSummary)
 async def revoke_machine(
-    machine_id: str, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    machine_id: UrlText, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> MachineSummary:
     """Stop accepting this machine's token. Idempotent; the first revocation
     time is kept."""

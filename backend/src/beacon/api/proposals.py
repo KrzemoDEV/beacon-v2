@@ -14,6 +14,7 @@ from beacon.ai import executor, store
 from beacon.ai.runner import ChatRunner
 from beacon.ai.schemas import ProposalOut, card, cards
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
+from beacon.api.params import UrlText
 from beacon.auth.principals import Principal
 from beacon.config import Settings
 from beacon.domain.actions import ProposalStatus
@@ -61,7 +62,7 @@ async def _decide(
 
 @router.post("/{proposal_id}/approve", response_model=ProposalOut)
 async def approve(
-    proposal_id: str, request: Request, actor: HumanPrincipal, settings: SettingsDep, db: Db
+    proposal_id: UrlText, request: Request, actor: HumanPrincipal, settings: SettingsDep, db: Db
 ) -> ProposalOut:
     """Run it now, as the operator. 409 unless it is pending."""
     return await _decide(request, proposal_id, True, actor, settings, db)
@@ -69,7 +70,7 @@ async def approve(
 
 @router.post("/{proposal_id}/reject", response_model=ProposalOut)
 async def reject(
-    proposal_id: str, request: Request, actor: HumanPrincipal, settings: SettingsDep, db: Db
+    proposal_id: UrlText, request: Request, actor: HumanPrincipal, settings: SettingsDep, db: Db
 ) -> ProposalOut:
     """Refuse it; the model is told. 409 unless it is pending."""
     return await _decide(request, proposal_id, False, actor, settings, db)

@@ -9,7 +9,7 @@ from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select, true
+from sqlalchemy import func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.clock import utcnow
@@ -132,21 +132,27 @@ async def permission_requests(
     db: AsyncSession, proposal_ids: Collection[str]
 ) -> dict[str, tuple[str, datetime]]:
     """For each of these (answer_permission) proposals, the message and
-    receive time of the newest ``PermissionRequest`` of the session its
-    payload names, received before the proposal was made: what it answers.
-    One query; proposals with none are left out of the dict.
+    receive time of the newest ``PermissionRequest`` of the session and tool
+    its payload names, received before the proposal was made: what it
+    answers. One query; proposals with none are left out of the dict.
 
-    The message is the event's as stored, so already redacted at ingest."""
+    The message is the event's as stored, so already redacted at ingest.
+    Events keep no tool column, so the tool is the message's prefix: the
+    reporter writes ``"Tool: input"``, or the bare tool name without an input
+    (the format ``PermissionAsk.from_event`` parses back)."""
     if not proposal_ids:
         return {}
+    tool = Proposal.payload["tool_name"].astext
     # A LATERAL subquery runs once per proposal row and may refer to it:
-    # "the newest such event for this row's session and time".
+    # "the newest such event for this row's session, tool and time".
     asked = (
         select(Event.message, Event.received_at)
         .where(
             Event.session_id == Proposal.payload["session_id"].astext,
             Event.hook_event_name == "PermissionRequest",
-            Event.message.is_not(None),
+            # starts_with, not LIKE: a tool name's `_` or `%` is no wildcard.
+            # Case-sensitive, and the ": " keeps "Bashful" from matching "Bash".
+            or_(Event.message == tool, func.starts_with(Event.message, tool + ": ")),
             Event.received_at <= Proposal.created_at,
         )
         .order_by(Event.received_at.desc())

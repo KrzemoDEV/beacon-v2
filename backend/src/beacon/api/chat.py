@@ -18,6 +18,7 @@ from beacon.ai import store
 from beacon.ai.runner import ChatRunner, TurnHandle, is_answering
 from beacon.ai.schemas import ActionNotice, ProposalOut, cards
 from beacon.api.deps import CurrentUser, Db, SettingsDep
+from beacon.api.params import UrlText
 from beacon.api.stream import sse_frame
 from beacon.clock import utcnow
 from beacon.config import Settings
@@ -168,13 +169,13 @@ async def detail(db: Db, conversation_id: str) -> ConversationDetail:
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationDetail)
-async def get_conversation(conversation_id: str, db: Db) -> ConversationDetail:
+async def get_conversation(conversation_id: UrlText, db: Db) -> ConversationDetail:
     return await detail(db, conversation_id)
 
 
 @router.patch("/conversations/{conversation_id}", response_model=ConversationOut)
 async def update_conversation(
-    conversation_id: str, body: ConversationIn, db: Db, settings: SettingsDep
+    conversation_id: UrlText, body: ConversationIn, db: Db, settings: SettingsDep
 ) -> ConversationOut:
     """Rename, or switch the model. Only the fields present change;
     ``"model": null`` goes back to the default."""
@@ -233,7 +234,7 @@ SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
     },
 )
 async def post_message(
-    conversation_id: str, body: MessageIn, request: Request, db: Db, settings: SettingsDep
+    conversation_id: UrlText, body: MessageIn, request: Request, db: Db, settings: SettingsDep
 ) -> StreamingResponse:
     """Send a message; the answer streams back as Server-Sent Events:
     ``status``, ``delta``, ``tool_call``, ``tool_result``, ``proposal``,
@@ -262,7 +263,7 @@ async def post_message(
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
 )
-async def archive_conversation(conversation_id: str, db: Db) -> None:
+async def archive_conversation(conversation_id: UrlText, db: Db) -> None:
     row = await store.get_conversation(db, conversation_id, for_update=True)
     if row.archived_at is None:
         row.archived_at = utcnow()

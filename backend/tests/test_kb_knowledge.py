@@ -12,7 +12,7 @@ from beacon.ledger.digest import FENCE_BEGIN, FENCE_END
 from beacon.main import create_app
 from beacon.models import KbPage, Project
 from tests.board_helpers import run_db
-from tests.conftest import auth_for, make_event
+from tests.conftest import make_event, reporter_auth
 from tests.kb_helpers import seeded_kb
 from tests.ledger_helpers import REMOTE, make_project, world
 
@@ -138,7 +138,7 @@ def _session_start(client: TestClient, session_id: str) -> str | None:
     event = make_event(
         hook_event_name="SessionStart", status="idle", session_id=session_id, git_remote=REMOTE
     )
-    response = client.post("/events", json=event, headers={**auth_for(event), **HEADER})
+    response = client.post("/events", json=event, headers={**reporter_auth(event), **HEADER})
     if response.status_code == 204:
         return None
     context: str = response.json()["hook_output"]["hookSpecificOutput"]["additionalContext"]

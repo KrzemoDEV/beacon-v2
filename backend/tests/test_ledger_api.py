@@ -115,9 +115,10 @@ def test_the_shared_hmac_secret_cannot_act_as_a_session_on_the_ledger(
     client: TestClient, path: str
 ) -> None:
     # A v1 (HMAC) token has no machine row behind it, so it cannot even act as
-    # a session on the ledger API.
+    # a session on the ledger API. (It reports under a name never enrolled:
+    # an enrolled one is refused on ingest already.)
     world(client)
-    event = make_event(session_id="s-hmac", tool="local-llm", git_remote=REMOTE)
+    event = make_event(machine="v1-box", session_id="s-hmac", tool="local-llm", git_remote=REMOTE)
     assert client.post("/events", json=event, headers=auth_for(event)).status_code == 204
     response = client.get(path, headers={**auth_for(event), "X-Beacon-Session": "s-hmac"})
     assert response.status_code == 401

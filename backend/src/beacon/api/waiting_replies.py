@@ -19,15 +19,16 @@ from fastapi import APIRouter, Header, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from beacon.api.deps import Db, SettingsDep
+from beacon.api.params import UrlText
 from beacon.auth.principals import authenticate_ingest
 from beacon.board import messages
 
 router = APIRouter(prefix="/sessions", tags=["ingest"])
 
 # The bounds POST /events puts on the same two values.
-SessionId = Annotated[str, Path(min_length=1, max_length=200)]
+SessionId = Annotated[UrlText, Path(min_length=1, max_length=200)]
 MachineName = Annotated[
-    str, Query(min_length=1, max_length=200, description="the machine the token is for")
+    UrlText, Query(min_length=1, max_length=200, description="the machine the token is for")
 ]
 
 

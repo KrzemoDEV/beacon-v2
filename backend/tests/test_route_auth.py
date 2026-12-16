@@ -16,6 +16,7 @@ from starlette.testclient import WebSocketDenialResponse
 from beacon.config import Settings
 from beacon.main import create_app
 from tests.conftest import make_event
+from tests.ledger_helpers import REMOTE
 
 # Open on purpose. Each entry says why.
 PUBLIC_PATHS = {
@@ -37,16 +38,21 @@ NEEDS_BODY = {"/events", "/api/events"}
 # the query: like NEEDS_BODY, they need that before the credential check. They
 # are machine routes; which tokens they take is tested in
 # test_session_waiting_replies.py.
-NEEDS_QUERY = {"/api/sessions/x/waiting-replies": {"machine": "x"}}
+NEEDS_QUERY = {"/api/sessions/s-1/waiting-replies": {"machine": "mac-mini"}}
 
 REFUSALS = {401, 403}
 
+# Path parameters are filled with what ``ledger_helpers.world()`` creates (the
+# project and the session its machine reported), so a route that does accept
+# a caller answers past its 404s; any other parameter is "x".
+FILL = {"{slug}": "demo", "{session_id}": "s-1"}
+
 
 def _filled(path: str) -> str:
-    # "/sessions/{session_id}" -> "/sessions/x"; "{name:path}" -> "x"
+    # "/sessions/{session_id}" -> "/sessions/s-1"; "{name:path}" -> "x"
     out = []
     for part in path.split("/"):
-        out.append("x" if part.startswith("{") else part)
+        out.append(FILL.get(part, "x") if part.startswith("{") else part)
     return "/".join(out)
 
 
@@ -144,35 +150,102 @@ def test_every_backend_route_outside_api_is_kept_from_the_panel_fallback(
     assert not unlisted, f"add to spa.API_PATHS / API_PREFIXES: {unlisted}"
 
 
-# Routes where a machine token (with a session header) is a legitimate caller.
-MACHINE_PREFIXES = ("/events", "/api/events", "/machine", "/api/machine", "/mcp")
+# Routes a machine token with one of its seen sessions may call, as exact
+# (method, filled path) pairs: no prefix and no substring, so a human-only
+# route that ever takes a session principal (say, a ledger route switched from
+# HumanPrincipal to LedgerPrincipal) fails the matrix below. Adding to this
+# list is a decision a reviewer should look at.
+SESSION_ROUTES = {
+    # Ingest and the reporter's own question.
+    ("POST", "/events"),
+    ("POST", "/api/events"),
+    ("GET", "/api/sessions/s-1/waiting-replies"),
+    # The installer's "whose token is this?" (machines.whoami).
+    ("GET", "/machine"),
+    ("GET", "/api/machine"),
+    # MCP (its tools check the session themselves).
+    ("POST", "/mcp"),
+    # The ledger as a session sees it: its own project's, read and append.
+    ("POST", "/api/projects/demo/ledger/entries"),
+    ("GET", "/api/projects/demo/ledger/entries"),
+    ("POST", "/api/ledger/entries"),
+    ("GET", "/api/ledger/entries"),
+    ("GET", "/api/projects/demo/ledger/entries/x"),
+    ("GET", "/api/projects/demo/ledger/current"),
+    ("GET", "/api/projects/demo/ledger/digest"),
+    ("GET", "/api/ledger/digest"),
+    ("GET", "/api/projects/demo/ledger/search"),
+    ("GET", "/api/ledger/search"),
+    ("POST", "/api/projects/demo/ledger/entries/x/retract"),
+    # Shared KB passages.
+    ("GET", "/api/projects/demo/knowledge/search"),
+    ("GET", "/api/knowledge/search"),
+}
 
 
-def _machine_may_call(path: str) -> bool:
-    return path.startswith(MACHINE_PREFIXES) or "/ledger" in path or path in NEEDS_QUERY
+def _machine_reached(app: object, client: TestClient, token: str) -> set[tuple[str, str]]:
+    """Every route, called with a machine token and a session it has
+    reported, that did not refuse it. With a seen session a session route
+    answers (200, or 4xx about the request), so a refusal is about the kind
+    of credential, not about an unknown session."""
+    headers = {"Authorization": f"Bearer {token}", "X-Beacon-Session": "s-1"}
+    reached = set()
+    for method, path in _calls(app):
+        if _is_public(path):
+            continue
+        # From demo's repository: another remote would move s-1 out of demo.
+        body = make_event(session_id="s-1", git_remote=REMOTE) if path in NEEDS_BODY else None
+        response = client.request(
+            method, path, json=body, headers=headers, params=NEEDS_QUERY.get(path)
+        )
+        if response.status_code not in REFUSALS:
+            reached.add((method, path))
+    return reached
+
+
+def _machine_world(client: TestClient) -> str:
+    """Project demo with session s-1 reported by the enrolled mac-mini;
+    returns mac-mini's token. Logged out: the token is the only credential."""
+    from tests.ledger_helpers import world
+
+    return world(client)
 
 
 def test_a_machine_token_reaches_only_the_routes_meant_for_machines(settings: Settings) -> None:
     """A credential of the wrong kind is the realistic escalation: an agent
     holds its machine's token, so every human-only route must refuse it."""
-    from tests.conftest import enroll_machine
-    from tests.ledger_helpers import login
+    app = create_app(settings)
+    with TestClient(app) as client:
+        reached = _machine_reached(app, client, _machine_world(client))
+    assert not reached - SESSION_ROUTES, "human-only routes that answered a machine token:\n" + (
+        "\n".join(f"{m} {p}" for m, p in sorted(reached - SESSION_ROUTES))
+    )
+    # Each allowed route did answer: the session principal was valid, so the
+    # refusals above are about the credential's kind.
+    assert SESSION_ROUTES - reached == set(), sorted(SESSION_ROUTES - reached)
+
+
+def test_the_machine_matrix_catches_a_route_with_the_wrong_dependency(
+    settings: Settings,
+) -> None:
+    """The negative control: a human-only ledger route that took
+    LedgerPrincipal by mistake (added to this test's app only) is reported.
+    The old prefix and "/ledger" substring exemptions let it through."""
+    from fastapi import APIRouter
+
+    from beacon.api.ledger import LedgerPrincipal
+
+    probe = APIRouter()
+
+    @probe.get("/projects/{slug}/ledger/human-only-probe")
+    async def human_only_probe(slug: str, principal: LedgerPrincipal) -> dict[str, str]:
+        return {"kind": principal.kind}
 
     app = create_app(settings)
-    reached = []
+    app.include_router(probe, prefix="/api")
     with TestClient(app) as client:
-        login(client)
-        token = enroll_machine(client)
-        client.cookies.clear()  # the machine token is the only credential
-        headers = {"Authorization": f"Bearer {token}", "X-Beacon-Session": "s-1"}
-        for method, path in _calls(app):
-            if _is_public(path) or _machine_may_call(path):
-                continue
-            body = make_event() if path in NEEDS_BODY else None
-            response = client.request(method, path, json=body, headers=headers)
-            if response.status_code not in REFUSALS:
-                reached.append(f"{method} {path} -> {response.status_code}")
-    assert not reached, "human-only routes that answered a machine token:\n" + "\n".join(reached)
+        reached = _machine_reached(app, client, _machine_world(client))
+    assert reached - SESSION_ROUTES == {("GET", "/api/projects/demo/ledger/human-only-probe")}
 
 
 def test_the_shared_ingest_secret_reaches_only_ingest(settings: Settings) -> None:

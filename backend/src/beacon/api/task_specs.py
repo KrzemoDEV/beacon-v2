@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
+from beacon.api.params import UrlText
 from beacon.board.service import Ident
 from beacon.config import Settings
 from beacon.models import ExecutionSpec, Task
@@ -141,7 +142,7 @@ async def create_draft(
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def generate_spec(
-    task_id: str, body: GenerateRequest, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    task_id: UrlText, body: GenerateRequest, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> SpecOut:
     """Generate (or regenerate) the task's spec. 409 ``spec_generating``
     while one is open, ``spec_edited`` when the current spec holds your
@@ -160,13 +161,13 @@ async def generate_spec(
 
 
 @router.get("/task-specs/{spec_id}", response_model=SpecOut)
-async def get_spec(spec_id: str, db: Db, settings: SettingsDep) -> SpecOut:
+async def get_spec(spec_id: UrlText, db: Db, settings: SettingsDep) -> SpecOut:
     return await _out(db, await service.get_spec(db, spec_id), settings)
 
 
 @router.put("/task-specs/{spec_id}", response_model=SpecOut)
 async def edit_spec(
-    spec_id: str, body: SpecEdit, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    spec_id: UrlText, body: SpecEdit, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> SpecOut:
     """Rewrite the spec's content. 409 ``spec_not_editable`` unless it is
     generated and current (or a draft), ``spec_generating`` while a new one
@@ -177,7 +178,7 @@ async def edit_spec(
 
 
 @router.delete("/tasks/{task_id}/spec", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_spec(task_id: str, db: Db, actor: HumanPrincipal) -> None:
+async def delete_spec(task_id: UrlText, db: Db, actor: HumanPrincipal) -> None:
     """Remove the task's spec with its earlier generations. Idempotent."""
     await service.delete_task_spec(db, actor, task_id)
     await db.commit()

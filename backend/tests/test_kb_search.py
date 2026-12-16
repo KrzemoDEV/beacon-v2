@@ -12,6 +12,10 @@ from pydantic import SecretStr
 from beacon.config import Settings
 from beacon.kb import search
 from beacon.main import create_app
+from tests.board_helpers import fetch
+from tests.conftest import unlink_session
+from tests.fakes.fake_kb import FakeKb
+from tests.kb_share_helpers import SHARED_PAGE, link, link_existing, poll
 from tests.ledger_helpers import world
 from tests.test_mcp import call_tool, rpc
 
@@ -138,11 +142,25 @@ def search_client(on: Settings) -> Iterator[TestClient]:
         yield client
 
 
+def _demo_shares_its_adr(settings: Settings) -> FakeKb:
+    """Project demo is linked to ``projects/demo`` and shares its ADR."""
+    [demo] = fetch(settings, "SELECT project_id FROM projects WHERE slug = 'demo'")
+    link_existing(settings, demo.project_id, "projects/demo")
+    kb = FakeKb()
+    kb.put_page(
+        "projects/demo/30-Decisions/ADR-001-use-postgres",
+        "---\nvisibility: shared\nstatus: accepted\n---\n# Use Postgres\n\nWe use Postgres.\n",
+    )
+    poll(settings, kb.kb())
+    return kb
+
+
 def test_the_tool_searches_for_a_session(
-    search_client: TestClient, use_service: Callable[[Handler], None]
+    on: Settings, search_client: TestClient, use_service: Callable[[Handler], None]
 ) -> None:
     use_service(fake_service(HITS))
     token = world(search_client)
+    _demo_shares_its_adr(on)
     assert "kb_search" in _tools(search_client, token)
 
     refused = call_tool(search_client, token, "kb_search", {"query": "db"})
@@ -173,3 +191,47 @@ def test_tool_errors_and_argument_limits(
     for arguments in ({"query": "x" * 501}, {"query": "db", "limit": 11}, {"query": ""}):
         bad = call_tool(search_client, token, "kb_search", arguments, SESSION)
         assert bad["isError"] is True, arguments
+
+
+def test_the_tool_returns_only_shared_pages_of_the_sessions_project(
+    on: Settings, search_client: TestClient, use_service: Callable[[Handler], None]
+) -> None:
+    """The search service knows neither projects nor the shared mark: Beacon
+    keeps only what knowledge_search would hand out, a shared page of the
+    calling session's own project."""
+    hits: list[dict[str, object]] = [
+        {"score": 0.9, "path": f"{path}.md", "heading": None, "text": path}
+        for path in (
+            "projects/other/secret-plan",  # another project's shared page
+            "projects/demo/salary-notes",  # the session's project, not shared
+            "projects/demo/never-polled",  # no row at all
+            "projects/demo/conventions",  # the positive control
+        )
+    ]
+    use_service(fake_service(hits))
+    token = world(search_client)
+    kb = _demo_shares_its_adr(on)
+    link(on, "other", "projects/other")
+    kb.put_page("projects/other/secret-plan", SHARED_PAGE)
+    kb.put_page("projects/demo/salary-notes", "# Salary notes\n\nConfidential.\n")
+    kb.put_page("projects/demo/conventions", SHARED_PAGE)
+    poll(on, kb.kb())
+
+    result = call_tool(search_client, token, "kb_search", {"query": "plan", "limit": 4}, SESSION)
+
+    assert not result.get("isError"), result
+    paths = [hit["path"] for hit in result["structuredContent"]["results"]]
+    assert paths == ["projects/demo/conventions"]
+
+
+def test_a_session_without_a_project_is_refused(
+    on: Settings, search_client: TestClient, use_service: Callable[[Handler], None]
+) -> None:
+    use_service(fake_service(HITS))
+    token = world(search_client)
+    unlink_session(on, "s-1")
+
+    result = call_tool(search_client, token, "kb_search", {"query": "db"}, SESSION)
+
+    assert result["isError"] is True
+    assert "no Beacon project" in result["content"][0]["text"]

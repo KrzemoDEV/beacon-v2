@@ -14,6 +14,7 @@ from fastapi import APIRouter, status
 from pydantic import BaseModel, ConfigDict
 
 from beacon.api.deps import CurrentUser, Db, GitHubDep, HumanPrincipal, SettingsDep
+from beacon.api.params import UrlText
 from beacon.domain.reviews import (
     CommentAuthor,
     CommentSide,
@@ -295,7 +296,7 @@ def _comment_out(view: DraftView) -> CommentOut:
 
 @router.get("/{task_id}/review")
 async def get_review(
-    task_id: str, db: Db, settings: SettingsDep, github: GitHubDep
+    task_id: UrlText, db: Db, settings: SettingsDep, github: GitHubDep
 ) -> ReviewPageOut:
     """The pull request's files, read live from GitHub, with Beacon's drafts,
     submitted reviews and model runs. 409 when GitHub is off or the task has
@@ -321,7 +322,7 @@ async def get_review(
 
 
 @router.get("/{task_id}/review/activity")
-async def get_activity(task_id: str, db: Db) -> ActivityOut:
+async def get_activity(task_id: UrlText, db: Db) -> ActivityOut:
     """The comments, submitted reviews and model runs of the task, from
     Beacon's database only: cheap enough to poll while a run is open (the
     page reads GitHub on every view). A comment is ``outdated`` against the
@@ -338,7 +339,7 @@ async def get_activity(task_id: str, db: Db) -> ActivityOut:
 
 @router.post("/{task_id}/review/comments", status_code=status.HTTP_201_CREATED)
 async def add_draft(
-    task_id: str,
+    task_id: UrlText,
     body: DraftIn,
     db: Db,
     settings: SettingsDep,
@@ -354,7 +355,7 @@ async def add_draft(
 
 @router.patch("/{task_id}/review/comments/{comment_id}")
 async def edit_draft(
-    task_id: str, comment_id: str, body: DraftEdit, db: Db, actor: HumanPrincipal
+    task_id: UrlText, comment_id: UrlText, body: DraftEdit, db: Db, actor: HumanPrincipal
 ) -> CommentOut:
     """Change a draft's text; 409 for a submitted or discarded comment."""
     view = await drafts.edit_draft(db, actor, task_id, comment_id, body.body)
@@ -363,7 +364,9 @@ async def edit_draft(
 
 
 @router.delete("/{task_id}/review/comments/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def discard_draft(task_id: str, comment_id: str, db: Db, actor: HumanPrincipal) -> None:
+async def discard_draft(
+    task_id: UrlText, comment_id: UrlText, db: Db, actor: HumanPrincipal
+) -> None:
     """Discard a draft; 409 for a submitted or discarded comment."""
     await drafts.discard_draft(db, actor, task_id, comment_id)
     await db.commit()
@@ -371,7 +374,7 @@ async def discard_draft(task_id: str, comment_id: str, db: Db, actor: HumanPrinc
 
 @router.post("/{task_id}/review/submit")
 async def submit_review(
-    task_id: str,
+    task_id: UrlText,
     body: SubmitIn,
     db: Db,
     settings: SettingsDep,
@@ -390,7 +393,7 @@ async def submit_review(
 
 @router.post("/{task_id}/review/consult", status_code=status.HTTP_201_CREATED)
 async def ask_session(
-    task_id: str, body: ConsultIn, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    task_id: UrlText, body: ConsultIn, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> ConsultOut:
     """Ask the session that last held the task about a file (and a line),
     or, without a path, about the whole pull request: an operator reply,
@@ -403,7 +406,7 @@ async def ask_session(
 
 @router.post("/{task_id}/review/model-run", status_code=status.HTTP_201_CREATED)
 async def start_model_run(
-    task_id: str, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    task_id: UrlText, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> RunOut:
     """Queue a model review of the pull request: the review model drafts
     comments, the operator decides what to submit. 409 when the review model

@@ -13,6 +13,7 @@ from beacon.agents.protocol import CLOSE_DISABLED
 from beacon.agents.wake import request_close
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.machines import MachineSummary, machine_summary
+from beacon.api.params import UrlText
 from beacon.clock import utcnow
 from beacon.errors import Conflict, NotFound
 from beacon.models import AgentAction, Machine
@@ -29,7 +30,7 @@ class AgentToggle(BaseModel):
 
 @router.patch("/machines/{machine_id}/agent", response_model=MachineSummary)
 async def set_agent_enabled(
-    machine_id: str, body: AgentToggle, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    machine_id: UrlText, body: AgentToggle, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> MachineSummary:
     """Let (or stop letting) Beacon start and stop sessions on this machine.
 
@@ -84,7 +85,7 @@ class AgentActionOut(BaseModel):
 
 @router.get("/machines/{machine_id}/agent/actions", response_model=list[AgentActionOut])
 async def list_agent_actions(
-    machine_id: str, db: Db, limit: Annotated[int, Query(ge=1, le=100)] = 20
+    machine_id: UrlText, db: Db, limit: Annotated[int, Query(ge=1, le=100)] = 20
 ) -> list[AgentActionOut]:
     """The machine's most recent agent actions, newest first."""
     if await db.get(Machine, machine_id) is None:

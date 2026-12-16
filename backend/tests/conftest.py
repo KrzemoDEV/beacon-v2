@@ -75,6 +75,7 @@ def settings(database_url: str, password_hash: str) -> Iterator[Settings]:
         secret_key=SecretStr("test-secret-key"),
     )
     _default_repo.stop()
+    _enrolled_tokens.clear()
     # Every test starts from empty tables.
     asyncio.run(_truncate(database_url))
 
@@ -246,13 +247,28 @@ def make_event(**overrides: Any) -> dict[str, Any]:
 
 
 def auth_for(event: dict[str, Any], secret: str = INGEST_SECRET) -> dict[str, str]:
+    """A v1 session token (the shared secret) for ``event``. Refused for a
+    machine name that was ever enrolled: ``reporter_auth`` picks the right one."""
     token = mint_token(event["machine"], event["session_id"], int(time.time()) + 300, secret)
     return {"Authorization": f"Bearer {token}"}
 
 
+# The machine tokens of the machines this test enrolled (``enroll_machine``),
+# by name; emptied with the tables after each test.
+_enrolled_tokens: dict[str, str] = {}
+
+
+def reporter_auth(event: dict[str, Any]) -> dict[str, str]:
+    """The credential an installed reporter sends with ``event``: its machine's
+    own token if the test enrolled that name, else a v1 session token (the
+    shared secret may not speak for an enrolled name)."""
+    token = _enrolled_tokens.get(event["machine"])
+    return {"Authorization": f"Bearer {token}"} if token else auth_for(event)
+
+
 def post_event(client: TestClient, **overrides: Any) -> dict[str, Any]:
     event = make_event(**overrides)
-    response = client.post("/events", json=event, headers=auth_for(event))
+    response = client.post("/events", json=event, headers=reporter_auth(event))
     assert response.status_code == 204, response.text
     return event
 
@@ -323,4 +339,5 @@ def enroll_machine(client: TestClient, name: str = "mac-mini") -> str:
     response = client.post("/enroll", json={"token": token, "machine": name, "tool": "claude-code"})
     assert response.status_code == 200, response.text
     machine_token: str = response.json()["token"]
+    _enrolled_tokens[name] = machine_token
     return machine_token

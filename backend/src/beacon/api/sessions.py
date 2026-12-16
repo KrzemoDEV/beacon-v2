@@ -25,6 +25,7 @@ from sqlalchemy.orm import defer
 
 from beacon import projects
 from beacon.api.deps import CurrentUser, Db, SettingsDep
+from beacon.api.params import UrlText
 from beacon.api.schemas import (
     EventPage,
     EventSummary,
@@ -100,7 +101,7 @@ async def _require_machine(db: AsyncSession, name: str) -> None:
 async def list_sessions(
     db: Db,
     settings: SettingsDep,
-    project: Annotated[str | None, Query()] = None,
+    project: Annotated[UrlText | None, Query()] = None,
     machine: Annotated[str | None, Query(pattern=MACHINE_NAME)] = None,
     include_unlinked: Annotated[bool, Query()] = False,
     # Not named `status`: that is the fastapi module imported above.
@@ -357,7 +358,7 @@ async def _require_session(db: AsyncSession, session_id: str) -> AgentSession:
 
 
 @router.get("/{session_id}", response_model=SessionDetail)
-async def get_session(session_id: str, db: Db, settings: SettingsDep) -> SessionDetail:
+async def get_session(session_id: UrlText, db: Db, settings: SettingsDep) -> SessionDetail:
     row = await _require_session(db, session_id)
     recent = await _events_page(db, session_id, before=None, limit=RECENT_EVENTS, turns=None)
     totals = await db.execute(
@@ -379,9 +380,9 @@ async def get_session(session_id: str, db: Db, settings: SettingsDep) -> Session
 
 @router.get("/{session_id}/events", response_model=EventPage)
 async def list_events(
-    session_id: str,
+    session_id: UrlText,
     db: Db,
-    before: Annotated[str | None, Query()] = None,
+    before: Annotated[UrlText | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=EVENTS_MAX_LIMIT)] = EVENTS_DEFAULT_LIMIT,
     turns: Annotated[int | None, Query(ge=1, le=MAX_TURNS)] = None,
 ) -> EventPage:
@@ -409,7 +410,7 @@ class AckRequest(BaseModel):
 
 @router.post("/{session_id}/ack", response_model=SessionSummary)
 async def acknowledge(
-    session_id: str, body: AckRequest, db: Db, settings: SettingsDep
+    session_id: UrlText, body: AckRequest, db: Db, settings: SettingsDep
 ) -> SessionSummary:
     """Silence this session's alert until an event newer than the one the
     user saw. Idempotent."""

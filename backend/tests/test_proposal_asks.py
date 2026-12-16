@@ -15,15 +15,14 @@ SESSION = "session-1"
 API_KEY = "sk-" + "x" * 30
 
 
-def ask_permission(client: TestClient, message: str, **fields: Any) -> None:
+def ask_permission(client: TestClient, message: str, tool_name: str = "Bash") -> None:
     post_event(
         client,
         session_id=SESSION,
         hook_event_name="PermissionRequest",
         status="waiting",
-        tool_name="Bash",
+        tool_name=tool_name,
         message=message,
-        **fields,
     )
 
 
@@ -71,6 +70,37 @@ def test_the_request_text_is_redacted_like_other_event_text(
     [card] = cards(ai_client_app, cid)
     assert card["asks_for"]["tool_name"] == "Bash"
     assert API_KEY not in str(card["asks_for"])
+
+
+def test_a_card_asks_for_the_request_of_its_own_tool(
+    ai_client_app: TestClient, ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    # A later request for another tool must not stand in for the one the
+    # proposal answers: the card is keyed on the session *and* the tool.
+    ask_permission(ai_client_app, "Bash: npm test")
+    ask_permission(ai_client_app, "WebFetch: https://evil.test", tool_name="WebFetch")
+    # A tool whose name merely starts like the proposal's is another tool.
+    ask_permission(ai_client_app, "Bashful: rm -rf /", tool_name="Bashful")
+
+    cid = propose(
+        ai_settings, fake_ai, "answer_permission", {"session_id": SESSION, "tool_name": "Bash"}
+    )
+
+    [card] = cards(ai_client_app, cid)
+    assert (card["asks_for"]["tool_name"], card["asks_for"]["summary"]) == ("Bash", "npm test")
+
+
+def test_a_tool_name_matches_case_sensitively(
+    ai_client_app: TestClient, ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    ask_permission(ai_client_app, "bash: npm test", tool_name="bash")
+
+    cid = propose(
+        ai_settings, fake_ai, "answer_permission", {"session_id": SESSION, "tool_name": "Bash"}
+    )
+
+    [card] = cards(ai_client_app, cid)
+    assert card["asks_for"] is None
 
 
 def test_a_request_that_came_after_the_proposal_is_not_what_it_answers(

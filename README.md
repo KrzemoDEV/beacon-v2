@@ -720,7 +720,10 @@ the limits that come with them.
 - **Machines:** a per-machine token created at enrollment (only its SHA-256 is stored, and you
   can revoke it), or a session-bound HMAC-SHA256 token minted from the shared
   `BEACON_INGEST_SECRET`, byte-compatible with Beacon v1's reporter and valid for a few minutes.
-  Signatures and tokens are compared in constant time.
+  Signatures and tokens are compared in constant time. Whoever holds the shared secret can report
+  as **any machine name that was never enrolled**; a name enrolled once (revoked or not) belongs
+  to its machine token, and a shared-secret token naming it is refused (403), on `/events` and on
+  `waiting-replies` alike.
 - **Sessions:** an enrolled machine's token narrowed to one of that machine's own sessions. This
   is what the MCP tools require. `/mcp` refuses requests that carry an `Origin` header
   (browsers).
@@ -944,7 +947,8 @@ on that machine (it needs `curl` and `python3`). If the machine cannot resolve o
 in the form's address field: the command then carries it, and the machine reports there.
 Details, settings and removal:
 [`reporter/README.md`](reporter/README.md). Machines wired to Beacon v1 with the shared
-`BEACON_INGEST_SECRET` report here unchanged once their `BEACON_URL` points at this server.
+`BEACON_INGEST_SECRET` report here unchanged once their `BEACON_URL` points at this server, as
+long as no machine was ever enrolled under their name.
 
 **Add a project and its repository before the first session shows up.** Beacon keeps only
 sessions whose git remote belongs to a project. Open **Projects**, create a project and add the
@@ -963,6 +967,14 @@ another project owns: 409 `repo_taken`; a remote Beacon cannot read: 400) nothin
 archived project takes no new repository (409 `project_archived`). The project routes also carry the
 panel's counts: `open_tasks`, `pending_proposals` (as in the review queue, so none in an archived
 project), `oldest_pending_at`, `sessions_by_status` (all five statuses, done included) and `kb_shared`.
+
+`DELETE /api/projects/{slug}?confirm={slug}` deletes a project for good: its repositories, ledger and
+KB link go, its sessions and finished tasks stay, in no project (open panels are told about the
+sessions). It is refused while the project has unfinished tasks (409 `project_has_open_tasks`:
+cancel or finish them first), since a task without a project could be assigned anywhere. Create and
+delete change the ledger's partitions, which needs short exclusive locks on `projects` and the
+ledger; they wait at most 3 s for them (without making other requests queue behind the wait) and
+otherwise answer 409 `project_busy`, so try again a moment later.
 
 **Check the worker.** The second service, `worker`, runs background jobs from the same image
 (`beacon-worker`). It waits for the app and refuses to run against an older schema.

@@ -18,7 +18,7 @@ from beacon.hookout.compose import BUDGETS, DEFAULT_BUDGET
 from beacon.main import create_app
 from beacon.models import Directive
 from tests.board_helpers import fetch, run_db
-from tests.conftest import DEFAULT_REMOTE, PASSWORD, auth_for, make_event
+from tests.conftest import DEFAULT_REMOTE, PASSWORD, make_event, reporter_auth
 
 ALL = "context, directives, permissions"
 BRIEF = {
@@ -44,7 +44,7 @@ def hook(
     client: TestClient, hook_name: str, caps: str | None = ALL, **overrides: Any
 ) -> tuple[int, Any, bytes]:
     event = make_event(hook_event_name=hook_name, status="idle", **overrides)
-    headers = auth_for(event)
+    headers = reporter_auth(event)
     if caps is not None:
         headers["X-Beacon-Hook-Output"] = caps
     response = client.post("/events", json=event, headers=headers)
@@ -94,7 +94,7 @@ def test_a_brief_is_delivered_once_on_stop(on: TestClient, settings: Settings) -
     assert on.get(f"/api/tasks/{task_id}").json()["assignment"]["brief_pending"] is True
 
     event = make_event(hook_event_name="Stop", status="idle")
-    headers = {**auth_for(event), "X-Beacon-Hook-Output": "directives"}
+    headers = {**reporter_auth(event), "X-Beacon-Hook-Output": "directives"}
     first = on.post("/events", json=event, headers=headers)
     assert first.status_code == 200
     body = first.json()
@@ -272,7 +272,7 @@ def test_withdrawals_go_oldest_first_and_a_retry_claims_nothing_new(
     on.post(f"/api/tasks/{second}/status", json={"status": "cancelled"})
 
     event = make_event(hook_event_name="UserPromptSubmit", status="working")
-    headers = {**auth_for(event), "X-Beacon-Hook-Output": "directives"}
+    headers = {**reporter_auth(event), "X-Beacon-Hook-Output": "directives"}
     answer = on.post("/events", json=event, headers=headers)
     assert f"Task {first}" in context_of(answer.json())
     assert on.post("/events", json=event, headers=headers).content == answer.content

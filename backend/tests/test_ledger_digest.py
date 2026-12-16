@@ -24,7 +24,7 @@ from beacon.ledger.digest import (
 from beacon.main import create_app
 from beacon.models import Project
 from tests.board_helpers import fetch, run_db
-from tests.conftest import auth_for, make_event, post_event, unlink_session
+from tests.conftest import make_event, post_event, reporter_auth, unlink_session
 from tests.ledger_helpers import (
     REMOTE,
     body,
@@ -249,7 +249,7 @@ def digest_client(settings: Settings) -> Iterator[TestClient]:
 
 
 def _hook(client: TestClient, event: dict[str, Any]) -> Any:
-    return client.post("/events", json=event, headers={**auth_for(event), **HEADER})
+    return client.post("/events", json=event, headers={**reporter_auth(event), **HEADER})
 
 
 def _context(response: Any) -> str:
@@ -411,7 +411,7 @@ def test_the_stop_nudge_comes_once(nudge_client: TestClient) -> None:
         nudge_client.post(
             "/events",
             json=(e := make_event(session_id="s-1", git_remote=REMOTE)),
-            headers=auth_for(e),
+            headers=reporter_auth(e),
         )
     text = _context(
         _hook(
@@ -430,7 +430,7 @@ def test_no_nudge_after_writing_or_on_a_continued_stop(nudge_client: TestClient)
         nudge_client.post(
             "/events",
             json=(e := make_event(session_id="s-1", git_remote=REMOTE)),
-            headers=auth_for(e),
+            headers=reporter_auth(e),
         )
     continued = make_event(
         session_id="s-1",

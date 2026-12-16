@@ -35,6 +35,7 @@ from beacon.ai.client import AiClient
 from beacon.api.ai_status import get_ai
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.knowledge import MAX_QUERY, NEEDS_EMBEDDINGS, PassageOut
+from beacon.api.params import UrlText
 from beacon.board.service import Brief, Title
 from beacon.errors import Conflict, NotFound
 from beacon.retrieval import inventory as inventory_view
@@ -102,7 +103,7 @@ class PreviewOut(BaseModel):
 
 
 @router.get("/projects/{slug}/knowledge", response_model=KnowledgeOverview)
-async def overview(slug: str, db: Db, settings: SettingsDep) -> KnowledgeOverview:
+async def overview(slug: UrlText, db: Db, settings: SettingsDep) -> KnowledgeOverview:
     project = await projects.get_by_slug(db, slug)
     found = await shared_view.shared_pages(db, project.project_id)
     return KnowledgeOverview(
@@ -115,7 +116,7 @@ async def overview(slug: str, db: Db, settings: SettingsDep) -> KnowledgeOvervie
 
 @router.get("/projects/{slug}/knowledge/page", response_model=PageOut)
 async def page(
-    slug: str, db: Db, path: Annotated[str, Query(min_length=1, max_length=500)]
+    slug: UrlText, db: Db, path: Annotated[UrlText, Query(min_length=1, max_length=500)]
 ) -> PageOut:
     project = await projects.get_by_slug(db, slug)
     found = await shared_view.page_detail(db, project.project_id, path)
@@ -130,7 +131,7 @@ async def page(
 
 
 @router.post("/projects/{slug}/knowledge/preview", response_model=PreviewOut)
-async def preview(slug: str, body: PreviewIn, db: Db, settings: SettingsDep) -> PreviewOut:
+async def preview(slug: UrlText, body: PreviewIn, db: Db, settings: SettingsDep) -> PreviewOut:
     """Previewing is a read: it embeds the title and brief like an assignment
     does, and stores nothing."""
     if not embed_on(settings):
@@ -280,7 +281,7 @@ class MemorySearchOut(_FromService):
 
 
 @router.get("/projects/{slug}/knowledge/inventory", response_model=Inventory)
-async def inventory(slug: str, db: Db, settings: SettingsDep) -> Inventory:
+async def inventory(slug: UrlText, db: Db, settings: SettingsDep) -> Inventory:
     project = await projects.get_by_slug(db, slug)
     found = await inventory_view.inventory(db, settings, project.project_id)
     return Inventory.model_validate(found)
@@ -288,7 +289,7 @@ async def inventory(slug: str, db: Db, settings: SettingsDep) -> Inventory:
 
 @router.get("/projects/{slug}/knowledge/memory", response_model=MemoryPage)
 async def memory(
-    slug: str,
+    slug: UrlText,
     db: Db,
     # Repeatable (``?kind=a&kind=b``); absent: every kind.
     kind: Annotated[
@@ -317,7 +318,7 @@ async def memory(
 
 @router.get("/projects/{slug}/knowledge/memory/{chunk_id}", response_model=ChunkDetail)
 async def memory_chunk(
-    slug: str,
+    slug: UrlText,
     chunk_id: Annotated[int, Path(ge=1, le=MAX_CHUNK_ID)],
     db: Db,
 ) -> ChunkDetail:
@@ -330,7 +331,7 @@ async def memory_chunk(
 
 @router.post("/projects/{slug}/knowledge/memory/search", response_model=MemorySearchOut)
 async def memory_search(
-    slug: str, body: MemorySearchIn, db: Db, settings: SettingsDep, ai: Ai
+    slug: UrlText, body: MemorySearchIn, db: Db, settings: SettingsDep, ai: Ai
 ) -> MemorySearchOut:
     """A read: the query is embedded like the chat's, and nothing is stored."""
     project = await projects.get_by_slug(db, slug)

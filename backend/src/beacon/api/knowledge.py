@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.api.deps import Db, SettingsDep
 from beacon.api.ledger import LedgerPrincipal, scoped_project
+from beacon.api.params import UrlText
 from beacon.auth.principals import Principal
 from beacon.config import Settings
 from beacon.errors import Conflict
@@ -60,12 +61,12 @@ async def find(
     return KnowledgeOut(passages=[PassageOut(path=p.path, text=p.text) for p in passages])
 
 
-QueryText = Annotated[str, Query(min_length=1, max_length=MAX_QUERY)]
+QueryText = Annotated[UrlText, Query(min_length=1, max_length=MAX_QUERY)]
 
 
 @router.get("/projects/{slug}/knowledge/search", response_model=KnowledgeOut)
 async def search_project(
-    slug: str, q: QueryText, db: Db, settings: SettingsDep, principal: LedgerPrincipal
+    slug: UrlText, q: QueryText, db: Db, settings: SettingsDep, principal: LedgerPrincipal
 ) -> KnowledgeOut:
     """The shared KB passages that fit ``q`` in a project."""
     return await find(slug, q, db, settings, principal)

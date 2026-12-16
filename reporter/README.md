@@ -367,3 +367,8 @@ code stays 0, when no page fits.
 The event format and the HMAC tokens from the shared `BEACON_INGEST_SECRET` are unchanged. A v1
 machine reports to this Beacon once its `BEACON_URL` points here and the server has the same
 secret. Such machines are not listed under Machines, because they never enrolled.
+
+The shared secret speaks for every machine name that was never enrolled, so treat it as that
+strong a credential. Once a name is enrolled (and even after that machine is revoked), Beacon
+refuses shared-secret tokens naming it with a 403: enrolling a v1 machine under its own name
+switches it to its machine token for good, and a copy of the secret elsewhere cannot pose as it.

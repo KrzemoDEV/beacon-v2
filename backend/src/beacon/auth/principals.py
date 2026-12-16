@@ -82,7 +82,9 @@ async def authenticate_ingest(
     """The principal behind a ``POST /events``. Two credentials are accepted:
 
     * a **session-bound HMAC token** (``v1.…``) minted from the shared ingest
-      secret: valid only for exactly this machine and session;
+      secret: valid only for exactly this machine and session, and only for a
+      machine name that was never enrolled (an enrolled name, revoked or not,
+      belongs to its machine token; the shared secret may not speak for it);
     * a **machine token** (``bm_…``) from enrollment: valid only for events
       that carry the name the machine was enrolled under.
 
@@ -98,6 +100,12 @@ async def authenticate_ingest(
             hmac_tokens.check_binding(claims, machine=machine, session_id=session_id)
         except hmac_tokens.IngestTokenError as exc:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
+        if await machines.name_is_enrolled(db, machine):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                f"machine {machine!r} is enrolled: it reports with its own machine token, "
+                "not the shared ingest secret",
+            )
         # No enrolled machine row behind a v1 token, hence no machine_id.
         return Principal(kind="machine", id=f"hmac:{machine}", machine_name=machine)
 

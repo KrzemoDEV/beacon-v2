@@ -19,7 +19,7 @@ alerts, summaries), `backend/src/beacon/retrieval/` (chunking, embedding backlog
 | no `BEACON_AI_BASE_URL` | No model traffic at all. `GET /api/ai/status` answers `{"configured": false}`, a chat message returns one `unconfigured` status frame and stores nothing, the AI jobs are not scheduled. |
 | `BEACON_AI_BASE_URL` + `BEACON_AI_MODEL` | The chat, read tools, proposals, alert one-liners and chat summaries. |
 | `+ BEACON_AI_EMBED_MODEL` | History is chunked and embedded; the `search_history` tool is offered. |
-| `+ BEACON_KB_SEARCH_URL` | The `search_kb` tool is offered (see [`kb.md`](kb.md)). |
+| `+ BEACON_KB_SEARCH_URL` | The `search_kb` tool is offered: KB pages marked `visibility: shared`, of every linked project, only (see [`kb.md`](kb.md)). |
 
 There is **no fallback between models**: a model that is down shows "orchestrator offline" in the
 chat (`max_retries=0`, so a retry cannot hide it), and Beacon never quietly asks another model.

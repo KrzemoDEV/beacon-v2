@@ -27,8 +27,8 @@ audiences):
   how many rows it rewrote. If some of them must never reach a hosted model, retract them in the
   panel before you upgrade (a retracted entry stays out of every agent's reads). Retracting a
   decision does not touch its ADR page: delete that page in the KB as well. Marking it superseded
-  only drops it from agents' KB pointers; `kb_search` returns whatever the KB search service has
-  indexed, so it finds the page until the service no longer has it.
+  drops it from agents' KB pointers and from `kb_search` (which returns accepted, shared pages
+  only); the KB search service itself keeps the page until it re-indexes.
 - `private` entries are for the panel only: lan machines and a chat set to `lan` no longer read
   them, and their chunks already embedded for the chat are deleted.
 - `BEACON_AI_LEDGER_AUDIENCE` and the machines' audience are gone; a leftover variable is ignored.

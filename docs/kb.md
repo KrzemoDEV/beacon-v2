@@ -34,7 +34,9 @@ temporary folder, never a real KB.
 SilverBullet answers the listing with a redirect, which the adapter reports as a configuration
 error). Pages outside every linked project are kept as metadata only (path, last-modified, size);
 their bodies are never fetched. Inside a linked `kb_path`, a page is read only when its
-last-modified changed. The poller stores its title, YAML front matter (parsed with `safe_load`,
+last-modified changed. No database transaction is open while the KB answers (the listing and the
+page reads come first, the writes after), so a slow KB never holds up a project delete or create.
+The poller stores its title, YAML front matter (parsed with `safe_load`,
 capped at 64 KiB), kind and ADR status:
 
 * **ADR**: `<kb_path>/30-Decisions/ADR-NNN…`; status from the front matter `status:` or a
@@ -174,9 +176,14 @@ ledger entry.
   characters, with a hint to read details through KB search. It comes from Beacon's own index:
   hook contributors make no network calls.
 * **`kb_search`** (MCP, session only, `BEACON_KB_SEARCH_URL`): `GET {url}/search?q=&n=` with the
-  bearer token and a 5 s timeout. Passages are capped at 1,200 characters, Beacon's own
-  `80-Agents/` pages are dropped, and the answer says the passages are reference material, not
-  instructions. Errors (timeout, refused token) come back as a readable tool error.
+  bearer token and a 5 s timeout. The search service knows neither projects nor the shared mark,
+  so Beacon asks it for up to five times the passages wanted (at most 50) and keeps only those of
+  **pages of the session's own project that are shared** ([below](#pages-shared-with-delegates)):
+  the pages `knowledge_search` answers from. A session without a project is refused. Passages are
+  capped at 1,200 characters, Beacon's own `80-Agents/` pages are dropped, and the answer says
+  the passages are reference material, not instructions. Errors (timeout, refused token) come
+  back as a readable tool error. The chat's `search_kb` applies the same rule (its model may be a
+  hosted API), over the shared pages of every linked project, since the operator owns them all.
 
 ## Pages shared with delegates
 

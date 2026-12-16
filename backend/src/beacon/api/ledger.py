@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon import projects
 from beacon.api.deps import Db, HumanPrincipal, SettingsDep, get_settings, login_key
 from beacon.api.kb import Kb
+from beacon.api.params import UrlText
 from beacon.auth import cookies
 from beacon.auth.principals import (
     OWNER,
@@ -78,7 +79,7 @@ async def ledger_principal(
     db: Db,
     authorization: Annotated[str | None, Header()] = None,
     x_beacon_session: Annotated[str | None, Header(max_length=200)] = None,
-    session_id: Annotated[str | None, Query(max_length=200)] = None,
+    session_id: Annotated[UrlText | None, Query(max_length=200)] = None,
 ) -> Principal:
     """H from a valid login cookie, else S from a machine token and a session.
 
@@ -358,7 +359,7 @@ APPEND_RESPONSES: dict[int | str, dict[str, Any]] = {
     responses=APPEND_RESPONSES,
 )
 async def append_entry(
-    slug: str,
+    slug: UrlText,
     body: EntryIn,
     response: Response,
     db: Db,
@@ -408,7 +409,7 @@ async def _tail(
 
 TailLimit = Annotated[int, Query(ge=1, le=MAX_TAIL)]
 AfterSeq = Annotated[int, Query(ge=0)]
-TypesQuery = Annotated[str | None, Query(max_length=200, description="comma-separated types")]
+TypesQuery = Annotated[UrlText | None, Query(max_length=200, description="comma-separated types")]
 Order = Annotated[Literal["asc", "desc"], Query()]
 
 _BUCKET = "|".join(STATUS_BUCKETS)
@@ -433,12 +434,12 @@ IdsQuery = Annotated[
 ]
 # Full text over summaries and text parts (the permanent log only), as typed
 # into a search box: words, "quoted phrases", -excluded, OR.
-TextQuery = Annotated[str | None, Query(min_length=1, max_length=200, description="full text")]
+TextQuery = Annotated[UrlText | None, Query(min_length=1, max_length=200, description="full text")]
 
 
 @router.get("/projects/{slug}/ledger/entries", response_model=list[EntryOut])
 async def tail(
-    slug: str,
+    slug: UrlText,
     db: Db,
     principal: LedgerPrincipal,
     after_seq: AfterSeq = 0,
@@ -448,8 +449,10 @@ async def tail(
     statuses: StatusQuery = None,
     unanswered: Annotated[bool, Query(description="questions nobody answered yet")] = False,
     ids: IdsQuery = None,
-    machine_id: Annotated[str | None, Query(max_length=200)] = None,
-    session: Annotated[str | None, Query(max_length=200, description="filter by session")] = None,
+    machine_id: Annotated[UrlText | None, Query(max_length=200)] = None,
+    session: Annotated[
+        UrlText | None, Query(max_length=200, description="filter by session")
+    ] = None,
     order: Order = "asc",
     q: TextQuery = None,
 ) -> list[EntryOut]:
@@ -487,8 +490,8 @@ async def tail_own(
 
 @router.get("/projects/{slug}/ledger/entries/{entry_id}", response_model=EntryOut)
 async def get_entry(
-    slug: str,
-    entry_id: Annotated[str, Path(max_length=40)],
+    slug: UrlText,
+    entry_id: Annotated[UrlText, Path(max_length=40)],
     db: Db,
     principal: LedgerPrincipal,
 ) -> EntryOut:
@@ -509,7 +512,7 @@ async def get_entry(
 
 @router.get("/projects/{slug}/ledger/current", response_model=list[CurrentOut])
 async def current(
-    slug: str,
+    slug: UrlText,
     db: Db,
     principal: LedgerPrincipal,
 ) -> list[CurrentOut]:
@@ -642,7 +645,7 @@ DIGEST_RESPONSES: dict[int | str, dict[str, Any]] = {
     responses=DIGEST_RESPONSES,
 )
 async def digest_route(
-    slug: str,
+    slug: UrlText,
     db: Db,
     principal: LedgerPrincipal,
     budget_chars: BudgetQuery = None,
@@ -699,7 +702,7 @@ class LedgerCountsOut(BaseModel):
 
 @router.get("/projects/{slug}/ledger/counts", response_model=LedgerCountsOut)
 async def ledger_counts(
-    slug: str, db: Db, actor: HumanPrincipal, q: TextQuery = None
+    slug: UrlText, db: Db, actor: HumanPrincipal, q: TextQuery = None
 ) -> LedgerCountsOut:
     """Type × status counts over the whole ledger, for the panel's tabs, or
     over what the search `q` finds. Each equals the length of the list
@@ -764,7 +767,7 @@ class DigestPreviewOut(BaseModel):
 
 @router.get("/projects/{slug}/ledger/digest/preview", response_model=DigestPreviewOut)
 async def digest_preview(
-    slug: str,
+    slug: UrlText,
     db: Db,
     actor: HumanPrincipal,
     budget_chars: Annotated[
@@ -791,13 +794,13 @@ async def digest_preview(
     )
 
 
-SearchQuery = Annotated[str, Query(min_length=1, max_length=200)]
+SearchQuery = Annotated[UrlText, Query(min_length=1, max_length=200)]
 SearchLimit = Annotated[int, Query(ge=1, le=50)]
 
 
 @router.get("/projects/{slug}/ledger/search", response_model=list[EntryOut])
 async def search(
-    slug: str,
+    slug: UrlText,
     q: SearchQuery,
     db: Db,
     principal: LedgerPrincipal,
@@ -825,12 +828,12 @@ class Reason(BaseModel):
     reason: str | None = PydanticField(default=None, max_length=review.MAX_REASON)
 
 
-EntryIdPath = Annotated[str, Path(max_length=40)]
+EntryIdPath = Annotated[UrlText, Path(max_length=40)]
 
 
 @router.post("/projects/{slug}/ledger/entries/{entry_id}/accept", response_model=EntryOut)
 async def accept(
-    slug: str, entry_id: EntryIdPath, body: Reason, db: Db, actor: HumanPrincipal
+    slug: UrlText, entry_id: EntryIdPath, body: Reason, db: Db, actor: HumanPrincipal
 ) -> EntryOut:
     """Accept a proposed decision: appends the accepted copy (trust=human)."""
     project = await projects.get_by_slug(db, slug)
@@ -841,7 +844,7 @@ async def accept(
 
 @router.post("/projects/{slug}/ledger/entries/{entry_id}/reject", response_model=EntryOut)
 async def reject(
-    slug: str, entry_id: EntryIdPath, body: Reason, db: Db, actor: HumanPrincipal
+    slug: UrlText, entry_id: EntryIdPath, body: Reason, db: Db, actor: HumanPrincipal
 ) -> EntryOut:
     """Reject a proposed decision: appends a rejection that supersedes it."""
     project = await projects.get_by_slug(db, slug)
@@ -852,7 +855,7 @@ async def reject(
 
 @router.post("/projects/{slug}/ledger/entries/{entry_id}/retract", response_model=EntryOut)
 async def retract(
-    slug: str, entry_id: EntryIdPath, body: Reason, db: Db, principal: LedgerPrincipal
+    slug: UrlText, entry_id: EntryIdPath, body: Reason, db: Db, principal: LedgerPrincipal
 ) -> EntryOut:
     """Withdraw an entry (the panel user: any; a session: its own
     non-decision entries). Appends a retraction; nothing is deleted."""
@@ -1004,7 +1007,7 @@ async def quarantine(body: QuarantineIn, db: Db, actor: HumanPrincipal) -> Quara
 
 @router.delete("/ledger/quarantine/{quarantine_id}", response_model=QuarantineOut)
 async def lift_quarantine(
-    quarantine_id: Annotated[str, Path(max_length=40)], db: Db, actor: HumanPrincipal
+    quarantine_id: Annotated[UrlText, Path(max_length=40)], db: Db, actor: HumanPrincipal
 ) -> QuarantineOut:
     """Lift a quarantine: the entries show again (nothing was deleted)."""
     row = await review.lift(db, actor, quarantine_id)

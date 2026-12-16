@@ -10,6 +10,8 @@ from beacon.ai.tools import read
 from beacon.config import Settings
 from beacon.kb import search
 from tests.ai_helpers import INJECTION, run_tool
+from tests.fakes.fake_kb import FakeKb
+from tests.kb_share_helpers import SHARED_PAGE, link, poll
 from tests.ledger_helpers import add, agent, make_project
 
 
@@ -66,18 +68,30 @@ def test_ledger_tools_refuse_bad_input(ledger: Settings) -> None:
     assert not out.ok
 
 
-def kb_service(request: httpx2.Request) -> httpx2.Response:
-    n = int(request.url.params["n"])
-    hits = [
-        {"score": 0.9, "path": f"decisions/tls-{i}.md", "heading": "TLS", "text": "x" * 5000}
-        for i in range(20)
-    ]
-    return httpx2.Response(200, json={"results": hits[:n]})
+TLS_PAGES = [f"projects/demo/decisions/tls-{i}" for i in range(20)]
+
+
+def kb_service(paths: list[str]) -> httpx2.MockTransport:
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        n = int(request.url.params["n"])
+        hits = [
+            {"score": 0.9, "path": f"{path}.md", "heading": "TLS", "text": "x" * 5000}
+            for path in paths
+        ]
+        return httpx2.Response(200, json={"results": hits[:n]})
+
+    return httpx2.MockTransport(handle)
 
 
 def test_search_kb(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(search, "transport", httpx2.MockTransport(kb_service))
+    monkeypatch.setattr(search, "transport", kb_service(TLS_PAGES))
     on = settings.model_copy(update={"kb_search_url": "http://kb-search.test"})
+    link(on, "demo", "projects/demo")
+    kb = FakeKb()
+    for path in TLS_PAGES:
+        kb.put_page(path, SHARED_PAGE)
+    poll(on, kb.kb())
+
     out = run_tool(on, "search_kb", json.dumps({"query": "what did we decide about TLS?", "n": 8}))
     assert out.ok and out.untrusted
     assert "<<<UNTRUSTED:kb:" in out.content
@@ -86,6 +100,32 @@ def test_search_kb(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(out.content) <= read.fence.MAX_TOOL_CHARS
     # At most eight.
     assert not run_tool(on, "search_kb", json.dumps({"query": "x", "n": 9})).ok
+
+
+def test_search_kb_gives_the_chat_shared_pages_only(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chat's model may be a hosted API, so it gets what a delegate may
+    get: shared pages. The operator owns every project, so those of every
+    linked project; a page outside any project's kb_path is never kept."""
+    shared = ["projects/demo/conventions", "projects/other/runbook"]
+    hidden = ["projects/demo/salary-notes", "projects/loose/shared-but-unlinked"]
+    monkeypatch.setattr(search, "transport", kb_service(hidden + shared))
+    on = settings.model_copy(update={"kb_search_url": "http://kb-search.test"})
+    link(on, "demo", "projects/demo")
+    link(on, "other", "projects/other")
+    kb = FakeKb()
+    for path in shared:
+        kb.put_page(path, SHARED_PAGE)
+    kb.put_page(hidden[0], "# Salary notes\n\nConfidential.\n")
+    kb.put_page(hidden[1], SHARED_PAGE)
+    poll(on, kb.kb())
+
+    out = run_tool(on, "search_kb", json.dumps({"query": "conventions", "n": 8}))
+
+    assert out.ok
+    assert [path in out.content for path in shared] == [True, True]
+    assert [path in out.content for path in hidden] == [False, False]
 
 
 def test_search_kb_failure_is_a_refusal(
