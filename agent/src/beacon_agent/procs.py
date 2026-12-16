@@ -43,6 +43,7 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 CREATE_NO_WINDOW = 0x08000000
 STILL_ACTIVE = 259
+PROCESS_COMMAND_LINE_INFORMATION = 60  # NtQueryInformationProcess class
 KILL_AFTER_TERM_S = 5.0
 
 
@@ -126,14 +127,66 @@ async def is_run_of(pid: int, session_id: str) -> bool:
     a long while) the pid an earlier agent wrote down can belong to an
     unrelated process, which must be neither waited for nor signalled; its
     command line (``--session-id``/``--resume <id>``) says whether it is
-    ours. Windows has no ``ps``: the pid check alone."""
+    ours. A process whose command line cannot be read is not ours."""
     if not pid_alive(pid):
         return False
-    if IS_WINDOWS:
-        return True
+    if sys.platform == "win32":
+        command = _windows_command_line(pid)
+        return command is not None and session_id in command
     ps = shutil.which("ps") or "/bin/ps"
     found = await run_capture([ps, "-ww", "-o", "command=", "-p", str(pid)])
     return found is not None and found[0] == 0 and session_id in found[1]
+
+
+def _windows_command_line(pid: int) -> str | None:
+    """The command line of process ``pid`` as the kernel keeps it, or None
+    (gone, or not ours to open). Windows has no ``ps``; this is the
+    ProcessCommandLineInformation query (Windows 8.1 and later)."""
+    import ctypes
+    from ctypes import wintypes
+
+    if sys.platform != "win32":
+        raise RuntimeError("Windows only")
+
+    class UnicodeString(ctypes.Structure):
+        _fields_ = [
+            ("Length", wintypes.USHORT),  # in bytes, without a terminator
+            ("MaximumLength", wintypes.USHORT),
+            ("Buffer", ctypes.c_void_p),
+        ]
+
+    # Own instances with full signatures: a HANDLE is pointer-sized, and the
+    # shared ``ctypes.windll`` functions would pass it as a 32-bit int.
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    query = ctypes.WinDLL("ntdll").NtQueryInformationProcess
+    query.restype = ctypes.c_long  # NTSTATUS, 0 is success
+    query.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.ULONG,
+        ctypes.POINTER(wintypes.ULONG),
+    ]
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        # First ask for the size (the call fails, saying how much it needs).
+        size = wintypes.ULONG()
+        query(handle, PROCESS_COMMAND_LINE_INFORMATION, None, 0, ctypes.byref(size))
+        if size.value < ctypes.sizeof(UnicodeString):
+            return None
+        buffer = ctypes.create_string_buffer(size.value)
+        if query(handle, PROCESS_COMMAND_LINE_INFORMATION, buffer, size, ctypes.byref(size)):
+            return None
+        # The buffer starts with a UNICODE_STRING pointing at the text after it.
+        text = UnicodeString.from_buffer(buffer)
+        return ctypes.wstring_at(text.Buffer, text.Length // 2) if text.Buffer else ""
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def _windows_pid_alive(pid: int) -> bool:

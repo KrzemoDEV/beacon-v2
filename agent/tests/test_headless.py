@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import stat
+import subprocess
 import sys
 import uuid
 from collections.abc import Awaitable
@@ -376,7 +377,24 @@ def test_runs_that_ended_while_the_agent_was_down_are_reported(
     assert exits[0]["result_text"] == "done earlier" and exits[0]["exit_code"] is None
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no ps; the pid check alone")
+def test_a_run_is_known_by_the_session_id_on_its_command_line() -> None:
+    """What tells an earlier run from a process that got its pid: the
+    session id on its command line (``ps`` on POSIX, the process's own
+    command line on Windows)."""
+    session_id = str(uuid.uuid4())
+    alive = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)", "--session-id", session_id]
+    )
+    try:
+        found = run(procs.is_run_of(alive.pid, session_id))
+        other = run(procs.is_run_of(alive.pid, str(uuid.uuid4())))
+    finally:
+        alive.kill()
+        alive.wait()
+    assert (found, other) == (True, False)
+    assert run(procs.is_run_of(alive.pid, session_id)) is False  # gone
+
+
 def test_a_reused_pid_is_not_taken_for_an_earlier_run(tmp_path: Path, fake_claude: Path) -> None:
     """After a reboot the pid in state.json can be some other process: it is
     reported as ended, never watched (or later signalled) as the run."""
