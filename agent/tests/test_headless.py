@@ -496,3 +496,29 @@ def test_a_refused_cwd_is_never_looked_up(
 
     assert refused.value.code == "cwd_not_allowed"
     assert set(looked_up) <= {str(root)}  # at most the configured root, never the path asked
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell script as the command")
+def test_a_cancelled_run_capture_leaves_no_child(tmp_path: Path) -> None:
+    """Cancelling the caller while the helper command runs must end and reap
+    that command, not leave it running unawaited."""
+    pid_file = tmp_path / "pid"
+    slow = tmp_path / "slow"
+    slow.write_text(f"#!/bin/sh\necho $$ > {pid_file}\nexec sleep 30\n")
+    slow.chmod(0o755)
+
+    async def scenario() -> int:
+        call = asyncio.create_task(procs.run_capture([str(slow)], seconds=30))
+        async with asyncio.timeout(5):
+            while not pid_file.exists() or not pid_file.read_text().strip():  # noqa: ASYNC110
+                await asyncio.sleep(0.02)
+        pid = int(pid_file.read_text())
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        return pid
+
+    pid = run(scenario())
+    # A reaped process is gone; one left running (or a zombie) still answers.
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)

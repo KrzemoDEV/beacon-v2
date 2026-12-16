@@ -314,4 +314,9 @@ async def run_capture(argv: list[str], seconds: float = 5.0) -> tuple[int, str] 
     except TimeoutError:
         await kill_and_reap(proc)
         return None
+    except asyncio.CancelledError:
+        # The caller was cancelled: the child must not outlive it, running
+        # and never awaited.
+        await kill_and_reap(proc)
+        raise
     return proc.returncode or 0, out.decode("utf-8", "replace")
