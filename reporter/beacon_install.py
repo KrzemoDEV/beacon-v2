@@ -40,6 +40,7 @@ from beacon_reporter import (
     HOOK_TIMEOUT_SECONDS,
     WAKE_RUN_DIR,
     InstallError,
+    private_dir,
     wake_module,
     write_atomic,
     write_private,
@@ -493,9 +494,9 @@ def cmd_install(args: argparse.Namespace) -> None:
     if omp_dir:
         omp_preflight(source_dir, target_dir, omp_dir)
 
-    # 0700: the token lives here, which is why settings.json never holds it.
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target_dir.chmod(0o700)
+    # Only this user may open it (0700, or a private ACL on Windows): the token lives here, which
+    # is why settings.json never holds it.
+    private_dir(target_dir)
     reporter_dst = target_dir / "beacon_reporter.py"
     hook_dst = target_dir / HOOK_SCRIPT_NAME
     copy_into(source_dir / "beacon_reporter.py", reporter_dst)

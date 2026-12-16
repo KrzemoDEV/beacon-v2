@@ -21,12 +21,22 @@ The token is single use and expires after 30 minutes. The command:
 1. downloads `beacon_reporter.py`, `beacon_install.py` (this setup), `beacon-hook.sh`,
    `beacon_wake.py`, `beacon_log.py` and `beacon-log.sh` from Beacon (and `beacon-omp.ts`,
    which only `--omp` uses),
-2. copies them into `~/.beacon` (mode 0700),
-3. trades the token for this machine's own token (`~/.beacon/token`, mode 0600),
-4. writes `~/.beacon/env` (URL, machine name),
+2. copies them into `~/.beacon` (only you may open it: mode 0700),
+3. trades the token for this machine's own token (`~/.beacon/token`, only you may open it: mode
+   0600),
+4. writes `~/.beacon/env` (URL, machine name; private like the token),
 5. adds one entry per hook type to `~/.claude/settings.json`, keeping a backup and leaving every
    other entry alone,
 6. checks that Beacon accepts the new credential.
+
+On Windows a file mode means nothing and a new file takes its folder's access list, so "only you"
+is an access list of its own instead: `~/.beacon`, the token, `env` and the git cache grant full
+control to you (the account the hooks run as) and to SYSTEM (the OS itself, as for everything in
+your profile: backup and antivirus run as it, and it can read any file anyway), and inherit
+nothing from the folder they are in. Administrators are not granted access: one who must look has
+to take ownership first. The token is created that way, never narrowed afterwards, so there is no
+moment when someone else can read it. `~/.claude/settings.json` and omp's `mcp.json` hold no
+token and keep the access their folder gives them.
 
 Options go after the token: `--omp` also sets up omp (opt-in, see below), `--machine NAME`
 reports under a name other than the hostname. If

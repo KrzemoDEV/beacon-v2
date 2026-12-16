@@ -63,6 +63,7 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
+import functools
 import hashlib
 import hmac
 import json
@@ -80,6 +81,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -1038,12 +1040,30 @@ class InstallError(Exception):
 
 def write_atomic(path: Path, text: str, mode: int) -> None:
     """Write to a temp file, fsync, rename: an interrupted run leaves the old
-    file or the new one, never half of one (Claude Code would not start)."""
+    file or the new one, never half of one (Claude Code would not start).
+
+    ``mode`` is for a new file; an existing one keeps its own (the user's
+    settings.json). On Windows, where a mode means nothing, the file gets its
+    folder's ACL: a file that holds a credential goes through ``write_private``."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         mode = path.stat().st_mode & 0o777
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
-    tmp = Path(tmp_name)
+    _write_and_rename(fd, Path(tmp_name), path, text, mode)
+
+
+def write_private(path: Path, text: str) -> None:
+    """``write_atomic`` for a file that holds a credential: only this user may
+    open it (``private_file``), from the moment the temp file exists, even when
+    an older install left the file it replaces readable by others. The rename
+    keeps the temp file's permissions, not those of the file it replaces."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    _write_and_rename(private_file(tmp), tmp, path, text, 0o600)
+
+
+def _write_and_rename(fd: int, tmp: Path, path: Path, text: str, mode: int) -> None:
+    """Write ``text`` through ``fd`` (open on ``tmp``), fsync, then rename ``tmp`` to ``path``."""
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
@@ -1057,11 +1077,237 @@ def write_atomic(path: Path, text: str, mode: int) -> None:
         raise
 
 
-def write_private(path: Path, text: str) -> None:
-    """``write_atomic`` for a file that holds a credential: always 0600, even
-    when an older install left a wider mode on the file being replaced."""
-    write_atomic(path, text, 0o600)
-    path.chmod(0o600)
+def private_file(path: Path) -> int:
+    """A new file only this user may open, from the moment it exists: its
+    descriptor, open for writing (``FileExistsError`` if ``path`` exists).
+    POSIX: mode 0600. Windows: the private ACL described below."""
+    if sys.platform == "win32":
+        return _windows_private_file(path)
+    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+
+
+def private_dir(path: Path) -> None:
+    """``mkdir -p path``, then only this user may open ``path``, even if it
+    existed (it holds the token): mode 0700, or on Windows the private ACL,
+    which what is inside it inherits. Its parents are left as they are."""
+    path.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        _windows_private_dir(path)
+    else:
+        path.chmod(0o700)
+
+
+# --- Windows: private by ACL ----------------------------------------------------
+#
+# On Windows a mode means nothing (os.chmod only sets the read-only bit) and a new file takes its
+# folder's ACL, which may let other users in. So a private file is created with an ACL of its own,
+# written in SDDL (Windows' text form for it) as D:P(A;;FA;;;<user SID>)(A;;FA;;;SY):
+#   P             protected: nothing is inherited from the folder, whatever the folder grants;
+#   <user SID>    full access for the user this runs as (the SID in the process token);
+#   SY            full access for SYSTEM, the OS itself (backup, antivirus and the search indexer
+#                 run as it). Every user profile grants it, and its privileges pass any ACL
+#                 anyway: leaving it out would protect nothing and only break those.
+# Administrators are not let in: the hooks run as the user and nothing needs them; one who must
+# look has to take ownership first. A directory's entries also carry OICI (object and container
+# inherit), so what is created in it, or was already there and inherits, gets the same two.
+# ctypes is standard library, and is loaded only here: never on the hook's POSIX path.
+
+_WINDOWS_FILE_ACL = "D:P(A;;FA;;;{user})(A;;FA;;;SY)"
+_WINDOWS_DIR_ACL = "D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)"
+
+
+@functools.cache
+def _win32() -> Any:
+    """kernel32, advapi32 and SECURITY_ATTRIBUTES, with every prototype used here declared
+    (without them ctypes passes C ints, which cuts 64-bit handles and pointers in half)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [
+            ("nLength", wintypes.DWORD),
+            ("lpSecurityDescriptor", wintypes.LPVOID),
+            ("bInheritHandle", wintypes.BOOL),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    handle, dword, boolean, pvoid = wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.LPVOID
+    out = ctypes.POINTER(wintypes.LPVOID)
+    prototypes = [
+        (kernel32, "GetCurrentProcess", handle, []),
+        (kernel32, "CloseHandle", boolean, [handle]),
+        (kernel32, "LocalFree", pvoid, [pvoid]),
+        (
+            kernel32,
+            "CreateFileW",
+            handle,
+            [
+                wintypes.LPCWSTR,
+                dword,
+                dword,
+                ctypes.POINTER(SecurityAttributes),
+                dword,
+                dword,
+                handle,
+            ],
+        ),
+        (advapi32, "OpenProcessToken", boolean, [handle, dword, ctypes.POINTER(handle)]),
+        (
+            advapi32,
+            "GetTokenInformation",
+            boolean,
+            [handle, ctypes.c_int, pvoid, dword, ctypes.POINTER(dword)],
+        ),
+        (advapi32, "ConvertSidToStringSidW", boolean, [pvoid, out]),
+        (
+            advapi32,
+            "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+            boolean,
+            [wintypes.LPCWSTR, dword, out, pvoid],
+        ),
+        (
+            advapi32,
+            "GetSecurityDescriptorDacl",
+            boolean,
+            [pvoid, ctypes.POINTER(boolean), out, ctypes.POINTER(boolean)],
+        ),
+        (
+            advapi32,
+            "SetNamedSecurityInfoW",
+            dword,
+            [wintypes.LPWSTR, ctypes.c_int, dword, pvoid, pvoid, pvoid, pvoid],
+        ),
+    ]
+    for dll, name, restype, argtypes in prototypes:
+        function = getattr(dll, name)
+        function.restype = restype
+        function.argtypes = argtypes
+    return kernel32, advapi32, SecurityAttributes
+
+
+def _windows_error(path: Path | None = None, code: int | None = None) -> OSError:
+    """A Win32 error (by default the last one) as the OSError subclass Python would raise
+    (``FileExistsError`` for ERROR_FILE_EXISTS, and so on)."""
+    import ctypes
+
+    if code is None:
+        code = ctypes.get_last_error()
+    message = ctypes.FormatError(code)
+    return OSError(None, message, None if path is None else str(path), code)
+
+
+@functools.cache
+def _windows_user_sid() -> str:
+    """The SID of the user this process runs as, ``S-1-5-21-...``."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32, advapi32, _ = _win32()
+    token = wintypes.HANDLE()
+    token_query, token_user = 0x8, 1
+    if not advapi32.OpenProcessToken(
+        kernel32.GetCurrentProcess(), token_query, ctypes.byref(token)
+    ):
+        raise _windows_error()
+    try:
+        size = wintypes.DWORD()
+        # The first call only says how big TOKEN_USER is.
+        advapi32.GetTokenInformation(token, token_user, None, 0, ctypes.byref(size))
+        buffer = ctypes.create_string_buffer(size.value)
+        if not advapi32.GetTokenInformation(token, token_user, buffer, size, ctypes.byref(size)):
+            raise _windows_error()
+    finally:
+        kernel32.CloseHandle(token)
+    # TOKEN_USER starts with a pointer to the SID, which lies in ``buffer``.
+    sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]
+    text = ctypes.c_void_p()
+    if not advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+        raise _windows_error()
+    try:
+        return ctypes.wstring_at(text.value)
+    finally:
+        kernel32.LocalFree(text)
+
+
+@contextlib.contextmanager
+def _windows_descriptor(sddl: str) -> Iterator[Any]:
+    """The security descriptor ``sddl`` describes, for this user; freed afterwards."""
+    import ctypes
+
+    kernel32, advapi32, _ = _win32()
+    descriptor = ctypes.c_void_p()
+    sddl_revision_1 = 1
+    if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl.format(user=_windows_user_sid()), sddl_revision_1, ctypes.byref(descriptor), None
+    ):
+        raise _windows_error()
+    try:
+        yield descriptor
+    finally:
+        kernel32.LocalFree(descriptor)
+
+
+def _windows_private_file(path: Path) -> int:
+    """``private_file`` on Windows: created with the private ACL (CreateFileW's
+    SECURITY_ATTRIBUTES), so it never exists with any other."""
+    import ctypes
+    import msvcrt
+
+    kernel32, _, security_attributes = _win32()
+    generic_write, share_read_write, create_new, attribute_normal = 0x40000000, 0x3, 1, 0x80
+    with _windows_descriptor(_WINDOWS_FILE_ACL) as descriptor:
+        # bInheritHandle False: child processes do not get the handle.
+        attributes = security_attributes(
+            ctypes.sizeof(security_attributes), descriptor.value, False
+        )
+        handle = kernel32.CreateFileW(
+            str(path),
+            generic_write,
+            share_read_write,  # shared as Python's own open() shares
+            ctypes.byref(attributes),
+            create_new,  # fails if it exists
+            attribute_normal,
+            None,
+        )
+        # Read the error now: freeing the descriptor may overwrite it.
+        if handle == ctypes.c_void_p(-1).value:  # INVALID_HANDLE_VALUE
+            raise _windows_error(path)
+    try:
+        return msvcrt.open_osfhandle(handle, 0)
+    except BaseException:
+        kernel32.CloseHandle(handle)
+        raise
+
+
+def _windows_private_dir(path: Path) -> None:
+    """``private_dir`` on Windows: the private ACL, protected, set on the directory. Windows
+    passes it on to what inside inherits (an older install's files); a file with an ACL of its
+    own (the token) keeps it."""
+    import ctypes
+    from ctypes import wintypes
+
+    _, advapi32, _ = _win32()
+    se_file_object = 1
+    dacl_security_information, protected_dacl_security_information = 0x4, 0x80000000
+    with _windows_descriptor(_WINDOWS_DIR_ACL) as descriptor:
+        present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+        if not advapi32.GetSecurityDescriptorDacl(
+            descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)
+        ):
+            raise _windows_error(path)
+        # This one returns its error code instead of setting the last error.
+        code = advapi32.SetNamedSecurityInfoW(
+            str(path),
+            se_file_object,
+            dacl_security_information | protected_dacl_security_information,
+            None,
+            None,
+            dacl,
+            None,
+        )
+    if code:
+        raise _windows_error(path, code)
 
 
 # --- install / uninstall: in beacon_install.py ---------------------------------

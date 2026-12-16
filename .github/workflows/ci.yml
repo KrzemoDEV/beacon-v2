@@ -73,6 +73,24 @@ jobs:
           uv run pytest tests/test_reporter.py tests/test_reporter_wake.py \
             tests/test_reporter_omp_install.py tests/test_reporter_results.py
 
+  # The reporter's private files on Windows (an ACL there, not a mode), read back through the
+  # Win32 API. The backend does not run on Windows and is not installed: this test file needs only
+  # pytest (--noconftest skips the backend's fixtures), and runs the reporter on Python 3.9.
+  reporter-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        with:
+          version: "0.13.7"
+      - run: uv python install 3.9
+      - name: The reporter's private files, on Windows
+        run: uv run --no-project --python 3.9 --with pytest --with pytest-timeout python -m pytest --noconftest tests/test_reporter_private.py
+
   # Everything environment-specific is configuration, and the repository is public: no private
   # address, e-mail address or credential in a tracked file (the pre-commit hook of the AI
   # tooling is not in the repository, so a human commit would not be checked otherwise).
