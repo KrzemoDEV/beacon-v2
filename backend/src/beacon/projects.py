@@ -1,12 +1,7 @@
-"""Projects: the services behind the project API, and the lifecycle listeners.
-
-A project owns repositories (normalised git remotes). A session belongs to a
-project when its remote belongs to that project; the mapping is stored on
-the session (``sessions.project_id``) and kept up to date in both directions:
-an event carrying a known remote sets it, and adding or removing a repo
-backfills or clears it for sessions already seen. Beacon keeps only sessions
-of a project (ingest drops the first event of any other), so the repos that
-sent such events are remembered in ``seen_remotes`` (``record_seen_remote``).
+"""Projects: their lifecycle (create, update, archive, delete) and the
+lifecycle listeners. A project's repositories, which decide the project of a
+session, are in ``project_repos``; what the panel counts per project is in
+``project_counts``.
 
 Every function takes the acting ``Principal``, writes one audit row, and
 never commits: the caller (an HTTP route today, a chat action later) owns
@@ -29,43 +24,23 @@ requests queueing behind the wait.
 
 import re
 import secrets
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
 from typing import Literal, get_args
 
-from sqlalchemy import and_, case, func, select, text, update
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy import select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
-from beacon.db import sqlstate, violated_constraint
-from beacon.domain.remotes import normalize_remote
-from beacon.domain.status import (
-    MAX_STALE_AFTER_SECONDS,
-    MIN_STALE_AFTER_SECONDS,
-    SessionStatus,
-    StaleThresholds,
-)
+from beacon.db import sqlstate
+from beacon.domain.status import MAX_STALE_AFTER_SECONDS, MIN_STALE_AFTER_SECONDS, SessionStatus
 from beacon.domain.tasks import TERMINAL_TASK_STATUSES
 from beacon.errors import Conflict, Invalid, NotFound, Unprocessable
 from beacon.kb import link, paths
-from beacon.ledger.queries import pending_live
-from beacon.models import (
-    AgentSession,
-    Event,
-    KbPage,
-    LedgerCurrent,
-    LedgerEntry,
-    Project,
-    ProjectRepo,
-    SeenRemote,
-    Task,
-)
+from beacon.models import AgentSession, Project, Task
 from beacon.realtime.bus import notify, notify_ref
 from beacon.registry import qualified_name
 
@@ -111,7 +86,7 @@ async def _fire(event: Lifecycle, db: AsyncSession, project: Project) -> None:
 FRAME_LIMIT = 50
 
 
-async def _announce_sessions(db: AsyncSession, session_ids: list[str]) -> None:
+async def announce_sessions(db: AsyncSession, session_ids: list[str]) -> None:
     """Tell open panels that these sessions changed (their project, or how
     their staleness is judged), on commit."""
     if len(session_ids) > FRAME_LIMIT:
@@ -325,7 +300,7 @@ async def set_stale_after(
         .order_by(AgentSession.session_id)
         .limit(FRAME_LIMIT + 1)
     )
-    await _announce_sessions(db, list(live))
+    await announce_sessions(db, list(live))
     return project
 
 
@@ -435,7 +410,7 @@ async def delete_project(db: AsyncSession, actor: Principal, slug: str, *, confi
             .values(project_id=None)
             .returning(AgentSession.session_id)
         )
-        await _announce_sessions(db, list(unlinked))
+        await announce_sessions(db, list(unlinked))
         await _fire("deleted", db, project)
         # Again, now that the DDL holds ``projects``: a task filed while it
         # waited has committed, and no new one can be filed until commit.
@@ -453,297 +428,3 @@ async def delete_project(db: AsyncSession, actor: Principal, slug: str, *, confi
         # a lock it waits for is bounded too.
         await db.delete(project)
         await db.flush()
-
-
-async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: str) -> str:
-    """Map a repository to the project; returns its normalised form."""
-    remote = normalize_remote(remote_url)
-    if remote is None:
-        raise Invalid("not a git remote URL Beacon understands (e.g. github.com/owner/repo)")
-    project = await get_by_slug(db, slug)
-    require_active(project, consequence=" and takes no new repositories")
-    owner = await db.scalar(
-        select(ProjectRepo.project_id).where(ProjectRepo.remote_url_normalized == remote)
-    )
-    if owner is not None and owner != project.project_id:
-        raise Conflict(f"{remote} already belongs to another project", code="repo_taken")
-
-    if owner is None:
-        try:
-            # A savepoint, as in _flush_project: another request may have
-            # mapped the repo since the check above (primary key).
-            async with db.begin_nested():
-                db.add(
-                    ProjectRepo(
-                        remote_url_normalized=remote,
-                        project_id=project.project_id,
-                        added_at=utcnow(),
-                    )
-                )
-                await db.flush()
-        except IntegrityError as err:
-            if violated_constraint(err) != "pk_project_repos":
-                raise
-            # The other request committed, so this read sees its owner.
-            owner = await db.scalar(
-                select(ProjectRepo.project_id).where(ProjectRepo.remote_url_normalized == remote)
-            )
-            if owner != project.project_id:
-                raise Conflict(
-                    f"{remote} already belongs to another project", code="repo_taken"
-                ) from None
-    # Backfill: sessions already seen from this repo join the project now.
-    # It also runs when the repo was already mapped (idempotent re-add), so
-    # a session that ingest left unassigned in a race is repaired. Only
-    # unassigned sessions are touched, which also lets Postgres use the
-    # partial index ix_sessions_unassigned_remote.
-    # RETURNING hands back the ids of the rows the UPDATE changed.
-    changed = await db.scalars(
-        update(AgentSession)
-        .where(AgentSession.git_remote == remote, AgentSession.project_id.is_(None))
-        .values(project_id=project.project_id)
-        .returning(AgentSession.session_id)
-    )
-    await _announce_sessions(db, list(changed))
-    if owner is not None:
-        return remote  # already here: nothing to audit
-    # ``remote`` is normalised: host and path, no user or token in it.
-    audit.record(
-        db,
-        actor,
-        "project.repo_add",
-        target=project.project_id,
-        payload={"remote": remote},
-        detail=audit.detail(remote=remote),
-    )
-    return remote
-
-
-async def remove_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: str) -> None:
-    remote = normalize_remote(remote_url) or remote_url
-    project = await get_by_slug(db, slug)
-    repo = await db.get(ProjectRepo, remote)
-    if repo is None or repo.project_id != project.project_id:
-        raise NotFound(f"{remote} is not a repository of {slug!r}")
-    await db.delete(repo)
-    changed = await db.scalars(
-        update(AgentSession)
-        .where(AgentSession.git_remote == remote, AgentSession.project_id == project.project_id)
-        .values(project_id=None)
-        .returning(AgentSession.session_id)
-    )
-    changed_ids = list(changed)
-    await _announce_sessions(db, changed_ids)
-    # The repo is unassigned again: make it show up in the panel at once, not
-    # only after the next event. Its sessions are still stored, so their own
-    # numbers seed the row; a row from earlier events is left as it is.
-    latest = (
-        await db.execute(
-            select(AgentSession.cwd)
-            .where(AgentSession.session_id.in_(changed_ids))
-            .order_by(AgentSession.last_event_received_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    event_count = await db.scalar(
-        select(func.count()).select_from(Event).where(Event.session_id.in_(changed_ids))
-    )
-    now = utcnow()
-    await db.execute(
-        insert(SeenRemote)
-        .values(
-            remote_url_normalized=remote,
-            first_seen_at=now,
-            last_seen_at=now,
-            event_count=event_count or 0,
-            example_cwd=latest,
-        )
-        .on_conflict_do_nothing(index_elements=[SeenRemote.remote_url_normalized])
-    )
-    audit.record(
-        db,
-        actor,
-        "project.repo_remove",
-        target=project.project_id,
-        payload={"remote": remote},
-        # The stored key, which is normalised (no user or token in it).
-        detail=audit.detail(remote=repo.remote_url_normalized),
-    )
-
-
-async def record_seen_remote(
-    db: AsyncSession, remote: str, *, cwd: str | None, at: datetime
-) -> None:
-    """Note one event from a repository that belongs to no project, so the
-    panel can list it as unassigned (the caller commits).
-
-    One upsert statement: Postgres increments the count under the row's lock,
-    so events arriving at once are all counted. ``at`` is Beacon's clock; the
-    cwd kept is the one of the newest event.
-    """
-    new = insert(SeenRemote).values(
-        remote_url_normalized=remote,
-        first_seen_at=at,
-        last_seen_at=at,
-        event_count=1,
-        example_cwd=cwd,
-    )
-    excluded = new.excluded  # Postgres's name for the row we tried to insert
-    await db.execute(
-        new.on_conflict_do_update(
-            index_elements=[SeenRemote.remote_url_normalized],
-            set_={
-                "event_count": SeenRemote.event_count + 1,
-                "last_seen_at": func.greatest(SeenRemote.last_seen_at, excluded.last_seen_at),
-                # An event received out of order counts, but does not take
-                # over the "latest" cwd.
-                "example_cwd": case(
-                    (
-                        SeenRemote.last_seen_at <= excluded.last_seen_at,
-                        func.coalesce(excluded.example_cwd, SeenRemote.example_cwd),
-                    ),
-                    else_=SeenRemote.example_cwd,
-                ),
-            },
-        )
-    )
-
-
-async def project_for_remote(db: AsyncSession, remote: str | None) -> str | None:
-    """The project a normalised remote belongs to, if any (used by ingest)."""
-    if remote is None:
-        return None
-    return await db.scalar(
-        select(ProjectRepo.project_id).where(ProjectRepo.remote_url_normalized == remote)
-    )
-
-
-async def repos_by_project(db: AsyncSession) -> dict[str, list[str]]:
-    rows = await db.execute(
-        select(ProjectRepo.project_id, ProjectRepo.remote_url_normalized).order_by(
-            ProjectRepo.remote_url_normalized
-        )
-    )
-    repos: dict[str, list[str]] = {}
-    for project_id, remote in rows:
-        repos.setdefault(project_id, []).append(remote)
-    return repos
-
-
-def _no_sessions() -> dict[SessionStatus, int]:
-    return {status: 0 for status in SessionStatus}
-
-
-@dataclass(frozen=True, slots=True)
-class ProjectCounts:
-    """What the panel's project cards and headers show. The defaults are the
-    numbers of a project with nothing in it."""
-
-    # Every status is a key, done sessions included (a session that ended is
-    # still part of the project's history).
-    sessions_by_status: dict[SessionStatus, int] = field(default_factory=_no_sessions)
-    # Tasks that are not done or cancelled (failed and review still need someone).
-    open_tasks: int = 0
-    # Proposals waiting for a verdict: the review queue's rule, so an archived
-    # project (whose ledger is read-only) has none.
-    pending_proposals: int = 0
-    oldest_pending_at: datetime | None = None
-    # KB pages the owner marked shared: the Knowledge tab's "shared" tile.
-    kb_shared: int = 0
-
-    @property
-    def session_count(self) -> int:
-        return sum(self.sessions_by_status.values())
-
-
-async def counts_by_project(
-    db: AsyncSession, project_id: str | None = None
-) -> dict[str, ProjectCounts]:
-    """The panel's counts per project: four grouped queries however many
-    projects there are, or for just ``project_id``. A project with nothing to
-    count has no key; use ``ProjectCounts()`` for it."""
-    sessions: dict[str, dict[SessionStatus, int]] = {}
-    session_rows = select(AgentSession.project_id, AgentSession.status, func.count()).group_by(
-        AgentSession.project_id, AgentSession.status
-    )
-    task_rows = select(Task.project_id, func.count()).group_by(Task.project_id)
-    # One row per subject with a proposal waiting; the left join to the ledger
-    # brings that proposal's time, and min() picks the oldest of them.
-    pending_rows = (
-        select(LedgerCurrent.project_id, func.count(), func.min(LedgerEntry.recorded_at))
-        .join(Project, Project.project_id == LedgerCurrent.project_id)
-        .outerjoin(
-            LedgerEntry,
-            and_(
-                LedgerEntry.project_id == LedgerCurrent.project_id,
-                LedgerEntry.seq == LedgerCurrent.pending_seq,
-            ),
-        )
-        .where(pending_live())
-        .group_by(LedgerCurrent.project_id)
-    )
-    # Same predicate as retrieval/inventory.py's shared count.
-    kb_rows = (
-        select(KbPage.project_id, func.count())
-        .where(KbPage.deleted_at.is_(None), KbPage.shared_body.is_not(None))
-        .group_by(KbPage.project_id)
-    )
-    if project_id is not None:
-        session_rows = session_rows.where(AgentSession.project_id == project_id)
-        task_rows = task_rows.where(Task.project_id == project_id)
-        pending_rows = pending_rows.where(LedgerCurrent.project_id == project_id)
-        kb_rows = kb_rows.where(KbPage.project_id == project_id)
-    else:
-        # NULL project ids (unassigned) are not a project's.
-        session_rows = session_rows.where(AgentSession.project_id.is_not(None))
-        task_rows = task_rows.where(Task.project_id.is_not(None))
-        kb_rows = kb_rows.where(KbPage.project_id.is_not(None))
-
-    for pid, status, n in await db.execute(session_rows):
-        if pid is not None:  # the WHERE excludes NULL; this tells mypy
-            sessions.setdefault(pid, _no_sessions())[status] = n
-    open_tasks = {
-        pid: n
-        for pid, n in await db.execute(task_rows.where(Task.status.not_in(TERMINAL_TASK_STATUSES)))
-        if pid is not None
-    }
-    pending = {pid: (n, oldest) for pid, n, oldest in await db.execute(pending_rows)}
-    kb_shared = {pid: n for pid, n in await db.execute(kb_rows) if pid is not None}
-
-    ids = sessions.keys() | open_tasks.keys() | pending.keys() | kb_shared.keys()
-    return {
-        pid: ProjectCounts(
-            sessions_by_status=sessions.get(pid) or _no_sessions(),
-            open_tasks=open_tasks.get(pid, 0),
-            pending_proposals=pending.get(pid, (0, None))[0],
-            oldest_pending_at=pending.get(pid, (0, None))[1],
-            kb_shared=kb_shared.get(pid, 0),
-        )
-        for pid in ids
-    }
-
-
-async def stale_thresholds(
-    db: AsyncSession, project_ids: Iterable[str | None], default: timedelta
-) -> StaleThresholds:
-    """The staleness thresholds of a batch of sessions' projects, in one
-    query however many sessions (none when no session has a project).
-    ``default`` is the server's, ``Settings.stale_after``."""
-    wanted = {project_id for project_id in project_ids if project_id is not None}
-    if not wanted:
-        return StaleThresholds(default)
-    rows = await db.execute(
-        select(Project.project_id, Project.stale_after_seconds).where(
-            Project.project_id.in_(wanted), Project.stale_after_seconds.is_not(None)
-        )
-    )
-    overrides = {project_id: seconds for project_id, seconds in rows if seconds is not None}
-    return StaleThresholds(default, overrides)
-
-
-async def stale_after_for(
-    db: AsyncSession, project_id: str | None, default: timedelta
-) -> timedelta:
-    """The staleness threshold of one session's project."""
-    thresholds = await stale_thresholds(db, [project_id], default)
-    return thresholds.for_project(project_id)

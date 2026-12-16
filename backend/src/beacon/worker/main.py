@@ -25,8 +25,6 @@ import sys
 import time
 import traceback
 from collections.abc import AsyncGenerator
-from datetime import UTC, datetime
-from typing import Any
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -35,10 +33,19 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from beacon import logs, plugins
+from beacon.clock import utcnow
 from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
 from beacon.worker import jobs, presence
-from beacon.worker.registry import Handler, handlers, periodic_key, schedule, timeouts
+from beacon.worker.registry import (
+    Handler,
+    JobContext,
+    handlers,
+    job_context,
+    periodic_key,
+    schedule,
+    timeouts,
+)
 
 log = logging.getLogger("beacon.worker")
 
@@ -57,9 +64,7 @@ class JobTimedOut(Exception):
     pass
 
 
-async def call_with_timeout(
-    fn: Handler, db: AsyncSession, payload: dict[str, Any], seconds: float
-) -> None:
+async def call_with_timeout(fn: Handler, ctx: JobContext, seconds: float) -> None:
     """Run a handler, cancelling it after ``seconds``.
 
     Cancellation arrives at the handler's current ``await``, so it cannot
@@ -67,7 +72,7 @@ async def call_with_timeout(
     """
     try:
         async with asyncio.timeout(seconds) as deadline:
-            await fn(db, payload)
+            await fn(ctx)
     except TimeoutError:
         if not deadline.expired():
             raise  # the handler's own TimeoutError, not our limit
@@ -113,7 +118,7 @@ class Worker:
             for item in schedule.values():
                 if not item.when(self.settings):
                     continue
-                slot = int(now // item.every_seconds)
+                slot = int(now // item.every(self.settings))
                 if self._scheduled.get(item.name) == slot:
                     continue
                 await jobs.enqueue(db, item.name, dedupe_key=periodic_key(item.name, slot))
@@ -146,7 +151,7 @@ class Worker:
         try:
             # The handler's writes and "finished" commit together.
             async with self._keeping_alive(job), self.sessions() as db:
-                await call_with_timeout(fn, db, job.payload, timeout)
+                await call_with_timeout(fn, job_context(db, job.payload, self.settings), timeout)
                 if await jobs.finish(db, job):
                     await db.commit()
                 else:
@@ -223,7 +228,7 @@ class Worker:
 
     def touch_heartbeat(self) -> None:
         try:
-            self.settings.worker_heartbeat_file.write_text(datetime.now(UTC).isoformat())
+            self.settings.worker_heartbeat_file.write_text(utcnow().isoformat())
         except OSError:
             log.warning("cannot write %s", self.settings.worker_heartbeat_file)
 
@@ -312,7 +317,7 @@ async def _run_once(settings: Settings, kind: str, payload: str | None, now: str
     try:
         async with create_session_factory(engine)() as db:
             await check_schema(db, settings)
-            await fn(db, data)
+            await fn(job_context(db, data, settings))
             await db.commit()
     except SchemaNotAtHead as exc:
         print(exc, file=sys.stderr)

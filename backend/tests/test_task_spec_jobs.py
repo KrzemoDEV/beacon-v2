@@ -21,7 +21,7 @@ from beacon.specs import service
 from beacon.specs.content import SpecContent, SpecEdit, SpecGenerationError
 from beacon.specs.context import SpecInputs
 from beacon.specs.service import DraftRequest
-from beacon.worker.registry import handlers
+from beacon.worker.registry import handlers, job_context
 from tests.board_helpers import fetch, in_db, race_a_delete, run_db, session_principal
 from tests.spec_helpers import (
     CONTENT,
@@ -158,7 +158,7 @@ def test_a_late_finisher_cannot_undo_a_stale_failure(
             ),
             {"by": service.STALE_AFTER + timedelta(minutes=1), "id": spec_id},
         )
-        await handlers[HOUSEKEEPING](other, {})
+        await handlers[HOUSEKEEPING](job_context(other, {}, on))
 
     async def slow(db: AsyncSession, spec_id: str, **_: Any) -> SpecContent:
         # Meanwhile, in another transaction, the sweep gives the generation up.
@@ -196,7 +196,7 @@ def test_a_generation_still_in_time_is_not_given_up(panel: TestClient, on: Setti
     spec_id = generate(panel, task_id)["spec_id"]
     backdate(on, spec_id, service.STALE_AFTER - timedelta(minutes=1))
 
-    run_db(on, lambda db: handlers[HOUSEKEEPING](db, {}))
+    run_db(on, lambda db: handlers[HOUSEKEEPING](job_context(db, {}, on)))
 
     assert spec_row(on, spec_id).status == "queued"
 
@@ -216,7 +216,7 @@ def test_housekeeping_fails_lost_generations_and_deletes_old_drafts(
         backdate(on, spec_id, timedelta(days=8))
     backdate(on, lost_draft, service.STALE_AFTER + timedelta(minutes=1))
 
-    run_db(on, lambda db: handlers[HOUSEKEEPING](db, {}))
+    run_db(on, lambda db: handlers[HOUSEKEEPING](job_context(db, {}, on)))
 
     assert spec_row(on, old_draft) is None
     assert spec_row(on, attached).status == "done"
@@ -240,7 +240,7 @@ def test_a_tasks_spec_changes_send_its_task_frame(on: Settings, panel: TestClien
         )
         assert await b.next() == frame
         payload = {"spec_id": spec.spec_id, "title": "t", "brief": "b"}
-        await in_db(on, lambda db: handlers[service.GENERATE_JOB](db, payload))
+        await in_db(on, lambda db: handlers[service.GENERATE_JOB](job_context(db, payload, on)))
         # Running, then done (the fake model's plan).
         assert [await b.next(), await b.next()] == [frame, frame]
 
@@ -254,7 +254,7 @@ def test_a_drafts_changes_send_a_task_spec_frame(on: Settings) -> None:
         spec = await in_db(on, lambda db: service.request_draft(db, OWNER, request, settings=on))
         assert await b.next() == {"type": "task_spec", "spec_id": spec.spec_id, "status": "queued"}
         payload = {"spec_id": spec.spec_id, "title": "t", "brief": "b"}
-        await in_db(on, lambda db: handlers[service.GENERATE_JOB](db, payload))
+        await in_db(on, lambda db: handlers[service.GENERATE_JOB](job_context(db, payload, on)))
         assert [await b.next(), await b.next()] == [
             {"type": "task_spec", "spec_id": spec.spec_id, "status": "running"},
             {"type": "task_spec", "spec_id": spec.spec_id, "status": "done"},

@@ -11,7 +11,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import ORCHESTRATOR, OWNER
-from beacon.board import deletion, service
+from beacon.board import deletion
+from beacon.board import leases as board_leases
+from beacon.board import tasks as board_tasks
 from beacon.config import Settings
 from beacon.errors import Conflict, Forbidden, NotFound
 from beacon.reviews.jobs import STALE_AFTER
@@ -112,7 +114,7 @@ def add_embedding(settings: Settings, task_id: str) -> None:
 
 def release(settings: Settings, task_id: str) -> None:
     async def go(db: AsyncSession) -> None:
-        await service.release_task(db, OWNER, task_id, settings=settings)
+        await board_leases.release_task(db, OWNER, task_id, settings=settings)
 
     asyncio.run(in_db(settings, go))
 
@@ -300,11 +302,13 @@ def test_the_orchestrator_cannot_delete(settings: Settings) -> None:
 
 
 async def _assign_it(db: AsyncSession, settings: Settings, task_id: str) -> None:
-    await service.assign_task(db, OWNER, task_id, "s1", settings=settings)
+    await board_leases.assign_task(db, OWNER, task_id, "s1", settings=settings)
 
 
 async def _claim_it(db: AsyncSession, settings: Settings, task_id: str) -> None:
-    await service.claim_task(db, session_principal("s1", "mac-mini"), task_id, settings=settings)
+    await board_leases.claim_task(
+        db, session_principal("s1", "mac-mini"), task_id, settings=settings
+    )
 
 
 async def _delete_it(db: AsyncSession, task_id: str) -> None:
@@ -356,10 +360,10 @@ def test_a_task_created_to_depend_on_a_task_being_deleted_is_a_404_not_a_500(
     settings: Settings,
 ) -> None:
     first = create(settings)
-    spec = service.TaskSpec(title="second", brief="Builds on the first task.", depends_on=first)
+    spec = board_tasks.TaskSpec(title="second", brief="Builds on the first task.", depends_on=first)
 
     async def create_dependent(db: AsyncSession) -> None:
-        await service.create_task(db, OWNER, spec)
+        await board_tasks.create_task(db, OWNER, spec)
 
     raised = race_a_delete(settings, first, create_dependent)
 
@@ -384,7 +388,7 @@ def test_a_session_whose_task_was_released_then_deleted_still_learns_it_is_gone(
     assert delete(user_client, task_id).status_code == 204
 
     async def next_hook(db: AsyncSession) -> Any:
-        return await service.deliver_next_directive(db, "s1", "UserPromptSubmit", "ev-1")
+        return await board_leases.deliver_next_directive(db, "s1", "UserPromptSubmit", "ev-1")
 
     delivered = run_db(settings, next_hook)
     assert delivered is not None

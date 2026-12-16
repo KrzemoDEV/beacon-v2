@@ -8,7 +8,6 @@ says, and a CHECK constraint keeps it out of the table in the first place.
 """
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -16,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import Principal
+from beacon.clock import utcnow
 from beacon.domain.actions import DEFAULT_POLICY, HARD_FLOOR, ActionName, Policy
 from beacon.errors import Forbidden, Unprocessable
 from beacon.models import ActionPolicy
@@ -61,7 +61,7 @@ async def set_policy(
         )
     previous = await db.get(ActionPolicy, action.value)
     old = previous.policy if previous is not None else f"{DEFAULT_POLICY.value} (default)"
-    now = datetime.now(UTC)
+    now = utcnow()
     # INSERT ... ON CONFLICT DO UPDATE: an "upsert", one statement whether or
     # not the row exists yet.
     statement = (

@@ -17,6 +17,8 @@ router = APIRouter(tags=["install"], include_in_schema=False)
 # directory (or outside it, via "..") can be fetched.
 REPORTER_FILES = {
     "beacon_reporter.py": "text/x-python",
+    # `install` and `uninstall`, loaded by beacon_reporter.py only for those.
+    "beacon_install.py": "text/x-python",
     "beacon-hook.sh": "text/x-shellscript",
     # Wakes an idle Claude Code session when a reply from the board waits for it.
     "beacon_wake.py": "text/x-python",
@@ -46,6 +48,7 @@ command -v python3 >/dev/null 2>&1 || {{ echo "Beacon's reporter needs python3."
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 curl -fsSL "$BEACON_URL/reporter/beacon_reporter.py" -o "$TMP/beacon_reporter.py"
+curl -fsSL "$BEACON_URL/reporter/beacon_install.py" -o "$TMP/beacon_install.py"
 curl -fsSL "$BEACON_URL/reporter/beacon-hook.sh" -o "$TMP/beacon-hook.sh"
 curl -fsSL "$BEACON_URL/reporter/beacon_wake.py" -o "$TMP/beacon_wake.py"
 curl -fsSL "$BEACON_URL/reporter/beacon_log.py" -o "$TMP/beacon_log.py"

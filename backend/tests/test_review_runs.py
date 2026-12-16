@@ -21,7 +21,7 @@ from beacon.review_model.review import TokenBudget, unit_room
 from beacon.reviews import jobs
 from beacon.reviews.run_rows import CONTEXT_MISSING
 from beacon.reviews.service import PULL_MERGED
-from beacon.worker.registry import handlers
+from beacon.worker.registry import handlers, job_context
 from tests.board_helpers import fetch, run_db
 from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, make_key_pair
 from tests.fakes.openai_server import FakeOpenAI, Reply
@@ -78,7 +78,6 @@ def on(
 ) -> Settings:
     """GitHub and the review model on, against the fakes, for the job too."""
     configured = review_ai_on(github_on(settings, key_pair, tmp_path))
-    monkeypatch.setattr(jobs, "get_settings", lambda: configured)
     monkeypatch.setattr(
         jobs, "shared_github", lambda s: GitHubClient(s, transport=fake.transport())
     )
@@ -143,7 +142,7 @@ def queued_steps(settings: Settings) -> list[dict[str, Any]]:
 def run_step(settings: Settings, number: int) -> None:
     """Run the job of step ``number``, as the worker would."""
     payload = queued_steps(settings)[number]
-    run_db(settings, lambda db: handlers[jobs.RUN_JOB](db, payload))
+    run_db(settings, lambda db: handlers[jobs.RUN_JOB](job_context(db, payload, settings)))
 
 
 def run_chain(settings: Settings) -> None:

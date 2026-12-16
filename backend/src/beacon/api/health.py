@@ -1,6 +1,7 @@
 """GET /api/health — is the process up, and can it reach its database?"""
 
 import asyncio
+import logging
 from datetime import datetime
 from importlib.metadata import version
 from typing import Literal
@@ -10,6 +11,8 @@ from pydantic import BaseModel
 from sqlalchemy import text
 
 from beacon.db import ping
+
+log = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -59,4 +62,7 @@ async def _worker_seen_at(request: Request) -> datetime | None:
                 )
                 return seen
     except Exception:
+        # The page still answers ("never seen"), but a schema bug or a broken
+        # query must not pass for a stopped worker.
+        log.exception("cannot read the worker heartbeat")
         return None

@@ -24,9 +24,9 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import projects
+from beacon import project_counts, projects
 from beacon.api import events as events_api
-from beacon.board import service as board_service
+from beacon.board import tasks as board_tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.tasks import TaskStatus
@@ -497,7 +497,7 @@ def test_an_event_waits_for_a_delete_that_holds_its_session(
 
     async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
         await project_with_a_session(client, "demo", REMOTE_URL)
-        gate = hold_first_call(monkeypatch, projects, "_announce_sessions")
+        gate = hold_first_call(monkeypatch, projects, "announce_sessions")
         deleting = asyncio.create_task(delete(client, "demo"))
         await gate.arrived()
         ingest = asyncio.create_task(post_event(client, REMOTE_URL, "session-demo"))
@@ -531,7 +531,7 @@ def test_a_delete_during_an_assign_is_refused_for_the_open_task(
     task_id = board_helpers.create(settings, project_id=project_id)
 
     async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
-        gate = hold_first_call(monkeypatch, projects, "stale_after_for")
+        gate = hold_first_call(monkeypatch, project_counts, "stale_after_for")
         assigning = asyncio.create_task(
             client.post(f"/api/tasks/{task_id}/assign", json={"session_id": "s1"})
         )
@@ -720,14 +720,14 @@ def test_a_task_filed_as_its_project_is_deleted_gets_the_project_refusal(
 
     async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
         await a_project_without_partitions(settings)
-        real = board_service.check_project
+        real = board_tasks.check_project
         gate = Gate()
 
         async def checked_then_held(db: AsyncSession, project_id: str | None) -> None:
             await real(db, project_id)
             await gate.hold()
 
-        monkeypatch.setattr(board_service, "check_project", checked_then_held)
+        monkeypatch.setattr(board_tasks, "check_project", checked_then_held)
         filing = asyncio.create_task(
             client.post(
                 "/api/tasks", json={"title": "Fix it", "brief": "Fix it.", "project_id": "p-old"}

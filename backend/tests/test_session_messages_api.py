@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import OWNER
-from beacon.board import messages, service
+from beacon.board import leases, messages
 from beacon.config import Settings
 from beacon.errors import Conflict
 from tests.board_helpers import fetch, in_db
@@ -333,7 +333,7 @@ def test_a_cancel_and_a_delivery_at_the_same_moment_have_one_winner(
         message_id = send(client, f"race {attempt}")["message_id"]
 
         async def deliver(db: AsyncSession, attempt: int = attempt) -> bool:
-            claimed = await service.deliver_next_directive(
+            claimed = await leases.deliver_next_directive(
                 db, "session-1", "Stop", f"race-event-{attempt}"
             )
             return claimed is not None

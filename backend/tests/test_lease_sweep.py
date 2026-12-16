@@ -45,7 +45,7 @@ def _on(settings: Settings) -> Settings:
 
 def test_it_is_a_registered_periodic_job() -> None:
     assert "lease_sweep" in handlers
-    assert schedule["lease_sweep"].every_seconds == 60
+    assert schedule["lease_sweep"].every(Settings()) == 60
 
 
 def test_a_fresh_claim_on_an_idle_session_waits_for_stale_after(settings: Settings) -> None:

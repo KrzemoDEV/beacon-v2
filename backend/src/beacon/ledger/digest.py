@@ -29,13 +29,14 @@ fence markers cannot be forged from inside an entry.
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.clock import utcnow
 from beacon.ledger import counts, queries
 from beacon.ledger.queries import Entry
 from beacon.models import LedgerCursor, Project
@@ -373,7 +374,7 @@ async def digest_inputs(
 ) -> DigestInputs:
     """What a digest is rendered from. ``shared`` entries only, never a
     ``private`` one, whoever asks (the panel's preview included)."""
-    now = now or datetime.now(UTC)
+    now = now or utcnow()
     pid = project.project_id
     as_of = await queries.as_of(db, pid)
     cursor = await cursor_position(db, pid, consumer_ids) if consumer_ids else 0

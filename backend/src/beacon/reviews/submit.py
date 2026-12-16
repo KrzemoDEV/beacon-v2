@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import Principal
-from beacon.board import service as board
+from beacon.board import tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.reviews import (
@@ -147,7 +147,7 @@ async def _claim(
         Unprocessable: nothing to say (see ``submit``).
         Conflict: another review of the task is pending.
     """
-    await _fail_stale_pending(db, ref.task_id)
+    await fail_stale_pending(db, ref.task_id)
     drafts = await _current_drafts(db, ref, pull.head_sha)
     if request.event is not ReviewEvent.APPROVE and request.body is None and not drafts:
         raise Unprocessable(
@@ -184,7 +184,9 @@ async def _claim(
     return claim
 
 
-async def _fail_stale_pending(db: AsyncSession, task_id: str) -> None:
+async def fail_stale_pending(db: AsyncSession, task_id: str) -> None:
+    """Fail the task's reviews pending longer than ``PENDING_STALE_AFTER``:
+    their process died before GitHub answered (the caller commits)."""
     await db.execute(
         update(CodeReview)
         .where(
@@ -197,10 +199,10 @@ async def _fail_stale_pending(db: AsyncSession, task_id: str) -> None:
 
 
 async def has_pending(db: AsyncSession, task_id: str) -> bool:
-    """Whether a review of the task is on its way to GitHub. One pending
-    longer than ``PENDING_STALE_AFTER`` is failed first, as the next submit
-    would: its process died, and it must not hold the task for good."""
-    await _fail_stale_pending(db, task_id)
+    """Whether a review of the task is on its way to GitHub. Call
+    ``fail_stale_pending`` first, as the next submit does: a review pending
+    longer than ``PENDING_STALE_AFTER`` lost its process, and it must not
+    hold the task for good."""
     pending = select(CodeReview.review_id).where(
         CodeReview.task_id == task_id, CodeReview.state == ReviewState.PENDING.value
     )
@@ -279,7 +281,7 @@ async def _record(
             state=review.state,
         ),
     )
-    await board.announce(db, task)
+    await tasks.announce(db, task)
     return review
 
 

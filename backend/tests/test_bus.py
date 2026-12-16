@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from beacon import projects
+from beacon import project_repos
 from beacon.auth.principals import Principal
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
@@ -428,7 +428,7 @@ def test_a_rolled_back_assignment_announces_nothing(
 
     async def scenario(b: Bench) -> None:
         async with b.publisher() as db:
-            await projects.add_repo(db, actor, "demo", "github.com/example/demo")
+            await project_repos.add_repo(db, actor, "demo", "github.com/example/demo")
             await db.rollback()
         async with b.publisher() as db:
             await notify(db, "ping", {"n": "marker"})

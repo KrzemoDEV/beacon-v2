@@ -31,7 +31,6 @@ can be passed wherever the audit log expects one, and compares equal to
 ``"ledger.accept"``), but the set of actions is closed and typo-proof.
 """
 
-import re
 import secrets as random_ids
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -52,6 +51,7 @@ from beacon.ledger.append import Appended
 from beacon.ledger.schema import DECIDABLE, MAX_SUMMARY, EntryIn
 from beacon.models import AuditEntry, LedgerQuarantine, Project
 from beacon.registry import Registry, qualified_name
+from beacon.text import one_line
 
 MAX_REASON = 500
 
@@ -103,13 +103,9 @@ class LedgerAction(StrEnum):
     LIFT = "ledger.quarantine_lift"
 
 
-def _one_line(text: str | None) -> str:
-    return re.sub(r"\s+", " ", text or "").strip()
-
-
 def _reason_given(reason: str | None) -> str | None:
     """What an audit detail says about a human's reason: that there was one."""
-    return "reason given" if _one_line(reason) else None
+    return "reason given" if one_line(reason or "") else None
 
 
 def _require_human(actor: Principal) -> None:
@@ -186,7 +182,11 @@ async def _decide(
         actor,
         action,
         target=f"{project.project_id}:{proposal.id}",
-        payload={"proposal": proposal.id, "entry": result.entry.id, "reason": _one_line(reason)},
+        payload={
+            "proposal": proposal.id,
+            "entry": result.entry.id,
+            "reason": one_line(reason or ""),
+        },
         # Never the reason itself: it is free text, and audit rows outlive it.
         detail=audit.detail(_reason_given(reason), seq=proposal.seq, type=proposal.type),
     )
@@ -226,7 +226,7 @@ async def retract(
         raise Conflict("a retraction cannot be retracted; write a new entry instead")
     if target.retracted:
         raise Conflict(f"#{target.seq} is already retracted", code="entry_retracted")
-    reason = _one_line(reason)[:MAX_REASON]
+    reason = one_line(reason or "")[:MAX_REASON]
     # The reason becomes part of an entry, so it passes the same scanner.
     rule = secret_scan.scan([reason], secret_scan.ENTRY_RULES)
     if rule is not None:
@@ -286,7 +286,7 @@ async def quarantine(
         project_id=project_id,
         source_kind=source_kind,
         source_id=source_id,
-        reason=_one_line(reason)[:MAX_REASON],
+        reason=one_line(reason or "")[:MAX_REASON],
         created_at=utcnow(),
     )
     db.add(row)

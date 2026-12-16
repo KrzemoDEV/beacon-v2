@@ -13,18 +13,17 @@ working meanwhile, full-text only.
 """
 
 import logging
-from datetime import UTC, datetime
-from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai import client
 from beacon.ai.client import CALLER_KB_INDEX, AiClient, AiFailed, AiUnavailable
-from beacon.config import Settings, get_settings
+from beacon.clock import utcnow
+from beacon.config import Settings
 from beacon.models import Embedding
 from beacon.retrieval.enqueue import embed_on
-from beacon.worker.registry import periodic
+from beacon.worker.registry import JobContext, periodic
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +48,7 @@ async def embed_batch(db: AsyncSession, ai: AiClient, settings: Settings) -> int
     if not rows:
         return 0
     vectors = await ai.embed([row.content for row in rows], query=False, caller=CALLER_KB_INDEX)
-    now = datetime.now(UTC)
+    now = utcnow()
     for row, vector in zip(rows, vectors, strict=True):
         row.embedding = vector
         row.embed_model = settings.ai_embed_model
@@ -87,6 +86,5 @@ async def backlog(db: AsyncSession) -> int:
 
 
 @periodic("embed_backlog", every=60, timeout=120, when=embed_on)
-async def embed_backlog(db: AsyncSession, payload: dict[str, Any]) -> None:
-    settings = get_settings()
-    await drain(db, client.shared(settings), settings)
+async def embed_backlog(ctx: JobContext) -> None:
+    await drain(ctx.db, client.shared(ctx.settings), ctx.settings)

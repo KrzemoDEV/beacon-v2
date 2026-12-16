@@ -12,8 +12,8 @@
   Beacon stopped writing.
 """
 
-from datetime import UTC, date, datetime
-from typing import Annotated, cast
+from datetime import date, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel
@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon import projects
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
+from beacon.clock import utcnow
 from beacon.errors import BadGateway, Conflict, NotFound
 from beacon.kb import adr, jobs, knowledge, link, panel_url, resolve, writes
 from beacon.kb.base import KbError, KnowledgeBase, modified_at
@@ -143,7 +144,7 @@ async def adr_preview(slug: UrlText, seq: int, db: Db, kb: Kb, settings: Setting
             project,
             entry,
             None,
-            today=datetime.now(UTC).date(),
+            today=utcnow().date(),
             panel_url=panel_url(settings),
             supersedes_ref=supersedes,
         )
@@ -190,7 +191,7 @@ def adr_request_out(row: KbAdrRequest) -> AdrRequestOut:
 
 @router.post("/kb/adr-requests/{request_id}/retry", response_model=AdrRequestOut)
 async def retry_adr_request(request_id: int, db: Db, actor: HumanPrincipal) -> AdrRequestOut:
-    row = await adr.retry(db, request_id, actor, now=datetime.now(UTC))
+    row = await adr.retry(db, request_id, actor, now=utcnow())
     await db.commit()
     return adr_request_out(row)
 
@@ -254,7 +255,7 @@ def kb_write_out(row: KbWrite, edited_at: datetime | None = None) -> KbWriteOut:
         state=row.state,
         written_at=row.written_at,
         conflict_at=row.conflict_at,
-        conflict_reason=cast(writes.ConflictReason | None, row.conflict_reason),
+        conflict_reason=writes.conflict_reason(row.conflict_reason),
         edited_at=edited_at,
         state_changed_at=row.state_changed_at,
         last_error=row.last_error,
@@ -299,7 +300,7 @@ async def refresh_kb(slug: UrlText, db: Db, kb: Kb, actor: HumanPrincipal) -> Kb
     waiting or running adds nothing, so polls never stack; after it has
     finished, a click queues a new one."""
     project = await projects.get_by_slug(db, slug)
-    now = datetime.now(UTC)
+    now = utcnow()
     queued = await jobs.refresh(db, kb, actor, project, now=now)
     await db.commit()
     return KbRefreshOut(queued=queued, requested_at=now)
@@ -361,7 +362,7 @@ async def resolve_write(
     or the page is not in a state the action applies to)."""
     kb = link.require_kb(kb)
     row = await resolve.resolve(
-        db, kb, write_id, body.action, actor, now=datetime.now(UTC), settings=settings
+        db, kb, write_id, body.action, actor, now=utcnow(), settings=settings
     )
     await db.commit()
     [out] = await kb_writes_out(db, [row])

@@ -24,8 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import Principal
-from beacon.board import messages
-from beacon.board import service as board
+from beacon.board import messages, tasks
 from beacon.board.messages import SessionMessageIn
 from beacon.config import Settings
 from beacon.domain.directives import clean_message_text
@@ -93,7 +92,7 @@ async def consult(
         # The ids only: the question is the owner's text.
         detail=audit.detail(session=audit.if_matches(session_id), message=reply.directive_id),
     )
-    await board.announce(db, task)
+    await tasks.announce(db, task)
     return reply
 
 

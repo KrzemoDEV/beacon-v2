@@ -28,6 +28,7 @@ from beacon.domain.reviews import MAX_FINDING_TITLE, CommentSide, Verdict
 from beacon.github.client import ReviewCommentIn
 from beacon.review_model.client import ReviewModelFailed
 from beacon.review_model.context import ReviewUnit, evidence_keys, quotable_lines
+from beacon.text import one_line
 
 # A shorter quote ("return x", "}") is in every file and proves nothing.
 MIN_EVIDENCE_CHARS: Final = 8
@@ -218,7 +219,7 @@ def title_of(given: Any) -> str | None:
     if not isinstance(given, str):
         return None
     visible = "".join(char for char in given if char.isspace() or char.isprintable())
-    flat = " ".join(visible.split())
+    flat = one_line(visible)
     if not flat:
         return None
     return flat if len(flat) <= MAX_FINDING_TITLE else flat[: MAX_FINDING_TITLE - 1] + "…"

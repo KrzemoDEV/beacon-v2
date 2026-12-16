@@ -1,8 +1,10 @@
 """The Board: tasks queued for sessions, leased to one session at a time.
 
-* ``service.py``: every write (create, assign, release, status, report,
-  answer_permission), with its rules and audit rows. HTTP routes, the MCP
-  tool, the worker and (later) chat actions all call it.
+* ``tasks.py``, ``leases.py``, ``permissions.py``: every write, with its
+  rules and audit rows: tasks (create, file, edit, list), their leases
+  (assign, claim, release, status, report, criteria) and tool permissions
+  (answer_permission, revoke). HTTP routes, the MCP tools, the worker and
+  chat actions all call them.
 * ``deletion.py``: deleting a task, refused while anything still works on it.
 * ``directives.py``: the outbox, how a brief reaches a running session.
 * ``branches.py``: a task's repository, base branch and own branch.

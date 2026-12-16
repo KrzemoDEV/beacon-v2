@@ -30,7 +30,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 from urllib.parse import quote
 
@@ -38,8 +38,10 @@ import httpx2
 import jwt
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError
 
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.reviews import CommentSide, PrState, ReviewEvent, valid_branch
+from beacon.text import one_line
 
 log = logging.getLogger(__name__)
 
@@ -528,7 +530,7 @@ class GitHubClient:
         if not self.settings.github_enabled:
             raise GitHubUnavailable("GitHub is not enabled (BEACON_GITHUB_ENABLED)")
         async with self._token_lock:
-            now = datetime.now(UTC)
+            now = utcnow()
             if self._token is not None and self._token[1] - TOKEN_REFRESH_MARGIN > now:
                 return self._token[0]
             self._token = await self._buy_token(now)
@@ -651,7 +653,7 @@ def _message(raw: bytes) -> str:
         first = errors[0]
         parts.append(first.get("message") if isinstance(first, dict) else first)
     text = "; ".join(p for p in parts if isinstance(p, str) and p)
-    text = " ".join(text.split())  # no line breaks or control characters
+    text = one_line(text)  # no line breaks or control characters
     return text[:MAX_GITHUB_MESSAGE_CHARS] or "no reason given"
 
 

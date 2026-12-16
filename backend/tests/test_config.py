@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pytest
 from pydantic import ValidationError
 
@@ -49,3 +51,30 @@ def test_a_public_url_that_cannot_work_is_refused_at_start(bad: str) -> None:
     # Unvalidated, it silently disabled the cross-origin allowance behind a proxy.
     with pytest.raises(ValidationError, match="public_url"):
         Settings(public_url=bad)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        # Every live session would count as stale, and the lease sweep would
+        # take every task back within a minute.
+        ("stale_after_seconds", 0),
+        ("stale_after_seconds", 59),
+        ("stale_after_seconds", 7 * 24 * 3600 + 1),
+        ("worker_poll_seconds", 0),
+        ("job_lease_seconds", 0),
+        ("job_lease_seconds", -1),
+        ("login_max_age_days", 0),
+    ],
+)
+def test_a_setting_out_of_its_bounds_is_refused_at_start(field: str, value: float) -> None:
+    with pytest.raises(ValidationError, match=field):
+        Settings.model_validate({field: value})
+
+
+def test_the_default_staleness_takes_the_same_bounds_as_a_projects() -> None:
+    # The project table's CHECK and this setting share their limits.
+    assert Settings.model_validate({"stale_after_seconds": 60}).stale_after == timedelta(minutes=1)
+    assert Settings.model_validate({"stale_after_seconds": 7 * 24 * 3600}).stale_after == (
+        timedelta(days=7)
+    )

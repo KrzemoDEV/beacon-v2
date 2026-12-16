@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from beacon.ingest.event import IngestEvent
+from tests.reporter_helpers import load_installer
 
 REPORTER = Path(__file__).resolve().parents[2] / "reporter" / "beacon_reporter.py"
 
@@ -328,6 +329,7 @@ def test_the_os_goes_out_with_session_start_only(
 
 
 def test_enrollment_sends_the_os(reporter: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    installer = load_installer(reporter)
     monkeypatch.setattr(
         reporter, "platform_fields", lambda: {"os": "Ubuntu 24.04", "arch": "x86_64"}
     )
@@ -339,5 +341,5 @@ def test_enrollment_sends_the_os(reporter: ModuleType, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(reporter, "_request", request)
 
-    assert reporter.enroll("https://beacon.example", "be_x", "studio") == "bm_x"
+    assert installer.enroll("https://beacon.example", "be_x", "studio") == "bm_x"
     assert (sent[0]["os"], sent[0]["arch"]) == ("Ubuntu 24.04", "x86_64")

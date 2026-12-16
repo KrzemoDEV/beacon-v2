@@ -24,7 +24,7 @@ from beacon.specs import context, prompts, service
 from beacon.specs import jobs as spec_jobs
 from beacon.specs.content import MAX_SOURCES, Source, SpecGenerationError
 from beacon.specs.service import GENERATE_JOB, DraftRequest
-from beacon.worker.registry import handlers
+from beacon.worker.registry import handlers, job_context
 from tests.ai_helpers import execute
 from tests.board_helpers import fetch, in_db, run_db
 from tests.conftest import enroll_machine
@@ -91,7 +91,6 @@ def fake_github(key_pair: tuple[bytes, bytes]) -> FakeGitHub:
 
 
 def _wire(settings: Settings, fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch) -> Settings:
-    monkeypatch.setattr(spec_jobs, "get_settings", lambda: settings)
     monkeypatch.setattr(
         spec_jobs, "shared_github", lambda s: GitHubClient(s, transport=fake.transport())
     )
@@ -169,7 +168,7 @@ def run_job(settings: Settings, spec_id: str) -> None:
         kind=GENERATE_JOB,
         spec_id=spec_id,
     )
-    run_db(settings, lambda db: handlers[GENERATE_JOB](db, row.payload))
+    run_db(settings, lambda db: handlers[GENERATE_JOB](job_context(db, row.payload, settings)))
 
 
 def spec_row(settings: Settings, spec_id: str) -> Any:
@@ -585,7 +584,7 @@ def test_no_transaction_is_open_while_github_or_the_model_answers(
 
     async def go(db: AsyncSession) -> None:
         holder["db"] = db
-        await handlers[GENERATE_JOB](db, row.payload)
+        await handlers[GENERATE_JOB](job_context(db, row.payload, on))
 
     run_db(on, go)
 

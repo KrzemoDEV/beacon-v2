@@ -20,7 +20,7 @@ from types import ModuleType
 import pytest
 
 from beacon.api.install import INSTALL_SCRIPT, REPORTER_FILES
-from tests.reporter_helpers import REPORTER_PYTHON
+from tests.reporter_helpers import REPORTER_PYTHON, load_installer
 
 REPORTER_DIR = Path(__file__).resolve().parents[2] / "reporter"
 REPORTER = REPORTER_DIR / "beacon_reporter.py"
@@ -37,6 +37,11 @@ def reporter() -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture(scope="module")
+def installer(reporter: ModuleType) -> ModuleType:
+    return load_installer(reporter)
 
 
 class _FakeBeacon(http.server.BaseHTTPRequestHandler):
@@ -121,7 +126,7 @@ class Machine:
 def machine(tmp_path: Path) -> Iterator[Machine]:
     download = tmp_path / "download"
     download.mkdir()
-    for name in ("beacon_reporter.py", "beacon-hook.sh"):
+    for name in ("beacon_reporter.py", "beacon_install.py", "beacon-hook.sh"):
         shutil.copy(REPORTER_DIR / name, download / name)
     (download / EXTENSION).write_text(EXTENSION_V1)
     home = tmp_path / "home"
@@ -420,7 +425,7 @@ def test_the_default_target_directory_spelled_out_is_accepted_with_omp(machine: 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
 def test_an_extension_that_could_not_be_replaced_is_still_recognised_by_uninstall(
-    reporter: ModuleType, tmp_path: Path
+    installer: ModuleType, tmp_path: Path
 ) -> None:
     download = tmp_path / "download"
     download.mkdir()
@@ -435,10 +440,10 @@ def test_an_extension_that_could_not_be_replaced_is_still_recognised_by_uninstal
     extensions.chmod(0o555)  # the update of the installed copy fails
     try:
         with pytest.raises(PermissionError):
-            reporter.install_omp(download, kept, tmp_path / "omp", "https://beacon.example")
+            installer.install_omp(download, kept, tmp_path / "omp", "https://beacon.example")
     finally:
         extensions.chmod(0o755)
-    reporter.uninstall_omp(kept, tmp_path / "omp")
+    installer.uninstall_omp(kept, tmp_path / "omp")
 
     assert not (extensions / "beacon.ts").exists()
 
@@ -446,8 +451,9 @@ def test_an_extension_that_could_not_be_replaced_is_still_recognised_by_uninstal
 # --- the header command ---------------------------------------------------------
 
 
-def _header_command(reporter: ModuleType, token_file: Path) -> str:
-    value = reporter.omp_mcp_entry("https://beacon.example", token_file)["headers"]["Authorization"]
+def _header_command(installer: ModuleType, token_file: Path) -> str:
+    entry = installer.omp_mcp_entry("https://beacon.example", token_file)
+    value = entry["headers"]["Authorization"]
     assert value.startswith("!")
     return str(value[1:])
 
@@ -457,7 +463,7 @@ def _header_command(reporter: ModuleType, token_file: Path) -> str:
     ["plain", "with space", "it's quoted", "dollar$HOME `x`", "new\nline", "ünïcode ✓"],
 )
 def test_the_header_command_prints_exactly_the_bearer_header(
-    reporter: ModuleType, tmp_path: Path, directory: str
+    installer: ModuleType, tmp_path: Path, directory: str
 ) -> None:
     token_file = tmp_path / directory / "token"
     token_file.parent.mkdir()
@@ -466,7 +472,7 @@ def test_the_header_command_prints_exactly_the_bearer_header(
     elsewhere.mkdir()
 
     done = subprocess.run(
-        ["sh", "-c", _header_command(reporter, token_file)],
+        ["sh", "-c", _header_command(installer, token_file)],
         capture_output=True,
         text=True,
         cwd=elsewhere,
@@ -480,14 +486,14 @@ def test_the_header_command_prints_exactly_the_bearer_header(
 
 @pytest.mark.parametrize("content", [None, "", "\n"], ids=["missing", "empty", "blank"])
 def test_the_header_command_fails_without_a_token_so_omp_sends_no_header(
-    reporter: ModuleType, tmp_path: Path, content: str | None
+    installer: ModuleType, tmp_path: Path, content: str | None
 ) -> None:
     token_file = tmp_path / "token"
     if content is not None:
         token_file.write_text(content)
 
     done = subprocess.run(
-        ["sh", "-c", _header_command(reporter, token_file)],
+        ["sh", "-c", _header_command(installer, token_file)],
         capture_output=True,
         text=True,
         env={"PATH": os.environ.get("PATH", "")},
@@ -626,18 +632,18 @@ def test_a_broken_mcp_file_does_not_stop_the_rest_of_the_uninstall(machine: Mach
     ],
 )
 def test_the_agent_directory_follows_omp_s_own_rules(
-    reporter: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: dict, expected: str
+    installer: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: dict, expected: str
 ) -> None:
-    monkeypatch.setattr(reporter, "HOME", tmp_path / "home")
+    monkeypatch.setattr(installer, "HOME", tmp_path / "home")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))  # for ~ in the values
 
-    assert reporter.omp_agent_dir(None, env) == tmp_path / expected
+    assert installer.omp_agent_dir(None, env) == tmp_path / expected
 
 
 def test_an_explicit_directory_wins_over_the_environment(
-    reporter: ModuleType, tmp_path: Path
+    installer: ModuleType, tmp_path: Path
 ) -> None:
-    where = reporter.omp_agent_dir(str(tmp_path / "mine"), {"OMP_PROFILE": "work"})
+    where = installer.omp_agent_dir(str(tmp_path / "mine"), {"OMP_PROFILE": "work"})
 
     assert where == tmp_path / "mine"
 
@@ -647,9 +653,9 @@ def test_an_explicit_directory_wins_over_the_environment(
 @pytest.mark.parametrize(
     "name", ["..", "a/b", "a\\b", ".", "Work", "a.", "-a", "a b", "nul", "com1.txt", "a" * 65]
 )
-def test_a_profile_name_omp_refuses_is_refused(reporter: ModuleType, name: str) -> None:
-    with pytest.raises(reporter.InstallError):
-        reporter.omp_agent_dir(None, {"OMP_PROFILE": name})
+def test_a_profile_name_omp_refuses_is_refused(installer: ModuleType, name: str) -> None:
+    with pytest.raises(installer.InstallError):
+        installer.omp_agent_dir(None, {"OMP_PROFILE": name})
 
 
 def test_install_follows_the_environment_when_no_directory_is_given(machine: Machine) -> None:

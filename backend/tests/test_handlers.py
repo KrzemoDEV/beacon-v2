@@ -19,6 +19,7 @@ from beacon.db import create_engine, create_session_factory
 from beacon.domain.actions import ActionName, ProposalStatus
 from beacon.ids import new_id
 from beacon.models import AgentConnection, Machine
+from beacon.worker.registry import job_context
 from tests.ai_helpers import execute, new_conversation
 from tests.board_helpers import add_project, add_session, assign, create, fetch, now, run_db
 
@@ -600,7 +601,7 @@ def test_an_action_the_agent_never_ran_fails_its_proposal(agent_on: Settings) ->
     )
 
     async def sweep(db: AsyncSession) -> None:
-        await jobs.proposal_expiry(db, {})
+        await jobs.proposal_expiry(job_context(db, {}, agent_on))
 
     run_db(agent_on, sweep)
     assert proposal(agent_on, out.proposal_id).status == "approved"

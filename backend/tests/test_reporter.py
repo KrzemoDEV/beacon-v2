@@ -21,7 +21,7 @@ import pytest
 
 from beacon.ingest.event import IngestEvent
 from beacon.ingest.hmac_tokens import mint_token, verify_token
-from tests.reporter_helpers import REPORTER_PYTHON
+from tests.reporter_helpers import REPORTER_PYTHON, load_installer
 
 REPORTER = Path(__file__).resolve().parents[2] / "reporter" / "beacon_reporter.py"
 
@@ -268,8 +268,13 @@ def test_a_line_nested_too_deep_is_skipped_like_any_unreadable_line(
     assert reporter.read_transcript(str(path)) == [{"role": "user", "text": "still here"}]
 
 
+@pytest.fixture(scope="module")
+def installer(reporter: ModuleType) -> ModuleType:
+    return load_installer(reporter)
+
+
 def test_install_then_uninstall_leaves_settings_unchanged(
-    reporter: ModuleType, tmp_path: Path
+    reporter: ModuleType, installer: ModuleType, tmp_path: Path
 ) -> None:
     hook = tmp_path / ".beacon" / "beacon-hook.sh"
     original = {
@@ -278,20 +283,20 @@ def test_install_then_uninstall_leaves_settings_unchanged(
     }
     settings = json.loads(json.dumps(original))
 
-    reporter.add_beacon_entries(settings, hook)
+    installer.add_beacon_entries(settings, hook)
     assert len(settings["hooks"]) == len(reporter.HOOK_STATUS)
     assert len(settings["hooks"]["Stop"]) == 2  # the user's entry is untouched
 
-    reporter.strip_beacon_entries(settings, hook)  # a re-install strips first
-    reporter.add_beacon_entries(settings, hook)
-    assert reporter.strip_beacon_entries(settings, hook) == len(reporter.HOOK_STATUS)
+    installer.strip_beacon_entries(settings, hook)  # a re-install strips first
+    installer.add_beacon_entries(settings, hook)
+    assert installer.strip_beacon_entries(settings, hook) == len(reporter.HOOK_STATUS)
     assert settings == original
 
 
-def test_env_file_merge_keeps_user_lines(reporter: ModuleType, tmp_path: Path) -> None:
+def test_env_file_merge_keeps_user_lines(installer: ModuleType, tmp_path: Path) -> None:
     env = tmp_path / "env"
     env.write_text("# mine\nBEACON_URL='old'\nBEACON_TLS_ALLOW_LEGACY_CA=1\n")
-    reporter.merge_env_file(env, {"BEACON_URL": "https://new", "BEACON_MACHINE": "it's"})
+    installer.merge_env_file(env, {"BEACON_URL": "https://new", "BEACON_MACHINE": "it's"})
     assert env.read_text() == (
         "# mine\nBEACON_URL='https://new'\nBEACON_TLS_ALLOW_LEGACY_CA=1\n"
         "BEACON_MACHINE='it'\"'\"'s'\n"
@@ -928,21 +933,30 @@ def test_mcp_headers_prints_the_token_as_a_header(tmp_path: Path) -> None:
 # answer, a broken environment), the reporter has to exit 0 and print nothing.
 
 
-def test_it_parses_as_python_3_9() -> None:
+@pytest.mark.parametrize("script", ["beacon_reporter.py", "beacon_install.py"])
+def test_it_parses_as_python_3_9(script: str) -> None:
     # The reporter runs on whatever python3 a machine has (macOS ships 3.9).
-    ast.parse(REPORTER.read_text(), feature_version=(3, 9))
+    ast.parse((REPORTER.parent / script).read_text(), feature_version=(3, 9))
 
 
-def test_it_imports_only_the_standard_library() -> None:
-    # Machines install nothing for the reporter: one file and whatever python3 they have.
-    # beacon_wake.py is shipped next to it and imported only when present.
+@pytest.mark.parametrize(
+    ("script", "siblings"),
+    [
+        # beacon_wake.py and beacon_install.py are shipped next to it and imported only when
+        # needed (the watcher when present, the installer for `install` and `uninstall`).
+        ("beacon_reporter.py", {"beacon_wake", "beacon_install"}),
+        ("beacon_install.py", {"beacon_reporter"}),
+    ],
+)
+def test_it_imports_only_the_standard_library(script: str, siblings: set[str]) -> None:
+    # Machines install nothing for the reporter: its files and whatever python3 they have.
     imported: set[str] = set()
-    for node in ast.walk(ast.parse(REPORTER.read_text())):
+    for node in ast.walk(ast.parse((REPORTER.parent / script).read_text())):
         if isinstance(node, ast.Import):
             imported.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             imported.add(node.module.split(".")[0])
-    assert imported - sys.stdlib_module_names == {"beacon_wake"}
+    assert imported - sys.stdlib_module_names == siblings
 
 
 def _closed_port() -> int:

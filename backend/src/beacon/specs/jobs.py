@@ -24,15 +24,15 @@ deletes drafts nobody attached within ``store.DRAFT_TTL``.
 
 import logging
 import time
-from typing import Any, Final
+from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai.client import shared as shared_ai
-from beacon.board.service import Acceptance, Brief, Ident, Title
+from beacon.board.tasks import Acceptance, Brief, Ident, Title
 from beacon.clock import utcnow
-from beacon.config import Settings, get_settings
+from beacon.config import Settings
 from beacon.github.client import shared as shared_github
 from beacon.ingest.redaction import cut
 from beacon.specs import context, prompts, service
@@ -44,7 +44,7 @@ from beacon.specs.content import (
     SpecStatus,
 )
 from beacon.specs.context import SpecInputs
-from beacon.worker.registry import handler, periodic
+from beacon.worker.registry import JobContext, handler, periodic
 
 log = logging.getLogger(__name__)
 
@@ -100,13 +100,14 @@ async def generate(
 
 
 @handler(service.GENERATE_JOB, timeout=service.GENERATE_TIMEOUT_SECONDS)
-async def task_spec_generate(db: AsyncSession, payload: dict[str, Any]) -> None:
-    job = _Payload.model_validate(payload)
+async def task_spec_generate(ctx: JobContext) -> None:
+    db = ctx.db
+    job = _Payload.model_validate(ctx.payload)
     inputs = await _begin(db, job)
     if inputs is None:
         return
     try:
-        content = await generate(db, job.spec_id, inputs=inputs, settings=get_settings())
+        content = await generate(db, job.spec_id, inputs=inputs, settings=ctx.settings)
     except SpecGenerationError as exc:
         await _fail(db, job.spec_id, str(exc))
         return
@@ -164,9 +165,9 @@ async def _fail(db: AsyncSession, spec_id: str, error: str) -> None:
 
 
 @periodic("task_spec_housekeeping", every=HOUSEKEEPING_EVERY_SECONDS)
-async def task_spec_housekeeping(db: AsyncSession, payload: dict[str, Any]) -> None:
+async def task_spec_housekeeping(ctx: JobContext) -> None:
     """Fail lost generations; delete drafts nobody attached in time."""
-    failed = await service.fail_stale(db)
-    deleted = await service.delete_old_drafts(db)
+    failed = await service.fail_stale(ctx.db)
+    deleted = await service.delete_old_drafts(ctx.db)
     if failed or deleted:
         log.info("specs: %d lost generations failed, %d old drafts deleted", failed, deleted)

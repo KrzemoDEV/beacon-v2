@@ -17,7 +17,7 @@ from beacon.domain.tasks import TaskStatus
 from beacon.github import sync
 from beacon.github.client import GitHubClient, GitHubUnavailable
 from beacon.models import AuditEntry, Task
-from beacon.worker.registry import handlers, schedule
+from beacon.worker.registry import handlers, job_context, schedule
 from tests.board_helpers import in_db, run_db
 from tests.fakes.github_server import FakeGitHub, github_settings, make_key_pair
 
@@ -49,7 +49,6 @@ def gh(
     key_file = tmp_path / "app.pem"
     key_file.write_bytes(key_pair[0])
     on = github_settings(settings, key_file)
-    monkeypatch.setattr(sync, "get_settings", lambda: on)
     monkeypatch.setattr(sync, "shared", lambda s: GitHubClient(s, transport=fake.transport()))
     return on
 
@@ -110,11 +109,12 @@ def audit_actions(settings: Settings) -> list[tuple[str, str | None]]:
 
 
 def link(settings: Settings, payload: dict[str, Any] | None = None) -> None:
-    run_db(settings, lambda db: handlers[branches.PR_LINK_JOB](db, payload or {"task_id": "t1"}))
+    job = payload or {"task_id": "t1"}
+    run_db(settings, lambda db: handlers[branches.PR_LINK_JOB](job_context(db, job, settings)))
 
 
 def poll(settings: Settings) -> None:
-    run_db(settings, lambda db: handlers[sync.SYNC_JOB](db, {}))
+    run_db(settings, lambda db: handlers[sync.SYNC_JOB](job_context(db, {}, settings)))
 
 
 def posts(fake: FakeGitHub) -> list[str]:
@@ -233,12 +233,11 @@ def test_github_switched_off_links_nothing(
     gh: Settings, fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     off = gh.model_copy(update={"github_enabled": False})
-    monkeypatch.setattr(sync, "get_settings", lambda: off)
     add_task(gh)
     fake.add_pull(SLUG, head="beacon/t1")
 
-    link(gh)
-    poll(gh)
+    link(off)
+    poll(off)
 
     assert fake.requests == []
     assert get_task(gh).pr_checked_at is None

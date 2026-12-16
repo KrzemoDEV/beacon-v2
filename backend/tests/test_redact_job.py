@@ -18,7 +18,7 @@ from beacon.retrieval import chunk
 from beacon.secret_scan import WITHHELD
 from beacon.worker import jobs
 from beacon.worker.main import Worker
-from beacon.worker.registry import handlers, schedule
+from beacon.worker.registry import handlers, job_context, schedule
 from tests.board_helpers import fetch, now, run_db
 
 # Synthetic values built from repeated characters: nothing here is a real credential.
@@ -282,7 +282,7 @@ def test_a_malformed_payload_fails_without_writing(
     before = _versions(settings)
 
     with pytest.raises(ValidationError):
-        run_db(settings, lambda db: handlers[redact_job.KIND](db, payload))
+        run_db(settings, lambda db: handlers[redact_job.KIND](job_context(db, payload, settings)))
 
     assert _versions(settings) == before
     assert _audit(settings) == []

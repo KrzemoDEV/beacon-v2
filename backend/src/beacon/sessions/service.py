@@ -8,7 +8,7 @@ from datetime import datetime
 from sqlalchemy import select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import projects
+from beacon import project_counts
 from beacon.agents.linking import started_by_beacon
 from beacon.board.messages import reply_blocked
 from beacon.clock import utcnow
@@ -60,7 +60,7 @@ async def summarize(
     judged by its own project's threshold, and its links and what it waits for are loaded for all
     the rows at once (never one query per row)."""
     linked = await started_by_beacon(db, [row.session_id for row in rows])
-    thresholds = await projects.stale_thresholds(
+    thresholds = await project_counts.stale_thresholds(
         db, [row.project_id for row in rows], settings.stale_after
     )
     waiting = await _waiting_for(db, rows)

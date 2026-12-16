@@ -614,15 +614,3 @@ async def review_queue(db: AsyncSession) -> list[ReviewItem]:
                 )
     items.sort(key=lambda i: i.proposal.recorded_at)
     return items
-
-
-async def accepted_without_kb_ref(db: AsyncSession, project_id: str) -> list[CurrentItem]:
-    """Accepted decisions not yet written to the knowledge base (for the KB
-    link, PLAN-007). The KB reads what agents read, never a ``private`` entry;
-    the second check is defence in depth for the one place an ADR is made."""
-    items = await current(db, project_id, include_private=False, subjects_with="accepted")
-    return [
-        i
-        for i in items
-        if i.kb_ref is None and i.accepted is not None and i.accepted.visibility != "private"
-    ]

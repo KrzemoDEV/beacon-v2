@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import Principal
-from beacon.board import service as board
+from beacon.board import tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.reviews import CommentAuthor, CommentSide, CommentState
@@ -102,7 +102,7 @@ async def add_draft(
     db.add(comment)
     await db.flush()
     _audit_comment(db, actor, comment, "drafted")
-    await board.announce(db, task)
+    await tasks.announce(db, task)
     return DraftView(comment, pull.head_sha)
 
 
@@ -192,5 +192,5 @@ async def _announce(db: AsyncSession, task_id: str) -> Task:
     task = await db.get(Task, task_id)
     if task is None:
         raise NotFound(f"no task {task_id!r}")
-    await board.announce(db, task)
+    await tasks.announce(db, task)
     return task

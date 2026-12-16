@@ -17,15 +17,16 @@ import json
 import logging
 import re
 import unicodedata
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import secret_scan
 from beacon.auth.principals import Principal
+from beacon.clock import utcnow
 from beacon.ingest.redaction import cut
 from beacon.models import AUDIT_DETAIL_MAX, AuditEntry, AuditOutcome
+from beacon.text import one_line
 
 log = logging.getLogger(__name__)
 
@@ -99,7 +100,7 @@ def _visible_line(text: str) -> str:
     kept = "".join(
         char for char in text if char.isspace() or not unicodedata.category(char).startswith("C")
     )
-    return " ".join(kept.split())
+    return one_line(kept)
 
 
 def clean_detail(text: str | None) -> str | None:
@@ -141,7 +142,7 @@ def record(
     exact bytes were written). ``detail`` is cleaned again here
     (``clean_detail``), whoever built it."""
     entry = AuditEntry(
-        at=datetime.now(UTC),
+        at=utcnow(),
         actor_kind=actor.kind,
         actor_id=actor.id,
         action=action,

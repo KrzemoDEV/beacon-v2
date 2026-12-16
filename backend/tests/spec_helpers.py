@@ -14,7 +14,7 @@ from beacon.main import create_app
 from beacon.specs import jobs as spec_jobs
 from beacon.specs.content import Source, SpecContent, SpecGenerationError
 from beacon.specs.service import GENERATE_JOB
-from beacon.worker.registry import handlers
+from beacon.worker.registry import handlers, job_context
 from tests.board_helpers import add_project, fetch, run_db
 from tests.conftest import PASSWORD
 
@@ -43,9 +43,8 @@ CONTENT = SpecContent(
 
 def configure(ai_settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Settings:
     """AI on against the fake server, a strong tier, a project; the job
-    reads the same settings."""
+    gets the same settings (``run_job``)."""
     configured = ai_settings.model_copy(update={"ai_tier_models": "strong=test-strong"})
-    monkeypatch.setattr(spec_jobs, "get_settings", lambda: configured)
     add_project(configured, PROJECT)
     return configured
 
@@ -85,7 +84,7 @@ def run_job(settings: Settings, spec_id: str) -> None:
         kind=GENERATE_JOB,
         spec_id=spec_id,
     )
-    run_db(settings, lambda db: handlers[GENERATE_JOB](db, row.payload))
+    run_db(settings, lambda db: handlers[GENERATE_JOB](job_context(db, row.payload, settings)))
 
 
 def create_task(client: TestClient, **fields: Any) -> dict[str, Any]:

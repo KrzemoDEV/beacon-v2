@@ -15,15 +15,16 @@ agent answers (``executor.finish_agent_action``). With agents off, or no
 agent connected for the machine, they fail with ``NO_AGENT``.
 """
 
-from typing import Any
+from typing import Any, TypedDict
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.agents import dispatch as agent_dispatch
 from beacon.agents import presence
 from beacon.ai import actions
-from beacon.ai.executor import ActionContext, ActionFailed, handles
-from beacon.board import service as board
+from beacon.ai.executor import ActionContext, ActionFailed, PrepareContext, handles, prepares
+from beacon.board import leases, permissions, tasks
 from beacon.clock import utcnow
 from beacon.domain.actions import ActionName, ProposalStatus
 from beacon.domain.agents import AgentActionKind
@@ -32,9 +33,42 @@ from beacon.models import AgentConnection, AgentSession, Machine, Project, Propo
 from beacon.retrieval import pack
 from beacon.sessions.service import acknowledge_session
 
+# What each handler returns, stored as the proposal's ``result``. The
+# executor names the notice's target from some of these keys (_TARGETS).
+
+
+class CreatedTask(TypedDict):
+    task_id: str
+    status: str
+
+
+class AssignedTask(TypedDict):
+    task_id: str
+    session_id: str
+    status: str
+
+
+class GrantedPermission(TypedDict):
+    grant_id: str
+    tool: str
+    expires_at: str
+
+
+class AcknowledgedSession(TypedDict):
+    session_id: str
+    acked_at: str | None
+
+
+class QueuedAgentAction(TypedDict):
+    """An agent action is queued, not done: the agent's report replaces this."""
+
+    action_id: str
+    # The machine's name, the notice's target while the action runs.
+    machine: str
+
 
 @handles(ActionName.CREATE_TASK)
-async def create_task(ctx: ActionContext, payload: actions.CreateTask) -> dict[str, Any]:
+async def create_task(ctx: ActionContext, payload: actions.CreateTask) -> CreatedTask:
     project_id = None
     if payload.project is not None:
         # The model knows projects by slug (that is what list_sessions shows).
@@ -43,7 +77,7 @@ async def create_task(ctx: ActionContext, payload: actions.CreateTask) -> dict[s
         )
         if project_id is None:
             raise NotFound(f"no project with slug {payload.project!r}")
-    spec = board.TaskSpec(
+    spec = tasks.TaskSpec(
         title=payload.title,
         brief=payload.brief,
         project_id=project_id,
@@ -55,16 +89,16 @@ async def create_task(ctx: ActionContext, payload: actions.CreateTask) -> dict[s
         # Never set here: granting tools is the operator's call alone.
         permitted_tools=None,
     )
-    task = await board.create_task(ctx.db, ctx.actor, spec)
+    task = await tasks.create_task(ctx.db, ctx.actor, spec)
     return {"task_id": task.task_id, "status": task.status.value}
 
 
-async def _task_from_proposal(ctx: ActionContext, proposal_id: str) -> str:
+async def _task_from_proposal(db: AsyncSession, conversation_id: str, proposal_id: str) -> str:
     """The task an earlier create_task proposal of this conversation made."""
-    earlier = await ctx.db.get(Proposal, proposal_id)
+    earlier = await db.get(Proposal, proposal_id)
     if (
         earlier is None
-        or earlier.conversation_id != ctx.proposal.conversation_id
+        or earlier.conversation_id != conversation_id
         or earlier.action != ActionName.CREATE_TASK.value
     ):
         raise NotFound(f"no create_task proposal {proposal_id!r} in this conversation")
@@ -76,15 +110,33 @@ async def _task_from_proposal(ctx: ActionContext, proposal_id: str) -> str:
     return str(earlier.result["task_id"])
 
 
-@handles(ActionName.ASSIGN_TASK)
-async def assign_task(ctx: ActionContext, payload: actions.AssignTask) -> dict[str, Any]:
+async def _task_to_assign(
+    db: AsyncSession, conversation_id: str, payload: actions.AssignTask
+) -> str:
     if payload.task_id is not None:
-        task_id = payload.task_id
-    else:
-        assert payload.create_proposal_id is not None  # the payload checks exactly one
-        task_id = await _task_from_proposal(ctx, payload.create_proposal_id)
-    knowledge = await pack.for_task(ctx.db, ctx.settings, task_id, payload.session_id)
-    task = await board.assign_task(
+        return payload.task_id
+    assert payload.create_proposal_id is not None  # the payload checks exactly one
+    return await _task_from_proposal(db, conversation_id, payload.create_proposal_id)
+
+
+@prepares(ActionName.ASSIGN_TASK)
+async def assignment_knowledge(ctx: PrepareContext, payload: actions.AssignTask) -> str | None:
+    """The task's knowledge pack, built before the proposal is locked: the
+    embedder may take seconds, and no transaction may wait on it. Each
+    session here is closed before the next starts, so none is open while
+    the embedder answers."""
+    async with ctx.sessions() as db:
+        task_id = await _task_to_assign(db, ctx.proposal.conversation_id, payload)
+    async with ctx.sessions() as db:
+        return await pack.for_task(db, ctx.settings, task_id, payload.session_id)
+
+
+@handles(ActionName.ASSIGN_TASK)
+async def assign_task(ctx: ActionContext, payload: actions.AssignTask) -> AssignedTask:
+    task_id = await _task_to_assign(ctx.db, ctx.proposal.conversation_id, payload)
+    # Built by assignment_knowledge before the lock; None when there is none.
+    knowledge = ctx.prepared if isinstance(ctx.prepared, str) else None
+    task = await leases.assign_task(
         ctx.db,
         ctx.actor,
         task_id,
@@ -98,10 +150,10 @@ async def assign_task(ctx: ActionContext, payload: actions.AssignTask) -> dict[s
 @handles(ActionName.ANSWER_PERMISSION)
 async def answer_permission(
     ctx: ActionContext, payload: actions.AnswerPermission
-) -> dict[str, Any]:
+) -> GrantedPermission:
     # The board refuses anyone but a human; the hard floor means this always
     # runs with the operator who clicked Approve.
-    grant = await board.answer_permission(
+    grant = await permissions.answer_permission(
         ctx.db,
         ctx.actor,
         payload.session_id,
@@ -117,7 +169,7 @@ async def answer_permission(
 
 
 @handles(ActionName.ACK_SESSION)
-async def ack_session(ctx: ActionContext, payload: actions.AckSession) -> dict[str, Any]:
+async def ack_session(ctx: ActionContext, payload: actions.AckSession) -> AcknowledgedSession:
     # Silence what the model had seen when it proposed this, not what came
     # after: a newer event still alerts.
     row = await acknowledge_session(
@@ -167,7 +219,7 @@ async def _session_machine(ctx: ActionContext, session_id: str) -> Machine:
 
 async def _queue(
     ctx: ActionContext, machine: Machine, kind: AgentActionKind, params: dict[str, Any]
-) -> dict[str, Any]:
+) -> QueuedAgentAction:
     """Queue the action for the machine's agent, as the proposal's actor.
     Dispatch checks everything again (the machine's switch, the connection,
     the params) and its refusals reach the operator verbatim."""
@@ -184,7 +236,7 @@ async def _queue(
 
 
 @handles(ActionName.SEND_TO_SESSION)
-async def send_to_session(ctx: ActionContext, payload: actions.SendToSession) -> dict[str, Any]:
+async def send_to_session(ctx: ActionContext, payload: actions.SendToSession) -> QueuedAgentAction:
     _require_agents(ctx)
     machine = await _session_machine(ctx, payload.session_id)
     params = {"session_id": payload.session_id, "text": payload.text}
@@ -192,7 +244,7 @@ async def send_to_session(ctx: ActionContext, payload: actions.SendToSession) ->
 
 
 @handles(ActionName.START_SESSION)
-async def start_session(ctx: ActionContext, payload: actions.StartSession) -> dict[str, Any]:
+async def start_session(ctx: ActionContext, payload: actions.StartSession) -> QueuedAgentAction:
     _require_agents(ctx)
     if payload.project is None:
         raise ActionFailed(
@@ -233,7 +285,7 @@ async def start_session(ctx: ActionContext, payload: actions.StartSession) -> di
 
 
 @handles(ActionName.STOP_SESSION)
-async def stop_session(ctx: ActionContext, payload: actions.StopSession) -> dict[str, Any]:
+async def stop_session(ctx: ActionContext, payload: actions.StopSession) -> QueuedAgentAction:
     _require_agents(ctx)
     machine = await _session_machine(ctx, payload.session_id)
     params = {"session_id": payload.session_id}

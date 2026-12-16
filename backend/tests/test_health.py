@@ -1,5 +1,10 @@
-from fastapi.testclient import TestClient
+import logging
 
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+from beacon.api import health
 from beacon.config import Settings
 from beacon.main import create_app
 
@@ -35,3 +40,16 @@ def test_health_shows_the_server_default_staleness_threshold(settings: Settings)
         response = client.get("/api/health")
 
     assert response.json()["stale_after_seconds"] == 1200
+
+
+def test_a_heartbeat_that_cannot_be_read_is_logged(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The database answers but the heartbeat query fails (a schema bug):
+    the page still says "never seen", and the log says why."""
+    monkeypatch.setattr(health, "text", lambda _: text("SELECT seen_at FROM no_such_table"))
+    with caplog.at_level(logging.ERROR, logger="beacon.api.health"):
+        response = client.get("/api/health")
+
+    assert response.json()["worker_seen_at"] is None
+    assert any(r.exc_info and "no_such_table" in str(r.exc_info[1]) for r in caplog.records)

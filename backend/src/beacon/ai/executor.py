@@ -25,6 +25,11 @@ rolls back its own writes but the proposal's ``failed`` row and audit still
 commit. A refusal's message is kept verbatim: it is what the operator and
 the model need to read.
 
+**Slow work happens before the lock.** An action that needs the network
+(``assign_task`` builds its knowledge pack, which asks the embedder) does it
+in a *preparer*, run with no transaction open before the proposal's row is
+locked; the handler gets the result as ``ctx.prepared`` (audit lesson 12).
+
 **The machine agent's actions finish later.** Their handlers only queue an
 action for the machine's agent, so the proposal stays ``approved`` (the
 panel shows "approved, running") until the agent answers or the action
@@ -32,7 +37,7 @@ expires; ``finish_agent_action`` then ends it and tells the conversation.
 """
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from http import HTTPStatus
@@ -46,8 +51,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from beacon import audit
 from beacon.ai import actions, fence, loop, schemas, store
 from beacon.ai.actions import Payload
+from beacon.ai.notices import ActionNotice, NoticeCode, NoticeTarget, is_agent_code
 from beacon.ai.policy import effective_policy
-from beacon.ai.schemas import ActionNotice, NoticeTarget
 from beacon.ai.tools import read
 from beacon.auth.principals import ORCHESTRATOR, SYSTEM, Principal
 from beacon.clock import utcnow
@@ -88,12 +93,28 @@ class ActionContext:
     actor: Principal
     settings: Settings
     proposal: Proposal
+    # What the action's preparer returned (None: it has none, or it refused).
+    prepared: object = None
+
+
+@dataclass(frozen=True, slots=True)
+class PrepareContext:
+    """What a preparer gets: no open session, a factory for short ones."""
+
+    sessions: async_sessionmaker[AsyncSession]
+    settings: Settings
+    proposal: Proposal
 
 
 # A handler gets the context and the validated payload and returns a small
-# JSON-able result. It raises DomainError / ActionFailed to refuse.
-Handler = Callable[[ActionContext, Any], Awaitable[dict[str, Any]]]
+# JSON-able result (a TypedDict per action, ai/handlers.py). It raises
+# DomainError / ActionFailed to refuse.
+Handler = Callable[[ActionContext, Any], Awaitable[Mapping[str, object]]]
 HANDLERS: Registry[ActionName, Handler] = Registry("action handler of")
+# A preparer does an action's slow part (a network call) before the
+# proposal's row is locked; its result reaches the handler as ``prepared``.
+Preparer = Callable[[PrepareContext, Any], Awaitable[object]]
+PREPARERS: Registry[ActionName, Preparer] = Registry("action preparer of")
 # The machine agent's actions: the handler queues them for the machine's
 # agent, and the proposal ends when the agent answers (finish_agent_action).
 AGENT_ACTIONS = frozenset(
@@ -110,6 +131,15 @@ def handles(action: ActionName) -> Callable[[Handler], Handler]:
 
     def decorator(fn: Handler) -> Handler:
         return HANDLERS.add(action, fn)
+
+    return decorator
+
+
+def prepares(action: ActionName) -> Callable[[Preparer], Preparer]:
+    """Register the preparer of ``action`` (see ``prepare``)."""
+
+    def decorator(fn: Preparer) -> Preparer:
+        return PREPARERS.add(action, fn)
 
     return decorator
 
@@ -153,7 +183,7 @@ class _Failure:
 
     # The notice's outcome and stable code: Beacon's own words only.
     outcome: NoticeOutcome
-    code: str | None
+    code: NoticeCode | None
     # For the audit detail: the refusal's code or kind, never its message
     # (it may quote the payload or a session).
     audit_reason: str
@@ -181,7 +211,8 @@ def _classify(exc: DomainError | ActionFailed | ValueError) -> _Failure:
 
 
 # The result key naming what an action touched, for the actions whose
-# result Beacon itself writes (never a machine agent's report).
+# result Beacon itself writes (never a machine agent's report): a key of the
+# handler's result type (ai/handlers.py), guarded by test_handlers' notice test.
 _TARGETS: dict[ActionName, tuple[str, Literal["task", "session", "machine"]]] = {
     ActionName.CREATE_TASK: ("task_id", "task"),
     ActionName.ASSIGN_TASK: ("task_id", "task"),
@@ -204,7 +235,9 @@ def _target(row: Proposal, outcome: NoticeOutcome) -> NoticeTarget | None:
     return NoticeTarget(kind=kind, id=value) if isinstance(value, str) else None
 
 
-def _notice(row: Proposal, outcome: NoticeOutcome, error_code: str | None = None) -> dict[str, Any]:
+def _notice(
+    row: Proposal, outcome: NoticeOutcome, error_code: NoticeCode | None = None
+) -> ActionNotice:
     """The ``notice`` of an action_result message about ``row``."""
     return ActionNotice(
         action=ActionName(row.action),
@@ -212,7 +245,7 @@ def _notice(row: Proposal, outcome: NoticeOutcome, error_code: str | None = None
         proposal_id=row.proposal_id,
         target=_target(row, outcome),
         error_code=error_code,
-    ).model_dump(mode="json")
+    )
 
 
 async def propose(
@@ -334,20 +367,53 @@ async def expire(db: AsyncSession, row: Proposal) -> None:
     await announce(db, row)
 
 
+async def prepare(
+    sessions: async_sessionmaker[AsyncSession], row: Proposal, settings: Settings
+) -> object:
+    """Run the preparer of ``row``'s action, if it has one, for ``execute``'s
+    ``prepared``. The caller holds no transaction: the preparer may wait on
+    the network.
+
+    None when there is nothing to prepare or the preparer failed: what it
+    builds is optional (a knowledge pack never fails an assignment), and the
+    handler checks everything again under the lock and says what is wrong.
+    """
+    action = ActionName(row.action)
+    preparer = PREPARERS.get(action)
+    if preparer is None:
+        return None
+    ctx = PrepareContext(sessions=sessions, settings=settings, proposal=row)
+    try:
+        return await preparer(ctx, actions.parse(action, row.payload))
+    except _REFUSALS:
+        return None
+    except Exception:
+        # Not a reason to leave the proposal approved and unrun: the handler
+        # runs without it, and reports its own failure if there is one.
+        log.exception("preparing %s of proposal %s failed", action, row.proposal_id)
+        return None
+
+
 async def execute(
-    db: AsyncSession, row: Proposal, actor: Principal, settings: Settings
+    db: AsyncSession,
+    row: Proposal,
+    actor: Principal,
+    settings: Settings,
+    *,
+    prepared: object = None,
 ) -> Proposal:
     """Run an approved proposal through its handler (the caller commits).
+    ``prepared`` is what ``prepare`` returned for it, before the transaction.
 
     Re-validates the stored payload: the world may have changed since it was
     proposed, and the services the handlers call check it again too.
     """
-    row, _ = await _execute(db, row, actor, settings)
+    row, _ = await _execute(db, row, actor, settings, prepared)
     return row
 
 
 async def _execute(
-    db: AsyncSession, row: Proposal, actor: Principal, settings: Settings
+    db: AsyncSession, row: Proposal, actor: Principal, settings: Settings, prepared: object
 ) -> tuple[Proposal, _Failure | None]:
     """``execute``, and how it failed (None: it ran, or was queued)."""
     # Lock the row and look again: the sweep may have given up on this proposal
@@ -361,12 +427,12 @@ async def _execute(
     action = ActionName(row.action)
     handler = HANDLERS.get(action)
     failure: _Failure | None = None
-    result: dict[str, Any] = {}
+    result: Mapping[str, object] = {}
     try:
         payload = actions.parse(action, row.payload)
         if handler is None:
             raise ActionFailed(f"Beacon has no executor for {action.value} yet")
-        ctx = ActionContext(db=db, actor=actor, settings=settings, proposal=row)
+        ctx = ActionContext(db=db, actor=actor, settings=settings, proposal=row, prepared=prepared)
         # A SAVEPOINT: a refusal rolls back the handler's writes only.
         async with db.begin_nested():
             result = await handler(ctx, payload)
@@ -385,11 +451,11 @@ async def _execute(
     elif action in AGENT_ACTIONS:
         # Queued for the machine's agent: it stays approved (running) until
         # the agent answers. The result names the queued action meanwhile.
-        row.result = result
+        row.result = dict(result)
         await db.flush()
     else:
         row.status = ProposalStatus.EXECUTED.value
-        row.result = result
+        row.result = dict(result)
         row.executed_at = utcnow()
         await db.flush()
         audit.record(
@@ -494,6 +560,8 @@ async def finish_agent_action(db: AsyncSession, action: AgentAction, actor: Prin
             reason = f"the agent {verb} it ({action.error_code})"
         await _mark_failed(db, row, actor, error, reason)
     await announce(db, row)
+    # The code is the agent's (a closed list; an expiry's is "expired").
+    code = action.error_code if is_agent_code(action.error_code) else None
     await store.append_message(
         db,
         row.conversation_id,
@@ -501,8 +569,7 @@ async def finish_agent_action(db: AsyncSession, action: AgentAction, actor: Prin
         f"[Beacon] The machine's agent finished proposal {row.proposal_id} ({row.action}). "
         + outcome_text(row),
         untrusted=state is not AgentActionState.EXPIRED,
-        # The code is the agent's (a closed list) or Beacon's "expired".
-        notice=_notice(row, outcome, action.error_code),
+        notice=_notice(row, outcome, code),
     )
 
 
@@ -566,10 +633,12 @@ async def decide(
     async with session_factory() as db:
         row = await claim(db, proposal_id, to, actor)
         await db.commit()
+    # Between the two transactions: the slow part holds no lock.
+    prepared = await prepare(session_factory, row, settings) if approve else None
     async with session_factory() as db:
         row = await db.get_one(Proposal, proposal_id, populate_existing=True)
         if approve:
-            row, failed = await _execute(db, row, actor, settings)
+            row, failed = await _execute(db, row, actor, settings, prepared)
             outcome = failed.outcome if failed else _settled(row)
             sentence = (
                 f"[Beacon] The operator approved proposal {row.proposal_id} ({row.action}); "
@@ -653,9 +722,11 @@ async def dispatch_action(
         )
         await db.commit()
     if row.policy == Policy.AUTO.value:
+        # Before the claim, whose row lock lasts until the commit.
+        prepared = await prepare(state.session_factory, row, state.settings)
         async with state.session_factory() as db:
             row = await claim(db, row.proposal_id, ProposalStatus.APPROVED, POLICY)
-            row = await execute(db, row, POLICY, state.settings)
+            row = await execute(db, row, POLICY, state.settings, prepared=prepared)
             await db.commit()
     output = read.ToolOutput(
         content=outcome_text(row),

@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 from openai.types.chat import ChatCompletionChunk
 from pydantic import ValidationError
 
-from beacon import config as ai_config
 from beacon.ai import client as ai_client
+from beacon.ai import model_notes
 from beacon.config import Settings
 from beacon.main import create_app
 from tests.conftest import PASSWORD
@@ -128,7 +128,7 @@ def test_status_describes_every_offered_model(ai_settings: Settings, fake_ai: Fa
         c.post("/api/auth/login", json={"password": PASSWORD})
         body = c.get("/api/ai/status").json()
     assert body["model_descriptions"] == {
-        "test-orchestrator": ai_config.DEFAULT_MODEL_NOTE,
+        "test-orchestrator": model_notes.DEFAULT_MODEL_NOTE,
         "test-strong": "Slow, careful: for reviews",
     }
 
@@ -144,7 +144,7 @@ def test_a_configured_note_replaces_a_roles_default() -> None:
     assert settings.ai_model_descriptions == {
         "a": "Local, fast enough",
         "b": None,
-        "f": ai_config.FAST_MODEL_NOTE,
+        "f": model_notes.FAST_MODEL_NOTE,
     }
 
 

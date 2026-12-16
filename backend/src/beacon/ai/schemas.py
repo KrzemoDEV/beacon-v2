@@ -6,39 +6,14 @@ the chat stream that the REST routes return, and writes the notices.
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai import store
-from beacon.domain.actions import ActionName, NoticeOutcome
+from beacon.domain.actions import ActionName
 from beacon.models import Proposal
-
-
-class NoticeTarget(BaseModel):
-    """What an action touched, by Beacon's own id."""
-
-    kind: Literal["task", "session", "machine"]
-    id: str
-
-
-class ActionNotice(BaseModel):
-    """An ``action_result`` message's outcome as fields (``messages.notice``).
-
-    Built by the executor from the proposal row and what it saw happen, never
-    from model output: the panel draws its notices from these fields alone,
-    so a model answer in Beacon's words draws none.
-    """
-
-    action: ActionName
-    outcome: NoticeOutcome
-    proposal_id: str
-    target: NoticeTarget | None
-    # A stable code, when there is one: the refusal's ``ErrorCode``
-    # (errors.py), the machine agent's code (agents/protocol.py), or Beacon's
-    # own ``invalid_payload``, ``unexpected``, ``did_not_finish``.
-    error_code: str | None
 
 
 class PermissionAsk(BaseModel):

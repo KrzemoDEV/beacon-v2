@@ -48,7 +48,7 @@ from beacon.ingest.redaction import (
 from beacon.models import AgentSession, Embedding, Event
 from beacon.retrieval import chunk
 from beacon.worker import jobs
-from beacon.worker.registry import handler
+from beacon.worker.registry import JobContext, handler
 
 KIND = "redact_stored_events"
 AUDIT_ACTION = "events.redact_stored"
@@ -95,9 +95,10 @@ class Batch:
 
 
 @handler(KIND, timeout=300)
-async def redact_stored_events(db: AsyncSession, payload: dict[str, Any]) -> None:
+async def redact_stored_events(ctx: JobContext) -> None:
+    db = ctx.db
     # A malformed payload raises here and the job fails: nothing is written.
-    cursor = Cursor.model_validate(payload)
+    cursor = Cursor.model_validate(ctx.payload)
     match cursor.table:
         case "sessions":
             batch = await _redact_sessions(db, cursor)

@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.board import service
+from beacon.board import tasks as board_tasks
 from beacon.config import Settings
 from beacon.errors import DomainError
 from beacon.main import create_app
@@ -145,10 +145,10 @@ def test_a_session_without_a_project_is_refused(
     "arguments",
     [
         {"title": "   "},
-        {"title": "x" * (service.MAX_TITLE + 1)},
+        {"title": "x" * (board_tasks.MAX_TITLE + 1)},
         {"brief": " \n "},
-        {"brief": "x" * (service.MAX_FILED_BRIEF + 1)},
-        {"acceptance": "x" * (service.MAX_ACCEPTANCE + 1)},
+        {"brief": "x" * (board_tasks.MAX_FILED_BRIEF + 1)},
+        {"acceptance": "x" * (board_tasks.MAX_ACCEPTANCE + 1)},
     ],
 )
 def test_invalid_content_is_refused(
@@ -167,7 +167,7 @@ def test_the_longest_brief_still_fits_with_its_note(board: TestClient, token: st
         board,
         token,
         headers={"X-Beacon-Session": session_id},
-        brief="x" * service.MAX_FILED_BRIEF,
+        brief="x" * board_tasks.MAX_FILED_BRIEF,
     )
     assert not result.get("isError"), result
 
@@ -190,11 +190,11 @@ def test_concurrent_filings_never_pass_the_limit(settings: Settings) -> None:
     add_session(settings, project_id="p1")
     limited = settings.model_copy(update={"task_create_per_hour": 1})
     session = dataclasses.replace(session_principal(), project_id="p1")
-    filed = service.FiledTask(title="Found it", brief="Something outside my task.")
+    filed = board_tasks.FiledTask(title="Found it", brief="Something outside my task.")
 
     async def one() -> bool:
         async def go(db: AsyncSession) -> None:
-            await service.file_task(db, session, filed, settings=limited)
+            await board_tasks.file_task(db, session, filed, settings=limited)
 
         try:
             await in_db(settings, go)

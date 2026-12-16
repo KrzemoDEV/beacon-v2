@@ -1,7 +1,7 @@
 """Reading spec rows, and attaching a draft to a new task.
 
 Kept apart from ``specs.service`` because the board uses it
-(``board.service.create_task`` attaches a draft; the board list shows each
+(``board.tasks.create_task`` attaches a draft; the board list shows each
 task's marks) while ``specs.service`` uses the board (task locks, the
 ``task`` frame): one direction each, no import cycle.
 """

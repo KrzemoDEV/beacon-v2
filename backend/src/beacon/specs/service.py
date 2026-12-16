@@ -1,7 +1,7 @@
 """Spec writes for the panel: request a generation, edit, delete; and the
 state changes the worker's job makes (``specs.jobs``).
 
-Like ``board.service``, every function refuses actors that may not act,
+Like the Board's services (``board/tasks.py``), every function refuses actors that may not act,
 raises a ``DomainError`` rather than an HTTP error, writes one audit row
 for a human's write, announces the change, and never commits (the caller
 owns the transaction; ``specs.jobs`` says where it commits mid-job).
@@ -24,8 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import Principal
-from beacon.board import service as board
-from beacon.board.service import Acceptance, Brief, Ident, Title
+from beacon.board import tasks as board_tasks
+from beacon.board.tasks import Acceptance, Brief, Ident, Title
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.errors import Conflict, Forbidden, NotFound, TooManyRequests, Unprocessable
@@ -130,7 +130,7 @@ async def request_draft(
     """
     _check_human(actor)
     _check_model(settings, request.model)
-    await board.check_project(db, request.project_id)
+    await board_tasks.check_project(db, request.project_id)
     await _check_rate(db, actor, settings)
     spec = _new_row(
         actor,
@@ -178,7 +178,7 @@ async def request_generation(
     _check_human(actor)
     _check_model(settings, model)
     # The task's lock makes "is one open? then add one" a single step.
-    task = await board.lock_task(db, task_id)
+    task = await board_tasks.lock_task(db, task_id)
     await _check_rate(db, actor, settings)
     await fail_stale(db, task_id=task_id)
     if await store.open_generation(db, task_id) is not None:
@@ -204,7 +204,7 @@ async def request_generation(
         payload={"spec_id": spec.spec_id, "model": model, "replace_edits": replace_edits},
         detail=audit.detail(model=model, replace_edits=replace_edits),
     )
-    await board.announce(db, task)
+    await board_tasks.announce(db, task)
     return spec
 
 
@@ -274,7 +274,7 @@ async def _announce_rows(db: AsyncSession, rows: list[tuple[str, str | None]]) -
     task_ids = sorted({owner for _, owner in rows if owner is not None})
     tasks = (await db.scalars(select(Task).where(Task.task_id.in_(task_ids)))).all()
     for task in tasks:
-        await board.announce(db, task)
+        await board_tasks.announce(db, task)
     for spec_id, owner in rows:
         if owner is None:
             await notify(db, "task_spec", {"spec_id": spec_id, "status": SpecStatus.FAILED.value})
@@ -306,7 +306,7 @@ async def lock_spec(db: AsyncSession, spec_id: str) -> tuple[ExecutionSpec | Non
     """The spec and its task (None for a draft), both locked: the task
     first, as every board writer does."""
     task_id = await db.scalar(select(ExecutionSpec.task_id).where(ExecutionSpec.spec_id == spec_id))
-    task = None if task_id is None else await board.lock_task(db, task_id)
+    task = None if task_id is None else await board_tasks.lock_task(db, task_id)
     spec = await store.locked(db, spec_id)
     return spec, task
 
@@ -386,7 +386,7 @@ async def delete_task_spec(db: AsyncSession, actor: Principal, task_id: str) -> 
         NotFound: no such task.
     """
     _check_human(actor)
-    task = await board.lock_task(db, task_id)
+    task = await board_tasks.lock_task(db, task_id)
     deleted = (
         await db.execute(
             delete(ExecutionSpec)
@@ -404,12 +404,12 @@ async def delete_task_spec(db: AsyncSession, actor: Principal, task_id: str) -> 
         payload={"generations": len(deleted)},
         detail=audit.detail(generations=len(deleted)),
     )
-    await board.announce(db, task)
+    await board_tasks.announce(db, task)
 
 
 async def announce(db: AsyncSession, spec: ExecutionSpec, task: Task | None) -> None:
     """Tell open panels the spec changed, once the transaction commits."""
     if task is not None:
-        await board.announce(db, task)
+        await board_tasks.announce(db, task)
         return
     await notify(db, "task_spec", {"spec_id": spec.spec_id, "status": spec.status})

@@ -18,8 +18,9 @@ curl -fsSL https://beacon.example/install.sh | sh -s -- be_xxxxxxxx
 
 The token is single use and expires after 30 minutes. The command:
 
-1. downloads `beacon_reporter.py`, `beacon-hook.sh`, `beacon_wake.py`, `beacon_log.py` and
-   `beacon-log.sh` from Beacon (and `beacon-omp.ts`, which only `--omp` uses),
+1. downloads `beacon_reporter.py`, `beacon_install.py` (this setup), `beacon-hook.sh`,
+   `beacon_wake.py`, `beacon_log.py` and `beacon-log.sh` from Beacon (and `beacon-omp.ts`,
+   which only `--omp` uses),
 2. copies them into `~/.beacon` (mode 0700),
 3. trades the token for this machine's own token (`~/.beacon/token`, mode 0600),
 4. writes `~/.beacon/env` (URL, machine name),

@@ -4,7 +4,7 @@ A human types a reply on a session's page in the panel. It waits in the
 outbox until the session's next hook that can carry it (``SessionStart``,
 ``Stop``, ``UserPromptSubmit``), exactly like a task brief, and reaches the
 session's context framed as that person's message and no more
-(``directives.render``). It belongs to no task: ``task_id`` and
+(``directive_render.render``). It belongs to no task: ``task_id`` and
 ``assignment_id`` are NULL, and every task cleanup filters by kind or lease,
 so none of them touches a reply.
 

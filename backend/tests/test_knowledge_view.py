@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from beacon.board import directives
+from beacon.board import directive_render
 from beacon.config import Settings
 from beacon.main import create_app
 from beacon.retrieval import shared_view
@@ -175,7 +175,7 @@ def test_the_preview_is_the_prompt_the_delegate_would_get(
     assert [p["path"] for p in data["passages"]] == [CONVENTIONS]
     prompt = data["prompt"]
     assert TITLE in prompt and BRIEF in prompt
-    assert directives.KNOWLEDGE_INTRO in prompt
+    assert directive_render.KNOWLEDGE_INTRO in prompt
     assert data["passages"][0]["text"] in prompt
     assert 0 < len(prompt) <= data["budget"]
     # Nothing of another project's or a private page.
@@ -189,7 +189,7 @@ def test_the_preview_before_anything_is_embedded_is_just_the_task(shared: TestCl
     data = response.json()
     assert data["passages"] == []
     assert "Giraffes in the savannah." in data["prompt"]
-    assert directives.KNOWLEDGE_INTRO not in data["prompt"]
+    assert directive_render.KNOWLEDGE_INTRO not in data["prompt"]
 
 
 def test_a_failing_embedder_gives_a_prompt_without_knowledge(

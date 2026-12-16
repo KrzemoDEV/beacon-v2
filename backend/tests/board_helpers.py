@@ -11,7 +11,8 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import OWNER, Principal
-from beacon.board import deletion, service
+from beacon.board import deletion, leases
+from beacon.board import tasks as board_tasks
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.domain.status import SessionStatus
@@ -102,7 +103,7 @@ def create(settings: Settings, actor: Principal = OWNER, **spec: Any) -> str:
     spec.setdefault("brief", "Find out why test_x fails one run in ten, and fix it.")
 
     async def go(db: AsyncSession) -> str:
-        task = await service.create_task(db, actor, service.TaskSpec(**spec))
+        task = await board_tasks.create_task(db, actor, board_tasks.TaskSpec(**spec))
         return task.task_id
 
     return run_db(settings, go)
@@ -110,7 +111,7 @@ def create(settings: Settings, actor: Principal = OWNER, **spec: Any) -> str:
 
 def assign(settings: Settings, task_id: str, session_id: str = "s1") -> None:
     async def go(db: AsyncSession) -> None:
-        await service.assign_task(db, OWNER, task_id, session_id, settings=settings)
+        await leases.assign_task(db, OWNER, task_id, session_id, settings=settings)
 
     run_db(settings, go)
 

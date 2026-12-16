@@ -7,7 +7,7 @@ no further job is claimed, the loop returns, and nothing keeps running.
 import asyncio
 import os
 import signal
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ from beacon.config import Settings
 from beacon.models import Job
 from beacon.worker import jobs
 from beacon.worker.main import Worker, _run
+from beacon.worker.registry import Handler, JobContext
 from tests.test_jobs import add, row, run, sessions, test_handlers  # noqa: F401  (fixture)
 
 plugins.load()
@@ -59,10 +60,8 @@ def short_lease(settings: Settings, tmp_path: Path) -> Settings:
     )
 
 
-def make_handler(
-    stop: Callable[[], None],
-) -> Callable[[AsyncSession, dict[str, Any]], Awaitable[None]]:
-    async def stop_then_work(db: AsyncSession, payload: dict[str, Any]) -> None:
+def make_handler(stop: Callable[[], None]) -> Handler:
+    async def stop_then_work(ctx: JobContext) -> None:
         stop()
         # The stop request must not cut the job short: keep working across
         # several keep-alive intervals after it.

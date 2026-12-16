@@ -11,14 +11,15 @@ from beacon.config import Settings
 from beacon.ledger import jobs, partitions
 from beacon.models import Project
 from beacon.worker import main as worker_main
+from beacon.worker.registry import payload_now
 from tests.board_helpers import fetch, run_db
 from tests.ledger_helpers import add, agent, make_project
 
 
 def test_payload_now() -> None:
-    assert jobs.payload_now({"now": "2026-12-31"}) == datetime(2026, 12, 31, 12, tzinfo=UTC)
-    assert jobs.payload_now({"now": "2026-12-31T23:30:00+00:00"}).hour == 23
-    assert jobs.payload_now({}).tzinfo is not None
+    assert payload_now({"now": "2026-12-31"}) == datetime(2026, 12, 31, 12, tzinfo=UTC)
+    assert payload_now({"now": "2026-12-31T23:30:00+00:00"}).hour == 23
+    assert payload_now({}).tzinfo is not None
 
 
 def test_run_once_with_a_chosen_date(settings: Settings) -> None:

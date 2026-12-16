@@ -36,6 +36,7 @@ from beacon.ai.tools.read import ToolContext, session_with_events
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.models import AgentSession, Event
+from beacon.text import one_line
 
 TIMEOUT_SECONDS = 4.0
 MAX_LINE = 160
@@ -76,12 +77,6 @@ def _remember(key: tuple[str, str], value: AlertLine) -> None:
         _cache.popitem(last=False)
 
 
-def _clean(line: str) -> str:
-    # One line: whatever the model put in, newlines and runs of spaces
-    # become single spaces.
-    return " ".join(line.split())
-
-
 async def one_line_summary(
     ai: AiClient, facts: SessionFacts, last_event_id: str | None
 ) -> AlertLine | None:
@@ -114,7 +109,7 @@ async def one_line_summary(
     except (AiFailed, AiUnavailable, TimeoutError, ValueError, ValidationError):
         # ValueError covers broken JSON (json.JSONDecodeError is one).
         return None
-    answer = AlertLine(verdict=answer.verdict, line=_clean(answer.line))
+    answer = AlertLine(verdict=answer.verdict, line=one_line(answer.line))
     _remember(key, answer)
     return answer
 

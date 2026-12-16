@@ -17,18 +17,19 @@ fail.
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import projects
+from beacon import project_counts, projects
 from beacon.ai import fence
 from beacon.ai.client import AiClient
 from beacon.ai.fence import EventFact, SessionFacts, TranscriptFacts, TurnFact
-from beacon.board import service as board
+from beacon.board import tasks as board_tasks
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.status import SessionStatus, is_alerting, is_stale
 from beacon.domain.tasks import TaskStatus
@@ -43,7 +44,7 @@ PAGE = 50
 class ToolContext:
     db: AsyncSession
     settings: Settings
-    now: datetime = field(default_factory=lambda: datetime.now(UTC))
+    now: datetime = field(default_factory=utcnow)
     # The turn's model client, for a tool that embeds its query
     # (search_history); None where there is no turn.
     ai: AiClient | None = None
@@ -256,7 +257,7 @@ async def list_sessions(ctx: ToolContext, args: ListSessionsArgs) -> ToolOutput:
     if project_id is not None:
         query = query.where(AgentSession.project_id == project_id)
     rows = (await ctx.db.scalars(query.limit(500))).all()
-    thresholds = await projects.stale_thresholds(
+    thresholds = await project_counts.stale_thresholds(
         ctx.db, [row.project_id for row in rows], ctx.settings.stale_after
     )
     items = [
@@ -309,7 +310,9 @@ async def session_with_events(ctx: ToolContext, row: AgentSession) -> SessionFac
         )
         for e in events
     )
-    stale_after = await projects.stale_after_for(ctx.db, row.project_id, ctx.settings.stale_after)
+    stale_after = await project_counts.stale_after_for(
+        ctx.db, row.project_id, ctx.settings.stale_after
+    )
     return session_facts(row, ctx, stale_after, facts)
 
 
@@ -395,7 +398,7 @@ async def list_tasks(ctx: ToolContext, args: ListTasksArgs) -> ToolOutput:
     """The task board, best work first: id, title, status, priority,
     project, machine pin, attempts, the session holding it, and its result."""
     project_id = await _project_id(ctx.db, args.project)
-    tasks, live = await board.list_tasks(ctx.db, status=args.status, project_id=project_id)
+    tasks, live = await board_tasks.list_tasks(ctx.db, status=args.status, project_id=project_id)
     slugs = dict((await ctx.db.execute(select(Project.project_id, Project.slug))).all())
     items = [_task_item(task, slugs, live.get(task.task_id)) for task in tasks]
     result = page(items, cursor_offset(args.cursor))

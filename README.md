@@ -843,7 +843,7 @@ The full list, with pull request numbers, non-goals and open questions: [`ROADMA
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2 (async), Alembic, Pydantic settings, the `mcp` and `openai` SDKs | [`backend/`](backend/) |
 | Database | Postgres 17 with pgvector; also the job queue and the `LISTEN`/`NOTIFY` bus | `compose.yaml` |
 | Panel | React 19, TypeScript, Vite, React Router, TanStack Query, Vitest; API types generated from the OpenAPI schema | [`frontend/`](frontend/) |
-| Reporter | One Python script, standard library only, Python 3.9+ | [`reporter/`](reporter/README.md) |
+| Reporter | Python scripts (the hook, its installer), standard library only, Python 3.9+ | [`reporter/`](reporter/README.md) |
 | Machine agent | Python 3.11+, one dependency (`websockets`) | [`agent/`](agent/README.md) |
 | Tooling | [uv](https://docs.astral.sh/uv/), ruff, mypy, pytest with [testcontainers](https://testcontainers.com/), ESLint, Docker Compose, GitHub Actions | [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`agent.yml`](.github/workflows/agent.yml), [`omp.yml`](.github/workflows/omp.yml) |
 
@@ -855,7 +855,7 @@ backend/
     main.py          app factory, lifespan, router wiring
     config.py        settings from BEACON_* environment variables
     db.py            async engine, session factory, declarative base, health ping
-    models.py        ORM tables
+    models/          ORM tables, one module per aggregate (`from beacon.models import Task`)
     plugins.py       the modules that register contributors, jobs and tools
     domain/          plain-Python rules: hook -> status, stale, alerting, task states,
                      the action and agent vocabularies, git remotes
@@ -865,9 +865,12 @@ backend/
     security.py      Origin check and security headers
     secret_scan.py   the one secret scanner (ledger entries, hook text, KB pages, embeddings)
     machines.py      enrollment and per-machine tokens
-    projects.py      projects, their repositories, lifecycle listeners
+    projects.py      projects and their lifecycle listeners
+    project_repos.py a project's repositories, remotes seen without a project
+    project_counts.py  what the panel counts per project
     audit.py         the append-only audit log
     hub.py           in-process fan-out for live updates
+    sessions/        session summaries, the stale and alerting SQL clauses
     realtime/        Postgres LISTEN/NOTIFY between the app and the worker
     hookout/         what Beacon answers a hook: composer, renderers, contributors
     board/           tasks, leases, briefs (directives), tool grants, lease sweep, task_report
@@ -897,9 +900,10 @@ ROADMAP.md           what is done, next, planned and out of scope
 
 1. [`domain/status.py`](backend/src/beacon/domain/status.py): pure functions and a `StrEnum`,
    with no framework imports. The whole "what is this session doing" rule fits on one screen.
-2. [`api/events.py`](backend/src/beacon/api/events.py): one request, one transaction. An upsert
+2. [`ingest/record.py`](backend/src/beacon/ingest/record.py) and
+   [`api/events.py`](backend/src/beacon/api/events.py): one request, one transaction. An upsert
    that ignores late events, an idempotent insert, and a notification that is sent only if the
-   commit succeeds.
+   commit succeeds; the route only composes the answer.
 3. [`realtime/bus.py`](backend/src/beacon/realtime/bus.py) and
    [`hub.py`](backend/src/beacon/hub.py): how a change in one process reaches a browser through
    `LISTEN`/`NOTIFY` and server-sent events.

@@ -2,7 +2,6 @@
 
 import asyncio
 import time
-from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
@@ -13,6 +12,7 @@ from beacon.auth import cookies, logins
 from beacon.auth.passwords import verify_password
 from beacon.auth.principals import OWNER, Principal
 from beacon.auth.throttle import LoginThrottle
+from beacon.clock import utcnow
 from beacon.config import Settings
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -119,7 +119,7 @@ async def logout(
     a copy of it is, and its open live streams end. Other logins stay."""
     login = await current_login(request)
     if login is not None:
-        await logins.revoke(db, login, datetime.now(UTC))
+        await logins.revoke(db, login, utcnow())
         client = request.client.host if request.client else "unknown"
         audit.record(db, OWNER, "auth.logout", target=client)
         await db.commit()

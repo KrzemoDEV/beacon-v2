@@ -15,7 +15,6 @@ can ride along with one. ``Strict*`` types refuse ``1`` for ``true`` and
 import json
 import re
 import uuid
-from datetime import UTC, datetime
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated, Any, Literal, Self
 
@@ -32,6 +31,7 @@ from pydantic import (
     model_validator,
 )
 
+from beacon.clock import utcnow
 from beacon.domain.agents import AgentActionKind
 
 PROTOCOL_VERSION = 1
@@ -331,7 +331,7 @@ def encode(kind: str, data: Model | dict[str, Any]) -> str:
         "v": PROTOCOL_VERSION,
         "type": kind,
         "id": str(uuid.uuid4()),
-        "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "ts": utcnow().isoformat().replace("+00:00", "Z"),
         "data": body,
     }
     text = json.dumps(frame, separators=(",", ":"), ensure_ascii=False)

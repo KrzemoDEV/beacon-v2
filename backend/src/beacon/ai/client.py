@@ -27,7 +27,7 @@ import math
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import httpx2
@@ -35,6 +35,7 @@ import openai
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.models import EMBED_DIMENSIONS
 
@@ -172,7 +173,7 @@ class AiClient:
             now = time.monotonic()
             if self._status is not None and now - self._status[0] < max_age:
                 return self._status[1]
-            checked_at = datetime.now(UTC)
+            checked_at = utcnow()
             try:
                 status_sdk = self.sdk().with_options(timeout=STATUS_TIMEOUT_SECONDS)
                 page = await status_sdk.models.list()

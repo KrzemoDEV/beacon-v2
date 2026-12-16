@@ -6,6 +6,7 @@ way of omp) must be safe to send to an API *always*, so the owner opts a
 page in, page by page, and everything else of the KB stays out.
 """
 
+import asyncio
 import importlib.util
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,13 +17,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon import plugins
+from beacon.ai import actions, executor
 from beacon.ai.client import AiClient
+from beacon.auth.principals import OWNER
 from beacon.config import Settings
+from beacon.db import create_engine, create_session_factory
+from beacon.domain.actions import ActionName
 from beacon.kb import share
 from beacon.main import create_app
 from beacon.models import KbPage, Project
 from beacon.retrieval import chunk, pack
 from beacon.retrieval import enqueue as enq
+from tests.ai_helpers import new_conversation
 from tests.board_helpers import add_session, create, fetch, in_db, run_db
 from tests.conftest import PASSWORD
 from tests.fakes.fake_kb import FakeKb
@@ -412,6 +419,58 @@ def test_no_transaction_is_open_while_the_embedder_answers_an_assignment(
 
     assert on.post(f"/api/tasks/{task_id}/assign", json={"session_id": "s1"}).status_code == 200
     assert open_while_embedding == [0]
+
+
+def test_no_transaction_is_open_while_the_embedder_answers_an_approved_assign_task(
+    ai_settings: Settings, fake: FakeKb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chat's assign_task carries the same pack: the operator's Approve
+    must not hold the proposal's row lock, or any transaction, while the
+    embedder answers."""
+    settings = ai_settings.model_copy(update={"directives_enabled": True})
+    demo = prepared(settings, fake)
+    add_session(settings, "s1", project_id=demo)
+    task_id = create(
+        settings, title="Tests", brief="Write unit tests with pytest fixtures.", project_id=demo
+    )
+    plugins.load()  # the action handlers register on import, as in the app
+    cid = new_conversation(settings)
+    open_while_embedding: list[int] = []
+    real_embed = AiClient.embed
+
+    async def embed(self: AiClient, *args: Any, **kwargs: Any) -> Any:
+        open_while_embedding.append(await in_db(settings, _open_transactions))
+        return await real_embed(self, *args, **kwargs)
+
+    monkeypatch.setattr(AiClient, "embed", embed)
+
+    async def approve() -> str:
+        engine = create_engine(settings.database_url)
+        factory = create_session_factory(engine)
+        try:
+            async with factory() as db:
+                row = await executor.propose(
+                    db,
+                    conversation_id=cid,
+                    message_id=None,
+                    tool_call_id=None,
+                    payload=actions.parse(
+                        ActionName.ASSIGN_TASK, {"task_id": task_id, "session_id": "s1"}
+                    ),
+                    read_untrusted=False,
+                    settings=settings,
+                )
+                await db.commit()
+            decided = await executor.decide(
+                factory, row.proposal_id, approve=True, actor=OWNER, settings=settings
+            )
+            return decided.status
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(approve()) == "executed"
+    assert open_while_embedding == [0]
+    assert "pytest fixtures" in brief_payload(settings)["knowledge"]
 
 
 async def _open_transactions(db: AsyncSession) -> int:

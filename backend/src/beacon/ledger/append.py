@@ -40,8 +40,19 @@ from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.errors import Conflict, Forbidden, TooManyRequests, Unprocessable
 from beacon.ledger import events, partitions, queries
-from beacon.ledger.schema import DECIDABLE, EntryIn, body_json, entry_texts, new_ulid
+from beacon.ledger.schema import (
+    DECIDABLE,
+    DecisionStatus,
+    EntryIn,
+    EntryType,
+    Trust,
+    Visibility,
+    body_json,
+    entry_texts,
+    new_ulid,
+)
 from beacon.models import (
+    ActorKind,
     AgentSession,
     EphemeralEntry,
     LedgerCounter,
@@ -184,20 +195,20 @@ async def append_system(
     db: AsyncSession,
     project_id: str,
     *,
-    type: str,
+    type: EntryType,
     summary: str,
     source: str,
-    trust: str = "system",
+    trust: Trust = "system",
     subject: str | None = None,
-    status: str | None = None,
+    status: DecisionStatus | None = None,
     body: list[dict[str, Any]] | None = None,
     supersedes: list[str] | None = None,
     derived_from: list[str] | None = None,
     covers_until_seq: int | None = None,
-    visibility: str = "shared",
+    visibility: Visibility = "shared",
     entry_id: str | None = None,
     now: datetime | None = None,
-    actor_kind: str = "system",
+    actor_kind: ActorKind = "system",
 ) -> Appended:
     """An entry Beacon writes itself: a checkpoint, or (PLAN-007) an ADR
     status change coming back from the knowledge base

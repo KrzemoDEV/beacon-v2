@@ -165,11 +165,11 @@ def test_machine_quarantine_across_projects(client: TestClient, settings: Settin
 
 
 def test_what_the_kb_link_will_use(client: TestClient, settings: Settings) -> None:
-    """PLAN-007's hooks: accepted decisions without a KB page, set_kb_ref,
-    and the system append path for changes coming back from the KB."""
+    """PLAN-007's hooks: set_kb_ref, and the system append path for changes
+    coming back from the KB."""
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from beacon.ledger import append, queries
+    from beacon.ledger import append
     from tests.board_helpers import run_db
 
     token = world(client)
@@ -178,10 +178,7 @@ def test_what_the_kb_link_will_use(client: TestClient, settings: Settings) -> No
     client.post(f"{URL}/{proposal['id']}/accept", json={})
     pid = fetch(settings, "SELECT project_id FROM projects")[0][0]
 
-    async def missing(db: AsyncSession) -> list[str]:
-        return [i.subject for i in await queries.accepted_without_kb_ref(db, pid)]
-
-    assert run_db(settings, missing) == ["api/auth/token-ttl"]
+    assert client.get("/api/projects/demo/ledger/current").json()[0]["kb_ref"] is None
 
     async def link(db: AsyncSession) -> append.Appended:
         assert await append.set_kb_ref(db, pid, "api/auth/token-ttl", "projects/demo/ADR-001")
@@ -198,7 +195,6 @@ def test_what_the_kb_link_will_use(client: TestClient, settings: Settings) -> No
 
     added = run_db(settings, link)
     assert (added.entry.trust, added.entry.source) == ("human", "beacon://kb")
-    assert run_db(settings, missing) == []
     current = client.get("/api/projects/demo/ledger/current").json()[0]
     assert current["kb_ref"] == "projects/demo/ADR-001"
 

@@ -15,8 +15,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from beacon.ai import store
+from beacon.ai.notices import ActionNotice
 from beacon.ai.runner import ChatRunner, TurnHandle, is_answering
-from beacon.ai.schemas import ActionNotice, ProposalOut, cards
+from beacon.ai.schemas import ProposalOut, cards
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.params import UrlText
 from beacon.api.stream import sse_frame

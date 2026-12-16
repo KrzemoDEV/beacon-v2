@@ -18,13 +18,14 @@ that lost its lease cannot overwrite what the new owner is doing.
 
 import math
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.clock import utcnow
 from beacon.models import Job
 
 # A failed job waits 2^attempts seconds before the next try, capped.
@@ -63,7 +64,7 @@ async def enqueue(
     each attempt of this one job; without it the kind's default applies."""
     if timeout_seconds is not None:
         check_timeout(timeout_seconds)
-    now = datetime.now(UTC)
+    now = utcnow()
     statement = (
         insert(Job)
         .values(

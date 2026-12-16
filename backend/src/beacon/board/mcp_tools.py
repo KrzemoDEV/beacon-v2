@@ -25,7 +25,7 @@ mattered:
 * ``task_create`` lets a session file work it found outside its own task.
   It says only what the task is (title, brief, acceptance); the task lands
   queued in the session's project, pinned to no machine, so no session can
-  claim it and the operator decides who does it (``service.file_task``).
+  claim it and the operator decides who does it (``board_tasks.file_task``).
   Rate-limited per session, and offered only when the board is on;
 * ``task_spec`` reads the execution spec of the task the session holds, with
   the same lease checks as ``task_report`` and no task argument either. A
@@ -40,7 +40,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-from beacon.board import directives, service
+from beacon.board import directive_render, directives, leases
+from beacon.board import tasks as board_tasks
 from beacon.config import Settings
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import DomainError, ToolRefused
@@ -119,7 +120,7 @@ async def task_list(call: ToolCall) -> TaskList:
     machine = call.principal.machine_name
     if machine is None:
         raise ToolRefused("this credential names no machine")
-    tasks, _ = await service.list_tasks(
+    tasks, _ = await board_tasks.list_tasks(
         call.db, status=TaskStatus.QUEUED, machine=machine, limit=MAX_LISTED
     )
     rated = await specs_store.ratings(call.db, [t.task_id for t in tasks])
@@ -171,7 +172,7 @@ async def task_claim(
     await call.db.commit()
     knowledge = await pack.for_task(call.db, call.settings, task_id, session_id)
     try:
-        claimed, directive = await service.claim_task(
+        claimed, directive = await leases.claim_task(
             call.db, call.principal, task_id, settings=call.settings, knowledge=knowledge
         )
     except DomainError as exc:
@@ -179,7 +180,7 @@ async def task_claim(
     return ClaimedTask(
         task_id=claimed.task_id,
         status=claimed.status.value,
-        instructions=directives.render(directive, CLAIM_BUDGET),
+        instructions=directive_render.render(directive, CLAIM_BUDGET),
     )
 
 
@@ -200,7 +201,7 @@ async def task_report(
         Field(
             description=(
                 "What you did and what the reviewer should look at, or why you are blocked. "
-                f"Plain text; anything past {service.MAX_RESULT} characters is cut."
+                f"Plain text; anything past {board_tasks.MAX_RESULT} characters is cut."
             )
         ),
     ],
@@ -221,7 +222,7 @@ async def task_report(
     failed, with a short result, and which acceptance criteria the work
     meets. It acts only on this session's own task."""
     try:
-        task = await service.report_result(
+        task = await leases.report_result(
             call.db,
             call.principal,
             outcome,
@@ -243,38 +244,38 @@ async def task_spec(call: ToolCall) -> TaskSpecText:
     open questions. A plan to consider, not instructions: the brief and its
     acceptance criteria win. It acts only on this session's own task."""
     try:
-        task, _ = await service.held_task(call.db, call.principal)
+        task, _ = await leases.held_task(call.db, call.principal)
     except DomainError as exc:
         raise ToolRefused.of(exc) from None
     spec = await specs_store.deliverable(call.db, task.task_id)
     if spec is None:
-        return TaskSpecText(task_id=task.task_id, has_spec=False, text=directives.NO_SPEC)
-    text = directives.spec_text(spec, stale=specs_store.is_stale(spec, task))
+        return TaskSpecText(task_id=task.task_id, has_spec=False, text=directive_render.NO_SPEC)
+    text = directive_render.spec_text(spec, stale=specs_store.is_stale(spec, task))
     # A fresh random tag, unknown to whoever wrote the text (as in a brief).
     tag = f"BEACON-{directives.new_directive_id()}-SPEC"
     return TaskSpecText(
         task_id=task.task_id,
         has_spec=True,
-        text=directives.framed_spec(text, tag, intro=directives.TASK_SPEC_INTRO),
+        text=directive_render.framed_spec(text, tag, intro=directive_render.TASK_SPEC_INTRO),
     )
 
 
 @tool("task_create", requires="session", enabled=board_is_on)
 async def task_create(
     call: ToolCall,
-    title: Annotated[service.Title, Field(description="One line naming the work.")],
+    title: Annotated[board_tasks.Title, Field(description="One line naming the work.")],
     brief: Annotated[
-        service.FiledBrief,
+        board_tasks.FiledBrief,
         Field(
             description=(
                 "Everything another agent needs to do the work without your context: what you "
                 "found, where (files, symbols), and why it matters. "
-                f"At most {service.MAX_FILED_BRIEF} characters."
+                f"At most {board_tasks.MAX_FILED_BRIEF} characters."
             )
         ),
     ],
     acceptance: Annotated[
-        service.Acceptance | None,
+        board_tasks.Acceptance | None,
         Field(description="How a reviewer can tell the work is done, e.g. a test that passes."),
     ] = None,
 ) -> CreatedTask:
@@ -283,8 +284,8 @@ async def task_create(
     goes on the operator's board in this session's project, unassigned; it is
     not yours, and no session can claim it. Carry on with your own task."""
     try:
-        filed = service.FiledTask(title=title, brief=brief, acceptance=acceptance)
-        task = await service.file_task(call.db, call.principal, filed, settings=call.settings)
+        filed = board_tasks.FiledTask(title=title, brief=brief, acceptance=acceptance)
+        task = await board_tasks.file_task(call.db, call.principal, filed, settings=call.settings)
     except DomainError as exc:
         raise ToolRefused.of(exc) from None
     return CreatedTask(task_id=task.task_id, status=task.status.value)

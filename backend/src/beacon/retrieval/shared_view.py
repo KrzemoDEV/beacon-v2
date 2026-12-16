@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.board import directives, service
+from beacon.board import directive_render, directives, leases
 from beacon.config import Settings
 from beacon.domain.directives import DirectiveKind
 from beacon.errors import NotFound
@@ -29,7 +29,7 @@ MAX_PAGES = 500
 # The tool whose hook budget the example prompt is cut to: a hosted model runs
 # in omp, and omp takes as much context as any tool does.
 PREVIEW_TOOL = "omp"
-# Shown where a real prompt has a random id (``directives.render`` fences the
+# Shown where a real prompt has a random id (``directive_render.render`` fences the
 # text with it), and as the task's id.
 PREVIEW_ID = "preview"
 
@@ -179,14 +179,16 @@ async def preview(
     if task is not None:
         # The task's criteria, branch and spec, as its assignment builds them.
         spec = await specs_store.deliverable(db, task.task_id)
-        raw = service.brief_payload(task, spec, knowledge=knowledge)
+        raw = leases.brief_payload(task, spec, knowledge=knowledge)
     raw |= {"task_id": PREVIEW_ID, "title": title, "brief": brief}
     budget = BUDGETS[PREVIEW_TOOL]
     # Decided as an assignment decides it, with an id as long as a real one:
     # the shorter PREVIEW_ID in the fences would leave more room than a
     # session gets.
-    raw["spec_sent"] = directives.spec_delivery(raw, budget, directives.new_directive_id())
+    raw["spec_sent"] = directive_render.spec_delivery(raw, budget, directives.new_directive_id())
     payload = directives.validate(DirectiveKind.ASSIGN_TASK, raw)
     # A transient row: never added to a session, so it is never written.
     directive = Directive(directive_id=PREVIEW_ID, kind=DirectiveKind.ASSIGN_TASK, payload=payload)
-    return Preview(passages=passages, prompt=directives.render(directive, budget), budget=budget)
+    return Preview(
+        passages=passages, prompt=directive_render.render(directive, budget), budget=budget
+    )

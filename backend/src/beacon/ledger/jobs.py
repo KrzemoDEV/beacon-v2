@@ -21,16 +21,14 @@ moment instead of the clock; the logic itself never calls ``datetime.now``.
 
 import logging
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.config import get_settings
 from beacon.ledger import append, digest, events, partitions, queries
 from beacon.models import LedgerCounter, Project
-from beacon.worker.registry import periodic
+from beacon.worker.registry import JobContext, periodic
 
 log = logging.getLogger(__name__)
 
@@ -38,22 +36,10 @@ DAY = 24 * 3600
 CHECKPOINT_SOURCE = "beacon://ledger/checkpoint"
 
 
-def payload_now(payload: dict[str, Any]) -> datetime:
-    """``now`` from a job payload (an ISO date or datetime), else the clock."""
-    value = payload.get("now")
-    if not value:
-        return datetime.now(UTC)
-    parsed = datetime.fromisoformat(str(value))
-    if len(str(value)) <= 10:  # a bare date: noon, so "today" is unambiguous
-        parsed = datetime.combine(parsed.date(), time(12))
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-
-
-async def run_partitions(db: AsyncSession, today: date) -> partitions.MaintenanceReport:
-    settings = get_settings()
-    report = await partitions.maintain(
-        db, today, retention_days=settings.ledger_ephemeral_retention_days
-    )
+async def run_partitions(
+    db: AsyncSession, today: date, *, retention_days: int
+) -> partitions.MaintenanceReport:
+    report = await partitions.maintain(db, today, retention_days=retention_days)
     if report.created_days or report.dropped_days or report.projects:
         log.info(
             "ledger partitions: %d project(s) reconciled, created %s, dropped %s",
@@ -71,8 +57,10 @@ async def run_partitions(db: AsyncSession, today: date) -> partitions.Maintenanc
 
 
 @periodic("ledger.partitions", every=DAY, timeout=120)
-async def ledger_partitions(db: AsyncSession, payload: dict[str, Any]) -> None:
-    await run_partitions(db, payload_now(payload).date())
+async def ledger_partitions(ctx: JobContext) -> None:
+    await run_partitions(
+        ctx.db, ctx.now.date(), retention_days=ctx.settings.ledger_ephemeral_retention_days
+    )
 
 
 # --- checkpoints ------------------------------------------------------------------
@@ -187,5 +175,5 @@ async def run_checkpoints(db: AsyncSession, now: datetime, every: int) -> list[s
 
 
 @periodic("ledger.checkpoint", every=3600, timeout=120)
-async def ledger_checkpoint(db: AsyncSession, payload: dict[str, Any]) -> None:
-    await run_checkpoints(db, payload_now(payload), get_settings().ledger_checkpoint_every)
+async def ledger_checkpoint(ctx: JobContext) -> None:
+    await run_checkpoints(ctx.db, ctx.now, ctx.settings.ledger_checkpoint_every)

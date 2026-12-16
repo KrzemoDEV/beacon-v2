@@ -16,11 +16,10 @@ Fail closed: a session in no project gets nothing. Database work only (the
 composer's rule): no network calls.
 """
 
-from datetime import UTC, datetime
-
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.hookout.compose import Capability, HookContext, HookContribution, register
 from beacon.ledger import digest
@@ -64,7 +63,7 @@ class LedgerContributor:
         if project is None:
             return None
         readers = consumers(session.session_id, session.machine, session.tool)
-        now = datetime.now(UTC)
+        now = utcnow()
         result = await digest.build_digest(
             ctx.db,
             project,
@@ -117,7 +116,7 @@ class LedgerContributor:
         )
         if wrote:
             return None
-        now = datetime.now(UTC)
+        now = utcnow()
         stmt = insert(LedgerCursor).values(
             project_id=project_id, consumer_id=consumer, last_seq=0, nudged_at=now, updated_at=now
         )

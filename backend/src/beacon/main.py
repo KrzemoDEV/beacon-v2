@@ -9,7 +9,6 @@ import contextlib
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -48,6 +47,7 @@ from beacon.api import (
     waiting_replies,
 )
 from beacon.auth.throttle import LoginThrottle
+from beacon.clock import utcnow
 from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
 from beacon.errors import DomainError
@@ -72,7 +72,7 @@ async def _reconcile_ledger(app: FastAPI) -> None:
     same, so a failure here is logged, not fatal."""
     try:
         async with app.state.session_factory() as db:
-            await ledger_partitions.reconcile(db, datetime.now(UTC).date())
+            await ledger_partitions.reconcile(db, utcnow().date())
             await db.commit()
     except Exception:
         log.exception("ledger partition reconcile failed at startup")

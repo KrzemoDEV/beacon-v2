@@ -20,6 +20,7 @@ from beacon.ai.client import AiClient
 from beacon.ai.runner import LOCK_CLASS
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
+from beacon.worker.registry import job_context
 from tests.ai_helpers import new_conversation
 from tests.board_helpers import fetch, run_db
 from tests.fakes.openai_server import FakeOpenAI
@@ -323,13 +324,12 @@ def test_the_idle_summariser_commits_each_conversation_separately(
     first = chat(ai_settings)
     second = chat(ai_settings)
     model = ScriptedModel(ai_settings, fail_on=2)
-    monkeypatch.setattr(summaries, "get_settings", lambda: ai_settings)
     monkeypatch.setattr(summaries.client, "shared", lambda settings: model)
     monkeypatch.setattr(summaries, "idle_candidates", lambda db, now: _candidates([first, second]))
 
     async def go(db: AsyncSession) -> None:
         with pytest.raises(RuntimeError, match="the model is down"):
-            await summaries.chat_summarize(db, {})
+            await summaries.chat_summarize(job_context(db, {}, ai_settings))
 
     run_db(ai_settings, go)
 

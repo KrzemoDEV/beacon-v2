@@ -35,7 +35,7 @@ from beacon.ai.client import AiClient
 from beacon.api.ai_status import get_ai
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.params import UrlText
-from beacon.board.service import Brief, Title
+from beacon.board.tasks import Brief, Title
 from beacon.errors import Conflict, NotFound
 from beacon.retrieval import inventory as inventory_view
 from beacon.retrieval import memory_view, shared_view

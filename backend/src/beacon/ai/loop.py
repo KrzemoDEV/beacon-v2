@@ -28,7 +28,7 @@ import secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Unpack
 
 from openai.types.chat import ChatCompletionChunk
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -40,6 +40,7 @@ from beacon.board.grants import MAX_TOOL_NAME
 from beacon.config import Settings
 from beacon.errors import DomainError
 from beacon.models import ChatMessage
+from beacon.text import one_line
 from beacon.worker import jobs
 
 log = logging.getLogger(__name__)
@@ -263,7 +264,9 @@ async def _save(turn: TurnState, message_id: str, **fields: Any) -> None:
             await db.commit()
 
 
-async def _append(turn: TurnState, role: str, content: str | None, **fields: Any) -> ChatMessage:
+async def _append(
+    turn: TurnState, role: str, content: str | None, **fields: Unpack[store.MessageFields]
+) -> ChatMessage:
     async with turn.session_factory() as db:
         message = await store.append_message(db, turn.conversation_id, role, content, **fields)
         await db.commit()
@@ -271,7 +274,7 @@ async def _append(turn: TurnState, role: str, content: str | None, **fields: Any
 
 
 def _preview(text: str) -> str:
-    text = " ".join(text.split())
+    text = one_line(text)
     return text if len(text) <= PREVIEW_CHARS else text[: PREVIEW_CHARS - 1] + "…"
 
 

@@ -1,17 +1,15 @@
 """The AI chat's worker jobs."""
 
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import timedelta
 
 from sqlalchemy import exists, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai import executor
 from beacon.config import Settings
 from beacon.domain.actions import ProposalStatus
 from beacon.domain.agents import OPEN_STATES
 from beacon.models import AgentAction, Proposal
-from beacon.worker.registry import periodic
+from beacon.worker.registry import JobContext, periodic
 
 
 def ai_on(settings: Settings) -> bool:
@@ -30,13 +28,13 @@ _AGENT_STILL_ON_IT = exists().where(
 
 
 @periodic("proposal_expiry", every=60, timeout=60)
-async def proposal_expiry(db: AsyncSession, payload: dict[str, Any]) -> None:
+async def proposal_expiry(ctx: JobContext) -> None:
     """Pending proposals past their time become ``expired`` (audited), so an
     old card cannot be approved after the world moved on. Runs whether or
     not AI is configured now: proposals made before it was switched off
     still expire. Approved proposals that never got a result (the process
     died after the claim) are ended as ``failed``, and never re-run."""
-    now = datetime.now(UTC)
+    db, now = ctx.db, ctx.now
     stranded = await db.scalars(
         select(Proposal)
         .where(

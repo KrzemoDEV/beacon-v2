@@ -23,8 +23,7 @@ Both do nothing while ``BEACON_GITHUB_ENABLED`` is off.
 import logging
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from typing import Any, Final
+from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Select, or_, select
@@ -32,8 +31,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import SYSTEM
-from beacon.board import branches, service
-from beacon.config import Settings, get_settings
+from beacon.board import branches
+from beacon.board import tasks as board_tasks
+from beacon.clock import utcnow
+from beacon.config import Settings
 from beacon.domain.reviews import PrState
 from beacon.domain.tasks import TaskStatus
 from beacon.github.client import (
@@ -45,7 +46,7 @@ from beacon.github.client import (
     shared,
 )
 from beacon.models import Task
-from beacon.worker.registry import handler, periodic
+from beacon.worker.registry import JobContext, handler, periodic
 
 log = logging.getLogger(__name__)
 
@@ -195,7 +196,7 @@ async def _store(db: AsyncSession, task_id: str, found: _Found) -> None:
     )
     if task is None:
         return
-    task.pr_checked_at = datetime.now(UTC)
+    task.pr_checked_at = utcnow()
     pull = found.pull
     if pull is None:
         return
@@ -215,7 +216,7 @@ async def _store(db: AsyncSession, task_id: str, found: _Found) -> None:
             payload={"number": pull.number, "url": pull.url},
             detail=audit.detail(pr=pull.number, state=pull.state.value),
         )
-    await service.announce(db, task)
+    await board_tasks.announce(db, task)
 
 
 def _followed() -> Select[str]:
@@ -231,23 +232,26 @@ def _followed() -> Select[str]:
 
 
 @handler(branches.PR_LINK_JOB, timeout=120)
-async def github_pr_link(db: AsyncSession, payload: dict[str, Any]) -> None:
-    settings = get_settings()
-    if not settings.github_enabled:
+async def github_pr_link(ctx: JobContext) -> None:
+    if not ctx.settings.github_enabled:
         return
-    task_id = _LinkPayload.model_validate(payload).task_id
-    task = await db.get(Task, task_id)
+    task_id = _LinkPayload.model_validate(ctx.payload).task_id
+    task = await ctx.db.get(Task, task_id)
     if task is None:
         return  # deleted since the report: nothing to link
-    await sync_task(db, shared(settings), task)
+    await sync_task(ctx.db, shared(ctx.settings), task)
 
 
-@periodic(SYNC_JOB, every=get_settings().github_pr_poll_seconds, timeout=300, when=github_on)
-async def github_pr_sync(db: AsyncSession, payload: dict[str, Any]) -> None:
-    settings = get_settings()
-    if not settings.github_enabled:
+def _poll_interval(settings: Settings) -> float:
+    return settings.github_pr_poll_seconds
+
+
+@periodic(SYNC_JOB, every=_poll_interval, timeout=300, when=github_on)
+async def github_pr_sync(ctx: JobContext) -> None:
+    db = ctx.db
+    if not ctx.settings.github_enabled:
         return
-    client = shared(settings)
+    client = shared(ctx.settings)
     task_ids = (await db.scalars(_followed())).all()
     for task_id in task_ids:
         # populate_existing: the session may hold a copy from before the last commit.

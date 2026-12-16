@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai import policy
 from beacon.auth.principals import ORCHESTRATOR, Principal
-from beacon.board import service
+from beacon.board import leases
+from beacon.board import tasks as board_tasks
 from beacon.config import Settings
 from beacon.domain.actions import ActionName, Policy
 from beacon.errors import DomainError, Forbidden
@@ -104,7 +105,7 @@ def _refused(settings: Settings, work: Callable[[AsyncSession], Awaitable[object
 @pytest.mark.parametrize("actor", KB_ACTORS, ids=lambda p: p.id)
 def test_a_kb_actor_cannot_change_the_board(settings: Settings, actor: Principal) -> None:
     async def create(db: AsyncSession) -> object:
-        return await service.create_task(db, actor, service.TaskSpec(title="t", brief="b"))
+        return await board_tasks.create_task(db, actor, board_tasks.TaskSpec(title="t", brief="b"))
 
     assert isinstance(_refused(settings, create), Forbidden)
     assert fetch(settings, "SELECT task_id FROM tasks") == []
@@ -112,7 +113,9 @@ def test_a_kb_actor_cannot_change_the_board(settings: Settings, actor: Principal
 
 def test_the_chat_still_can_change_the_board(settings: Settings) -> None:
     async def create(db: AsyncSession) -> str:
-        task = await service.create_task(db, ORCHESTRATOR, service.TaskSpec(title="t", brief="b"))
+        task = await board_tasks.create_task(
+            db, ORCHESTRATOR, board_tasks.TaskSpec(title="t", brief="b")
+        )
         return task.task_id
 
     assert run_db(settings, create)
@@ -136,7 +139,7 @@ def test_a_kb_actor_cannot_use_a_human_or_session_path(
         return await append.append_entry(db, actor, project, entry(), settings=settings)
 
     async def report(db: AsyncSession) -> object:
-        return await service.report_result(db, actor, "done", "r", settings=settings)
+        return await leases.report_result(db, actor, "done", "r", settings=settings)
 
     for work in (set_policy, accept, write_ledger, report):
         assert isinstance(_refused(settings, work), Forbidden), work.__name__

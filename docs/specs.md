@@ -170,8 +170,8 @@ only to a spec that is still `running`.
 
 ## Delivery to the session
 
-Code: `board/directives.py` (`spec_text`, `spec_delivery`, `render`), the assign path of
-`board/service.py`, `board/mcp_tools.py`.
+Code: `board/directive_render.py` (`spec_text`, `spec_delivery`, `render`), the assign path of
+`board/leases.py`, `board/mcp_tools.py`.
 
 - **Which spec.** Only the task's current spec, and only when it is done, as you last left it
   (your edits included). A queued, running or failed generation, a lost one, or an earlier

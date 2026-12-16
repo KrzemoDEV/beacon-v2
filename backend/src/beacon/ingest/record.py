@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.dml import ReturningInsert
 
-from beacon import machines, projects
+from beacon import machines, project_repos
 from beacon.auth.principals import Principal
 from beacon.db import violated_constraint
 from beacon.domain.remotes import normalize_remote
@@ -82,7 +82,7 @@ async def record_event(
         # that belongs to no project.
         await _check_owner(db, event)
         if git_remote is not None:
-            await projects.record_seen_remote(db, git_remote, cwd=event.cwd, at=now)
+            await project_repos.record_seen_remote(db, git_remote, cwd=event.cwd, at=now)
         await _machine_reported(db, principal, event, now)
         return Dropped()
     if claimed.project_id is None and git_remote is not None:
@@ -90,7 +90,7 @@ async def record_event(
         # from the project, or the project deleted) still reports from a repo
         # worth offering. Before the event is stored, so a retried POST rolls
         # this back with the rest and counts once.
-        await projects.record_seen_remote(db, git_remote, cwd=event.cwd, at=now)
+        await project_repos.record_seen_remote(db, git_remote, cwd=event.cwd, at=now)
     if not await _insert_event(db, event, new_status, now):
         return await _replay(db, event)
     await _machine_reported(db, principal, event, now)

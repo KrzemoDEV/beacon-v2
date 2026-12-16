@@ -48,7 +48,7 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from typing import Any, Final
+from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import ColumnElement, exists, func, select, update
@@ -56,9 +56,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import Principal
-from beacon.board import service as board
+from beacon.board import tasks
 from beacon.clock import utcnow
-from beacon.config import Settings, get_settings
+from beacon.config import Settings
 from beacon.domain.reviews import PrState, RunStatus
 from beacon.errors import Conflict
 from beacon.github.client import GitHubClient, GitHubError, PrFile
@@ -79,7 +79,7 @@ from beacon.review_model.review import (
 from beacon.reviews import run_rows
 from beacon.reviews.service import GITHUB_OFF, NO_PULL, PULL_MERGED, check_human
 from beacon.worker.jobs import enqueue
-from beacon.worker.registry import handler
+from beacon.worker.registry import JobContext, handler
 
 log = logging.getLogger(__name__)
 
@@ -154,12 +154,13 @@ async def start_run(
     if not settings.github_enabled:
         raise Conflict(GITHUB_OFF, code="github_off")
     # The task's lock makes "is one open? then add one" a single step.
-    task = await board.lock_task(db, task_id)
+    task = await tasks.lock_task(db, task_id)
     if task.pr_number is None or task.pr_head_sha is None:
         raise Conflict(NO_PULL, code="no_pull_request")
     # The state the task last saw (the page and the poll keep it current).
     if task.pr_state == PrState.MERGED.value:
         raise Conflict(PULL_MERGED, code="pull_request_merged")
+    await fail_stale_runs(db, task_id)
     if await has_open_run(db, task_id):
         raise Conflict(RUN_OPEN, code="run_open")
     run = ReviewRun(
@@ -187,15 +188,14 @@ async def start_run(
         payload={"task_id": task_id},
         detail=audit.detail(task=task_id, pr=run.pr_number, model=run.model),
     )
-    await board.announce(db, task)
+    await tasks.announce(db, task)
     return run
 
 
 async def has_open_run(db: AsyncSession, task_id: str) -> bool:
-    """Whether a model review of the task is queued or running. A run that
-    stopped making progress is failed first, so a dead worker never holds
-    the task for good. The caller holds the task's lock (``board.lock_task``)."""
-    await _fail_stale(db, task_id)
+    """Whether a model review of the task is queued or running. Call
+    ``fail_stale_runs`` first, so a dead worker never holds the task for
+    good. The caller holds the task's lock (``tasks.lock_task``)."""
     return bool(await db.scalar(select(exists().where(ReviewRun.task_id == task_id, _is_open()))))
 
 
@@ -221,7 +221,9 @@ def refusal(settings: Settings, pull_state: PrState, runs: Iterable[ReviewRun]) 
     return None
 
 
-async def _fail_stale(db: AsyncSession, task_id: str) -> None:
+async def fail_stale_runs(db: AsyncSession, task_id: str) -> None:
+    """Fail the task's open runs that made no progress for ``STALE_AFTER``:
+    their worker is gone (the caller commits)."""
     now = utcnow()
     last_progress = func.coalesce(ReviewRun.started_at, ReviewRun.created_at)
     await db.execute(
@@ -250,9 +252,9 @@ async def _enqueue_step(db: AsyncSession, run_id: str, step: int) -> None:
 
 
 @handler(RUN_JOB, timeout=RUN_TIMEOUT_SECONDS)
-async def review_model_run(db: AsyncSession, payload: dict[str, Any]) -> None:
-    job = _RunPayload.model_validate(payload)
-    settings = get_settings()
+async def review_model_run(ctx: JobContext) -> None:
+    db, settings = ctx.db, ctx.settings
+    job = _RunPayload.model_validate(ctx.payload)
     target = await _begin(db, job.run_id, job.step)
     if target is None:
         return
@@ -285,7 +287,7 @@ async def _begin(db: AsyncSession, run_id: str, step: int) -> _Target | None:
     run.status = RunStatus.RUNNING.value
     # The stale sweep measures from here.
     run.started_at = utcnow()
-    await board.announce(db, task)
+    await tasks.announce(db, task)
     # Committed now: the panel shows the progress, and nothing stays open
     # while GitHub and the model answer.
     await db.commit()

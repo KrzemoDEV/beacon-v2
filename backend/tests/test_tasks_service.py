@@ -1,4 +1,4 @@
-"""The Board's services (board/service.py) against a real database.
+"""The Board's services (board/tasks.py, leases.py, permissions.py) against a real database.
 
 Ported from v1's tests/test_tasks.py; the rules are the same, the stack is
 async SQLAlchemy on Postgres, and v2 adds the project check, the stale check
@@ -13,7 +13,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import ORCHESTRATOR, OWNER, Principal
-from beacon.board import grants, service
+from beacon.board import grants, leases
+from beacon.board import tasks as board_tasks
 from beacon.config import Settings
 from beacon.domain.status import SessionStatus
 from beacon.domain.tasks import TaskStatus
@@ -33,21 +34,21 @@ from tests.board_helpers import (
 
 def _status(settings: Settings, task_id: str, status: TaskStatus, result: str | None = None) -> Any:
     async def go(db: AsyncSession) -> Any:
-        return await service.set_task_status(db, OWNER, task_id, status, result, settings=settings)
+        return await leases.set_task_status(db, OWNER, task_id, status, result, settings=settings)
 
     return run_db(settings, go)
 
 
 def _release(settings: Settings, task_id: str) -> Any:
     async def go(db: AsyncSession) -> Any:
-        return await service.release_task(db, OWNER, task_id, settings=settings)
+        return await leases.release_task(db, OWNER, task_id, settings=settings)
 
     return run_db(settings, go)
 
 
 def _report(settings: Settings, outcome: Any, result: str, session_id: str = "s1") -> Any:
     async def go(db: AsyncSession) -> Any:
-        return await service.report_result(
+        return await leases.report_result(
             db, session_principal(session_id), outcome, result, settings=settings
         )
 
@@ -56,7 +57,7 @@ def _report(settings: Settings, outcome: Any, result: str, session_id: str = "s1
 
 def _patch(settings: Settings, task_id: str, actor: Principal = OWNER, **fields: Any) -> Any:
     async def go(db: AsyncSession) -> Any:
-        return await service.update_task(db, actor, task_id, service.TaskPatch(**fields))
+        return await board_tasks.update_task(db, actor, task_id, board_tasks.TaskPatch(**fields))
 
     return run_db(settings, go)
 
@@ -89,21 +90,21 @@ def test_the_board_is_priority_first_then_fifo(settings: Settings) -> None:
     low_later = create(settings, title="low later", priority=0)
 
     async def go(db: AsyncSession) -> list[str]:
-        tasks, _ = await service.list_tasks(db)
+        tasks, _ = await board_tasks.list_tasks(db)
         return [t.task_id for t in tasks]
 
     assert run_db(settings, go) == [high, low, low_later]
 
 
 def test_title_is_one_line_and_blank_text_is_refused() -> None:
-    spec = service.TaskSpec(title="  two\nlines  ", brief="b")
+    spec = board_tasks.TaskSpec(title="  two\nlines  ", brief="b")
     assert spec.title == "two lines"
     with pytest.raises(ValueError):
-        service.TaskSpec(title=" \n ", brief="b")
+        board_tasks.TaskSpec(title=" \n ", brief="b")
     with pytest.raises(ValueError):
-        service.TaskSpec(title="t", brief="   ")
+        board_tasks.TaskSpec(title="t", brief="   ")
     with pytest.raises(ValueError):
-        service.TaskSpec(title="t", brief="x" * (service.MAX_BRIEF + 1))
+        board_tasks.TaskSpec(title="t", brief="x" * (board_tasks.MAX_BRIEF + 1))
 
 
 def test_an_unknown_project_or_dependency_is_not_found(settings: Settings) -> None:
@@ -311,7 +312,7 @@ def test_a_session_holds_at_most_one_task(settings: Settings) -> None:
 async def _assign_concurrently(settings: Settings, pairs: list[tuple[str, str]]) -> list[bool]:
     async def one(task_id: str, session_id: str) -> bool:
         async def go(db: AsyncSession) -> None:
-            await service.assign_task(db, OWNER, task_id, session_id, settings=settings)
+            await leases.assign_task(db, OWNER, task_id, session_id, settings=settings)
 
         try:
             await in_db(settings, go)
@@ -456,7 +457,7 @@ def test_a_session_that_lost_its_lease_cannot_report(settings: Settings) -> None
 
 def test_only_a_session_can_report(settings: Settings) -> None:
     async def go(db: AsyncSession) -> Any:
-        return await service.report_result(db, OWNER, "done", "x", settings=settings)
+        return await leases.report_result(db, OWNER, "done", "x", settings=settings)
 
     with pytest.raises(Forbidden):
         run_db(settings, go)
@@ -466,7 +467,7 @@ def test_the_result_is_truncated(settings: Settings) -> None:
     add_session(settings)
     assign(settings, create(settings))
     task = _report(settings, "done", "x" * 9000)
-    assert len(task.result) == service.MAX_RESULT
+    assert len(task.result) == board_tasks.MAX_RESULT
 
 
 def test_the_board_shows_live_tasks_before_finished_ones(settings: Settings) -> None:
@@ -477,7 +478,7 @@ def test_the_board_shows_live_tasks_before_finished_ones(settings: Settings) -> 
     create(settings, title="live")
 
     async def go(db: AsyncSession) -> list[str]:
-        tasks, _ = await service.list_tasks(db, limit=2)
+        tasks, _ = await board_tasks.list_tasks(db, limit=2)
         return [task.title for task in tasks]
 
     titles = run_db(settings, go)
@@ -489,7 +490,7 @@ def test_when_only_finished_tasks_exceed_the_cap_the_newest_are_kept(settings: S
         _status(settings, create(settings, title=f"old {number}"), TaskStatus.CANCELLED)
 
     async def go(db: AsyncSession) -> list[str]:
-        tasks, _ = await service.list_tasks(db, limit=2)
+        tasks, _ = await board_tasks.list_tasks(db, limit=2)
         return [task.title for task in tasks]
 
     assert run_db(settings, go) == ["old 2", "old 1"]

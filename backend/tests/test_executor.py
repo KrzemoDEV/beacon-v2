@@ -20,6 +20,7 @@ from beacon.db import create_engine, create_session_factory
 from beacon.domain.actions import ActionName
 from beacon.errors import Conflict, Unprocessable
 from beacon.models import FLOOR_NAMES
+from beacon.worker.registry import job_context
 from tests.ai_helpers import execute, injected_session, kinds, new_conversation, turn
 from tests.board_helpers import add_session, fetch, run_db
 from tests.fakes.openai_server import FakeOpenAI, Reply, ToolCall
@@ -631,7 +632,7 @@ def _strand(settings: Settings, proposal_id: str, minutes: int) -> None:
 
 def _sweep(settings: Settings) -> None:
     async def go(db: AsyncSession) -> None:
-        await jobs.proposal_expiry(db, {})
+        await jobs.proposal_expiry(job_context(db, {}, settings))
 
     run_db(settings, go)
 
@@ -695,7 +696,7 @@ def test_expired_proposals_cannot_be_approved(
     assert "expired" in response.json()["detail"]
 
     async def sweep(db: AsyncSession) -> None:
-        await jobs.proposal_expiry(db, {})
+        await jobs.proposal_expiry(job_context(db, {}, ai_settings))
 
     run_db(ai_settings, sweep)
     [row] = proposals(ai_settings)
@@ -732,7 +733,7 @@ def test_a_late_execution_does_not_overwrite_what_the_sweep_decided(
                 # This process has read the proposal as approved and is about to run it...
                 proposal = await db.get_one(executor.Proposal, row.proposal_id)
                 async with factory() as other:  # ...when the sweep gives up on it.
-                    await jobs.proposal_expiry(other, {})
+                    await jobs.proposal_expiry(job_context(other, {}, ai_settings))
                     await other.commit()
                 await executor.execute(db, proposal, OWNER, ai_settings)
                 await db.commit()
@@ -776,7 +777,7 @@ def test_the_sweep_leaves_a_proposal_that_is_being_executed_right_now(
             task = asyncio.create_task(execute_it())
             await running.wait()
             async with factory() as db:  # the sweep, while the handler is still running
-                await jobs.proposal_expiry(db, {})
+                await jobs.proposal_expiry(job_context(db, {}, ai_settings))
                 await db.commit()
             release.set()
             await task

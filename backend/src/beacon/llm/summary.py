@@ -16,9 +16,10 @@ import math
 import time
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Final, Literal, Protocol
 
+from beacon.clock import utcnow
 from beacon.llm.masking import mask_field
 from beacon.llm.spans import Call
 
@@ -207,11 +208,11 @@ class SummaryCache:
             if cached is not None and time.monotonic() - cached[0] < SUMMARY_CACHE_SECONDS:
                 return cached[1]
             started = time.monotonic()
-            until = datetime.now(UTC)
+            until = utcnow()
             since = until - WINDOWS[window]
             calls, complete = await self._scan(since, until)
             result = summarise(
-                calls, since=since, until=until, computed_at=datetime.now(UTC), complete=complete
+                calls, since=since, until=until, computed_at=utcnow(), complete=complete
             )
             self._cached[window] = (started, result)
             return result

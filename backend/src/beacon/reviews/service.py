@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import Principal
-from beacon.board import service as board
+from beacon.board import tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.diffs import commentable_lines
@@ -152,13 +152,13 @@ async def from_github[T](call: Awaitable[T]) -> T:
 async def refresh(db: AsyncSession, ref: PrRef, pull: PullRequest) -> Task:
     """The task, locked, with what GitHub just said about its pull request
     written onto it (announced when it changed; the caller commits)."""
-    task = await board.lock_task(db, ref.task_id)
+    task = await tasks.lock_task(db, ref.task_id)
     seen = (pull.url, pull.state.value, pull.head_sha)
     # The poll may have linked another pull request since the read: leave it.
     if task.pr_number == pull.number and (task.pr_url, task.pr_state, task.pr_head_sha) != seen:
         task.pr_url, task.pr_state, task.pr_head_sha = seen
         task.pr_checked_at = utcnow()
-        await board.announce(db, task)
+        await tasks.announce(db, task)
     return task
 
 

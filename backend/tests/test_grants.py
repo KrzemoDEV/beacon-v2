@@ -12,7 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import ORCHESTRATOR, Principal
-from beacon.board import service
+from beacon.board import leases
+from beacon.board import permissions as board_permissions
 from beacon.config import Settings
 from beacon.errors import Forbidden
 from beacon.main import create_app
@@ -231,7 +232,7 @@ def test_a_reported_task_grants_nothing(on: TestClient, settings: Settings) -> N
         session = Principal(
             kind="session", id="session-1", machine_name="mac-mini", session_id="session-1"
         )
-        await service.report_result(db, session, "done", "built", settings=settings)
+        await leases.report_result(db, session, "done", "built", settings=settings)
 
     run_db(settings, report)
     assert ask(on)[0] == 204
@@ -291,7 +292,7 @@ def test_an_orchestrator_cannot_answer_a_permission(on: TestClient, settings: Se
     assign(on, ["Bash"])
 
     async def go(db: AsyncSession) -> None:
-        await service.answer_permission(
+        await board_permissions.answer_permission(
             db,
             ORCHESTRATOR,
             "session-1",

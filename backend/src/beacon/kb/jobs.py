@@ -13,19 +13,17 @@ fake KB. ``now`` can come from the payload
 """
 
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, projects
 from beacon.auth.principals import Principal
-from beacon.config import Settings, get_settings
+from beacon.config import Settings
 from beacon.errors import Conflict
 from beacon.kb import adr, build_kb, link, panel_url, poller, render_log, writer
 from beacon.kb.base import KnowledgeBase
-from beacon.ledger.jobs import payload_now
 from beacon.models import Project
-from beacon.worker.registry import handler, periodic, run_now
+from beacon.worker.registry import JobContext, handler, periodic, run_now
 
 POLL = "kb.poll"
 # The audit action of a "Re-read now".
@@ -37,11 +35,11 @@ def kb_on(settings: Settings) -> bool:
 
 
 @periodic(POLL, every=60, timeout=120, when=kb_on)
-async def kb_poll(db: AsyncSession, payload: dict[str, Any]) -> None:
-    kb = build_kb(get_settings())
+async def kb_poll(ctx: JobContext) -> None:
+    kb = build_kb(ctx.settings)
     if kb is None:
         return
-    await poller.poll(db, kb, now=payload_now(payload))
+    await poller.poll(ctx.db, kb, now=ctx.now)
 
 
 async def poll_now(db: AsyncSession, *, now: datetime) -> bool:
@@ -77,25 +75,21 @@ def kb_writes_on(settings: Settings) -> bool:
 
 
 @periodic("kb.write", every=300, timeout=240, when=kb_writes_on)
-async def kb_write(db: AsyncSession, payload: dict[str, Any]) -> None:
-    settings = get_settings()
-    kb = build_kb(settings)
+async def kb_write(ctx: JobContext) -> None:
+    kb = build_kb(ctx.settings)
     if kb is None or not kb.writable:
         return
     # Unlike other handlers this one commits as it goes (once per page): an
     # external page write cannot be rolled back with the database.
-    await writer.run(
-        db, kb, now=payload_now(payload), zone=render_log.local_zone(), settings=settings
-    )
+    await writer.run(ctx.db, kb, now=ctx.now, zone=render_log.local_zone(), settings=ctx.settings)
 
 
 @handler(adr.JOB, timeout=120)
-async def kb_create_adr(db: AsyncSession, payload: dict[str, Any]) -> None:
-    settings = get_settings()
+async def kb_create_adr(ctx: JobContext) -> None:
     await adr.run_request(
-        db,
-        build_kb(settings),
-        int(payload["request_id"]),
-        now=payload_now(payload),
-        panel_url=panel_url(settings),
+        ctx.db,
+        build_kb(ctx.settings),
+        int(ctx.payload["request_id"]),
+        now=ctx.now,
+        panel_url=panel_url(ctx.settings),
     )

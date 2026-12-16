@@ -14,7 +14,7 @@ and for an edit alike:
   and naming a ``repo`` or a ``base_branch`` is refused rather than ignored.
 
 Both names reach a session's context inside git commands (see
-``directives.render``). So a base branch must pass ``valid_branch``, and a
+``directive_render.render``). So a base branch must pass ``valid_branch``, and a
 repository is only ever one of the normalised remotes Beacon stored itself.
 Neither is echoed back in an error message.
 """

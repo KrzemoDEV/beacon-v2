@@ -25,12 +25,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import secret_scan
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.ledger.queries import visibilities
 from beacon.models import EmbedCursor, Embedding
 from beacon.retrieval import chunk
 from beacon.retrieval.exclusions import LEDGER_RETRACTED, LEDGER_VISIBLE
-from beacon.worker.registry import periodic
+from beacon.worker.registry import JobContext, periodic
 
 SCAN_LIMIT = 1_000
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -254,7 +255,7 @@ async def kb_pages(db: AsyncSession, since: datetime) -> list[Source]:
 
 async def scan(db: AsyncSession, now: datetime | None = None) -> int:
     """One pass over every source; returns how many chunks were queued."""
-    now = now or datetime.now(UTC)
+    now = now or utcnow()
     added = 0
     for kind in ("transcript_window", "task_result", "ledger_entry", "chat_summary", "kb_page"):
         since = await _cursor(db, kind)
@@ -275,5 +276,5 @@ async def scan(db: AsyncSession, now: datetime | None = None) -> int:
 
 
 @periodic("embed_enqueue", every=300, timeout=120, when=embed_on)
-async def embed_enqueue(db: AsyncSession, payload: dict[str, Any]) -> None:
-    await scan(db)
+async def embed_enqueue(ctx: JobContext) -> None:
+    await scan(ctx.db)

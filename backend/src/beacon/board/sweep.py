@@ -28,18 +28,18 @@ tests pass any moment they like instead of patching time.
 """
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
-from typing import Any
+from datetime import datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import SYSTEM
-from beacon.board import service
-from beacon.config import Settings, get_settings
+from beacon.board import leases
+from beacon.board import tasks as board_tasks
+from beacon.config import Settings
 from beacon.domain.tasks import AssignmentOutcome, TaskStatus
-from beacon.worker.registry import periodic
+from beacon.worker.registry import JobContext, periodic
 
 _DUE = text(
     """
@@ -100,8 +100,8 @@ async def sweep_leases(db: AsyncSession, now: datetime, *, settings: Settings) -
         else:
             outcome = AssignmentOutcome.LEASE_EXPIRED
         # Already locked by the SELECT above; this only loads the row.
-        task = await service.lock_task(db, row.task_id)
-        released = await service.end_attempt(
+        task = await board_tasks.lock_task(db, row.task_id)
+        released = await leases.end_attempt(
             db,
             SYSTEM,
             task,
@@ -131,11 +131,15 @@ async def sweep_leases(db: AsyncSession, now: datetime, *, settings: Settings) -
                 status=task.status.value,
             ),
         )
-        await service.announce(db, task)
+        await board_tasks.announce(db, task)
         report.released.append((task.task_id, outcome.value, task.status.value))
     return report
 
 
-@periodic("lease_sweep", every=get_settings().lease_sweep_interval_seconds, timeout=30)
-async def lease_sweep(db: AsyncSession, payload: dict[str, Any]) -> None:
-    await sweep_leases(db, datetime.now(UTC), settings=get_settings())
+def _sweep_interval(settings: Settings) -> float:
+    return settings.lease_sweep_interval_seconds
+
+
+@periodic("lease_sweep", every=_sweep_interval, timeout=30)
+async def lease_sweep(ctx: JobContext) -> None:
+    await sweep_leases(ctx.db, ctx.now, settings=ctx.settings)

@@ -1,8 +1,9 @@
 """The task board, for the panel (the human principal only).
 
-The routes are thin: they parse the request, call ``beacon.board.service``
-with the logged-in principal, commit, and re-read what the database now
-holds. The rules and the audit rows live in the service; ``DomainError``
+The routes are thin: they parse the request, call the Board's services
+(``beacon.board.tasks``, ``leases``, ``permissions``) with the logged-in
+principal, commit, and re-read what the database now holds. The rules and
+the audit rows live in the services; ``DomainError``
 becomes 404/409/403/400 in the one exception handler in ``main.py``.
 
 Every route needs the login cookie. A machine's ``bm_…`` token is refused
@@ -21,9 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
 from beacon.api.task_specs import SpecOut, spec_out
-from beacon.board import deletion, grants, service
+from beacon.board import deletion, grants, leases, permissions
+from beacon.board import tasks as board_tasks
 from beacon.board.directives import SpecSent
-from beacon.board.service import TaskPatch, TaskSpec
+from beacon.board.tasks import TaskPatch, TaskSpec
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain import criteria
@@ -37,6 +39,7 @@ from beacon.retrieval import pack
 from beacon.specs import store as specs_store
 from beacon.specs.content import SpecStatus
 from beacon.specs.tiers import Complexity
+from beacon.text import one_line
 
 router = APIRouter(prefix="/tasks", tags=["tasks"], dependencies=[CurrentUser])
 
@@ -182,7 +185,7 @@ class GrantRequest(BaseModel):
 
 class StatusChange(BaseModel):
     status: TaskStatus
-    result: str | None = Field(default=None, max_length=service.MAX_RESULT)
+    result: str | None = Field(default=None, max_length=board_tasks.MAX_RESULT)
 
 
 class AssignRequest(BaseModel):
@@ -222,7 +225,7 @@ async def assignment_outs(
         expires = None
         if row.released_at is None and session is not None:
             last, stale_after = session
-            expires = service.lease_expires_at(row.claimed_at, last, stale_after)
+            expires = leases.lease_expires_at(row.claimed_at, last, stale_after)
         brief = briefs.get(row.assignment_id)
         out.append(
             AssignmentOut(
@@ -296,7 +299,7 @@ def _excerpt(result: str | None) -> str | None:
     """The start of ``result`` on one line, at most ``EXCERPT`` characters."""
     if result is None:
         return None
-    flat = " ".join(result.split())
+    flat = one_line(result)
     if len(flat) <= EXCERPT:
         return flat or None
     return flat[: EXCERPT - 1].rstrip() + "…"
@@ -345,7 +348,7 @@ async def task_detail(db: AsyncSession, task_id: str, settings: Settings) -> Tas
     task = await db.get(Task, task_id, populate_existing=True)
     if task is None:
         raise NotFound(f"no task {task_id!r}")
-    live = await service.live_assignment(db, task_id)
+    live = await leases.live_assignment(db, task_id)
     assignment = None
     active: list[GrantOut] = []
     if live is not None:
@@ -398,7 +401,7 @@ async def list_tasks(
 ) -> list[TaskSummary]:
     """Priority descending, then oldest first. Five queries in total,
     however many tasks there are (never one per task)."""
-    tasks, live = await service.list_tasks(
+    tasks, live = await board_tasks.list_tasks(
         db, status=status, project_id=project_id, machine=machine, session_id=session_id
     )
     outs = {
@@ -422,7 +425,7 @@ async def task_counts(db: Db) -> TaskCounts:
     zero = {s.value: 0 for s in TaskStatus}
     overall = dict(zero)
     per_project: dict[str | None, dict[str, int]] = {}
-    for project_id, task_status, count in await service.count_tasks(db):
+    for project_id, task_status, count in await board_tasks.count_tasks(db):
         overall[task_status.value] += count
         per_project.setdefault(project_id, dict(zero))[task_status.value] += count
     # None (no project) sorts last.
@@ -439,7 +442,7 @@ async def task_counts(db: Db) -> TaskCounts:
 async def create_task(
     body: TaskSpec, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> TaskDetail:
-    task = await service.create_task(db, actor, body)
+    task = await board_tasks.create_task(db, actor, body)
     await db.commit()
     return await task_detail(db, task.task_id, settings)
 
@@ -453,7 +456,7 @@ async def get_task(task_id: UrlText, db: Db, settings: SettingsDep) -> TaskDetai
 async def update_task(
     task_id: UrlText, body: TaskPatch, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> TaskDetail:
-    await service.update_task(db, actor, task_id, body)
+    await board_tasks.update_task(db, actor, task_id, body)
     await db.commit()
     return await task_detail(db, task_id, settings)
 
@@ -480,7 +483,7 @@ async def check_criterion(
 ) -> TaskDetail:
     """Check (or uncheck) acceptance criterion ``n`` as the owner. 409 with
     code ``criteria_changed`` when its text no longer hashes to ``text_sha``."""
-    await service.check_criterion(db, actor, task_id, n, body.checked, body.text_sha)
+    await leases.check_criterion(db, actor, task_id, n, body.checked, body.text_sha)
     await db.commit()
     return await task_detail(db, task_id, settings)
 
@@ -489,7 +492,7 @@ async def check_criterion(
 async def set_status(
     task_id: UrlText, body: StatusChange, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> TaskDetail:
-    await service.set_task_status(db, actor, task_id, body.status, body.result, settings=settings)
+    await leases.set_task_status(db, actor, task_id, body.status, body.result, settings=settings)
     await db.commit()
     return await task_detail(db, task_id, settings)
 
@@ -499,7 +502,7 @@ async def assign_task(
     task_id: UrlText, body: AssignRequest, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> TaskDetail:
     knowledge = await pack.for_task(db, settings, task_id, body.session_id)
-    await service.assign_task(
+    await leases.assign_task(
         db, actor, task_id, body.session_id, settings=settings, knowledge=knowledge
     )
     await db.commit()
@@ -510,7 +513,7 @@ async def assign_task(
 async def release_task(
     task_id: UrlText, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> TaskDetail:
-    await service.release_task(db, actor, task_id, settings=settings)
+    await leases.release_task(db, actor, task_id, settings=settings)
     await db.commit()
     return await task_detail(db, task_id, settings)
 
@@ -537,12 +540,12 @@ async def grant_tool(
     """``answer_permission``: let the session holding this task use one of
     its permitted tools without asking, for a short time. It affects the
     session's next requests, not a prompt already on its screen."""
-    lease = await service.live_assignment(db, task_id)
+    lease = await leases.live_assignment(db, task_id)
     if lease is None:
         if await db.get(Task, task_id) is None:
             raise NotFound(f"no task {task_id!r}")
         raise Conflict("no session holds this task")
-    grant = await service.answer_permission(
+    grant = await permissions.answer_permission(
         db,
         actor,
         lease.session_id,
@@ -558,5 +561,5 @@ async def grant_tool(
 @router.delete("/{task_id}/grants/{grant_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_grant(task_id: UrlText, grant_id: UrlText, db: Db, actor: HumanPrincipal) -> None:
     """End a grant now. Idempotent."""
-    await service.revoke_grant(db, actor, task_id, grant_id)
+    await permissions.revoke_grant(db, actor, task_id, grant_id)
     await db.commit()

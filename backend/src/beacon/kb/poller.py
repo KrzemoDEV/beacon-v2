@@ -31,6 +31,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,6 +40,7 @@ from beacon.kb import events, frontmatter, paths, share, writes
 from beacon.kb.base import KbError, KnowledgeBase, Page, PageMeta
 from beacon.ledger import append
 from beacon.ledger.digest import clean
+from beacon.ledger.schema import Visibility
 from beacon.models import (
     KbAdrRequest,
     KbPage,
@@ -353,6 +355,10 @@ def kb_subject(path: str) -> str:
     return ("kb:" + _SUBJECT_UNSAFE.sub("-", path))[:200]
 
 
+# The statuses that take an ADR out of force.
+type Ending = Literal["superseded", "rejected"]
+
+
 async def record_status_change(
     db: AsyncSession, page: KbPage, old: str, new: str, now: datetime
 ) -> append.Appended | None:
@@ -372,7 +378,7 @@ async def record_status_change(
 
 
 async def _append_ending(
-    db: AsyncSession, page: KbPage, old: str, ending: str, now: datetime
+    db: AsyncSession, page: KbPage, old: str, ending: Ending, now: datetime
 ) -> append.Appended:
     assert page.project_id is not None
     request = await db.scalar(select(KbAdrRequest).where(KbAdrRequest.kb_ref == page.path))
@@ -381,16 +387,14 @@ async def _append_ending(
     # The page title is the decision's summary: the entry that records its end
     # is as visible as the decision was. A page Beacon did not create was
     # written in the KB, which is shared by design.
-    visibility = "shared"
+    visibility: Visibility = "shared"
     if request is not None:
-        visibility = (
-            await db.scalar(
-                select(LedgerEntry.visibility).where(
-                    LedgerEntry.project_id == page.project_id, LedgerEntry.id == request.entry_id
-                )
+        stored = await db.scalar(
+            select(LedgerEntry.visibility).where(
+                LedgerEntry.project_id == page.project_id, LedgerEntry.id == request.entry_id
             )
-            or "shared"
         )
+        visibility = "private" if stored == "private" else "shared"
     supersedes = []
     if current is not None and current.accepted_entry_id is not None:
         supersedes.append(current.accepted_entry_id)

@@ -17,7 +17,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-from beacon.board.service import Acceptance, Branch, Brief, Priority, Repo, Title
+from beacon.board.tasks import Acceptance, Branch, Brief, Priority, Repo, Title
 from beacon.domain.actions import HARD_FLOOR, ActionName
 
 Ident = Annotated[str, Field(min_length=1, max_length=200)]

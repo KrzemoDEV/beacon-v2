@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
-from beacon.board.service import Ident
+from beacon.board.tasks import Ident
 from beacon.config import Settings
 from beacon.models import ExecutionSpec, Task
 from beacon.specs import service, store

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import exists, select
 
-from beacon import projects
+from beacon import project_counts, project_repos, projects
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal
 from beacon.api.kb import Kb
 from beacon.api.params import UrlText
@@ -102,11 +102,13 @@ async def _out(db: Db, project: Project) -> ProjectOut:
         .where(ProjectRepo.project_id == project.project_id)
         .order_by(ProjectRepo.remote_url_normalized)
     )
-    counts = await projects.counts_by_project(db, project.project_id)
-    return _build(project, list(repos), counts.get(project.project_id, projects.ProjectCounts()))
+    counts = await project_counts.counts_by_project(db, project.project_id)
+    return _build(
+        project, list(repos), counts.get(project.project_id, project_counts.ProjectCounts())
+    )
 
 
-def _build(project: Project, repos: list[str], counts: projects.ProjectCounts) -> ProjectOut:
+def _build(project: Project, repos: list[str], counts: project_counts.ProjectCounts) -> ProjectOut:
     return ProjectOut(
         project_id=project.project_id,
         slug=project.slug,
@@ -133,9 +135,9 @@ async def list_projects(db: Db) -> list[ProjectOut]:
     rows = await db.scalars(
         select(Project).order_by(Project.archived_at.is_not(None), Project.slug)
     )
-    repos = await projects.repos_by_project(db)
-    counts = await projects.counts_by_project(db)
-    empty = projects.ProjectCounts()
+    repos = await project_repos.repos_by_project(db)
+    counts = await project_counts.counts_by_project(db)
+    empty = project_counts.ProjectCounts()
     return [_build(p, repos.get(p.project_id, []), counts.get(p.project_id, empty)) for p in rows]
 
 
@@ -158,7 +160,7 @@ async def create_project(body: ProjectCreate, db: Db, actor: HumanPrincipal, kb:
     if body.review_guidelines is not None:
         await projects.set_review_guidelines(db, actor, body.slug, body.review_guidelines)
     for remote in body.repos:
-        await projects.add_repo(db, actor, body.slug, remote)
+        await project_repos.add_repo(db, actor, body.slug, remote)
     await db.commit()
     return await _out(db, project)
 
@@ -224,7 +226,7 @@ async def delete_project(
 
 @router.post("/projects/{slug}/repos", response_model=ProjectOut)
 async def add_repo(slug: UrlText, body: RepoAdd, db: Db, actor: HumanPrincipal) -> ProjectOut:
-    await projects.add_repo(db, actor, slug, body.remote_url)
+    await project_repos.add_repo(db, actor, slug, body.remote_url)
     await db.commit()
     return await _out(db, await projects.get_by_slug(db, slug))
 
@@ -233,7 +235,7 @@ async def add_repo(slug: UrlText, body: RepoAdd, db: Db, actor: HumanPrincipal) 
 async def remove_repo(
     slug: UrlText, db: Db, actor: HumanPrincipal, remote: Annotated[UrlText, Query(max_length=500)]
 ) -> ProjectOut:
-    await projects.remove_repo(db, actor, slug, remote)
+    await project_repos.remove_repo(db, actor, slug, remote)
     await db.commit()
     return await _out(db, await projects.get_by_slug(db, slug))
 

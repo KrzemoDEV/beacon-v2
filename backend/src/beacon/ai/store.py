@@ -7,11 +7,12 @@ at most the message being written).
 
 from collections.abc import Collection, Sequence
 from datetime import datetime
-from typing import Any
+from typing import TypedDict, Unpack
 
 from sqlalchemy import func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.ai.notices import ActionNotice
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.actions import ProposalStatus
@@ -61,8 +62,26 @@ def model_for(conversation: Conversation, settings: Settings) -> str:
     return settings.ai_model
 
 
+class MessageFields(TypedDict, total=False):
+    """The optional columns of a new message; see ``ChatMessage``. A
+    ``TypedDict`` so a misspelt keyword is a type error, not a runtime one."""
+
+    model: str
+    state: str
+    untrusted: bool
+    tool_call_id: str
+    tool_name: str
+    preview: str
+    tool_ok: bool
+    notice: ActionNotice
+
+
 async def append_message(
-    db: AsyncSession, conversation_id: str, role: str, content: str | None, **fields: Any
+    db: AsyncSession,
+    conversation_id: str,
+    role: str,
+    content: str | None,
+    **fields: Unpack[MessageFields],
 ) -> ChatMessage:
     """Add a message with the next ``seq``.
 
@@ -75,6 +94,7 @@ async def append_message(
         select(func.max(ChatMessage.seq)).where(ChatMessage.conversation_id == conversation_id)
     )
     now = utcnow()
+    notice = fields.pop("notice", None)
     message = ChatMessage(
         message_id=new_id(),
         conversation_id=conversation_id,
@@ -82,6 +102,7 @@ async def append_message(
         role=role,
         content=content,
         created_at=now,
+        notice=None if notice is None else notice.model_dump(mode="json"),
         **fields,
     )
     db.add(message)

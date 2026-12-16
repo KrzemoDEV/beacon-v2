@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
 from beacon.worker import builtin, jobs
+from beacon.worker.registry import job_context
 from tests.ai_helpers import execute
 from tests.board_helpers import fetch, run_db
 from tests.conftest import post_event
@@ -32,7 +33,7 @@ def test_prune_jobs_removes_only_old_finished_and_failed_jobs(settings: Settings
         settings, "UPDATE jobs SET failed_at = now() - interval '1 day' WHERE kind = 'new-failed'"
     )
 
-    run_db(settings, lambda db: builtin.prune_jobs(db, {}))
+    run_db(settings, lambda db: builtin.prune_jobs(job_context(db, {}, settings)))
 
     kept = {row.kind for row in fetch(settings, "SELECT kind FROM jobs")}
     assert kept == {"new-done", "new-failed", "waiting"}  # unfinished work is never pruned
@@ -50,7 +51,7 @@ def test_prune_hook_outputs_removes_only_old_answers(
             f"VALUES ('{event['event_id']}', NULL, now() - interval '{age}')",
         )
 
-    run_db(settings, lambda db: builtin.prune_hook_outputs(db, {}))
+    run_db(settings, lambda db: builtin.prune_hook_outputs(job_context(db, {}, settings)))
 
     assert [row.event_id for row in fetch(settings, "SELECT event_id FROM hook_outputs")] == [
         "new-event"

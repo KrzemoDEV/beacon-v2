@@ -20,7 +20,7 @@ import json
 import os
 import re
 import time
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -45,8 +45,6 @@ EntryType = Literal[
     "retraction",
 ]
 ClientType = Literal["finding", "decision", "convention", "question", "answer", "status", "handoff"]
-# get_args() gives a Literal's values back as a tuple.
-CLIENT_TYPES: tuple[str, ...] = get_args(ClientType)
 DECIDABLE = frozenset(["decision", "convention"])
 
 DecisionStatus = Literal["proposed", "accepted", "rejected", "superseded"]

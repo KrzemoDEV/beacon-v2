@@ -34,11 +34,12 @@ import json
 import logging
 import time
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import datetime
 from urllib.parse import quote
 
 import httpx2
 
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.llm import spans
 from beacon.llm.spans import Call, CallDetail
@@ -194,7 +195,7 @@ class PhoenixClient:
             now = time.monotonic()
             if self._status is not None and now - self._status[0] < max_age:
                 return self._status[1]
-            checked_at = datetime.now(UTC)
+            checked_at = utcnow()
             try:
                 project_id = await self._lookup_project(STATUS_TIMEOUT_SECONDS)
             except PhoenixError as exc:

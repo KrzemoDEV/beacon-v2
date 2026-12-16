@@ -29,6 +29,15 @@ RESOLVE = "kb.resolve"
 ConflictReason = Literal["edited", "deleted"]
 
 
+def conflict_reason(stored: str | None) -> ConflictReason | None:
+    """A ``conflict_reason`` column value as its type (the CHECK allows no other)."""
+    match stored:
+        case "edited" | "deleted" | None:
+            return stored
+        case _:
+            raise ValueError(f"unknown conflict reason {stored!r}")
+
+
 def set_state(write: KbWrite, state: str, now: datetime) -> None:
     """Move the page to ``state``; ``state_changed_at`` moves only when the
     state really changes, so a page that stays ``ok`` keeps the time it

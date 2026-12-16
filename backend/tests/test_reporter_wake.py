@@ -1026,7 +1026,7 @@ def test_uninstall_removes_the_wake_module_so_no_old_hook_restarts_the_watcher(
 ) -> None:
     installed = tmp_path / ".beacon"
     installed.mkdir(mode=0o700)
-    for name in ("beacon_reporter.py", "beacon-hook.sh", "beacon_wake.py"):
+    for name in ("beacon_reporter.py", "beacon_install.py", "beacon-hook.sh", "beacon_wake.py"):
         shutil.copy(REPORTER_DIR / name, installed / name)
     machine = Machine(tmp_path, fake_beacon, inbox)
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path)}

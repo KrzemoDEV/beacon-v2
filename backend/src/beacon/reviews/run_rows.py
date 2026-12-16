@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.board import service as board
+from beacon.board import tasks
 from beacon.clock import utcnow
 from beacon.domain.reviews import CommentAuthor, CommentSide, CommentState, RunStatus
 from beacon.github.client import ReviewCommentIn
@@ -118,7 +118,7 @@ async def running(db: AsyncSession, run_id: str) -> ReviewRun | None:
 async def announce(db: AsyncSession, task_id: str) -> None:
     task = await db.get(Task, task_id)
     if task is not None:
-        await board.announce(db, task)
+        await tasks.announce(db, task)
 
 
 def record_file(

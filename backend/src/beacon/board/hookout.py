@@ -13,7 +13,7 @@ failure costs only their own output, never the event; they do database work
 only.
 """
 
-from beacon.board import directives, grants, service
+from beacon.board import directive_render, directives, grants, leases
 from beacon.config import Settings
 from beacon.hookout.compose import Capability, HookContext, HookContribution, register
 
@@ -44,13 +44,13 @@ class BoardDirectives:
         if directive is not None and directive.session_id != session_id:
             return None
         if directive is None:
-            directive = await service.deliver_next_directive(
+            directive = await leases.deliver_next_directive(
                 ctx.db, session_id, ctx.hook, ctx.event_id
             )
         if directive is None:
             return None
         return HookContribution(
-            context=directives.render(directive, budget),
+            context=directive_render.render(directive, budget),
             # On Stop the brief or reply keeps the session going; nothing
             # else may ride along and dilute it.
             exclusive=ctx.hook == "Stop",

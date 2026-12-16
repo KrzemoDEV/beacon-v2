@@ -45,7 +45,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import Principal
-from beacon.board.service import live_assignment, lock_task
+from beacon.board.leases import live_assignment
+from beacon.board.tasks import lock_task
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.tasks import HELD_TASK_STATUSES
 from beacon.errors import Conflict, Forbidden
@@ -71,8 +72,11 @@ async def delete_task(db: AsyncSession, actor: Principal, task_id: str) -> None:
     task = await lock_task(db, task_id)
     if task.status in HELD_TASK_STATUSES or await live_assignment(db, task_id) is not None:
         raise Conflict("a session holds this task: release or cancel it first", code="task_held")
+    # Stalled reviews are failed first: a dead process never holds the task.
+    await review_jobs.fail_stale_runs(db, task_id)
     if await review_jobs.has_open_run(db, task_id):
         raise Conflict(review_jobs.RUN_OPEN, code="run_open")
+    await review_submit.fail_stale_pending(db, task_id)
     if await review_submit.has_pending(db, task_id):
         raise Conflict(review_submit.SUBMIT_IN_FLIGHT, code="submit_in_flight")
     dependent = await db.scalar(select(Task.task_id).where(Task.depends_on == task_id).limit(1))

@@ -3666,7 +3666,8 @@ export interface components {
         NoticeOutcome: "executed" | "sent" | "rejected" | "refused" | "failed" | "expired";
         /**
          * NoticeTarget
-         * @description What an action touched, by Beacon's own id.
+         * @description What an action touched: a task or a session by its id, a machine by
+         *     its name.
          */
         NoticeTarget: {
             /** Id */

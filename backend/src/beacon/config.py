@@ -13,42 +13,11 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from beacon.ai.model_notes import DEFAULT_MODEL_NOTE, FAST_MODEL_NOTE, parse_model_notes
+from beacon.domain.status import MAX_STALE_AFTER_SECONDS, MIN_STALE_AFTER_SECONDS
 from beacon.limits import DEFAULT_MAX_BODY_BYTES
 from beacon.security import origin_of
 from beacon.specs.tiers import MODEL_TIERS, ModelTier, parse_tier_models
-
-# What the chat's model picker says about the two built-in roles when
-# BEACON_AI_MODEL_NOTES says nothing about their model.
-DEFAULT_MODEL_NOTE = "The default: answers every conversation that picks no other model"
-FAST_MODEL_NOTE = "The fast model: alert one-liners and chat summaries"
-MAX_MODEL_NOTE = 120
-
-
-def parse_model_notes(value: str) -> dict[str, str]:
-    """``"a=Local, private; b=Strongest"`` as ``{"a": "Local, private", "b":
-    "Strongest"}``. Entries are separated by ``;`` (a description often holds
-    a comma); each splits at its first ``=``.
-
-    Raises:
-        ValueError: an entry is not ``model=description``, names a model
-            twice, or has a description that is too long or holds a control
-            character (it is shown as one line in the panel).
-    """
-    out: dict[str, str] = {}
-    for entry in value.split(";"):
-        if not entry.strip():
-            continue
-        model, sep, description = (part.strip() for part in entry.partition("="))
-        if not sep or not model or not description:
-            raise ValueError(f"{entry.strip()!r} is not model=description")
-        if model in out:
-            raise ValueError(f"model {model!r} is named twice")
-        if len(description) > MAX_MODEL_NOTE:
-            raise ValueError(f"{model!r}: a description is at most {MAX_MODEL_NOTE} characters")
-        if not description.isprintable():
-            raise ValueError(f"the description of {model!r} holds a control character")
-        out[model] = description
-    return out
 
 
 class Settings(BaseSettings):
@@ -85,7 +54,9 @@ class Settings(BaseSettings):
     # A live session that has not reported for this long is shown as stale
     # (and loses its task lease). The default: a project may set its own
     # (projects.stale_after_seconds, through PATCH /api/projects/{slug}).
-    stale_after_seconds: int = 900
+    stale_after_seconds: int = Field(
+        default=900, ge=MIN_STALE_AFTER_SECONDS, le=MAX_STALE_AFTER_SECONDS
+    )
 
     # --- panel login --------------------------------------------------------
     # scrypt hash of the panel password, made by `beacon-hash-password`.
@@ -95,7 +66,7 @@ class Settings(BaseSettings):
     # Signs the login cookie. Any long random string (`openssl rand -hex 32`).
     # Changing it logs everyone out.
     secret_key: SecretStr | None = None
-    login_max_age_days: int = 30
+    login_max_age_days: int = Field(default=30, gt=0)
     # Mark the login cookie Secure (HTTPS only) even when the request looks like
     # plain http: set it behind a TLS proxy. Off, the cookie is Secure whenever
     # the request came over HTTPS, so a plain-http LAN install can still log in.
@@ -287,11 +258,11 @@ class Settings(BaseSettings):
 
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.
-    worker_poll_seconds: float = 2.0
+    worker_poll_seconds: float = Field(default=2.0, gt=0)
     # A claimed job is leased this long, renewed while it runs; a worker that
     # dies mid-job loses it and another worker retries it after the lease runs
     # out.
-    job_lease_seconds: float = 300
+    job_lease_seconds: float = Field(default=300, gt=0)
     # How long one attempt of a job may run, unless the job or its kind says
     # otherwise.
     job_timeout_seconds: float = Field(default=300, gt=0)
@@ -355,22 +326,17 @@ class Settings(BaseSettings):
             raise ValueError("a KB URL starts with http://, https:// or file:///")
         return value
 
-    @field_validator("ai_base_url", "review_ai_base_url", "github_api_url")
+    @field_validator(
+        "ai_base_url",
+        "review_ai_base_url",
+        "github_api_url",
+        "phoenix_url",
+        "phoenix_browse_url",
+    )
     @classmethod
-    def ai_url_scheme(cls, value: str | None, info: ValidationInfo) -> str | None:
-        if value is None or not value.strip():
-            return None
-        value = value.strip().rstrip("/")
-        if not value.startswith(("http://", "https://")):
-            name = str(info.field_name).upper()
-            raise ValueError(f"BEACON_{name} starts with http:// or https://")
-        return value
-
-    @field_validator("phoenix_url", "phoenix_browse_url")
-    @classmethod
-    def phoenix_url_scheme(cls, value: str | None, info: ValidationInfo) -> str | None:
-        """Refused at start if it cannot work; a trailing slash is dropped so
-        paths can be joined with one."""
+    def http_url(cls, value: str | None, info: ValidationInfo) -> str | None:
+        """An http(s) address, refused at start if it cannot work; blank is
+        unset, and a trailing slash is dropped so paths can be joined with one."""
         if value is None or not value.strip():
             return None
         value = value.strip().rstrip("/")

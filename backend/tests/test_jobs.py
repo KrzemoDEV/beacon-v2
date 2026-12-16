@@ -20,7 +20,7 @@ from beacon.db import create_engine, create_session_factory
 from beacon.models import Job, WorkerHeartbeat
 from beacon.worker import jobs
 from beacon.worker.main import SchemaNotAtHead, Worker, check_schema, healthcheck
-from beacon.worker.registry import handler, handlers, schedule, timeouts
+from beacon.worker.registry import Handler, JobContext, handler, handlers, schedule, timeouts
 from tests.conftest import run_migrations
 
 # The built-in job kinds register on import, as they do in the worker.
@@ -164,6 +164,22 @@ def test_two_workers_schedule_each_periodic_job_once(settings: Settings) -> None
     assert run(settings, work) == len([p for p in schedule.values() if p.when(settings)])
 
 
+def test_a_periodic_interval_comes_from_the_workers_settings(settings: Settings) -> None:
+    fast = settings.model_copy(update={"lease_sweep_interval_seconds": 5})
+
+    async def work(factory: async_sessionmaker[AsyncSession]) -> list[str | None]:
+        worker = Worker(factory, fast)
+        for now in (1000.0, 1004.0, 1005.0):  # slots 200, 200, 201 of 5 s
+            await worker.schedule_due(now=now)
+        async with factory() as db:
+            keys = await db.scalars(
+                select(Job.dedupe_key).where(Job.kind == "lease_sweep").order_by(Job.id)
+            )
+            return list(keys.all())
+
+    assert run(fast, work) == ["periodic:lease_sweep:200", "periodic:lease_sweep:201"]
+
+
 @pytest.fixture
 def test_handlers() -> Any:
     """Register job kinds for one test, then remove them."""
@@ -171,7 +187,7 @@ def test_handlers() -> Any:
 
     def register(
         kind: str,
-        fn: Callable[[AsyncSession, dict[str, Any]], Awaitable[None]],
+        fn: Handler,
         timeout: float | None = None,
     ) -> None:
         handler(kind, timeout=timeout)(fn)
@@ -184,7 +200,8 @@ def test_handlers() -> Any:
 
 
 def test_run_once_finishes_retries_and_rolls_back(settings: Settings, test_handlers: Any) -> None:
-    async def write_then_fail(db: AsyncSession, payload: dict[str, Any]) -> None:
+    async def write_then_fail(ctx: JobContext) -> None:
+        db = ctx.db
         await db.execute(
             text("INSERT INTO jobs (kind, run_after, created_at) VALUES ('ghost', now(), now())")
         )
@@ -245,7 +262,7 @@ def test_a_long_job_keeps_its_lease_and_the_healthcheck(
         update={"worker_heartbeat_file": tmp_path / "hb", "job_lease_seconds": 0.6}
     )
 
-    async def slow(db: AsyncSession, payload: dict[str, Any]) -> None:
+    async def slow(ctx: JobContext) -> None:
         await asyncio.sleep(1.5)  # longer than two leases
 
     test_handlers("test_slow", slow)
@@ -331,7 +348,8 @@ def test_a_job_that_runs_too_long_is_cancelled(
 ) -> None:
     configured = settings.model_copy(update={"job_timeout_seconds": default_timeout})
 
-    async def hang(db: AsyncSession, payload: dict[str, Any]) -> None:
+    async def hang(ctx: JobContext) -> None:
+        db = ctx.db
         await db.execute(
             text("INSERT INTO jobs (kind, run_after, created_at) VALUES ('ghost', now(), now())")
         )
@@ -360,7 +378,7 @@ def test_a_job_that_runs_too_long_is_cancelled(
 def test_swallowing_the_cancellation_does_not_beat_the_timeout(
     settings: Settings, test_handlers: Any
 ) -> None:
-    async def stubborn(db: AsyncSession, payload: dict[str, Any]) -> None:
+    async def stubborn(ctx: JobContext) -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await asyncio.sleep(10)
 
@@ -380,7 +398,7 @@ def test_swallowing_the_cancellation_does_not_beat_the_timeout(
 def test_a_handlers_own_timeout_error_is_reported_as_such(
     settings: Settings, test_handlers: Any
 ) -> None:
-    async def inner(db: AsyncSession, payload: dict[str, Any]) -> None:
+    async def inner(ctx: JobContext) -> None:
         raise TimeoutError("the other service did not answer")
 
     test_handlers("test_inner_timeout", inner)
@@ -433,7 +451,8 @@ def test_a_stale_claim_cannot_finish_or_fail_a_job(settings: Settings) -> None:
 def test_a_worker_that_lost_its_job_discards_its_writes(
     settings: Settings, test_handlers: Any
 ) -> None:
-    async def overtaken(db: AsyncSession, payload: dict[str, Any]) -> None:
+    async def overtaken(ctx: JobContext) -> None:
+        db = ctx.db
         await db.execute(
             text("INSERT INTO jobs (kind, run_after, created_at) VALUES ('ghost', now(), now())")
         )

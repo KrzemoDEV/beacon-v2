@@ -13,7 +13,7 @@ from beacon import projects
 from beacon.ai import actions, executor, policy
 from beacon.ai.executor import ActionContext
 from beacon.auth.principals import OWNER
-from beacon.board import service
+from beacon.board import leases, permissions
 from beacon.config import Settings
 from beacon.domain.actions import ActionName, Policy, ProposalStatus
 from beacon.domain.tasks import TaskStatus
@@ -103,12 +103,12 @@ def test_task_rows_say_how_the_task_moved(settings: Settings) -> None:
     session = session_principal("s1")
 
     async def report(db: AsyncSession) -> None:
-        await service.report_result(
+        await leases.report_result(
             db, session, "done", "all green", settings=settings, criteria_met=[]
         )
 
     async def move(db: AsyncSession) -> None:
-        await service.set_task_status(
+        await leases.set_task_status(
             db, OWNER, task_id, TaskStatus.DONE, "merged", settings=settings
         )
 
@@ -423,7 +423,7 @@ def _board(client: TestClient, token: str, settings: Settings) -> None:
 
     async def grant(db: AsyncSession) -> None:
         with pytest.raises(Forbidden):
-            await service.answer_permission(
+            await permissions.answer_permission(
                 db, OWNER, "s-1", TOOL, task_id=task_id, settings=settings
             )
 

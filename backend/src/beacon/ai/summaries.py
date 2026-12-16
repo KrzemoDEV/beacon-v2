@@ -21,7 +21,7 @@ earlier conversations too.
 
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select, text
@@ -30,11 +30,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.ai import budget, client, fence, prompts, store
 from beacon.ai.client import AiClient
 from beacon.ai.runner import LOCK_CLASS
-from beacon.config import Settings, get_settings
+from beacon.clock import utcnow
+from beacon.config import Settings
 from beacon.errors import NotFound
 from beacon.models import ChatMessage, Conversation
 from beacon.retrieval import chunk, enqueue
-from beacon.worker.registry import periodic
+from beacon.worker.registry import JobContext, periodic
 
 log = logging.getLogger(__name__)
 
@@ -169,10 +170,10 @@ async def _store_summary(
                 kind="chat_summary",
                 source_id=conversation_id,
                 chunks=chunk.summary_chunks(plan.title, conversation.summary),
-                source_at=datetime.now(UTC),
+                source_at=utcnow(),
                 replace=True,
             ),
-            datetime.now(UTC),
+            utcnow(),
         )
     return True
 
@@ -220,15 +221,15 @@ async def idle_candidates(db: AsyncSession, now: datetime) -> list[str]:
 
 
 @periodic("chat_summarize", every=600, timeout=180, when=ai_on)
-async def chat_summarize(db: AsyncSession, payload: dict[str, Any]) -> None:
+async def chat_summarize(ctx: JobContext) -> None:
     """One conversation (``{"conversation_id": ...}``, queued by the loop
     when history no longer fits), or every idle one (the periodic run)."""
-    settings = get_settings()
+    db, settings = ctx.db, ctx.settings
     if not settings.ai_enabled:
         return
     ai = client.shared(settings)
-    if "conversation_id" in payload:
-        await summarize(db, ai, settings, str(payload["conversation_id"]))
+    if "conversation_id" in ctx.payload:
+        await summarize(db, ai, settings, str(ctx.payload["conversation_id"]))
         return
-    for conversation_id in await idle_candidates(db, datetime.now(UTC)):
+    for conversation_id in await idle_candidates(db, ctx.now):
         await summarize(db, ai, settings, conversation_id)

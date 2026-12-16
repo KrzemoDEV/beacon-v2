@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import OWNER
 from beacon.config import Settings
-from beacon.kb import adr, frontmatter
+from beacon.kb import adr, adr_render, frontmatter
 from beacon.kb.base import KnowledgeBase, SplitKb
 from beacon.kb.silverbullet import SilverBulletKb
 from beacon.ledger import queries, review
@@ -59,19 +59,22 @@ def test_next_number_skips_gaps_and_mixed_separators() -> None:
         "p/30-Decisions/old/ADR-099-nested",
         "q/30-Decisions/ADR-500-other-project",
     }
-    assert adr.next_number(pages, "p") == 11
-    assert adr.next_number(set(), "p") == 1
-    assert adr.style_of(pages, "p") == adr.Style("_", "_", True)
-    assert adr.style_of({"p/30-Decisions/ADR-042-beacon-kb-link"}, "p") == adr.Style()
+    assert adr_render.next_number(pages, "p") == 11
+    assert adr_render.next_number(set(), "p") == 1
+    assert adr_render.style_of(pages, "p") == adr_render.Style("_", "_", True)
+    assert adr_render.style_of({"p/30-Decisions/ADR-042-beacon-kb-link"}, "p") == adr_render.Style()
 
 
 def test_slug_and_path() -> None:
-    assert adr.slug("Use Postgres 17, not MySQL!", adr.Style()) == "use-postgres-17-not-mysql"
-    assert adr.slug("Zażółć gęślą jaźń", adr.Style()) == "zazoc-gesla-jazn"
-    assert adr.slug("Pool size 8", adr.Style("_", "_", True)) == "Pool_Size_8"
-    assert adr.slug("!!!", adr.Style()) == "decision"
     assert (
-        adr.page_path("projects/x", 7, "Pool size 8", adr.Style())
+        adr_render.slug("Use Postgres 17, not MySQL!", adr_render.Style())
+        == "use-postgres-17-not-mysql"
+    )
+    assert adr_render.slug("Zażółć gęślą jaźń", adr_render.Style()) == "zazoc-gesla-jazn"
+    assert adr_render.slug("Pool size 8", adr_render.Style("_", "_", True)) == "Pool_Size_8"
+    assert adr_render.slug("!!!", adr_render.Style()) == "decision"
+    assert (
+        adr_render.page_path("projects/x", 7, "Pool size 8", adr_render.Style())
         == "projects/x/30-Decisions/ADR-007-pool-size-8"
     )
 
@@ -79,8 +82,10 @@ def test_slug_and_path() -> None:
 # --- rendering ------------------------------------------------------------------------
 
 
-def content(summary: str = "Pool size 8", context: str = "We measured it.") -> adr.AdrContent:
-    return adr.AdrContent(
+def content(
+    summary: str = "Pool size 8", context: str = "We measured it."
+) -> adr_render.AdrContent:
+    return adr_render.AdrContent(
         title=summary,
         context=context,
         decision=f"{summary}\n\nAccepted in Beacon by the panel user on 2026-11-28.",
@@ -90,7 +95,7 @@ def content(summary: str = "Pool size 8", context: str = "We measured it.") -> a
 
 
 def test_render_from_a_template_with_a_frontmatter_map() -> None:
-    text = adr.render(ADR_TEMPLATE, number=7, today=TODAY, content=content())
+    text = adr_render.render(ADR_TEMPLATE, number=7, today=TODAY, content=content())
     meta, body = frontmatter.split(text)
     assert meta == {
         "decision_id": "ADR-007",
@@ -113,7 +118,7 @@ def test_render_from_a_template_with_a_frontmatter_map() -> None:
 
 
 def test_render_from_a_template_page_with_body_status() -> None:
-    text = adr.render(CLEANSTACK_TEMPLATE, number=22, today=TODAY, content=content())
+    text = adr_render.render(CLEANSTACK_TEMPLATE, number=22, today=TODAY, content=content())
     meta, body = frontmatter.split(text)
     assert (meta["decision_id"], meta["status"]) == ("ADR-022", "accepted")
     assert body.startswith("# ADR-022: Pool size 8\n")
@@ -122,7 +127,7 @@ def test_render_from_a_template_page_with_body_status() -> None:
 
 
 def test_render_builtin() -> None:
-    text = adr.render(None, number=1, today=TODAY, content=content())
+    text = adr_render.render(None, number=1, today=TODAY, content=content())
     meta, body = frontmatter.split(text)
     assert (meta["decision_id"], meta["date"], meta["status"]) == (
         "ADR-001",
@@ -135,7 +140,7 @@ def test_render_builtin() -> None:
 
 def test_title_markup_never_reaches_the_page() -> None:
     evil = content(summary="Use [[x]] ${os.exit()} <b>now</b>", context="\\`\\`\\`space-lua")
-    text = adr.render(ADR_TEMPLATE, number=2, today=TODAY, content=evil)
+    text = adr_render.render(ADR_TEMPLATE, number=2, today=TODAY, content=evil)
     meta, body = frontmatter.split(text)
     assert "[[x]]" not in body.split("## Context")[0]
     assert "${os" not in text.split("## Decision")[0]
