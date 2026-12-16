@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
   ApiError,
@@ -59,6 +59,18 @@ export function useRefreshTasks() {
       queryClient.invalidateQueries({ queryKey: tasksKey }),
       queryClient.invalidateQueries({ queryKey: ["audit"] }),
     ]);
+}
+
+// The mutation that deletes a task, so its own page can tell that a 404 is the delete at work.
+export const deleteTaskKey = (taskId: string) => ["delete-task", taskId] as const;
+
+/**
+ * True while the task's delete is on its way. The server announces a delete on the stream before
+ * it answers the request, so the open task is read again and answers 404 a moment before the page
+ * leaves: that is not "No such task" (the page would flash it) and not a failed refresh.
+ */
+export function useIsDeleting(taskId: string): boolean {
+  return useIsMutating({ mutationKey: deleteTaskKey(taskId) }) > 0;
 }
 
 /**

@@ -80,9 +80,15 @@ export function useSessionStats() {
   return useQuery({ queryKey: sessionStatsKey, queryFn: sessionsApi.stats });
 }
 
-/** The counts a `session_stats` frame carries: written as they are, no re-read. */
+/**
+ * The counts a `session_stats` frame carries: written as they are, no re-read. A frame is newer
+ * than any read already on its way (a `hello` or an Ack started one), and `setQueryData` does not
+ * stop that read: it would answer later with the older counts and replace the frame's. Cancelling
+ * it after the write keeps the frame's counts (the cancel restores the state the write made).
+ */
 export function writeSessionStats(queryClient: QueryClient, stats: SessionStats): void {
   queryClient.setQueryData<SessionStats>(sessionStatsKey, stats);
+  void queryClient.cancelQueries({ queryKey: sessionStatsKey, exact: true });
 }
 
 function matches(session: SessionSummary, { status, machine }: SessionFilter): boolean {

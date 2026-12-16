@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   api,
   type CommentSide,
@@ -45,6 +45,13 @@ export function useReview(taskId: string) {
   // The page is asked to be read again once per end of work, not on every poll while that read is
   // slow (a refetch in flight is cancelled by the next invalidation, so GitHub would be asked forever).
   const reread = useRef(false);
+  // A new busy period is a new end of work. The page read can be slow enough to see a run as
+  // running that has ended before the first poll: that poll must still ask for the page again, so
+  // the flag of the period before cannot carry over. (Declared before the activity query: its
+  // first read starts in that query's own effect, after this one.)
+  useEffect(() => {
+    if (busy) reread.current = false;
+  }, [busy]);
   const activity = useQuery({
     queryKey: activityKey(taskId),
     queryFn: async () => {

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import type { CodeReview, Criterion, ReviewComment, ReviewPage, ReviewRun } from "../api/client";
@@ -184,6 +184,27 @@ describe("loading and refusals", () => {
     expect(await screen.findByRole("heading", { name: "No pull request yet" })).toBeInTheDocument();
     expect(screen.getByText(/appears once its branch is pushed/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open the task" })).toHaveAttribute("href", "/tasks/t1");
+  });
+
+  test("a task that does not exist says so, with the way to the board, and offers no Retry", async () => {
+    open({ "GET /api/tasks/t1/review": () => json(404, { detail: "no task 't1'" }) });
+    expect(await screen.findByText("No such task")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open the board" })).toHaveAttribute("href", "/tasks");
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  test("a review that was open when its task was deleted gives way to the same state", async () => {
+    let deleted = false;
+    open({
+      "GET /api/tasks/t1/review": () => (deleted ? json(404, { detail: "no task 't1'" }) : json(200, page())),
+    });
+    await screen.findByRole("heading", { level: 1, name: /Fix the flaky test/ });
+
+    deleted = true;
+    act(() => FakeEventSource.latest().emit("task", { type: "task", task_id: "t1" }));
+
+    expect(await screen.findByText("No such task")).toBeInTheDocument();
+    expect(screen.queryByText("Could not refresh the review")).not.toBeInTheDocument();
   });
 
   test("GitHub being off is named by its code", async () => {
@@ -961,5 +982,25 @@ describe("fixes of the wave B review", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("a second busy period re-reads the page too when the poll already finds it over", async () => {
+    // The page read is slow (GitHub): it can see a run as running that has ended by the time the
+    // first poll asks, and that must not leave the page "busy" for good.
+    const running = page({ runs: [run({ status: "running", summary: null, verdict: null, finished_at: null, units_done: 1 })] });
+    const ended = page({ runs: [run()] });
+    const reads = [running, ended, running, ended];
+    let pageReads = 0;
+    open({
+      "GET /api/tasks/t1/review": () => json(200, reads[Math.min(pageReads++, reads.length - 1)]),
+      "GET /api/tasks/t1/review/activity": () => json(200, { comments: [], reviews: [], runs: [run()] }),
+    });
+    await screen.findByRole("heading", { name: "Review model · would not merge" });
+    await vi.waitFor(() => expect(pageReads).toBe(2));
+
+    // Another change to the task: the page is read again and again sees a run as running.
+    act(() => FakeEventSource.latest().emit("task", { type: "task", task_id: "t1" }));
+
+    await vi.waitFor(() => expect(pageReads).toBe(4));
   });
 });

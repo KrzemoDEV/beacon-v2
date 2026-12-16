@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import type { SessionSummary, TaskSummary } from "../../api/client";
 import { useFilteredSessions } from "../../sessionQueries";
-import { STATUS_ORDER, needsYou, type SessionCounts } from "../../sessions";
+import { STATUS_ORDER, listName, needsYou, type SessionCounts } from "../../sessions";
 import { BellIcon, PulseIcon } from "../icons";
-import { EmptyState, SectionCount, SectionHeader, SegmentedTabs } from "../ui";
+import { EmptyState, SectionCount, SectionHeader, SegmentedTabs, Skeleton } from "../ui";
+import { FilteredListError } from "./FilteredListError";
 import { ReviewBand } from "./NeedsYouCard";
 import { SessionCard } from "./SessionCard";
 import { useUrlChoice } from "./useUrlChoice";
@@ -36,10 +37,26 @@ export function MobileSessions({
   const total = stats ? STATUS_ORDER.reduce((sum, status) => sum + stats.by_status[status], 0) : sessions.length;
   // The page's list is the newest page of sessions: when the server has more, Working asks for itself.
   const capped = total > sessions.length;
-  const remoteWorking = useFilteredSessions({ status: "working", machine: machine ?? undefined }, capped && filter !== "all");
+  const workingFilter = { status: "working", machine: machine ?? undefined } as const;
+  const wantWorking = capped && filter !== "all";
+  const remoteWorking = useFilteredSessions(workingFilter, wantWorking);
   const working = capped && remoteWorking.data ? remoteWorking.data : sessions.filter((s) => s.status === "working");
-  const remoteAll = useFilteredSessions({ machine: machine ?? undefined }, capped && machine !== null && filter === "all");
+  const allFilter = { machine: machine ?? undefined };
+  const wantAll = capped && machine !== null && filter === "all";
+  const remoteAll = useFilteredSessions(allFilter, wantAll);
   const all = capped && remoteAll.data ? remoteAll.data : sessions;
+  // A list the server is still reading, or could not read, must not show the page's partial one as
+  // if it were complete: the section says so (the same words as the monitor's).
+  const workingState = {
+    loading: wantWorking && remoteWorking.isPending ? `Loading the ${listName(workingFilter)}` : undefined,
+    error: wantWorking && remoteWorking.error && (
+      <FilteredListError filter={workingFilter} remote={remoteWorking} partial={working.length > 0} />
+    ),
+  };
+  const allState = {
+    loading: wantAll && remoteAll.isPending ? `Loading the ${listName(allFilter)}` : undefined,
+    error: wantAll && remoteAll.error && <FilteredListError filter={allFilter} remote={remoteAll} partial={all.length > 0} />,
+  };
   const counts = {
     needs: stats?.alerting ?? needs.length,
     working: stats?.by_status.working ?? working.length,
@@ -75,6 +92,7 @@ export function MobileSessions({
           icon={<PulseIcon />}
           tone="working"
           count={counts.working}
+          state={workingState}
           sessions={working}
           tasks={tasks}
           now={now}
@@ -85,7 +103,7 @@ export function MobileSessions({
         </Section>
       )}
       {filter === "all" && (
-        <Section title="All sessions" icon={<PulseIcon />} tone="sessions" count={counts.all} sessions={all} tasks={tasks} now={now}>
+        <Section title="All sessions" icon={<PulseIcon />} tone="sessions" count={counts.all} state={allState} sessions={all} tasks={tasks} now={now}>
           {machine === null ? (
             <EmptyState size="sm" title="No sessions yet">
               Connect a machine and start Claude Code or omp: its sessions appear here.
@@ -107,6 +125,7 @@ function Section({
   tone,
   note,
   count,
+  state,
   sessions,
   tasks,
   now,
@@ -118,6 +137,8 @@ function Section({
   /** A muted word at the end of the heading ("longest wait first"). */
   note?: string;
   count?: number;
+  /** For a list the server reads: what to say while it loads, and the error when it cannot be read. */
+  state?: { loading: string | undefined; error: ReactNode };
   sessions: SessionSummary[];
   tasks: Map<string, TaskSummary>;
   now: number;
@@ -133,8 +154,12 @@ function Section({
         title={title}
         end={note ? <span className="sess-phone-note">{note}</span> : count !== undefined ? <SectionCount size="sm">{count}</SectionCount> : undefined}
       />
-      {sessions.length === 0 ? (
-        children
+      {state?.error}
+      {state?.loading ? (
+        <Skeleton kind="card" count={2} label={state.loading} />
+      ) : sessions.length === 0 ? (
+        // An unread list is not an empty one: the error above says what happened.
+        !state?.error && children
       ) : (
         <ul className="sess-card-list">
           {sessions.map((s) => (

@@ -416,6 +416,66 @@ test("when the server has more sessions than the list holds, a status tab asks i
   expect(fetchMock).toHaveBeenCalledWith("/api/sessions?status=done", expect.anything());
 });
 
+test("a status tab that waits for the server's list shows it loading, not the empty page's partial list", async () => {
+  const user = userEvent.setup();
+  routes({
+    "GET /api/sessions": () => json(200, [session({ session_id: "recent", status: "working" })]),
+    "GET /api/sessions?status=done": () => new Promise<Response>(() => {}),
+    "GET /api/sessions/stats": () =>
+      json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 600 } })),
+  });
+  renderWithProviders("/sessions");
+
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  await user.click(await within(tabs).findByRole("radio", { name: /^Done\s*600$/ }));
+
+  expect(await within(await monitor()).findByText("Loading the done sessions")).toBeInTheDocument();
+  expect(within(await monitor()).queryByText("No done sessions")).not.toBeInTheDocument();
+});
+
+test("a status tab whose list cannot be read says so with Retry, and Retry reads it again", async () => {
+  const user = userEvent.setup();
+  let fail = true;
+  routes({
+    "GET /api/sessions": () => json(200, [session({ session_id: "recent", status: "working" })]),
+    "GET /api/sessions?status=done": () =>
+      fail ? json(500, { detail: "database is down" }) : json(200, [session({ session_id: "old", machine: "old-box", status: "done" })]),
+    "GET /api/sessions/stats": () =>
+      json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 600 } })),
+  });
+  renderWithProviders("/sessions");
+
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  await user.click(await within(tabs).findByRole("radio", { name: /^Done\s*600$/ }));
+
+  expect(await within(await monitor()).findByRole("alert")).toHaveTextContent("Could not load the done sessions");
+  // Not the empty tab's "No done sessions": the list is unknown, not empty.
+  expect(within(await monitor()).queryByText("No done sessions")).not.toBeInTheDocument();
+
+  fail = false;
+  await user.click(within(await monitor()).getByRole("button", { name: "Retry" }));
+  expect(await within(await monitor()).findByText("old-box")).toBeInTheDocument();
+  expect(within(await monitor()).queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("a machine whose list cannot be read says so instead of showing the page's partial list as complete", async () => {
+  routes({
+    "GET /api/sessions": () => json(200, [session({ session_id: "n", machine: "alpha" }), session({ session_id: "m", machine: "beta" })]),
+    "GET /api/sessions?machine=alpha": () => json(500, { detail: "database is down" }),
+    "GET /api/sessions/stats": () =>
+      json(
+        200,
+        sessionStats({
+          by_status: { working: 3, waiting: 0, error: 0, idle: 0, done: 0 },
+          by_machine: [machineShare("alpha", { working: 2 }), machineShare("beta", { working: 1 })],
+        }),
+      ),
+  });
+  renderWithProviders("/sessions?machine=alpha");
+
+  expect(await within(await monitor()).findByRole("alert")).toHaveTextContent("Could not load the sessions on alpha");
+});
+
 test("a tab with no sessions says so and offers all of them", async () => {
   const user = userEvent.setup();
   routes({
@@ -463,6 +523,36 @@ test("a streamed session update replaces its row, and the counts frame that foll
   await new Promise((resolve) => setTimeout(resolve, 1500));
   expect(statsCalls()).toBe(before);
   expect(within(tabs).getByRole("radio", { name: /^Waiting\s*1$/ })).toBeInTheDocument();
+});
+
+test("a counts frame is not overwritten by an older read that was already on its way", async () => {
+  // `hello` starts a read of the counts; a `session_stats` frame computed after it arrives first;
+  // the read, which saw the database before the frame, then answers with the older numbers.
+  const onItsWay: ((response: Response) => void)[] = [];
+  let reads = 0;
+  const older = sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 0 } });
+  routes({
+    "GET /api/sessions": () => json(200, [session()]),
+    "GET /api/sessions/stats": () => {
+      reads += 1;
+      if (reads === 1) return json(200, older);
+      return new Promise<Response>((resolve) => onItsWay.push(resolve));
+    },
+  });
+  renderWithProviders("/sessions");
+  const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
+  await within(tabs).findByRole("radio", { name: /^Working\s*1$/ });
+  act(() => FakeEventSource.latest().emit("hello", {}));
+  await vi.waitFor(() => expect(onItsWay.length).toBeGreaterThan(0));
+
+  const newer = sessionStats({ alerting: 1, by_status: { working: 0, waiting: 1, error: 0, idle: 0, done: 0 } });
+  act(() => FakeEventSource.latest().emit("session_stats", { type: "session_stats", stats: newer }));
+  await within(tabs).findByRole("radio", { name: /^Waiting\s*1$/ });
+  await act(async () => onItsWay.forEach((answer) => answer(json(200, older))));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  expect(within(tabs).getByRole("radio", { name: /^Waiting\s*1$/ })).toBeInTheDocument();
+  expect(within(tabs).getByRole("radio", { name: /^Working\s*0$/ })).toBeInTheDocument();
 });
 
 test("the status tab lives in the address: choosing one writes it, opening a link picks it", async () => {
@@ -684,6 +774,37 @@ describe("on a phone", () => {
     expect(router.state.location.search).toBe("");
   });
 
+  test("Working now says it loads, then that it could not be read, when the server's list is needed", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    routes({
+      "GET /api/sessions": () => json(200, [session({ session_id: "recent", machine: "field-box", status: "working" })]),
+      "GET /api/sessions?status=working": () =>
+        fail ? json(500, { detail: "database is down" }) : json(200, [session({ session_id: "w2", machine: "second-box", status: "working" })]),
+      "GET /api/sessions/stats": () =>
+        json(200, sessionStats({ by_status: { working: 2, waiting: 0, error: 0, idle: 0, done: 600 } })),
+    });
+    renderWithProviders("/sessions?show=working");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the working sessions");
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { name: /second-box/ })).toBeInTheDocument();
+  });
+
+  test("a status the server is still reading shows a skeleton, not the page's partial list", async () => {
+    routes({
+      "GET /api/sessions": () => json(200, [session({ session_id: "recent", machine: "field-box", status: "working" })]),
+      "GET /api/sessions?status=working": () => new Promise<Response>(() => {}),
+      "GET /api/sessions/stats": () =>
+        json(200, sessionStats({ by_status: { working: 2, waiting: 0, error: 0, idle: 0, done: 600 } })),
+    });
+    renderWithProviders("/sessions?show=working");
+
+    expect(await screen.findByText("Loading the working sessions")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /field-box/ })).not.toBeInTheDocument();
+  });
+
   test("acking the last alert stays on Needs you, which then says nothing needs you", async () => {
     const user = userEvent.setup();
     const alerting = waiting("w", "2026-11-21T12:08:00Z", { machine: "studio" });
@@ -786,6 +907,43 @@ test("a machine with more sessions than the page holds asks the server for its o
   const table = within(await monitor()).getByRole("table");
   expect(await within(table).findByRole("link", { name: "alpha, open session" })).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledWith("/api/sessions?machine=alpha", expect.anything());
+});
+
+test("removing the machine filter leaves the focus on the board, not on the page's top", async () => {
+  const user = userEvent.setup();
+  routes({ "GET /api/sessions": () => json(200, [session({ machine: "beta" })]) });
+  renderWithProviders("/sessions?machine=beta");
+
+  const chip = await screen.findByRole("button", { name: /^Machine \u00b7 beta/ });
+  await user.click(chip);
+
+  expect(chip).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(document.querySelector(".sess-board")).toHaveFocus());
+});
+
+test("the empty states' own buttons leave the focus on the board when they remove themselves", async () => {
+  const user = userEvent.setup();
+  routes({ "GET /api/sessions": () => json(200, [session({ machine: "alpha" })]) });
+  renderWithProviders("/sessions?machine=ghost");
+
+  const showAllMachines = await within(await monitor()).findByRole("button", { name: "Show all machines" });
+  await user.click(showAllMachines);
+  expect(showAllMachines).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(document.querySelector(".sess-board")).toHaveFocus());
+});
+
+test("Show all sessions, on a tab with no sessions, leaves the focus on the board", async () => {
+  const user = userEvent.setup();
+  routes({
+    "GET /api/sessions": () => json(200, [session({ status: "working" })]),
+    "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 0 } })),
+  });
+  renderWithProviders("/sessions?status=error");
+
+  const showAll = await screen.findByRole("button", { name: "Show all sessions" });
+  await user.click(showAll);
+  expect(showAll).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(document.querySelector(".sess-board")).toHaveFocus());
 });
 
 test("a machine nothing is known about says so, with a way back to every machine", async () => {

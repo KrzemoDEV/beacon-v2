@@ -95,7 +95,11 @@ export function MachineCard({
         {sessions > 0 ? (
           <Link className="mach-sessions" to={machineSessionsPath(machine.name)}>
             <PulseIcon />
-            Sessions · {sessions}
+            <span className="mach-sessions-text">
+              Sessions · {sessions}
+              {/* The count is every session the machine reported; the board it opens lists only those in a project. */}
+              <span className="mach-sessions-note"> incl. unlinked</span>
+            </span>
           </Link>
         ) : (
           <span className="mach-sessions">

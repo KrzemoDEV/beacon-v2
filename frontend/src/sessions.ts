@@ -5,7 +5,7 @@ import type {
   SessionSummary,
   TaskCounts,
 } from "./api/client";
-import type { SessionStats } from "./api/sessions";
+import type { SessionFilter, SessionStats } from "./api/sessions";
 import type { BarSegment, Tone } from "./components/ui";
 import { CUT_MARK, describeEvent, parseToolMessage } from "./eventText";
 
@@ -96,6 +96,11 @@ export function countsFor(stats: SessionStats | undefined, machine: string | nul
 /** The board's address filtered to one machine's sessions. */
 export function machineSessionsPath(machine: string): string {
   return `/sessions?${new URLSearchParams({ machine })}`;
+}
+
+/** What a list the server filters is, in words: "done sessions", "sessions on studio". */
+export function listName({ status, machine }: SessionFilter): string {
+  return `${status ? `${status} ` : ""}sessions${machine ? ` on ${machine}` : ""}`;
 }
 
 /** The session counts as the segments of a stacked bar, in `STATUS_ORDER`. */

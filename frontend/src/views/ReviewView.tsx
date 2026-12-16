@@ -14,7 +14,7 @@ import { useReviewParams } from "../components/review/useReviewParams";
 import { useVerdict } from "../components/review/useVerdict";
 import { AlertIcon } from "../components/icons";
 import { PageError } from "../components/shell";
-import { BackLink, Callout, LinkButton, Skeleton, UnderlineTabs, type UnderlineItem } from "../components/ui";
+import { BackLink, Callout, Card, EmptyState, LinkButton, Skeleton, UnderlineTabs, type UnderlineItem } from "../components/ui";
 import { filterCounts, inFilter, kindOf, useReview } from "../reviews";
 import { useTask } from "../tasks";
 import { useIsMobile } from "../useIsMobile";
@@ -41,6 +41,21 @@ export function ReviewView() {
     <BackLink to={`/tasks/${encodeURIComponent(taskId)}`}>{phone ? `Task ${taskId}` : (task.data?.title ?? taskId)}</BackLink>
   );
 
+  // 404 is "no such task": a deleted task's address (Back after the delete, another tab) or a
+  // review that was open when it went. Retry could never succeed, and stale content would mislead.
+  if (review.error instanceof ApiError && review.error.status === 404) {
+    return (
+      <div className="rc-page">
+        <BackLink to="/tasks">{phone ? "Tasks" : "All tasks"}</BackLink>
+        <h1 className="visually-hidden">Task not found</h1>
+        <Card>
+          <EmptyState title="No such task" actions={<LinkButton to="/tasks">Open the board</LinkButton>}>
+            It may have been removed, or the address is wrong. Pick one from the board.
+          </EmptyState>
+        </Card>
+      </div>
+    );
+  }
   if (review.error && !review.data) {
     const error = review.error;
     // 409 (GitHub off, no pull request yet, no branch) arrives with a reason written for the operator.

@@ -17,6 +17,7 @@ import {
   routeFetch,
   session,
 } from "./test/fakes";
+import { sessionStats } from "./test/sessionFakes";
 
 beforeEach(() => {
   FakeEventSource.instances = [];
@@ -185,6 +186,21 @@ test("the badges count what needs you: sessions, open tasks, proposals waiting f
   const top = screen.getByRole("banner");
   expect(within(top).getByRole("link", { name: "2 need you" })).toHaveAttribute("href", "/sessions");
   await vi.waitFor(() => expect(document.title).toBe("(2) Sessions · Beacon"));
+});
+
+test("the need-you count is the server's true one when the list holds only the newest sessions", async () => {
+  // The page's list is capped; the tiles read the server's count, so the badge, the header and the
+  // tab title must agree with them.
+  routeFetch({
+    "GET /api/sessions": () => json(200, [session({ session_id: "a", status: "waiting", alerting: true })]),
+    "GET /api/sessions/stats": () => json(200, sessionStats({ alerting: 600, by_status: { working: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
+  });
+  renderWithProviders("/machines");
+
+  const nav = screen.getByRole("navigation", { name: "Main" });
+  expect(await within(nav).findByRole("link", { name: "Sessions 600 need you" })).toBeInTheDocument();
+  expect(within(screen.getByRole("banner")).getByRole("link", { name: "600 need you" })).toBeInTheDocument();
+  await vi.waitFor(() => expect(document.title).toBe("(600) Machines · Beacon"));
 });
 
 test("nothing to count shows no badge and no need-you pill", async () => {

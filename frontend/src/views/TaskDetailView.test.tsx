@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import type { TaskDetail } from "../api/client";
@@ -143,6 +143,83 @@ describe("Delete task…", () => {
     await user.click(within(dialog).getByRole("button", { name: "Delete task" }));
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("no task 't1'");
+  });
+});
+
+describe("Delete task…, the part after the click", () => {
+  const openConfirmation = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole("button", { name: /More actions for Round totals/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    return screen.findByRole("dialog", { name: "Delete Round totals?" });
+  };
+
+  test("Keep it closes the confirmation like Esc: the focus returns, and an earlier refusal is not shown again", async () => {
+    serve(held(), { "DELETE /api/tasks/t1": () => json(409, { detail: "refused", code: "task_held" }) });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+    const dialog = await openConfirmation(user);
+    await user.click(within(dialog).getByRole("button", { name: "Delete task" }));
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Keep it" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete Round totals?" })).not.toBeInTheDocument());
+    expect(screen.getByRole("menuitem", { name: "Delete task…" })).toHaveFocus();
+    await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
+    const again = await screen.findByRole("dialog", { name: "Delete Round totals?" });
+    expect(within(again).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("the task's own page never turns into 'No such task' while its delete is on its way", async () => {
+    // The server announces the delete on the stream before the DELETE answer arrives: the page
+    // reads the task again, gets 404, and must not flash the "No such task" screen.
+    let gone = false;
+    let answerDelete: (response: Response) => void = () => {};
+    serve({}, {
+      "GET /api/tasks/t1": () => (gone ? json(404, { detail: "no task 't1'" }) : json(200, task({ task_id: "t1", title: "Round totals", project_id: "p1" }))),
+      "DELETE /api/tasks/t1": () => new Promise<Response>((resolve) => (answerDelete = resolve)),
+    });
+    const user = userEvent.setup();
+    const { router } = renderWithProviders("/tasks/t1");
+    const dialog = await openConfirmation(user);
+    await user.click(within(dialog).getByRole("button", { name: "Delete task" }));
+
+    gone = true;
+    act(() => FakeEventSource.latest().emit("task", { type: "task", task_id: "t1" }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(screen.queryByText("No such task")).not.toBeInTheDocument();
+    expect(screen.queryByText("Could not refresh the task")).not.toBeInTheDocument();
+    await act(async () => answerDelete(json(204, null)));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/tasks"));
+  });
+
+  test("the deleted task is gone from the board at once, and Back does not return to its page", async () => {
+    let answerBoard: (response: Response) => void = () => {};
+    let deleted = false;
+    const board = [task({ task_id: "t1", title: "Round totals" }), task({ task_id: "t2", title: "Other task" })];
+    serve({}, {
+      "GET /api/tasks": () => (deleted ? new Promise<Response>((resolve) => (answerBoard = resolve)) : json(200, board)),
+      "DELETE /api/tasks/t1": () => {
+        deleted = true;
+        return json(204, null);
+      },
+    });
+    const user = userEvent.setup();
+    const { router } = renderWithProviders("/tasks");
+    await screen.findByText("Other task");
+    await act(() => router.navigate("/tasks/t1"));
+    const dialog = await openConfirmation(user);
+
+    await user.click(within(dialog).getByRole("button", { name: "Delete task" }));
+
+    // The board's own read is still on its way: what it shows now is the cache, which has lost the task.
+    await waitFor(() => expect(router.state.location.pathname).toBe("/tasks"));
+    expect(await screen.findByText("Other task")).toBeInTheDocument();
+    expect(screen.queryByText("Round totals")).not.toBeInTheDocument();
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/tasks");
+    answerBoard(json(200, [board[1]]));
   });
 });
 

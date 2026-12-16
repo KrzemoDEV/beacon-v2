@@ -17,8 +17,7 @@
  *   Markdown    .md (formatted untrusted text), .prose-clamped (cut a long one),
  *               .raw-text (the "Show raw text" disclosure), .md-text (a whole one on a page)
  *   States      [role="alert"]  red; .banner  a bordered alert box
- *   Copy        .copy  CopyButton: the button, its "Copied" note, the fallback;
- *               .id-line  IdLine: label, the ID (.copy-value, selects whole), the button
+ *   Copy        .copy  CopyButton: the button, its "Copied" note, the fallback
  *   A11y        :focus-visible draws the yellow focus ring; .visually-hidden  text for
  *               screen readers only
  *
@@ -443,17 +442,5 @@
   .copy-value {
     user-select: all;
     overflow-wrap: anywhere;
-  }
-  .id-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem 0.6rem;
-  }
-  .id-line .copy-value {
-    font-size: 0.875rem;
-    padding: 0.15rem 0.45rem;
-    color: var(--color-ink);
-    background: var(--color-ground);
   }
 }

@@ -122,11 +122,6 @@ function toolKind(name: string): EventKind {
   }
 }
 
-/** True for the kinds that are a tool call (they get a tool chip and a verb). */
-export function isToolKind(kind: EventKind): boolean {
-  return ["command", "file", "search", "web", "agent", "mcp", "skill", "tool"].includes(kind);
-}
-
 // --- the description ------------------------------------------------------------
 
 export type EventDescription = {

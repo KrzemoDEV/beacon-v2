@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { api, type TaskDetail } from "../../api/client";
-import { deleteRefusal, taskKey, useRefreshTasks } from "../../tasks";
+import { api, type TaskDetail, type TaskSummary } from "../../api/client";
+import { deleteRefusal, deleteTaskKey, taskKey, tasksKey, useRefreshTasks } from "../../tasks";
 import { useIsMobile } from "../../useIsMobile";
 import { XIcon } from "../icons";
 import { Button, MenuItem, ResponsiveOverlay } from "../ui";
@@ -21,10 +21,16 @@ export function DeleteTaskItem({ task }: { task: TaskDetail }) {
   const [open, setOpen] = useState(false);
 
   const remove = useMutation({
+    mutationKey: deleteTaskKey(task.task_id),
     mutationFn: () => api.deleteTask(task.task_id),
     onSuccess: async () => {
-      await navigate("/tasks");
-      // Dropped, not refetched: the task is gone and a read would only answer 404.
+      // The task is gone: stop reading it (a read would only answer 404) and take it off the board
+      // now, so a card for it is not on screen, clickable, until the board is read again.
+      await queryClient.cancelQueries({ queryKey: taskKey(task.task_id) });
+      queryClient.setQueryData<TaskSummary[]>(tasksKey, (board) => board?.filter((t) => t.task_id !== task.task_id));
+      // Replacing the entry: Back must not return to the page of a task that no longer exists.
+      await navigate("/tasks", { replace: true });
+      // Dropped, not refetched, for the same reason.
       queryClient.removeQueries({ queryKey: taskKey(task.task_id) });
       await refresh();
     },
@@ -53,7 +59,7 @@ export function DeleteTaskItem({ task }: { task: TaskDetail }) {
         />
       )}
     >
-      {() => (
+      {({ close }) => (
         <div className="tk-confirm">
           <p>
             The task goes from the board with its attempts, tool grants, execution specs and review drafts. The audit
@@ -68,7 +74,7 @@ export function DeleteTaskItem({ task }: { task: TaskDetail }) {
             <Button variant="destructive" size={size} icon={<XIcon />} loading={remove.isPending} onClick={() => remove.mutate()}>
               Delete task
             </Button>
-            <Button variant="ghost" size={size} onClick={() => setOpen(false)}>
+            <Button variant="ghost" size={size} onClick={() => close()}>
               Keep it
             </Button>
           </div>

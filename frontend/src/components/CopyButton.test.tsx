@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, vi } from "vitest";
 import { stubViewport } from "../test/viewport";
-import { CopyButton, IdLine } from "./CopyButton";
+import { CopyButton } from "./CopyButton";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -14,7 +14,7 @@ const ID = "01a25288-09e2-7551-a1c0-da5be035e8f2";
 
 test("copies the whole ID and says so, keeping the button's name", async () => {
   const user = userEvent.setup();
-  render(<IdLine label="Session ID" value={ID} />);
+  render(<CopyButton value={ID} what="session ID" />);
 
   await user.click(screen.getByRole("button", { name: "Copy session ID" }));
 

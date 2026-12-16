@@ -110,17 +110,3 @@ export function CopyButton({
     </span>
   );
 }
-
-/**
- * An ID in full with its copy button and a small label ("SESSION ID"), for the
- * head of the page the ID belongs to.
- */
-export function IdLine({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="id-line">
-      <span className="kicker">{label}</span>
-      <code className="copy-value">{value}</code>
-      <CopyButton value={value} what={label.charAt(0).toLowerCase() + label.slice(1)} />
-    </div>
-  );
-}

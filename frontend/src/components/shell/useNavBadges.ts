@@ -1,5 +1,6 @@
 import { useLedgerHealth } from "../../ledger";
 import { useSessions } from "../../queries";
+import { useSessionStats } from "../../sessionQueries";
 import { openTaskCount, useTaskCounts } from "../../tasks";
 import type { NavBadge } from "./NavItem";
 
@@ -14,7 +15,11 @@ import type { NavBadge } from "./NavItem";
  * is no second request.
  */
 export function useNavBadges(): { badges: Partial<Record<string, NavBadge>>; alerting: number } {
-  const alerting = useSessions().data?.filter((s) => s.alerting).length ?? 0;
+  // The server's count (the KPI "Needs you" reads it too): the list is capped at the newest
+  // sessions, so counting it undercounts a large fleet. Its own count stands in until the first
+  // answer.
+  const listed = useSessions().data?.filter((s) => s.alerting).length ?? 0;
+  const alerting = useSessionStats().data?.alerting ?? listed;
   const counts = useTaskCounts().data;
   const open = counts ? openTaskCount(counts.by_status) : 0;
   const pending = useLedgerHealth().data?.pending_reviews ?? 0;

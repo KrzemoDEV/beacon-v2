@@ -55,7 +55,7 @@ export function BoardView() {
   }
 
   return (
-    <div className="sess-board">
+    <div className="sess-board" data-focus-home tabIndex={-1}>
       {query.error && (
         <PageError
           title="Could not load sessions"

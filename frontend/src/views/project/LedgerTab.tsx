@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import type { LedgerEntryIn } from "../../api/ledger";
 import { ListIcon, LockIcon, PlusIcon } from "../../components/icons";
@@ -18,6 +18,7 @@ import {
   typesOf,
 } from "../../components/project/ledgerView";
 import { PageError } from "../../components/shell/PageError";
+import { useKeepFocusWhenRemoved } from "../../components/useKeepFocus";
 import { Button, Card, EmptyState, SearchField, Select, SegmentedTabs, Skeleton } from "../../components/ui";
 import { useLedgerCounts, useLedgerCurrent, useLedgerEntries, useLedgerTargets } from "../../ledger";
 import { useIsMobile } from "../../useIsMobile";
@@ -36,6 +37,30 @@ const INITIAL_TYPE: Record<TypeTab, LedgerEntryIn["type"]> = {
   status: "status",
   checkpoints: "finding",
 };
+
+/**
+ * A button that clears a filter and goes away with it ("Clear search", "Show everything"): the
+ * focus goes back to the ledger (`data-focus-home`) instead of the top of the page.
+ */
+function ClearButton({
+  size,
+  variant,
+  onClick,
+  children,
+}: {
+  size: "sm" | "lg";
+  variant?: "ghost";
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  useKeepFocusWhenRemoved(button);
+  return (
+    <Button ref={button} size={size} variant={variant} onClick={onClick}>
+      {children}
+    </Button>
+  );
+}
 
 /**
  * The project's ledger, newest first, a page at a time. The type tabs, the status and the search
@@ -104,6 +129,12 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
       ? tabCount(counts.data, tab, showDecided ? "all" : "any_status")
       : tabCount(counts.data, tab, status);
   const matchText = `${matches}${!matched && listed.hasNextPage ? "+" : ""} ${matches === 1 ? "match" : "matches"}`;
+
+  const searching = Boolean(q) && !listed.isPending;
+  function clearSearch() {
+    setTyped("");
+    change({ q: null });
+  }
 
   function search(event: FormEvent) {
     event.preventDefault();
@@ -190,7 +221,7 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
   );
 
   return (
-    <div className="proj-ledger">
+    <div className="proj-ledger" data-focus-home tabIndex={-1}>
       {phone ? (
         <>
           <div className="proj-toolbar">
@@ -217,14 +248,16 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
         </>
       )}
 
-      {q && !listed.isPending && (
+      {/* The status is on the page before there is a search to report, so its text is announced
+          when it arrives; "Clear search" is outside it (a button is not part of the announcement). */}
+      <div className="proj-search-status" data-idle={!searching || undefined}>
         <p className="proj-muted" role="status">
-          {matchText} for “{q}” ·{" "}
-          <Button variant="ghost" size={phone ? "lg" : "sm"} onClick={() => { setTyped(""); change({ q: null }); }}>
-            Clear search
-          </Button>
+          {searching && `${matchText} for “${q}”`}
         </p>
-      )}
+        {searching && <ClearButton variant="ghost" size={phone ? "lg" : "sm"} onClick={clearSearch}>
+            Clear search
+          </ClearButton>}
+      </div>
 
       {counts.error && (
         <PageError title="Could not load the counts" tone="waiting" error={counts.error} onRetry={() => void counts.refetch()}>
@@ -250,7 +283,7 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
             live
             title={q ? `Nothing matches “${q}”` : "No entries match these filters"}
             actions={
-              <Button
+              <ClearButton
                 size={phone ? "lg" : "sm"}
                 onClick={() => {
                   setTyped("");
@@ -258,7 +291,7 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
                 }}
               >
                 {q ? "Clear search" : "Show everything"}
-              </Button>
+              </ClearButton>
             }
           >
             {q ? "The search reads summaries and texts of the log; live status entries are not searched." : "Change the type or the status to see more of the ledger."}

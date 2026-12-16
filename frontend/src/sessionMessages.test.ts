@@ -47,3 +47,8 @@ test("Reply is blocked for the reason, in words", () => {
   expect(blockedReason("directives_off", "claude-code")).toMatch(/switched off/);
   expect(blockedReason("tool_unsupported", "codex")).toContain("codex");
 });
+
+test("a refusal for a session whose tool is not known does not leave a gap where the tool goes", () => {
+  // A task's page names a session the capped list does not hold: it has no tool to name.
+  expect(blockedReason("tool_unsupported", "")).toBe("Beacon cannot send text to this session.");
+});

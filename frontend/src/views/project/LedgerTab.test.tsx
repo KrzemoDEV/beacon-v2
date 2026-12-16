@@ -276,6 +276,47 @@ test("a search with no match says so and offers to clear it", async () => {
   expect(screen.getAllByRole("button", { name: "Clear search" }).length).toBeGreaterThan(0);
 });
 
+test("the buttons that clear a filter leave the focus on the ledger when they go with it", async () => {
+  serveProject({ entries: [finding(1)] });
+  renderWithProviders(`${LEDGER}&q=zzzz`);
+  await screen.findByText("Nothing matches “zzzz”");
+  const clear = screen.getAllByRole("button", { name: "Clear search" });
+
+  clear[0]!.focus();
+  await userEvent.click(clear[0]!);
+
+  await screen.findByText("Finding 1");
+  expect(clear[0]).not.toBeInTheDocument();
+  await waitFor(() => expect(document.querySelector(".proj-ledger")).toHaveFocus());
+});
+
+test("Show everything, on a filter that matches nothing, leaves the focus on the ledger", async () => {
+  serveProject({ entries: [], counts: counts({ finding: { all: 1, any_status: 1 } }) });
+  renderWithProviders(`${LEDGER}&type=decisions`);
+  const everything = await screen.findByRole("button", { name: "Show everything" });
+
+  await userEvent.click(everything);
+
+  expect(everything).not.toBeInTheDocument();
+  await waitFor(() => expect(document.querySelector(".proj-ledger")).toHaveFocus());
+});
+
+test("the search status is a live region that is there before it has anything to say", async () => {
+  serveProject({ entries: [finding(1, { summary: "Pool leak" })] });
+  renderWithProviders(LEDGER);
+  await screen.findByText("Pool leak");
+  // Present and empty: a status inserted together with its text is not announced.
+  const ledger = within(document.querySelector<HTMLElement>(".proj-ledger")!);
+  const region = ledger.getByRole("status");
+  expect(region).toBeEmptyDOMElement();
+
+  await userEvent.type(screen.getByRole("searchbox", { name: "Search the ledger" }), "pool{Enter}");
+
+  await waitFor(() => expect(region).toHaveTextContent(/ for “pool”/));
+  expect(ledger.getByRole("status")).toBe(region);
+  expect(within(region).queryByRole("button")).toBeNull();
+});
+
 test("a ledger with no entries says what to do and offers the one yellow action", async () => {
   serveProject({ entries: [], counts: counts({}) });
   renderWithProviders(LEDGER);

@@ -34,6 +34,18 @@
   line-height: 1.45;
   color: var(--color-ink-muted);
 }
+/* The ledger's search status: the live region and "Clear search" beside it. With no search the
+   region is empty but still there (so its text is announced when it comes); taken out of the grid
+   flow it then leaves no gap. It stays in the accessibility tree, which `hidden` would not. */
+.proj-search-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.proj-search-status[data-idle] {
+  position: absolute;
+}
 .proj-hint {
   margin: 0;
   font-size: var(--text-sm);

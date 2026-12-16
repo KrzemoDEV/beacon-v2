@@ -1,10 +1,13 @@
+import { useRef, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { SessionStatus, SessionSummary, TaskSummary } from "../../api/client";
 import { useFilteredSessions } from "../../sessionQueries";
-import { STATUS_ORDER, ago, messageLine, type SessionCounts } from "../../sessions";
+import { STATUS_ORDER, ago, listName, messageLine, type SessionCounts } from "../../sessions";
+import { FilteredListError } from "./FilteredListError";
+import { useKeepFocusWhenRemoved } from "../useKeepFocus";
 import { useUrlChoice } from "./useUrlChoice";
 import { PulseIcon } from "../icons";
-import { Button, EmptyState, LinkButton, SectionHeader, SegmentedTabs, type SegmentedItem } from "../ui";
+import { Button, EmptyState, LinkButton, SectionHeader, SegmentedTabs, Skeleton, type SegmentedItem } from "../ui";
 import { SessionSection } from "./SessionSection";
 import {
   AckButton,
@@ -81,9 +84,19 @@ export function SessionMonitor({
   const total = stats ? STATUS_ORDER.reduce((sum, status) => sum + stats.by_status[status], 0) : 0;
   const capped = total > sessions.length;
   const status = tab === "all" ? undefined : tab;
-  const remote = useFilteredSessions({ status, machine: machine ?? undefined }, capped && (status !== undefined || machine !== null));
+  const filter = { status, machine: machine ?? undefined };
+  const filtered = capped && (status !== undefined || machine !== null);
+  const remote = useFilteredSessions(filter, filtered);
   const local = status === undefined ? sessions : sessions.filter((s) => s.status === status);
   const shown = capped && remote.data ? remote.data : local;
+  // The partial list the page holds must not pass for the server's: say that it is still coming,
+  // or that it could not be read (the machine may be unknown, the database down).
+  const loading = filtered && remote.isPending;
+  const problem = filtered && remote.error && (
+    <div className="sess-body">
+      <FilteredListError filter={filter} remote={remote} partial={shown.length > 0} />
+    </div>
+  );
 
   return (
     <SessionSection
@@ -98,48 +111,58 @@ export function SessionMonitor({
         />
       }
       after={
-        shown.length === 0 ? (
-          <div className="sess-body">
-            <MonitorEmpty
-              tab={tab}
-              machine={machine}
-              anySessions={sessions.length > 0 || total > 0}
-              onShowAll={() => setTab("all")}
-              onShowAllMachines={onShowAllMachines}
-            />
-          </div>
-        ) : (
-          <div
-            className="sess-table-wrap"
-            onMouseEnter={() => onPointerOver(true)}
-            onMouseLeave={() => onPointerOver(false)}
-          >
-            <table className="sess-table">
-              <caption className="visually-hidden">Sessions, newest activity first</caption>
-              <thead>
-                <tr>
-                  <th scope="col">State · seen</th>
-                  <th scope="col">Machine · project</th>
-                  <th scope="col">Last message · task</th>
-                  <th scope="col">
-                    <span className="visually-hidden">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((s) => (
-                  <SessionRow
-                    key={s.session_id}
-                    session={s}
-                    task={tasks.get(s.session_id)}
-                    slug={s.project_id ? slugs.get(s.project_id) : undefined}
-                    now={now}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
+        <>
+          {problem}
+          {loading ? (
+            <div className="sess-body">
+              <Skeleton kind="row" count={4} label={`Loading the ${listName(filter)}`} />
+            </div>
+          ) : shown.length > 0 ? (
+            <div
+              className="sess-table-wrap"
+              onMouseEnter={() => onPointerOver(true)}
+              onMouseLeave={() => onPointerOver(false)}
+            >
+              <table className="sess-table">
+                <caption className="visually-hidden">Sessions, newest activity first</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">State · seen</th>
+                    <th scope="col">Machine · project</th>
+                    <th scope="col">Last message · task</th>
+                    <th scope="col">
+                      <span className="visually-hidden">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((s) => (
+                    <SessionRow
+                      key={s.session_id}
+                      session={s}
+                      task={tasks.get(s.session_id)}
+                      slug={s.project_id ? slugs.get(s.project_id) : undefined}
+                      now={now}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            // An unread list is not an empty one: the error above says what happened.
+            !problem && (
+              <div className="sess-body">
+                <MonitorEmpty
+                  tab={tab}
+                  machine={machine}
+                  anySessions={sessions.length > 0 || total > 0}
+                  onShowAll={() => setTab("all")}
+                  onShowAllMachines={onShowAllMachines}
+                />
+              </div>
+            )
+          )}
+        </>
       }
     >
       <div className="sess-monitor-bar">
@@ -170,9 +193,7 @@ function MonitorEmpty({
         live
         title={`No sessions on ${machine}`}
         actions={
-          <Button size="sm" onClick={onShowAllMachines}>
-            Show all machines
-          </Button>
+          <ClearButton onClick={onShowAllMachines}>Show all machines</ClearButton>
         }
       >
         A session on this machine shows here once it reports from a project&rsquo;s repository.
@@ -201,13 +222,25 @@ function MonitorEmpty({
       live
       title={tab === "all" ? "No sessions" : `No ${tab} sessions`}
       actions={
-        <Button size="sm" onClick={onShowAll}>
-          Show all sessions
-        </Button>
+        <ClearButton onClick={onShowAll}>Show all sessions</ClearButton>
       }
     >
       Sessions show here when they are {tab === "all" ? "reporting" : tab}.
     </EmptyState>
+  );
+}
+
+/**
+ * A button of an empty state that removes the empty state when used ("Show all sessions"): the
+ * focus goes back to the board (`data-focus-home`) instead of the top of the page.
+ */
+function ClearButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useKeepFocusWhenRemoved(button);
+  return (
+    <Button ref={button} size="sm" onClick={onClick}>
+      {children}
+    </Button>
   );
 }
 

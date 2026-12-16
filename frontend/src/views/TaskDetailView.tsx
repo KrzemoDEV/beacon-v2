@@ -18,7 +18,7 @@ import { BackLink, Callout, Card, EmptyState, LinkButton, Skeleton } from "../co
 import { useProjects, useSessions } from "../queries";
 import { safeHttpUrl } from "../reviews";
 import { ago } from "../sessions";
-import { useNow, useTask, useTaskAssignments } from "../tasks";
+import { useIsDeleting, useNow, useTask, useTaskAssignments } from "../tasks";
 import { useIsMobile } from "../useIsMobile";
 
 /**
@@ -33,8 +33,11 @@ export function TaskDetailView() {
   const query = useTask(taskId);
   const mobile = useIsMobile();
   const back = <BackLink to="/tasks">{mobile ? "Tasks" : "All tasks"}</BackLink>;
+  // The 404 of a task that is being deleted from this very page is the delete at work: the page is
+  // about to leave, so it neither says "No such task" nor that the refresh failed.
+  const deleting = useIsDeleting(taskId);
 
-  if (query.error instanceof ApiError && query.error.status === 404) {
+  if (query.error instanceof ApiError && query.error.status === 404 && !deleting) {
     return (
       <div className="tk-detail">
         {back}
@@ -68,7 +71,7 @@ export function TaskDetailView() {
   return (
     <div className="tk-detail" data-focus-home tabIndex={-1}>
       {back}
-      {query.error && (
+      {query.error && !deleting && (
         <PageError title="Could not refresh the task" error={query.error} tone="waiting" onRetry={() => void query.refetch()}>
           What is shown may be old.
         </PageError>

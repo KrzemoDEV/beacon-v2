@@ -181,6 +181,10 @@
   font: 600 var(--text-sm) / 1 var(--font-sans);
   color: var(--color-ink-muted);
 }
+.mach-sessions-note {
+  font-weight: 400;
+  color: var(--color-ink-muted);
+}
 /* A machine with sessions links to the board filtered to it. */
 a.mach-sessions {
   min-height: 32px;
@@ -456,6 +460,16 @@ a.mach-sessions:hover {
   }
   a.mach-sessions {
     min-height: 44px;
+  }
+  /* The note goes under the count, so the three controls still fit one line at 320 px. */
+  .mach-sessions-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    line-height: 1.1;
+  }
+  .mach-sessions-note {
+    font-size: var(--text-xs);
   }
   .mach-row,
   .mach-revoked {

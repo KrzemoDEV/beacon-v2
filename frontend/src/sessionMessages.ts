@@ -101,11 +101,14 @@ export function deliveryHint(status: SessionStatus | undefined): string {
   }
 }
 
-/** Why Reply is off (`SessionDetail.reply_blocked`), as a sentence. */
+/**
+ * Why Reply is off (`SessionDetail.reply_blocked`), as a sentence. `tool` is "" for a session the
+ * page does not hold (a task's page names one that has dropped out of the capped list).
+ */
 export function blockedReason(blocked: ReplyBlocked, tool: string): string {
   return blocked === "directives_off"
     ? "Replies to sessions are switched off in this Beacon."
-    : `Beacon cannot send text to a ${tool} session.`;
+    : `Beacon cannot send text to ${tool ? `a ${tool}` : "this"} session.`;
 }
 
 /**

@@ -24,7 +24,6 @@ export type MemoryExclusion = MemoryChunk["excluded"][number];
 export type MemoryChunkDetail = components["schemas"]["ChunkDetail"];
 export type MemorySource = components["schemas"]["SourceOut"];
 export type MemorySearch = components["schemas"]["MemorySearchOut"];
-export type MemoryHit = components["schemas"]["MemoryHitOut"];
 
 /** The memory list's filters as the query string carries them (`since`: an ISO time). */
 export interface MemoryQuery {

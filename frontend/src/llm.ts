@@ -3,7 +3,6 @@ import { llmApi, type LlmWindow } from "./api/llm";
 
 // Everything under ["llm"]. Nothing here is fed by the live stream: Phoenix is
 // polled only when the tab opens or "Refresh" is pressed.
-export const llmKey = ["llm"] as const;
 export const llmStatusKey = ["llm", "status"] as const;
 export const llmSummaryKey = (window: LlmWindow) => ["llm", "summary", window] as const;
 export const llmCallsKey = ["llm", "calls"] as const;
