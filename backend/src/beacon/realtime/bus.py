@@ -249,9 +249,16 @@ class Listener:
         try:
             await self._listen()
         finally:
-            # A follower sleeps between runs: end it with the listener.
-            for task in list(self._follow_tasks):
-                task.cancel()
+            await self._stop_work()
+
+    async def _stop_work(self) -> None:
+        """End the rehydrations and follower runs still going, and wait until they have let go
+        of their database sessions: the app disposes its engine right after, and a connection
+        still checked out then is never closed (the garbage collector reports it later)."""
+        work = [*self._tasks, *self._follow_tasks]
+        for task in work:
+            task.cancel()
+        await asyncio.gather(*work, return_exceptions=True)
 
     async def _listen(self) -> None:
         delay = 1.0

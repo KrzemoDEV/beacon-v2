@@ -9,6 +9,7 @@ import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -222,6 +223,10 @@ def test_a_failing_rehydrator_is_logged_and_the_listener_keeps_working(
             await notify(db, "after", {"n": 1})
             await db.commit()
         assert await b.next() == {"type": "after", "n": 1}  # still alive
+        # The rehydration runs as a task of its own, and the listener ends what is still
+        # going when it stops: let it finish (and log) first.
+        while b.listener._tasks:
+            await asyncio.wait(set(b.listener._tasks), timeout=5)
 
     rehydrators["boom_kind"] = boom
     try:
@@ -367,6 +372,53 @@ def test_followers_end_with_the_listener(settings: Settings) -> None:
             followers.pop("tick")
 
     assert asyncio.run(scenario())
+
+
+def test_work_in_flight_is_finished_before_the_listener_stops(settings: Settings) -> None:
+    """A rehydration or a follower run holds a pooled connection while it reads. The listener
+    ends such work and waits for it, so the app can dispose its engine with nothing checked
+    out (a connection left behind is closed by the garbage collector much later, as a
+    ResourceWarning in whichever test happens to be running)."""
+
+    async def scenario() -> tuple[int, int]:
+        reading = 0
+        both = asyncio.Event()
+
+        async def read_forever(db: AsyncSession, *_: object) -> Message:
+            nonlocal reading
+            await db.execute(text("SELECT 1"))  # checks a connection out
+            reading += 1
+            if reading == 2:
+                both.set()
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        engine = create_engine(settings.database_url)
+        publisher_engine = create_engine(settings.database_url)
+        listener = Listener(settings.database_url, Hub(), create_session_factory(engine), settings)
+        rehydrators["stuck_big"] = read_forever
+        followers["stuck_small"] = read_forever
+        task = asyncio.create_task(listener.run())
+        try:
+            await asyncio.wait_for(listener.connected.wait(), timeout=5)
+            async with create_session_factory(publisher_engine)() as db:
+                await notify(db, "stuck_small", {"n": 1})
+                await notify(db, "stuck_big", {"blob": "x" * 9000}, ref="r1")
+                await db.commit()
+            await asyncio.wait_for(both.wait(), timeout=5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            # Checked at once, before anything else gets a turn to finish it.
+            pool: Any = engine.pool
+            return pool.checkedout(), len(listener._tasks) + len(listener._follow_tasks)
+        finally:
+            rehydrators.pop("stuck_big")
+            followers.pop("stuck_small")
+            await engine.dispose()
+            await publisher_engine.dispose()
+
+    assert asyncio.run(scenario()) == (0, 0)
 
 
 def _assign(client: TestClient, remote: str) -> None:
