@@ -95,9 +95,9 @@ source = ["beacon"]
 branch = true
 
 [tool.coverage.report]
-# The floor is the measured total (85.4 % on 2026-12-16) minus one point. Raise it as the
+# The floor is the measured total (89.8 % on 2026-12-16) minus one point. Raise it as the
 # total rises; a pull request that lowers coverage says why. Aim: security, domain, ledger and
 # board >= 90 %, the rest >= 80 % (.ai/rules/testing.md).
-fail_under = 84
+fail_under = 88
 show_missing = true
 skip_covered = true

@@ -5,34 +5,44 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.models import AgentAction, Machine
-from tests.conftest import post_event
+from tests.conftest import enroll_machine, post_event
 
 SESSION = "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c"
 
 
-async def _seed(settings: Settings, machine_name: str) -> None:
+async def _seed(settings: Settings, machine_name: str, *, enrolled: bool = False) -> None:
+    """A finished start_session action for SESSION on ``machine_name``: an already enrolled
+    machine (``enrolled``) or one made here."""
     engine = create_engine(settings.database_url)
     try:
         async with create_session_factory(engine)() as db:
             now = datetime.now(UTC)
-            db.add(
-                Machine(
-                    machine_id="m1",
-                    name=machine_name,
-                    token_hash="x",
-                    enrolled_at=now,
-                    agent_enabled=True,
+            if enrolled:
+                machine_id = await db.scalar(
+                    select(Machine.machine_id).where(Machine.name == machine_name)
                 )
-            )
-            await db.flush()
+                assert machine_id is not None
+            else:
+                machine_id = "m1"
+                db.add(
+                    Machine(
+                        machine_id=machine_id,
+                        name=machine_name,
+                        token_hash="x",
+                        enrolled_at=now,
+                        agent_enabled=True,
+                    )
+                )
+                await db.flush()
             db.add(
                 AgentAction(
                     action_id="9b1e4c2d-7a3f-4e8b-8c9d-0e1f2a3b4c5d",
-                    machine_id="m1",
+                    machine_id=machine_id,
                     kind="start_session",
                     params={"mode": "headless", "cwd": "/w", "prompt": "x"},
                     params_digest="d",
@@ -53,7 +63,10 @@ async def _seed(settings: Settings, machine_name: str) -> None:
 def test_a_session_from_the_agents_machine_is_started_by_beacon(
     user_client: TestClient, settings: Settings
 ) -> None:
-    asyncio.run(_seed(settings, "studio"))
+    # post_event reports with the enrolled machine's own token (the shared secret may not
+    # speak for an enrolled name).
+    enroll_machine(user_client, "studio")
+    asyncio.run(_seed(settings, "studio", enrolled=True))
     post_event(user_client, machine="studio", session_id=SESSION, hook_event_name="SessionStart")
     post_event(user_client, machine="studio", session_id="human-session")
     sessions = {s["session_id"]: s for s in user_client.get("/api/sessions").json()}
