@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 # Lock files and the generated API schema carry maintainer e-mail addresses of third parties.
-GENERATED=(':!*package-lock.json' ':!*uv.lock' ':!frontend/src/api/openapi.json')
+GENERATED=(':!scripts/public-repo-scan.sh' ':!*package-lock.json' ':!*uv.lock' ':!frontend/src/api/openapi.json')
 
 failed=0
 # scan <title> <extended regex> <allow regex for "path:line:match" lines, or ''>
