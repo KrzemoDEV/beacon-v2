@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon import audit
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
+from beacon.db import sqlstate, violated_constraint
 from beacon.domain.remotes import normalize_remote
 from beacon.domain.status import (
     MAX_STALE_AFTER_SECONDS,
@@ -126,14 +127,6 @@ def _check_kb_path(kb_path: str | None) -> None:
         raise Invalid(f"kb_path {kb_path!r} is not a relative page path")
 
 
-def _violated(err: IntegrityError) -> str | None:
-    """The name of the constraint a refused write broke. SQLAlchemy wraps
-    the driver's error (``orig``), which chains asyncpg's own (``__cause__``);
-    that one names the constraint."""
-    driver_error = err.orig.__cause__ if err.orig is not None else None
-    return getattr(driver_error, "constraint_name", None)
-
-
 # How long project create and delete wait for any one lock (and, in total,
 # for their partition DDL's table locks) before they give up.
 LOCK_WAIT_SECONDS = 3
@@ -143,11 +136,12 @@ LOCK_NOT_AVAILABLE = "55P03"
 _BUSY = {LOCK_NOT_AVAILABLE, "40P01"}
 
 
-def sqlstate(err: DBAPIError) -> str | None:
-    """The SQLSTATE of a failed statement (see ``_violated`` for where the
-    driver's error is)."""
-    driver_error = err.orig.__cause__ if err.orig is not None else None
-    return getattr(driver_error, "sqlstate", None)
+def busy() -> Conflict:
+    """The refusal of a project change that could not get its locks in time."""
+    return Conflict(
+        "the project is busy (another request is using it); try again in a moment",
+        code="project_busy",
+    )
 
 
 @asynccontextmanager
@@ -161,10 +155,7 @@ async def _bounded_lock_waits(db: AsyncSession) -> AsyncIterator[None]:
     except DBAPIError as err:
         if sqlstate(err) not in _BUSY:
             raise
-        raise Conflict(
-            "the project is busy (another request is using it); try again in a moment",
-            code="project_busy",
-        ) from None
+        raise busy() from None
     await db.execute(text("SET LOCAL lock_timeout = DEFAULT"))
 
 
@@ -480,7 +471,7 @@ async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: st
                 )
                 await db.flush()
         except IntegrityError as err:
-            if _violated(err) != "pk_project_repos":
+            if violated_constraint(err) != "pk_project_repos":
                 raise
             # The other request committed, so this read sees its owner.
             owner = await db.scalar(

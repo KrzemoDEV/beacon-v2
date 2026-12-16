@@ -1,6 +1,7 @@
 """Database engine and the declarative base for ORM models."""
 
 from sqlalchemy import MetaData, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -54,3 +55,19 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
     # instead of being refreshed lazily. Lazy refresh would need a database
     # round trip, which async SQLAlchemy cannot do implicitly.
     return async_sessionmaker(engine, expire_on_commit=False)
+
+
+def _driver_error(err: DBAPIError) -> BaseException | None:
+    # SQLAlchemy wraps the driver's error (``orig``), which chains asyncpg's
+    # own (``__cause__``); that one carries the details.
+    return err.orig.__cause__ if err.orig is not None else None
+
+
+def violated_constraint(err: IntegrityError) -> str | None:
+    """The name of the constraint a refused write broke."""
+    return getattr(_driver_error(err), "constraint_name", None)
+
+
+def sqlstate(err: DBAPIError) -> str | None:
+    """The SQLSTATE of a failed statement ("55P03": a lock not granted in time)."""
+    return getattr(_driver_error(err), "sqlstate", None)

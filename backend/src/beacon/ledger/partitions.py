@@ -23,10 +23,11 @@ the one that covers ``project_id`` in ``FOR VALUES IN (...)``.
 parent table until the transaction commits, briefly blocking reads of every
 project's ledger (a drop also locks ``projects``, for the foreign key). A
 request waiting for such a lock makes every later reader queue behind it,
-so the project listeners take their table locks first, in short tries with
-pauses between them (``_lock_for_ddl``), and give up after
-``projects.LOCK_WAIT_SECONDS``. Nothing on the append path does DDL except
-the very first append to a project that predates the ledger.
+so every creation and drop takes its table locks first, in short tries
+with pauses between them (``_lock_for_ddl``), and gives up after
+``projects.LOCK_WAIT_SECONDS`` (409 ``project_busy``). Nothing on the append
+path does DDL except the very first append to a project that predates the
+ledger, and that one waits the same way.
 """
 
 import asyncio
@@ -42,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, projects
 from beacon.auth.principals import SYSTEM
+from beacon.db import sqlstate
 from beacon.models import LedgerCounter, Project
 
 log = logging.getLogger(__name__)
@@ -104,7 +106,7 @@ async def _lock_for_ddl(db: AsyncSession, statements: tuple[str, ...]) -> None:
     slow job's read would stall every hook from every machine. So each try
     waits ``LOCK_TRY`` at most (a savepoint undoes a failed one), with a
     pause between tries, until ``projects.LOCK_WAIT_SECONDS`` have passed;
-    then the last refusal is raised (the caller answers 409).
+    then it is a 409 ``project_busy``.
     """
     previous = await db.scalar(text("SELECT current_setting('lock_timeout')"))
     deadline = monotonic() + projects.LOCK_WAIT_SECONDS
@@ -117,10 +119,10 @@ async def _lock_for_ddl(db: AsyncSession, statements: tuple[str, ...]) -> None:
                     await db.execute(text(statement))
             break
         except DBAPIError as err:
-            if projects.sqlstate(err) != projects.LOCK_NOT_AVAILABLE:
+            if sqlstate(err) != projects.LOCK_NOT_AVAILABLE:
                 raise
             if monotonic() >= deadline:
-                raise
+                raise projects.busy() from None
         await asyncio.sleep(LOCK_PAUSE_SECONDS)
     await db.execute(text("SELECT set_config('lock_timeout', :t, true)"), {"t": previous})
 
@@ -132,7 +134,10 @@ async def _exists(db: AsyncSession, name: str) -> bool:
 
 async def ensure_project_partitions(db: AsyncSession, project_id: str) -> int:
     """Create the project's counter row and partitions if missing; returns
-    its partition number. Idempotent, and safe to run concurrently."""
+    its partition number. Idempotent, and safe to run concurrently. The
+    DDL's table locks are waited for as ``_lock_for_ddl`` does (409
+    ``project_busy`` past ``projects.LOCK_WAIT_SECONDS``): this also runs
+    at a project's first append, which must not stall the hooks."""
     # Serialise creators of the same project (two first appends at once):
     # CREATE TABLE IF NOT EXISTS is not safe against a concurrent CREATE of
     # the same name. The lock is released at commit.
@@ -151,7 +156,14 @@ async def ensure_project_partitions(db: AsyncSession, project_id: str) -> int:
         select(LedgerCounter.partition_no).where(LedgerCounter.project_id == project_id)
     )
     assert partition_no is not None
-    for parent, name in zip(PARENTS, project_partition_names(partition_no), strict=True):
+    missing = [
+        (parent, name)
+        for parent, name in zip(PARENTS, project_partition_names(partition_no), strict=True)
+        if not await _exists(db, name)
+    ]
+    if missing:
+        await _lock_for_ddl(db, CREATE_LOCKS)
+    for parent, name in missing:
         await _run_ddl(
             db,
             "CREATE TABLE IF NOT EXISTS %I PARTITION OF %I FOR VALUES IN (%L)",
@@ -344,7 +356,6 @@ async def maintain(
 
 @projects.on_created
 async def _on_project_created(db: AsyncSession, project: Project) -> None:
-    await _lock_for_ddl(db, CREATE_LOCKS)
     await ensure_project_partitions(db, project.project_id)
 
 

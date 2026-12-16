@@ -33,6 +33,7 @@ from beacon.auth.principals import SYSTEM, Principal
 from beacon.board import branches, directives, grants, messages
 from beacon.clock import utcnow
 from beacon.config import Settings
+from beacon.db import violated_constraint
 from beacon.domain import criteria
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.remotes import MAX_LENGTH as MAX_REMOTE
@@ -435,8 +436,17 @@ async def _insert_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Ta
         created_by_id=actor.id,
         **branches.columns(branch),
     )
-    db.add(task)
-    await db.flush()
+    try:
+        # A savepoint, so the one refusal below leaves the transaction usable.
+        async with db.begin_nested():
+            db.add(task)
+            await db.flush()
+    except IntegrityError as err:
+        if violated_constraint(err) != "fk_tasks_project_id_projects":
+            raise
+        # The project was deleted after check_project read it: the same
+        # refusal as one moment later.
+        raise NotFound(f"no project {spec.project_id!r}") from None
     return task
 
 

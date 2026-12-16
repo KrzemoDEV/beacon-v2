@@ -974,7 +974,8 @@ sessions). It is refused while the project has unfinished tasks (409 `project_ha
 cancel or finish them first), since a task without a project could be assigned anywhere. Create and
 delete change the ledger's partitions, which needs short exclusive locks on `projects` and the
 ledger; they wait at most 3 s for them (without making other requests queue behind the wait) and
-otherwise answer 409 `project_busy`, so try again a moment later.
+otherwise answer 409 `project_busy`, so try again a moment later. So does the first ledger append
+to a project that has no partitions yet (one Beacon did not create itself), which creates them.
 
 **Check the worker.** The second service, `worker`, runs background jobs from the same image
 (`beacon-worker`). It waits for the app and refuses to run against an older schema.

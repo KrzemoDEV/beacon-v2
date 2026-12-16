@@ -43,6 +43,7 @@ from beacon.api.deps import Db, SettingsDep
 from beacon.auth.principals import Principal, authenticate_ingest
 from beacon.clock import utcnow
 from beacon.config import Settings
+from beacon.db import violated_constraint
 from beacon.domain.remotes import MAX_LENGTH, normalize_remote
 from beacon.domain.sessions import announce
 from beacon.domain.status import SessionStatus, status_for, turn_kind_for
@@ -387,8 +388,7 @@ async def ingest_event(
         async with db.begin_nested():
             claimed = (await db.execute(upsert_session)).one_or_none()
     except IntegrityError as err:
-        driver_error = err.orig.__cause__ if err.orig is not None else None
-        if getattr(driver_error, "constraint_name", None) != "fk_sessions_project_id_projects":
+        if violated_constraint(err) != "fk_sessions_project_id_projects":
             raise
         # The project was deleted while this statement waited for the
         # session row (or the table) the delete had locked: the project it

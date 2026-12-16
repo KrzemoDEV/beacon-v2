@@ -166,6 +166,9 @@ async def task_claim(
     task = await call.db.get(Task, task_id)
     if task is None or task.machine != call.principal.machine_name:
         raise ToolRefused(f"no task {task_id!r} for this machine")
+    # Nothing is written yet: this only ends the read, so no transaction is
+    # open while the pack's embedder answers.
+    await call.db.commit()
     knowledge = await pack.for_task(call.db, call.settings, task_id, session_id)
     try:
         claimed, directive = await service.claim_task(

@@ -16,13 +16,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.ai.client import AiClient
 from beacon.config import Settings
 from beacon.kb import share
 from beacon.main import create_app
 from beacon.models import KbPage, Project
 from beacon.retrieval import chunk, pack
 from beacon.retrieval import enqueue as enq
-from tests.board_helpers import add_session, create, fetch, run_db
+from tests.board_helpers import add_session, create, fetch, in_db, run_db
 from tests.conftest import PASSWORD
 from tests.fakes.fake_kb import FakeKb
 from tests.fakes.openai_server import FakeOpenAI
@@ -388,6 +389,40 @@ def test_a_failing_embedder_never_blocks_an_assignment(
     )
     assert on.post(f"/api/tasks/{task_id}/assign", json={"session_id": "s1"}).status_code == 200
     assert brief_payload(ai_settings)["knowledge"] is None
+
+
+def test_no_transaction_is_open_while_the_embedder_answers_an_assignment(
+    on: TestClient, ai_settings: Settings, fake: FakeKb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slow embedder must not keep a transaction open: a project delete's
+    DDL would wait for it."""
+    demo = prepared(ai_settings, fake)
+    add_session(ai_settings, "s1", project_id=demo)
+    task_id = create(
+        ai_settings, title="Tests", brief="Write unit tests with pytest fixtures.", project_id=demo
+    )
+    open_while_embedding: list[int] = []
+    real_embed = AiClient.embed
+
+    async def embed(self: AiClient, *args: Any, **kwargs: Any) -> Any:
+        open_while_embedding.append(await in_db(ai_settings, _open_transactions))
+        return await real_embed(self, *args, **kwargs)
+
+    monkeypatch.setattr(AiClient, "embed", embed)
+
+    assert on.post(f"/api/tasks/{task_id}/assign", json={"session_id": "s1"}).status_code == 200
+    assert open_while_embedding == [0]
+
+
+async def _open_transactions(db: AsyncSession) -> int:
+    """Other connections of this database waiting inside a transaction."""
+    count = await db.scalar(
+        text(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+            "AND state LIKE 'idle in transaction%'"
+        )
+    )
+    return int(count or 0)
 
 
 # --- how the pack finds and cuts passages -------------------------------------------

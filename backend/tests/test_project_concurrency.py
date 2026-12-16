@@ -26,12 +26,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
 from beacon.api import events as events_api
+from beacon.board import service as board_service
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.tasks import TaskStatus
 from beacon.models import AgentSession, AuditEntry, Event, Project, ProjectRepo, Task
 from tests import board_helpers
 from tests.conftest import auth_for, make_event
 from tests.kb_helpers import seeded_kb
+from tests.ledger_helpers import body
 from tests.test_enroll_concurrency import run
 
 REMOTE = "github.com/example/demo"
@@ -631,5 +634,113 @@ def test_a_create_behind_a_short_ledger_read_waits_for_it(settings: Settings) ->
 
         assert created.status_code == 201, created.text
         assert created.json()["repos"] == [REMOTE]
+
+    run(settings, scenario)
+
+
+# --- an old project's first append, and a task filed as its project goes ------
+
+
+async def append_to(client: httpx2.AsyncClient, slug: str) -> httpx2.Response:
+    return await client.post(f"/api/projects/{slug}/ledger/entries", json=body())
+
+
+async def a_project_without_partitions(settings: Settings) -> None:
+    """Project ``old`` as one from before the ledger: written straight to
+    the table after the app started (start-up gives every project its
+    partitions), so it has none."""
+
+    async def go(db: AsyncSession) -> None:
+        db.add(Project(project_id="p-old", slug="old", name="Old", created_at=utcnow()))
+
+    await board_helpers.in_db(settings, go)
+
+
+def test_a_first_append_behind_a_long_ledger_read_answers_busy_and_hooks_go_on(
+    settings: Settings,
+) -> None:
+    """A project from before the ledger gets its partitions at its first
+    append: the same DDL as a create, so the same bounded wait. A session
+    starting meanwhile reads the ledger for its digest and must not queue."""
+
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        await a_project_without_partitions(settings)
+        await project_with_a_session(client, "other", OTHER_URL)
+        # Something in its ledger, so the digest at SessionStart has an answer.
+        assert (await append_to(client, "other")).status_code == 201
+        async with a_long_read_of(app, "ledger"):
+            appending = asyncio.create_task(append_to(client, "old"))
+            await until_finished_or_waiting(app, appending)
+
+            event = make_event(
+                git_remote=OTHER_URL, session_id="session-other", hook_event_name="SessionStart"
+            )
+            sent = time.monotonic()
+            async with asyncio.timeout(5):
+                started = await client.post(
+                    "/events",
+                    json=event,
+                    headers={**auth_for(event), "X-Beacon-Hook-Output": "context"},
+                )
+            assert started.status_code == 200, started.text
+            assert time.monotonic() - sent < 1
+
+            async with asyncio.timeout(10):
+                appended = await appending
+
+        assert appended.status_code == 409, appended.text
+        assert appended.json()["code"] == "project_busy"
+        # Asked again once the read is over, it goes through.
+        assert (await append_to(client, "old")).status_code == 201
+
+    run(settings.model_copy(update={"ledger_digest_enabled": True}), scenario)
+
+
+def test_a_first_append_behind_a_short_ledger_read_waits_for_it(settings: Settings) -> None:
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        await a_project_without_partitions(settings)
+        async with app.state.session_factory() as reader:
+            await reader.execute(text("SELECT 1 FROM ledger LIMIT 1"))
+            appending = asyncio.create_task(append_to(client, "old"))
+            await until_finished_or_waiting(app, appending)
+            await reader.rollback()
+
+        assert (await appending).status_code == 201
+
+    run(settings, scenario)
+
+
+def test_a_task_filed_as_its_project_is_deleted_gets_the_project_refusal(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task's request has checked the project and not yet written the
+    task when the delete commits: a 404 for the project, as one moment
+    later, not a 500 from the foreign key. (With partitions, the delete's
+    DDL waits for the task request's read of ``projects`` instead.)"""
+
+    async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
+        await a_project_without_partitions(settings)
+        real = board_service.check_project
+        gate = Gate()
+
+        async def checked_then_held(db: AsyncSession, project_id: str | None) -> None:
+            await real(db, project_id)
+            await gate.hold()
+
+        monkeypatch.setattr(board_service, "check_project", checked_then_held)
+        filing = asyncio.create_task(
+            client.post(
+                "/api/tasks", json={"title": "Fix it", "brief": "Fix it.", "project_id": "p-old"}
+            )
+        )
+        await gate.arrived()
+        assert (await delete(client, "old")).status_code == 204
+        gate.release()
+
+        filed = await filing
+
+        assert filed.status_code == 404, filed.text
+        async with app.state.session_factory() as db:
+            assert list(await db.scalars(select(Task.task_id))) == []
 
     run(settings, scenario)

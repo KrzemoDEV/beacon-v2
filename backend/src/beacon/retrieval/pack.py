@@ -147,16 +147,24 @@ async def for_task(
     db: AsyncSession, settings: Settings, task_id: str, session_id: str
 ) -> str | None:
     """The pack for a task about to be assigned to ``session_id``: the task's
-    own project, else the session's."""
+    own project, else the session's.
+
+    The task and session are read in a short session of their own, closed
+    before the embedder is asked: no transaction may wait on the network (a
+    project delete's DDL would wait for it). ``db`` is used only after, for
+    the search, so a caller with no transaction open (the assign route, the
+    MCP claim) holds none while the embedder answers."""
     if not embed_on(settings):
         return None
-    task = await db.get(Task, task_id)
-    if task is None:
-        return None
-    project_id = task.project_id
+    async with AsyncSession(db.bind) as reading:
+        task = await reading.get(Task, task_id)
+        if task is None:
+            return None
+        project_id = task.project_id
+        if project_id is None:
+            session = await reading.get(AgentSession, session_id)
+            project_id = session.project_id if session is not None else None
+        query = task_query(task.title, task.brief)
     if project_id is None:
-        session = await db.get(AgentSession, session_id)
-        project_id = session.project_id if session is not None else None
-    if project_id is None:
         return None
-    return render(await lookup(db, settings, project_id, task_query(task.title, task.brief)))
+    return render(await lookup(db, settings, project_id, query))
