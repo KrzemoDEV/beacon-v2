@@ -84,7 +84,8 @@ agent restarts; the next agent reports the ones that ended meanwhile.
 
 ## Files
 
-All in `~/.beacon/agent/` (`BEACON_AGENT_HOME` moves it), readable by you only:
+All in `~/.beacon/agent/` (`BEACON_AGENT_HOME` moves it). Every file the agent writes there, and
+every directory it creates, is readable by you only (see below):
 
 | File | What |
 |---|---|
@@ -94,6 +95,21 @@ All in `~/.beacon/agent/` (`BEACON_AGENT_HOME` moves it), readable by you only:
 | `state.json` | the sessions this agent started |
 | `status.json` | what `beacon-agent status` prints |
 | `runs/<session id>.jsonl` | a headless run's output (stream-json); `.err` its stderr |
+
+How "you only" is enforced:
+
+- **Linux and macOS:** files are created with mode 0600, directories with 0700.
+- **Windows:** a file mode means nothing there and a new file takes its folder's ACL, which outside
+  your profile may let every user in. So each file and directory is created with an ACL of its own
+  that inherits nothing from its folder and grants full control to you (the account the agent runs
+  as) and to SYSTEM (the OS itself, as for everything in your profile: backup and antivirus run as
+  SYSTEM, and it can read any file anyway). Administrators are not granted access: one who must look
+  has to take ownership first.
+
+The permissions are set when a file is created, never narrowed afterwards, so there is no moment
+when someone else can open it. A file or directory that already exists keeps its permissions:
+`config.toml` (yours) and the folder you created it in included. The machine token is the
+reporter's file (`~/.beacon/token`): the agent only reads it.
 
 ## Develop
 

@@ -38,9 +38,10 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from beacon_agent import __version__, protocol
-from beacon_agent.actionlog import ActionLog, write_private
+from beacon_agent.actionlog import ActionLog
 from beacon_agent.actions.base import Executor
 from beacon_agent.config import Config
+from beacon_agent.private import write_private
 from beacon_agent.protocol import ProtocolError, iso, utcnow
 
 log = logging.getLogger(__name__)

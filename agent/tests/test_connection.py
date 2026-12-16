@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -18,6 +16,7 @@ from websockets.asyncio.server import ServerConnection
 from beacon_agent import connection, protocol
 from beacon_agent.connection import Outcome
 from tests.fakes import TOKEN, FakeBeacon, action, frame, make_agent, make_config
+from tests.test_private import assert_private
 
 
 @pytest.fixture(autouse=True)
@@ -268,12 +267,10 @@ def test_an_action_interrupted_by_a_crash_is_not_rerun(tmp_path: Path) -> None:
     assert "stopped while running" in result[0]["error"]["message"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 def test_the_log_and_result_cache_are_private(tmp_path: Path) -> None:
     _run_actions(tmp_path, [action("list_sessions", {})], until=1)
     for name in ("actions.jsonl", "results.json", "status.json"):
-        mode = stat.S_IMODE(os.stat(tmp_path / "agent" / name).st_mode)
-        assert mode == 0o600, name
+        assert_private(tmp_path / "agent" / name)
 
 
 def test_a_frame_without_an_action_id_is_logged_not_answered(tmp_path: Path) -> None:

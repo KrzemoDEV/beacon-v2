@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from beacon_agent.actionlog import write_private
+from beacon_agent.private import write_private
 from beacon_agent.protocol import iso, utcnow
 
 log = logging.getLogger(__name__)

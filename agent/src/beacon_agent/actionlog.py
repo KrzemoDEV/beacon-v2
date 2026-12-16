@@ -1,6 +1,7 @@
 """The agent's own record of what it was asked to do and what it did.
 
-Two files in the agent directory, both mode 0600:
+Two files in the agent directory, both private (mode 0600, or on Windows an
+ACL for the user only: ``beacon_agent.private``):
 
 * ``actions.jsonl``: append-only, one JSON object per line: every action
   received (before it runs), every refusal, every result. Rotated to
@@ -17,34 +18,17 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
+from beacon_agent.private import private_dir, private_file, write_private
 from beacon_agent.protocol import iso, utcnow
 
 MAX_LOG_BYTES = 10 * 1024 * 1024
 KEEP_RESULTS = 1000
 # Marks an id that was received but has no result yet.
 PENDING = "pending"
-
-
-def write_private(path: Path, text: str) -> None:
-    """Write ``text`` atomically (temp file, then rename), mode 0600, in a
-    directory only the user may read (if this creates it)."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
 
 
 class ActionLog:
@@ -76,12 +60,9 @@ class ActionLog:
         """One line in actions.jsonl."""
         record = {"at": iso(utcnow()), "event": event, **fields}
         line = json.dumps(record, ensure_ascii=False, default=str) + "\n"
-        self.log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        private_dir(self.log_path.parent)
         self._rotate_if_needed()
-        # O_APPEND: every write goes to the end, even with two writers.
-        # The mode applies only when the file is created.
-        fd = os.open(self.log_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as handle:
+        with os.fdopen(private_file(self.log_path), "a", encoding="utf-8") as handle:
             handle.write(line)
 
     def _rotate_if_needed(self) -> None:

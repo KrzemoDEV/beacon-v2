@@ -22,12 +22,13 @@ import math
 import os
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO
+from typing import TYPE_CHECKING, Any
 
 from beacon_agent import procs
 from beacon_agent.actions import guards
 from beacon_agent.actions.base import ActionFailed
 from beacon_agent.config import Config
+from beacon_agent.private import private_dir, private_file
 from beacon_agent.protocol import (
     RESULT_TEXT_LIMIT,
     SendInput,
@@ -45,12 +46,6 @@ log = logging.getLogger(__name__)
 # How much of a run file's end is read to find its result line.
 TAIL_BYTES = 1024 * 1024
 WATCH_POLL_S = 1.0
-
-
-def open_private(path: Path) -> BinaryIO:
-    """``path`` opened for appending, created with mode 0600 if new."""
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    return os.fdopen(fd, "ab")
 
 
 def outcome(run_file: Path) -> dict[str, Any]:
@@ -112,13 +107,16 @@ class Headless:
 
     async def _launch(self, managed: Managed, text: str, *, resume: bool) -> int:
         argv = self._argv(managed, resume=resume)
-        # The transcripts are the user's: only they may read the directory,
-        # and each file is created 0600 (not created, then narrowed).
-        self.config.runs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # The transcripts are the user's: only they may open the directory,
+        # and each file is created private (not created, then narrowed).
+        private_dir(self.config.runs_dir)
         run_file = self.run_file(managed.session_id)
         err_file = run_file.with_suffix(".err")
         # Append: a resumed session's output follows its first run's.
-        with open_private(run_file) as out, open_private(err_file) as err:
+        with (
+            os.fdopen(private_file(run_file), "ab") as out,
+            os.fdopen(private_file(err_file), "ab") as err,
+        ):
             try:
                 proc = await procs.spawn(
                     argv, cwd=Path(managed.cwd), stdin_text=text, stdout=out, stderr=err
