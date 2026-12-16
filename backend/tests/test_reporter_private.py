@@ -117,8 +117,16 @@ def _windows_user_sid() -> str:
 
 
 def _flags(text: str) -> set[str]:
-    """SDDL flags are two-letter codes run together: ``OICI``, ``PAI``."""
+    """SDDL ACE flags are two-letter codes run together: ``OICI``."""
     return {text[i : i + 2] for i in range(0, len(text), 2)}
+
+
+def _dacl_flags(text: str) -> set[str]:
+    """The DACL's own flags, run together and not all two letters: ``P`` (protected), ``AI``
+    (auto-inherited, set by ``SetNamedSecurityInfoW``), ``AR``, ``NO_ACCESS_CONTROL``."""
+    flags = re.findall(r"NO_ACCESS_CONTROL|AI|AR|P", text)
+    assert "".join(flags) == text, text
+    return set(flags)
 
 
 def _windows_sids(path: Path) -> set[str]:
@@ -133,7 +141,7 @@ def assert_private(path: Path) -> None:
         assert path.stat().st_mode & 0o777 == expected, path
         return
     dacl_flags, aces = _windows_dacl(path)
-    assert "P" in _flags(dacl_flags), f"{path}: inherits its parent's ACL ({dacl_flags!r})"
+    assert "P" in _dacl_flags(dacl_flags), f"{path}: inherits its parent's ACL ({dacl_flags!r})"
     assert {ace[5] for ace in aces} == {_windows_user_sid(), SYSTEM_SID}, (path, aces)
     for ace_type, ace_flags, rights, *_ in aces:
         assert ace_type == "A", (path, aces)  # allow; no deny ACE is needed

@@ -111,6 +111,14 @@ def _flags(text: str) -> set[str]:
     return {text[i : i + 2] for i in range(0, len(text), 2)}
 
 
+def _dacl_flags(text: str) -> set[str]:
+    """The DACL's own flags, run together and not all two letters: ``P`` (protected), ``AI``
+    (auto-inherited), ``AR``, ``NO_ACCESS_CONTROL``."""
+    flags = re.findall(r"NO_ACCESS_CONTROL|AI|AR|P", text)
+    assert "".join(flags) == text, text
+    return set(flags)
+
+
 def assert_private(path: Path) -> None:
     """Only the user may open ``path`` (and, on Windows, SYSTEM)."""
     if sys.platform != "win32":
@@ -118,7 +126,7 @@ def assert_private(path: Path) -> None:
         assert stat.S_IMODE(path.stat().st_mode) == expected, path
         return
     dacl_flags, aces = _windows_dacl(path)
-    assert "P" in _flags(dacl_flags), f"{path}: inherits its parent's ACL ({dacl_flags!r})"
+    assert "P" in _dacl_flags(dacl_flags), f"{path}: inherits its parent's ACL ({dacl_flags!r})"
     assert {ace[5] for ace in aces} == {_windows_user_sid(), SYSTEM_SID}, (path, aces)
     for ace_type, ace_flags, rights, *_ in aces:
         assert ace_type == "A", (path, aces)  # allow; no deny ACE is needed
