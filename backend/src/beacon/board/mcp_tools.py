@@ -48,6 +48,7 @@ from beacon.errors import DomainError, ToolRefused
 from beacon.mcp.server import ToolCall, tool
 from beacon.models import Task
 from beacon.retrieval import pack
+from beacon.specs import service as specs_service
 from beacon.specs import store as specs_store
 from beacon.specs.tiers import Complexity, ModelTier
 
@@ -258,6 +259,53 @@ async def task_spec(call: ToolCall) -> TaskSpecText:
         has_spec=True,
         text=directive_render.framed_spec(text, tag, intro=directive_render.TASK_SPEC_INTRO),
     )
+
+
+class GeneratedSpec(BaseModel):
+    task_id: str
+    spec_id: str
+    # `queued`: the worker generates it; read it later with `task_spec`
+    # (your own task) or see it on the board.
+    status: str
+
+
+@tool("task_spec_generate", requires="session", enabled=lambda s: s.ai_enabled)
+async def task_spec_generate(
+    call: ToolCall,
+    task_id: Annotated[
+        str | None,
+        Field(
+            min_length=1,
+            max_length=200,
+            description=(
+                "A queued task of this session's project (see `task_list`). Leave it out "
+                "for the task this session holds."
+            ),
+        ),
+    ] = None,
+) -> GeneratedSpec:
+    """Ask for an execution spec (complexity, approach, tests, risks) of a Beacon
+    task to be generated; it is ready in a few minutes. Works for the task this
+    session holds, or for a queued task of this session's project. A spec the
+    operator edited is never replaced, and a running generation is not
+    doubled. The model is the operator's default one."""
+    try:
+        if task_id is None:
+            task_id = (await leases.held_task(call.db, call.principal))[0].task_id
+        model = call.settings.ai_model
+        if model is None:  # `enabled` rules this out; it also narrows the type
+            raise ToolRefused("AI is off")
+        spec = await specs_service.request_generation(
+            call.db,
+            call.principal,
+            task_id,
+            model=model,
+            replace_edits=False,
+            settings=call.settings,
+        )
+    except DomainError as exc:
+        raise ToolRefused.of(exc) from None
+    return GeneratedSpec(task_id=task_id, spec_id=spec.spec_id, status=spec.status)
 
 
 @tool("task_create", requires="session", enabled=board_is_on)

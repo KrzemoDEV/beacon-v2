@@ -6,9 +6,11 @@ raises a ``DomainError`` rather than an HTTP error, writes one audit row
 for a human's write, announces the change, and never commits (the caller
 owns the transaction; ``specs.jobs`` says where it commits mid-job).
 
-Only the operator (the human principal) generates, edits or deletes a
-spec: a spec steers the session that takes the task, so neither a session
-nor the orchestrator may write one.
+Only the operator (the human principal) edits or deletes a spec: a spec
+steers the session that takes the task, so neither a session nor the
+orchestrator may rewrite one. A session may only *request* a generation
+(MCP ``task_spec_generate``), for a task of its own project that is queued
+or the one it holds, never over the owner's edits.
 
 **Frames.** A change to a task's spec sends the task's ``task`` frame (the
 panel re-reads the task); a draft, which has no task yet, sends a
@@ -30,7 +32,7 @@ from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.errors import Conflict, Forbidden, NotFound, TooManyRequests, Unprocessable
 from beacon.ids import new_id
-from beacon.models import AuditEntry, ExecutionSpec, Task
+from beacon.models import Assignment, AuditEntry, ExecutionSpec, Task
 from beacon.realtime.bus import notify
 from beacon.specs import store
 from beacon.specs.content import OPEN_STATUSES, SpecEdit, SpecStatus, inputs_sha
@@ -73,6 +75,30 @@ class DraftRequest(BaseModel):
 def _check_human(actor: Principal) -> None:
     if actor.kind != "human":
         raise Forbidden("only the operator writes execution specs")
+
+
+async def _check_may_generate(db: AsyncSession, actor: Principal, task: Task) -> None:
+    """The operator may generate for any task; a session only for a task of
+    its own project that is queued or the one it holds. The task is locked."""
+    if actor.kind == "human":
+        return
+    if actor.kind != "session" or actor.session_id is None:
+        raise Forbidden("only the operator or a session generates execution specs")
+    if actor.project_id is None:
+        raise Forbidden("this session belongs to no Beacon project (map its repository first)")
+    if task.project_id != actor.project_id:
+        # The same answer as for an unknown id: a session learns nothing
+        # about other projects' tasks.
+        raise NotFound(f"no task {task.task_id!r} in this session's project")
+    held = await db.scalar(
+        select(Assignment.task_id).where(
+            Assignment.session_id == actor.session_id,
+            Assignment.task_id == task.task_id,
+            Assignment.released_at.is_(None),
+        )
+    )
+    if held is None and task.status != TaskStatus.QUEUED:
+        raise Forbidden("a session generates a spec only for a queued task or the one it holds")
 
 
 def _check_model(settings: Settings, model: str) -> None:
@@ -167,7 +193,8 @@ async def request_generation(
     current spec stays until the new one is done; a failed one leaves it.
 
     Raises:
-        Forbidden: not the operator.
+        Forbidden: not the operator, nor a session allowed by
+            ``_check_may_generate``.
         Conflict: AI is off (``ai_off``), a generation of this task is open
             (``spec_generating``), or the current spec holds the owner's
             edits and ``replace_edits`` is false (``spec_edited``).
@@ -175,10 +202,12 @@ async def request_generation(
         NotFound: no such task.
         TooManyRequests: over the hourly limit (``spec_rate_limited``).
     """
-    _check_human(actor)
+    if actor.kind not in ("human", "session"):
+        raise Forbidden("only the operator or a session generates execution specs")
     _check_model(settings, model)
     # The task's lock makes "is one open? then add one" a single step.
     task = await board_tasks.lock_task(db, task_id)
+    await _check_may_generate(db, actor, task)
     await _check_rate(db, actor, settings)
     await fail_stale(db, task_id=task_id)
     if await store.open_generation(db, task_id) is not None:

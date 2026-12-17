@@ -313,6 +313,12 @@ everyone else's work. v2 gives a session five tools and keeps that property:
 - **`task_report`** reports on the caller's own task.
 - **`task_spec`** reads the execution spec of the caller's own task: no task id, the same lease
   checks as `task_report`. See [`specs.md`](specs.md#delivery-to-the-session).
+- **`task_spec_generate`** asks for the execution spec of a task to be generated (offered only
+  when AI is on). No id: the task the session holds. With `task_id`: a queued task of the
+  session's project; a task of another project answers "no task", one that is neither queued nor
+  held is refused. It uses the operator's default model,
+  never replaces a spec the owner edited, and counts toward `BEACON_SPEC_GENERATE_PER_HOUR` like a
+  panel request. See [`specs.md`](specs.md).
 - **`task_create`** files a new task for work the session found outside its own (a bug next to
   its change, a missing test). See [Tasks a session files](#tasks-a-session-files).
 

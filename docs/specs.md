@@ -200,6 +200,12 @@ Code: `board/directive_render.py` (`spec_text`, `spec_delivery`, `render`), the 
   the same lease checks as `task_report`: the spec as it is now, fenced under its own line (a plan
   to consider; the task's brief and acceptance criteria win), or "this task has no execution
   spec". `task_list` shows each task's `complexity` and `model_tier` from its current spec.
+- **Requesting a generation over MCP.** `task_spec_generate` (session only, AI on) queues a
+  generation like the panel's Generate: for the task the session holds (no argument), or for a
+  queued task of the session's project (`task_id`). A task of another project answers "no task"; a
+  task that is neither queued nor held is refused. It uses the default model (`BEACON_AI_MODEL`),
+  never replaces owner edits (`spec_edited`), and shares the hourly limit with the panel, counted
+  per principal. The result is read later with `task_spec` or on the board.
 - **Prompt preview.** `POST /api/projects/{slug}/knowledge/preview` takes an optional `task_id` (a
   task of that project, else 404). The prompt then carries that task's acceptance criteria, branch
   instructions and spec exactly as its brief would, and the whole-or-pointer decision is the
