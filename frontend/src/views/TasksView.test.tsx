@@ -316,7 +316,7 @@ describe("assigning from a card", () => {
     assignment: lease({ task_id: "h", session_id: "s-busy" }),
   });
 
-  test("lists only live sessions that match, shows the busy one as unavailable and assigns the chosen one", async () => {
+  test("lists the open sessions that match (a quiet one marked), shows the busy one as unavailable and assigns the chosen one", async () => {
     let list = [queued, holder];
     const posts: unknown[] = [];
     board(list, {
@@ -333,8 +333,10 @@ describe("assigning from a card", () => {
 
     await user.click(await screen.findByRole("button", { name: "Assign Write the guide" }));
     const dialog = await screen.findByRole("dialog", { name: "Assign “Write the guide”" });
-    expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(3);
     expect(dialog).not.toHaveTextContent("other-box");
+    // A stale session is offered too: the operator may hand work to a quiet session that is still open.
+    expect(within(dialog).getByText("quiet for a while: the brief reaches it when it next reports")).toBeInTheDocument();
     expect(within(dialog).getByText("holds “Holds a session”")).toBeInTheDocument();
     // A session that holds a task cannot take another: the button says no without a click through.
     const busy = within(dialog).getByRole("button", { name: /Assign to mac-mini s-busy/ });
@@ -373,7 +375,7 @@ describe("assigning from a card", () => {
 
     await user.click(await screen.findByRole("button", { name: "Assign Write the guide" }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("No live session matches this task’s machine and project. Start one, or edit the task.");
+    expect(dialog).toHaveTextContent("No open session matches this task’s machine and project. Start one, or edit the task.");
   });
 
   test("the dialog is a sheet on a phone and returns the focus to the button when closed", async () => {
