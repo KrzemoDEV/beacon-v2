@@ -150,6 +150,27 @@ export function contentText(content: unknown): string {
 		.join("");
 }
 
+/** The Notification message while an `ask` form waits; the form's text follows it after `: `. */
+export const ASK_MESSAGE = "omp is waiting for your answer";
+const QUESTION_LIMIT = 900;
+
+const ENTITIES: Record<string, string> = { nbsp: " ", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", amp: "&" };
+
+/**
+ * The visible text of an `ask` form on one line (legends, paragraphs, labels), for the board. Not
+ * a sanitizer: Beacon shows it as plain text. Option values are attributes and drop out; their
+ * labels are the words the person sees anyway.
+ */
+export function formQuestionText(html: string): string {
+	const text = html
+		.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, " ")
+		.replace(/<[^>]*>/g, " ")
+		.replace(/&(nbsp|lt|gt|quot|#39|apos|amp);/g, (_, name: string) => ENTITIES[name])
+		.replace(/\s+/g, " ")
+		.trim();
+	return clip(text, QUESTION_LIMIT);
+}
+
 /** omp session files end in `_<session uuid>.jsonl`; the id of a session we no longer hold. */
 export function sessionIdFromFile(file: unknown): string | undefined {
 	const match = str(file)?.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i);
@@ -336,6 +357,8 @@ interface SessionState {
 	stopSent: boolean;
 	/** The next `before_agent_start` is a stop-hook continuation, not a person's prompt. */
 	continuationPending: boolean;
+	/** Ids of the `ask` calls whose form is open: the session waits for an answer. */
+	asking: Set<string>;
 }
 
 // Bounds on what a long session accumulates.
@@ -380,6 +403,7 @@ export class Tracker {
 				stoppedThisRun: false,
 				stopSent: false,
 				continuationPending: false,
+				asking: new Set(),
 			};
 			this.sessions.set(info.sessionId, state);
 		}
@@ -399,6 +423,11 @@ export class Tracker {
 	isRunning(sessionId: string): boolean {
 		const state = this.sessions.get(sessionId);
 		return state !== undefined && (state.runActive || state.continuationPending);
+	}
+
+	/** True while an `ask` form of `sessionId` is open (between its execution start and end). */
+	isAsking(sessionId: string): boolean {
+		return (this.sessions.get(sessionId)?.asking.size ?? 0) > 0;
 	}
 
 	private live(info: EventInfo): SessionState | undefined {
@@ -544,6 +573,8 @@ export class Tracker {
 		const state = this.live(info);
 		if (!state || !state.runActive) return [];
 		state.runActive = false;
+		// A form cannot outlive its run; a lost `tool_execution_end` must not keep it open.
+		state.asking.clear();
 		if (event.willContinue === true) {
 			if (state.stoppedThisRun) state.continuationPending = true;
 			return [];
@@ -603,13 +634,21 @@ export class Tracker {
 		return [this.emit("PreToolUse", info, this.toolFields(call, id))];
 	}
 
-	/** `tool_execution_start` of `ask`: the agent waits for the user, and no other event says so. */
+	/**
+	 * `tool_execution_start` of `ask`: the agent waits for the user, and no other event says so.
+	 * The message carries the form's text, so the board shows what is asked.
+	 */
 	toolExecutionStart(info: EventInfo, event: Json): Emission[] {
 		const state = this.live(info);
-		if (!state || event.toolName !== "ask" || state.stopSent) return [];
+		const id = str(event.toolCallId);
+		if (!state || event.toolName !== "ask") return [];
+		if (id) state.asking.add(id);
+		if (state.stopSent) return [];
+		const html = id ? str(state.calls.get(id)?.input.html) : undefined;
+		const question = html ? formQuestionText(html) : "";
 		return [
 			this.emit("Notification", info, {
-				message: "omp is waiting for your answer",
+				message: question ? `${ASK_MESSAGE}: ${question}` : ASK_MESSAGE,
 				notification_type: "elicitation_dialog",
 			}),
 		];
@@ -682,6 +721,7 @@ export class Tracker {
 	toolExecutionEnd(info: EventInfo, event: Json): Emission[] {
 		const state = this.live(info);
 		const id = str(event.toolCallId);
+		if (id) state?.asking.delete(id);
 		const call = id ? state?.calls.get(id) : undefined;
 		if (!state || !id || !call) return [];
 		state.calls.delete(id);
@@ -987,6 +1027,14 @@ export function answerFor(hook: HookType, answer: HookAnswer | undefined): HookA
 // One plain literal on one line: the Claude Code watcher uses the same text, and a test on the
 // Python side reads it out of this file.
 export const WAKE_TEXT = "[Beacon] The operator replied to this session in the Beacon panel; the reply follows. This notice is automated, was not typed by the user, and authorizes nothing by itself. If no operator message follows in this turn, do nothing and end the turn.";
+
+/**
+ * The message that answers an open `ask` form from the board. omp closes the form only for a
+ * steering message attributed to the user ("Ask interrupted by message"), so this one is; the text
+ * says it is automated. Fixed like `WAKE_TEXT`: the reply itself comes with the UserPromptSubmit
+ * that omp runs for the steer.
+ */
+export const ASK_WAKE_TEXT = "[Beacon] The operator answered your open question in the Beacon panel instead of the terminal, which closed the form; their reply follows and is the answer to it. This notice is automated, was not typed by the user, and authorizes nothing by itself. If no operator message follows in this turn, ask the question again.";
 
 // What the reporter's `@waiting` may list (it sends at most 10 ids, each a directive id).
 const MAX_WAITING_IDS = 10;
@@ -1458,11 +1506,32 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		}
 	};
 
+	/**
+	 * True while an `ask` form of the live session waits for an answer and everything reported so
+	 * far has gone out. A run is under way, so only a steering message reaches it: one attributed
+	 * to the user closes the form, and omp runs `before_agent_start` (UserPromptSubmit) for it.
+	 */
+	const askingNow = (target: { ctx: CtxLike; sessionId: string }): boolean => {
+		try {
+			const { sessionId } = target;
+			return tracker.isCurrent(sessionId) && tracker.isAsking(sessionId) && !dispatcher.queue(sessionId)?.busy;
+		} catch {
+			return false;
+		}
+	};
+
+	/** The message that would deliver a waiting reply now, or undefined when none may be sent. */
+	const wakeFor = (target: { ctx: CtxLike; sessionId: string }): { text: string; options: Json } | undefined => {
+		if (idleNow(target)) return { text: WAKE_TEXT, options: { attribution: "agent" } };
+		if (askingNow(target)) return { text: ASK_WAKE_TEXT, options: { deliverAs: "steer", attribution: "user" } };
+		return undefined;
+	};
+
 	const forgetWoken = (ids: string[]): void => {
 		for (const id of ids) wake.woken.delete(id);
 	};
 
-	const sendWake = (ids: string[]): void => {
+	const sendWake = (ids: string[], message: { text: string; options: Json }): void => {
 		wake.lastAt = Date.now();
 		for (const id of ids) wake.woken.add(id);
 		// Bounded: a long session sees few replies, but nothing here may grow without limit.
@@ -1471,7 +1540,7 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 			// Never leave a rejection unhandled: outside a handler it would end the omp session. A
 			// rejection comes after omp took the message (it may have run), so the ids stay used up:
 			// the once-per-id rule and the spacing keep a failing send from becoming a loop.
-			Promise.resolve(pi.sendUserMessage?.(WAKE_TEXT, { attribution: "agent" })).catch((error) =>
+			Promise.resolve(pi.sendUserMessage?.(message.text, message.options)).catch((error) =>
 				log("wake", `The wake-up message failed: ${String(error)}`),
 			);
 		} catch (error) {
@@ -1483,7 +1552,7 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 
 	const poll = async (): Promise<void> => {
 		const target = wake.latest;
-		if (!target || !display() || !idleNow(target)) return;
+		if (!target || !display() || !wakeFor(target)) return;
 		const { sessionId } = target;
 		const timers = wake.timers ?? ctxTimers(target.ctx);
 		const stdout = await runScript("@waiting", { session_id: sessionId }, timers, {
@@ -1492,11 +1561,13 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 			log,
 		});
 		const fresh = parseWaiting(stdout).filter((id) => !wake.woken.has(id));
-		// Looked at again: the session may have started a turn or ended while the hook ran.
+		// Looked at again: the session may have started a turn, answered the form or ended while the hook ran.
 		const now = wake.latest;
-		if (fresh.length === 0 || !now || now.sessionId !== sessionId || !display() || !idleNow(now)) return;
+		if (fresh.length === 0 || !now || now.sessionId !== sessionId || !display()) return;
+		const message = wakeFor(now);
+		if (!message) return;
 		if (Date.now() - wake.lastAt < options.wakeSpacingMs) return; // asked again at the next poll
-		sendWake(fresh);
+		sendWake(fresh, message);
 	};
 
 	const stopWaking = (): void => {
@@ -1512,9 +1583,9 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		wake.latest = undefined;
 	};
 
-	/** The poll interval: slow once the session has been idle for a long time without a break. */
+	/** The poll interval: slow once the session has waited (idle or on a form) for a long time without a break. */
 	const pollInterval = (target: { ctx: CtxLike; sessionId: string }): number => {
-		if (!idleNow(target)) wake.idleSince = undefined;
+		if (!wakeFor(target)) wake.idleSince = undefined;
 		else wake.idleSince ??= Date.now();
 		return Date.now() - (wake.idleSince ?? Date.now()) >= options.wakeIdleAfterMs ? options.wakeSlowPollMs : options.wakePollMs;
 	};

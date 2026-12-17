@@ -46,7 +46,7 @@ export function ReplyCard({
       }
     >
       {context && <p className="sess-reply-context">{context}</p>}
-      <ReplyForm draft={draft} status={status} blocked={blocked && blockedReason(blocked, tool)} />
+      <ReplyForm draft={draft} status={status} tool={tool} blocked={blocked && blockedReason(blocked, tool)} />
       <ReplyList sessionId={sessionId} tool={tool} heading />
     </SessionSection>
   );

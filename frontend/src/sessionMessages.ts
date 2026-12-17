@@ -77,16 +77,18 @@ export function useCancelSessionMessage(sessionId: string, onCancelled?: () => v
 }
 
 /**
- * When a reply reaches the session, in words. The session's status only
- * changes the wording: sending is never blocked on it.
+ * When a reply reaches the session, in words. The session's status (and its `tool`: omp closes an
+ * open question for a reply) only changes the wording: sending is never blocked on it.
  */
-export function deliveryHint(status: SessionStatus | undefined): string {
+export function deliveryHint(status: SessionStatus | undefined, tool = ""): string {
   switch (status) {
     case "waiting":
-      return (
-        "This session waits for permission: answer that in its terminal. Your reply arrives with " +
-        "its next turn; it expires after an hour."
-      );
+      return tool === "omp"
+        ? "If omp is asking a question, your reply answers it within seconds and the session goes on. " +
+            "A permission prompt is answered in its terminal; the reply then arrives with its next turn. " +
+            "It expires after an hour."
+        : "This session waits for an answer in its terminal (a permission prompt or a question). Your " +
+            "reply arrives with its next turn; it expires after an hour.";
     case "idle":
     case "done":
       return (

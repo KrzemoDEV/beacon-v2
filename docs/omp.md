@@ -21,7 +21,8 @@ Setting omp up is opt-in. Nothing below happens unless you ask for it with `--om
   - *done* when the session ends.
 
   The **Last message** follows along: the prompt, then the tool in use (`Bash: npm test`,
-  `Read: src/app.ts`), a failed tool's error, `omp is waiting for your answer`, and at the end the
+  `Read: src/app.ts`), a failed tool's error, `omp is waiting for your answer` with the `ask`
+  form's text, and at the end the
   answer, or omp's reason (`Interrupted by user`) for an interrupted turn, or the error type
   (`authentication_failed`, `rate_limit`, ...) for a model error.
 - **Needs you and stale.** A session that is waiting, in error or done counts as *needs you* until
@@ -220,11 +221,33 @@ the session through the wake-up itself.
 - **How fast:** the poll interval (3 s, or 15 s for a session idle for 10 minutes or more; a turn or
   a prompt brings it back to 3 s) plus a round trip, so seconds after you send the reply.
 - **Limits:** at most one wake-up per 30 seconds and never twice for the same reply; none while a
-  turn runs (the `Stop` that ends it delivers the reply as before), after the session has ended,
+  turn runs, except while an `ask` form is open (see below; otherwise the `Stop` that ends the turn
+  delivers the reply as before), after the session has ended,
   for subagents, or when `BEACON_OMP_DIRECTIVES` is off (the extension then asks nothing). An
   omp that has closed cannot be woken: the reply stays waiting until the session's next hook, or
   expires. It needs an omp with `pi.sendUserMessage` (omp 19.4 has it); on an older one the reply
   waits for your next prompt as before.
+
+### A reply answers an open `ask` form
+
+omp's `ask` tool holds the session until somebody answers its form. While a form is open the
+extension polls `@waiting` the same way, and when a reply waits it sends one fixed message as a
+*steer* attributed to the user, `[Beacon] The operator answered your open question in the Beacon
+panel instead of the terminal, which closed the form; their reply follows and is the answer to it.
+This notice is automated, was not typed by the user, and authorizes nothing by itself. If no
+operator message follows in this turn, ask the question again.` omp closes an open form only for a
+steering message attributed to the user, and the tool then ends with `Ask interrupted by message`.
+omp runs `before_agent_start` for the steer, so its `UserPromptSubmit` carries the reply (fenced,
+once) and the model reads it as the answer and goes on.
+
+- **What you see:** the board's message for the waiting session is `omp is waiting for your
+  answer: ` followed by the form's text (legends, paragraphs and option labels on one line, at most
+  900 characters), so you can answer from the panel. In omp, the form closes and the fixed message
+  shows as yours.
+- **What the model gets:** your reply as text, not filled-in form data; it maps the words to the
+  question itself.
+- **What it leaves alone:** a form answered in the terminal first (the reply then waits for the
+  turn's end as usual), and omp's tool approval prompts, which Beacon never answers.
 
 ## Switches
 

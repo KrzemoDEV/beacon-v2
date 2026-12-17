@@ -21,11 +21,14 @@ function characters(count: number): string {
 export function ReplyForm({
   draft,
   status,
+  tool,
   blocked,
   formId,
 }: {
   draft: ReplyDraft;
   status?: SessionStatus;
+  /** The session's agent ("omp"): it changes how the reply arrives. */
+  tool?: string;
   blocked: string | null;
   formId?: string;
 }) {
@@ -69,7 +72,7 @@ export function ReplyForm({
           onKeyDown={onKeyDown}
         />
         <span id={noteId} className="ui-field-note">
-          {blocked ?? deliveryHint(status)}
+          {blocked ?? deliveryHint(status, tool)}
         </span>
       </div>
       <div className="sess-reply-actions">

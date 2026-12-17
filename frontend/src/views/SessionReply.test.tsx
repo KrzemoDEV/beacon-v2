@@ -357,11 +357,12 @@ describe("while a reply is pending", () => {
 });
 
 test.each([
-  ["working", /end of the current turn or with the next prompt/],
-  ["idle", /not working now.*next prompt/],
-  ["waiting", /waits for permission.*terminal.*next turn/],
-] as const)("the hint for a %s session says when the reply arrives", async (status, words) => {
-  serve({ status });
+  ["working", "claude-code", /end of the current turn or with the next prompt/],
+  ["idle", "claude-code", /not working now.*next prompt/],
+  ["waiting", "claude-code", /waits for an answer in its terminal.*next turn/],
+  ["waiting", "omp", /asking a question, your reply answers it.*permission prompt is answered in its terminal/],
+] as const)("the hint for a %s %s session says when the reply arrives", async (status, tool, words) => {
+  serve({ status, detail: { tool } });
   renderWithProviders("/sessions/s1");
 
   const field = await box();

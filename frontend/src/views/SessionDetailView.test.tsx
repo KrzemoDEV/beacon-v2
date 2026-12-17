@@ -302,6 +302,39 @@ test("the callout says what the server says the session waits for, never what it
   expect(callout).not.toHaveTextContent("A reply cannot answer a permission prompt");
 });
 
+test("an omp session waiting on a question: the callout and the step say a reply answers it", async () => {
+  const events = [
+    ev("note", "Notification", "omp is waiting for your answer: Which store?", { status: "waiting", received_at: "2026-11-21T12:08:00Z" }),
+    ev("ask", "PreToolUse", "AskUserQuestion", { received_at: "2026-11-21T12:07:59Z" }),
+    ev("p1", "UserPromptSubmit", "Pick a store", { turn_index: 1, received_at: "2026-11-21T12:07:00Z" }),
+  ];
+  routes({
+    "GET /api/sessions/s1": () =>
+      json(
+        200,
+        detail({
+          tool: "omp",
+          status: "waiting",
+          alerting: true,
+          waiting_for: "input",
+          last_message: "omp is waiting for your answer: Which store?",
+          event_count: 3,
+          turn_count: 1,
+          recent_events: events,
+        }),
+      ),
+    "GET /api/sessions/s1/events?turns=3": () => json(200, eventPage(events)),
+  });
+  renderWithProviders("/sessions/s1");
+
+  const callout = (await screen.findByText(/Waiting for you · /)).closest("section")!;
+  expect(callout).toHaveTextContent("Which store?");
+  expect(callout).toHaveTextContent("If it is asking a question, a reply answers it");
+  const card = await activity();
+  expect(await within(card).findByText("Asked a question · nothing runs until it is answered")).toBeInTheDocument();
+  expect(within(card).queryByText(/Asked for permission/)).not.toBeInTheDocument();
+});
+
 test("a permission prompt is what the server says, whatever events the page holds", async () => {
   routes({
     "GET /api/sessions/s1": () =>

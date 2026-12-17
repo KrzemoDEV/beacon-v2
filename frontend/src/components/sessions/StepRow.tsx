@@ -1,4 +1,4 @@
-import { describeStep, type EventStep, type StepState } from "../../eventText";
+import { describeStep, parseToolMessage, type EventStep, type StepState } from "../../eventText";
 import { EventContent } from "./EventContent";
 
 /** HH:MM:SS in the browser's time zone (HH:MM for a narrow column); the full date is in the tooltip. */
@@ -39,7 +39,10 @@ export function StepRow({
   const { description, error } = describeStep(step, { cwd });
   // The session starting or ending is a note on the rail, not a tool that ran.
   const tone = step.state === "done" && (description.kind === "start" || description.kind === "end") ? "info" : step.state;
-  const waitingOnPermission = step.state === "waiting" && step.hook_event_name === "PreToolUse";
+  const onHold = step.state === "waiting" && step.hook_event_name === "PreToolUse";
+  // A question (omp's `ask`, Claude Code's AskUserQuestion) is on hold too, but not for a permission.
+  // The name only picks the words: what the session waits for is the server's `waiting_for`.
+  const asksQuestion = onHold && parseToolMessage(step.message ?? "", { trusted: true })?.name === "AskUserQuestion";
   const result = error === null ? step.result?.trim() : null;
   return (
     <li className="sess-step" data-tone={tone}>
@@ -57,8 +60,12 @@ export function StepRow({
           </span>
           <EventContent description={description} error={error} />
         </div>
-        {waitingOnPermission && (
-          <p className="sess-step-detail">Asked for permission · nothing runs until it is answered</p>
+        {onHold && (
+          <p className="sess-step-detail">
+            {asksQuestion
+              ? "Asked a question · nothing runs until it is answered"
+              : "Asked for permission · nothing runs until it is answered"}
+          </p>
         )}
         {result && (
           <p className="sess-step-detail" title={result}>

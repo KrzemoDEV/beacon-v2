@@ -51,6 +51,8 @@ function wordsFor(s: SessionDetail, age: string): Words | null {
             Answer it in the session&rsquo;s terminal on <strong>{s.machine}</strong>. A reply cannot answer a
             permission prompt: it reaches the session with its next turn.
           </>
+        ) : s.tool === "omp" ? (
+          "It waits for you in its terminal. If it is asking a question, a reply answers it and the session goes on; otherwise the reply reaches it with its next turn."
         ) : (
           "It waits for you in its terminal. A reply reaches it with its next turn."
         ),

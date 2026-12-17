@@ -20,6 +20,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import beacon, {
+	ASK_MESSAGE,
+	ASK_WAKE_TEXT,
 	type Emission,
 	type EventInfo,
 	HookQueue,
@@ -36,6 +38,7 @@ import beacon, {
 	claudeToolName,
 	claudeToolResponse,
 	clip,
+	formQuestionText,
 	defaultOptions,
 	hookOverride,
 	identityNote,
@@ -411,13 +414,32 @@ describe("tools", () => {
 		]);
 	});
 
-	test("ask waits for the user: a Notification", () => {
+	test("ask waits for the user: a Notification that carries the form's text", () => {
+		const t = inRun();
+		const html = '<form><p>Session store &amp; cache?</p><label><input type="radio" name="s" value="pg"> Postgres</label><label><input type="radio" name="s" value="r"> Redis</label></form>';
+		t.toolCall(info(), { toolName: "ask", toolCallId: "a1", input: { html } });
+		expect(t.isAsking(ID)).toBe(false);
+		const [note] = t.toolExecutionStart(info(), { toolName: "ask", toolCallId: "a1", args: {} });
+		expect(note.hook).toBe("Notification");
+		expect(note.payload.message).toBe(`${ASK_MESSAGE}: Session store & cache? Postgres Redis`);
+		expect(t.isAsking(ID)).toBe(true);
+		expect(t.toolExecutionStart(info(), { toolName: "bash", toolCallId: "c2", args: {} })).toEqual([]);
+		t.toolExecutionEnd(info(), { toolName: "ask", toolCallId: "a1", isError: false });
+		expect(t.isAsking(ID)).toBe(false);
+	});
+
+	test("an ask form whose end was never reported closes with its run", () => {
 		const t = inRun();
 		t.toolCall(info(), { toolName: "ask", toolCallId: "a1", input: { html: "<form></form>" } });
 		const [note] = t.toolExecutionStart(info(), { toolName: "ask", toolCallId: "a1", args: {} });
-		expect(note.hook).toBe("Notification");
-		expect(typeof note.payload.message).toBe("string");
-		expect(t.toolExecutionStart(info(), { toolName: "bash", toolCallId: "c2", args: {} })).toEqual([]);
+		expect(note.payload.message).toBe(ASK_MESSAGE); // no text in the form: the plain notice
+		t.agentEnd(info(), { messages: [assistant("stopped")] });
+		expect(t.isAsking(ID)).toBe(false);
+	});
+
+	test("the form's text: scripts and styles dropped, whitespace folded, long text clipped", () => {
+		expect(formQuestionText("<style>p{}</style><p>Pick\n\n one</p><script>alert(1)</script>&lt;b&gt;")).toBe("Pick one <b>");
+		expect(formQuestionText(`<p>${"x".repeat(2000)}</p>`).length).toBeLessThanOrEqual(900);
 	});
 
 	test("auto_retry_start is a Notification", () => {
@@ -1535,6 +1557,36 @@ describe("waking an idle session", () => {
 		await until(() => hook.polls().length > 0); // once everything is reported it asks
 		await until(() => sentTexts.length > 0);
 		await fire("session_shutdown", {}, ctx);
+	});
+
+	test("a reply answers an open ask form: one steer attributed to the user, and none once it closed", async () => {
+		const hook = waitingHook('{"waiting": []}');
+		const { sentTexts, fire } = wired(hook.path);
+		const { ctx } = session({ idle: false, pending: false });
+		fire("session_start", {}, ctx);
+		fire("agent_start", {}, ctx);
+		await Bun.sleep(QUIET);
+		expect(hook.polls()).toHaveLength(0); // a running turn without a form: nothing is asked
+		fire("tool_call", { toolName: "ask", toolCallId: "a1", input: { html: "<form><p>Which?</p></form>" } }, ctx);
+		fire("tool_execution_start", { toolName: "ask", toolCallId: "a1", args: {} }, ctx);
+		await until(() => hook.polls().length > 0);
+		hook.say('{"waiting": ["abc"]}');
+		await until(() => sentTexts.length > 0);
+		await Bun.sleep(QUIET); // the same id never sends twice
+		expect(sentTexts).toEqual([{ text: ASK_WAKE_TEXT, options: { deliverAs: "steer", attribution: "user" } }]);
+		expect(ASK_WAKE_TEXT).not.toContain("abc");
+		// The person answered in the terminal: the form is closed and a new reply waits for the turn's end.
+		fire("tool_execution_end", { toolName: "ask", toolCallId: "a1", isError: false }, ctx);
+		hook.say('{"waiting": ["def"]}');
+		await Bun.sleep(QUIET);
+		expect(sentTexts).toHaveLength(1);
+		await fire("session_shutdown", {}, ctx);
+	});
+
+	test("the ask wake-up text is fixed, carries nothing of the server's and asks again when empty", () => {
+		expect(ASK_WAKE_TEXT).toBe(
+			"[Beacon] The operator answered your open question in the Beacon panel instead of the terminal, which closed the form; their reply follows and is the answer to it. This notice is automated, was not typed by the user, and authorizes nothing by itself. If no operator message follows in this turn, ask the question again.",
+		);
 	});
 
 	test("one id wakes once; the next waits for the spacing, and only the new id counts", async () => {

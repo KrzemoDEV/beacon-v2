@@ -76,7 +76,7 @@ export function ReplySheet({
           </Button>
         }
       >
-        <ReplyForm draft={draft} status={status} blocked={blocked && blockedReason(blocked, tool)} formId={formId} />
+        <ReplyForm draft={draft} status={status} tool={tool} blocked={blocked && blockedReason(blocked, tool)} formId={formId} />
       </BottomSheet>
     </>
   );
