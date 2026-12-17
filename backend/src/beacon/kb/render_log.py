@@ -28,6 +28,7 @@ from beacon.config import Settings
 from beacon.kb import panel_url as kb_panel_url
 from beacon.kb import sanitize
 from beacon.kb.render_digest import (
+    LOG_TAG,
     MAX_PAGE_BYTES,
     LeftOut,
     Withheld,
@@ -115,7 +116,9 @@ def render(page: LogPage) -> str:
     lines = list(page.lines)
     more = page.more
     while True:
-        out = page_header(f"{sanitize.inline(page.name, 80)}: agent log {page.day.isoformat()}")
+        out = page_header(
+            f"{sanitize.inline(page.name, 80)}: agent log {page.day.isoformat()}", LOG_TAG
+        )
         out += [_line(line, page.slug, page.panel_url) for line in lines]
         if more:
             out.append(f"- … {more} more in the panel")

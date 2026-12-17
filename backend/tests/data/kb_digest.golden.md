@@ -1,6 +1,6 @@
 ---
 generated-by: beacon
-tags: [beacon-generated]
+tags: [beacon, beacon-digest]
 ---
 # Demo: agent digest
 

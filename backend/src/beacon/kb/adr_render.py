@@ -11,9 +11,22 @@ from datetime import date
 from typing import Any
 
 from beacon.kb import frontmatter, paths, sanitize
+from beacon.kb.render_digest import ADR_TAG, BASE_TAG
 from beacon.ledger.queries import Entry
 
 MARKER = "beacon-entry"
+
+
+def _with_tags(existing: object) -> list[str]:
+    """The template's own tags (a list or one string), then ours, no repeats."""
+    if isinstance(existing, str):
+        kept = [existing]
+    elif isinstance(existing, list):
+        kept = [str(t) for t in existing]
+    else:
+        kept = []
+    return kept + [t for t in (BASE_TAG, ADR_TAG) if t not in kept]
+
 
 BUILTIN_TEMPLATE = """---
 frontmatter:
@@ -176,6 +189,7 @@ def render(template: str | None, *, number: int, today: date, content: AdrConten
     if "decision_id" in page_meta:
         page_meta["decision_id"] = adr
     page_meta["status"] = "accepted"
+    page_meta["tags"] = _with_tags(page_meta.get("tags"))
     page_meta[MARKER] = content.entry_id
 
     body = _TODAY.sub(replacements["today"], body)

@@ -1,6 +1,6 @@
 ---
 generated-by: beacon
-tags: [beacon-generated]
+tags: [beacon, beacon-log]
 ---
 # Demo: agent log 2026-11-28
 

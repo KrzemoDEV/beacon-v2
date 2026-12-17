@@ -92,7 +92,7 @@ Only inside `<kb_path>/80-Agents/` (enforced by the guard), plus new ADR pages:
 | `80-Agents/log/YYYY-MM-DD` | once the day has an entry | the day's findings, decisions, conventions, questions, answers, handoffs |
 | `30-Decisions/ADR-NNN-slug` | when a decision is accepted | rendered from the project's ADR template |
 
-Pages carry `generated-by: beacon` front matter and a banner. Bodies have **no timestamps**, so an
+Pages carry `generated-by: beacon` front matter, a banner and tags: `beacon` plus `beacon-digest`, `beacon-log` or `beacon-adr` (an ADR template's own tags are kept). Bodies have **no timestamps**, so an
 idle project renders identical bytes and nothing is written (no KB traffic beyond one read). After
 00:15 local time (`TZ`) yesterday's log is written one last time and frozen.
 

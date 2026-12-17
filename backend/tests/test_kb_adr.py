@@ -101,7 +101,7 @@ def test_render_from_a_template_with_a_frontmatter_map() -> None:
         "decision_id": "ADR-007",
         "date": "2026-11-28",
         "status": "accepted",
-        "tags": ["demo", "decision"],
+        "tags": ["demo", "decision", "beacon", "beacon-adr"],
         "beacon-entry": "01JBBBBBBBBBBBBBBBBBBBBBBB",
     }
     assert body.startswith("# ADR-007: Pool size 8\n")
