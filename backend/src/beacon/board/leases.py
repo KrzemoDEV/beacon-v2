@@ -131,7 +131,9 @@ async def _assign(
     from the AI side, so whoever may reach the embedder builds it.
 
     Checks, each a different way the assignment would be wrong: the task is
-    queued; the session exists, is not done and not stale; the machine and
+    queued; the session exists and is not done (nor stale, unless the
+    operator assigns: a quiet session that is still open may be handed work,
+    and the lease then waits ``stale_after`` for its next event); the machine and
     project match; a dependency is done; attempts remain; the session holds
     no other task. The claim itself is a conditional UPDATE (``WHERE status =
     'queued'``) that must return one row, backed by two partial unique
@@ -143,7 +145,7 @@ async def _assign(
     if session is None:
         raise NotFound(f"no session {session_id!r}")
     now = utcnow()
-    await _check_session_live(db, session, now, settings)
+    await _check_session_live(db, session, now, settings, allow_stale=actor.kind == "human")
     _check_session_fits(task, session)
     await _check_task_ready(db, task)
     await _check_session_free(db, session_id)
@@ -183,12 +185,20 @@ def _check_assignable(
 
 
 async def _check_session_live(
-    db: AsyncSession, session: AgentSession, now: datetime, settings: Settings
+    db: AsyncSession,
+    session: AgentSession,
+    now: datetime,
+    settings: Settings,
+    *,
+    allow_stale: bool,
 ) -> None:
     """The session has not ended and has reported recently enough (by its
-    project's staleness threshold)."""
+    project's staleness threshold), unless ``allow_stale``: the operator
+    knows the session is still open (a terminal left idle for a while)."""
     if session.status is SessionStatus.DONE:
         raise Conflict("that session has ended")
+    if allow_stale:
+        return
     stale_after = await project_counts.stale_after_for(db, session.project_id, settings.stale_after)
     if is_stale(session.status, session.last_event_received_at, now, stale_after):
         raise Conflict("that session is stale (it has not reported recently)")

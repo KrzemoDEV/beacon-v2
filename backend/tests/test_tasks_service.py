@@ -226,7 +226,6 @@ def test_assign_takes_a_lease_and_counts_an_attempt(settings: Settings) -> None:
     ("session", "task", "message"),
     [
         ({"status": SessionStatus.DONE}, {}, "ended"),
-        ({"seen_ago": timedelta(hours=1)}, {}, "stale"),
         ({"machine": "other-box"}, {"machine": "mac-mini"}, "pinned to machine"),
         ({}, {"project_id": "p1"}, "different project"),
     ],
@@ -507,9 +506,17 @@ def test_assign_judges_staleness_by_the_projects_threshold(settings: Settings) -
     fast = create(settings, project_id="p-fast")
     slow = create(settings, project_id="p-slow")
 
+    # The orchestrator is held to the threshold; the operator may assign to a
+    # stale session (test_lease_sweep.py).
+    def as_orchestrator(task_id: str, session_id: str) -> None:
+        async def go(db: AsyncSession) -> None:
+            await leases.assign_task(db, ORCHESTRATOR, task_id, session_id, settings=settings)
+
+        run_db(settings, go)
+
     with pytest.raises(Conflict, match="stale"):
-        assign(settings, fast, "s-fast")
-    assign(settings, slow, "s-slow")
+        as_orchestrator(fast, "s-fast")
+    as_orchestrator(slow, "s-slow")
 
     assert task_row(settings, slow).status is TaskStatus.ASSIGNED
 

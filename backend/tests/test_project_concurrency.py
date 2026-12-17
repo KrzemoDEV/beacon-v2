@@ -24,8 +24,9 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import project_counts, projects
+from beacon import projects
 from beacon.api import events as events_api
+from beacon.board import leases
 from beacon.board import tasks as board_tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
@@ -519,8 +520,9 @@ def test_an_event_waits_for_a_delete_that_holds_its_session(
 def test_a_delete_during_an_assign_is_refused_for_the_open_task(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The assign holds the task row and is about to read ``projects``. The
-    delete waits for the row, then finds the task assigned: still open."""
+    """The assign holds the task row and is about to check the task's
+    dependency and attempts. The delete waits for the row, then finds the
+    task assigned: still open."""
 
     async def setup(client: httpx2.AsyncClient, app: Any) -> None:
         assert (await create(client, "demo")).status_code == 201
@@ -531,7 +533,7 @@ def test_a_delete_during_an_assign_is_refused_for_the_open_task(
     task_id = board_helpers.create(settings, project_id=project_id)
 
     async def scenario(client: httpx2.AsyncClient, app: Any) -> None:
-        gate = hold_first_call(monkeypatch, project_counts, "stale_after_for")
+        gate = hold_first_call(monkeypatch, leases, "_check_task_ready")
         assigning = asyncio.create_task(
             client.post(f"/api/tasks/{task_id}/assign", json={"session_id": "s1"})
         )

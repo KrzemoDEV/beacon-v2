@@ -8,10 +8,13 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.auth.principals import ORCHESTRATOR
+from beacon.board import leases
 from beacon.board.sweep import SweepReport, sweep_leases
 from beacon.config import Settings
 from beacon.domain.status import SessionStatus
 from beacon.domain.tasks import TaskStatus
+from beacon.errors import Conflict
 from beacon.worker.registry import handlers, schedule
 from tests.board_helpers import (
     add_project,
@@ -60,6 +63,37 @@ def test_a_fresh_claim_on_an_idle_session_waits_for_stale_after(settings: Settin
     assert (task.status, task.attempts) == (TaskStatus.QUEUED, 1)
     audit = fetch(settings, "SELECT actor_kind FROM audit WHERE action = 'task.sweep'")
     assert [r.actor_kind for r in audit] == ["system"]
+
+
+def test_the_operator_may_assign_to_a_stale_session_and_the_lease_gets_a_full_window(
+    settings: Settings,
+) -> None:
+    add_session(settings, status=SessionStatus.IDLE, seen_ago=timedelta(hours=3))
+    task_id = create(settings)
+    assign(settings, task_id)  # as the operator: no refusal for a quiet session
+    start = now()
+    assert sweep(settings, start + STALE - timedelta(seconds=5)).released == []
+    report = sweep(settings, start + STALE + timedelta(seconds=5))
+    assert report.released == [(task_id, "lease_expired", "queued")]
+
+
+def test_the_orchestrator_may_not_assign_to_a_stale_session(settings: Settings) -> None:
+    add_session(settings, status=SessionStatus.IDLE, seen_ago=timedelta(hours=3))
+    task_id = create(settings)
+
+    async def go(db: AsyncSession) -> None:
+        await leases.assign_task(db, ORCHESTRATOR, task_id, "s1", settings=settings)
+
+    with pytest.raises(Conflict, match="stale"):
+        run_db(settings, go)
+    assert task_row(settings, task_id).status is TaskStatus.QUEUED
+
+
+def test_an_ended_session_is_refused_even_to_the_operator(settings: Settings) -> None:
+    add_session(settings, status=SessionStatus.DONE)
+    task_id = create(settings)
+    with pytest.raises(Conflict, match="ended"):
+        assign(settings, task_id)
 
 
 def test_a_working_session_is_never_swept(settings: Settings) -> None:

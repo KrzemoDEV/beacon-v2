@@ -8,7 +8,8 @@ import { Button, EmptyState, ResponsiveOverlay, StatusPill, type OverlayTriggerP
 
 /**
  * Pick the session to lease a queued task to: a popover under the button on a desktop, a sheet on a
- * phone. Only live, non-stale sessions on the task's machine and in its project are listed; one
+ * phone. Only sessions that have not ended, on the task's machine and in its project, are listed
+ * (a stale one too, marked as such); one
  * already holding a task is shown but unavailable (a session holds one task at a time). A refusal
  * from the server is shown in the dialog, which stays open.
  *
@@ -61,7 +62,7 @@ function Picks({
   if (sessions.length === 0) {
     return (
       <EmptyState size="sm" title="No session to give it to">
-        No live session matches this task&rsquo;s machine and project. Start one, or edit the task.
+        No open session matches this task&rsquo;s machine and project. Start one, or edit the task.
       </EmptyState>
     );
   }
@@ -84,9 +85,11 @@ function Picks({
                 <span className="tk-pick-note">
                   {holding
                     ? `holds “${holding.title}”`
-                    : s.status === "idle"
-                      ? "idle: the brief reaches it when its next turn ends"
-                      : "the brief reaches it when its current turn ends"}
+                    : s.stale
+                      ? "quiet for a while: the brief reaches it when it next reports"
+                      : s.status === "idle"
+                        ? "idle: the brief reaches it when its next turn ends"
+                        : "the brief reaches it when its current turn ends"}
                 </span>
               </div>
               <Button

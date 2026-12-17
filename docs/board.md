@@ -86,10 +86,16 @@ lease lapses, a foreign key just dangles. The lease history is also what `attemp
   `PATCH /api/projects/{slug}`, 60 s to 7 days), or the server default
   `BEACON_STALE_AFTER_SECONDS` (900 s) when the project sets none or the session has no project.
   The `stale` flag (sessions list, live updates, the AI's read tools, the KB digest), the refusal
-  to assign a stale session, the `lease_expires_at` the panel shows and the lease sweep all use
+  to assign a stale session (not for the operator, see below), the `lease_expires_at` the panel shows and the lease sweep all use
   this one effective value, so the sweep never takes a task from a session the board shows as
   live. Changing a project's value re-judges its sessions at once (open panels get each live
   session again, or reload when there are many) and moves the expiry of its live leases with it.
+- **The operator may assign to a stale session.** A session left open but quiet (a terminal idle
+  for hours) is still offered in the panel's Assign dialog, marked "quiet", and `POST
+  /api/tasks/{id}/assign` accepts it. The brief reaches it when it next reports; until then the
+  lease runs `stale_after` from the assignment, and the sweep requeues the task if the session
+  stays silent that long. An ended session is still refused, and so is a stale one for the
+  orchestrator.
 - **The lease sweep** is a worker job (`lease_sweep`, every 60 s), so it runs while the app is down.
   It releases leases of ended and quiet sessions, refunds the attempt when the brief never arrived,
   and requeues the task or fails it when the attempts are used up. It uses

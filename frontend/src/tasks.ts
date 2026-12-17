@@ -298,9 +298,10 @@ export function countdown(iso: string, now: number = Date.now()): string {
 }
 
 /**
- * Sessions a task may be assigned to: live, not stale, on the task's
- * machine and in its project (when the task names them). The server checks
- * the same rules.
+ * Sessions a task may be assigned to: not ended, on the task's machine and
+ * in its project (when the task names them). A stale session is included:
+ * the operator may hand work to a quiet session that is still open. The
+ * server checks the same rules.
  */
 export function assignableSessions(
   task: Pick<TaskSummary, "machine" | "project_id">,
@@ -309,7 +310,6 @@ export function assignableSessions(
   return sessions.filter(
     (s) =>
       s.status !== "done" &&
-      !s.stale &&
       (task.machine === null || s.machine === task.machine) &&
       (task.project_id === null || s.project_id === task.project_id),
   );
