@@ -8240,6 +8240,57 @@
         "title": "SpecStatus",
         "type": "string"
       },
+      "StartSessionIn": {
+        "additionalProperties": false,
+        "description": "What the panel may ask for. The folder is not here: it is always the\none the machine reported for the project.",
+        "properties": {
+          "machine": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Machine",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-\\[\\]]{0,99}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt"
+          },
+          "tool": {
+            "default": "claude",
+            "enum": [
+              "claude",
+              "omp"
+            ],
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "machine"
+        ],
+        "title": "StartSessionIn",
+        "type": "object"
+      },
       "StatusChange": {
         "properties": {
           "result": {
@@ -13953,6 +14004,59 @@
         "summary": "Add Repo",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/projects/{slug}/sessions": {
+      "post": {
+        "description": "Start a new session of the project on a machine, through its agent.\n\nQueued, not done: the action's row (the same as in the machine's action\nlist) is answered with 202, and the session appears on the board once it\nruns. It starts in the folder of the project's latest session on that\nmachine that reported one. Claude Code opens in a terminal (tmux) where\nthe agent can, else it runs the prompt headless; OMP always opens in one.",
+        "operationId": "start_project_session_route_api_projects__slug__sessions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartSessionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentActionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Project Session Route",
+        "tags": [
+          "agents"
         ]
       }
     },

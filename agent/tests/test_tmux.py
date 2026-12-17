@@ -318,3 +318,110 @@ def test_a_cancelled_tmux_command_does_not_outlive_its_caller(tmp_path: Path) ->
     # A reaped process is gone; one left running (or a zombie) still answers.
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
+
+
+# --- omp -----------------------------------------------------------------------------
+
+
+def _fake_omp(tmp_path: Path, claude: Path, *, session_id_flag: bool = True) -> Path:
+    """An ``omp`` that is the fake claude under another name; with
+    ``session_id_flag=False`` its --help looks like an omp too old to link."""
+    path = tmp_path / "bin" / "omp"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = "" if session_id_flag else "import os\nos.environ['FAKE_CLAUDE_OLD'] = '1'\n"
+    fake = Path(__file__).resolve().parent / "fake_claude.py"
+    path.write_text(
+        f"#!{sys.executable}\n{old}import runpy\n"
+        f"runpy.run_path({str(fake)!r}, run_name='__main__')\n"
+    )
+    path.chmod(0o755)
+    return path
+
+
+def test_omp_starts_interactive_with_its_own_argv(
+    tmp_path: Path, fake_claude: Path, socket_name: str
+) -> None:
+    omp = _fake_omp(tmp_path, fake_claude)
+
+    async def scenario() -> tuple[dict[str, Any], dict[str, Any], Harness]:
+        async with harness(tmp_path, fake_claude, socket_name, omp_path=str(omp)) as h:
+            caps = h.executor.capabilities()
+            started = ok(
+                await h.do(
+                    "start_session",
+                    mode="interactive",
+                    tool="omp",
+                    cwd=str(h.root),
+                    model="sonnet",
+                    prompt="hello omp",
+                )
+            )
+            await _typed(h, 1)
+            return caps, started, h
+
+    caps, started, h = run(scenario())
+    assert caps["omp"]
+    launch = next(c for c in h.calls() if c.get("interactive"))
+    assert launch["argv"] == ["--session-id", started["session_id"], "--model", "sonnet"]
+    assert launch["cwd"] == str(h.root.resolve())
+    assert started["tmux_session"] == "beacon-" + started["session_id"][:8]
+    managed = h.executor.registry.get(started["session_id"])
+    assert managed is not None and managed.tool == "omp"
+    listing = ok(run(_list(h)))
+    assert listing["sessions"][0]["tool"] == "omp"
+
+
+async def _list(h: Harness) -> dict[str, Any]:
+    return await h.do("list_sessions")
+
+
+def test_omp_headless_is_unsupported(tmp_path: Path, fake_claude: Path, socket_name: str) -> None:
+    omp = _fake_omp(tmp_path, fake_claude)
+
+    async def scenario() -> str:
+        async with harness(tmp_path, fake_claude, socket_name, omp_path=str(omp)) as h:
+            refused = await h.do(
+                "start_session", mode="headless", tool="omp", prompt="x", cwd=str(h.root)
+            )
+            return error(refused)
+
+    assert run(scenario()) == "unsupported"
+
+
+def test_omp_capability_needs_session_id_and_tmux(
+    tmp_path: Path, fake_claude: Path, socket_name: str
+) -> None:
+    good = _fake_omp(tmp_path, fake_claude)
+    old = _fake_omp(tmp_path / "old", fake_claude, session_id_flag=False)
+
+    async def scenario() -> list[bool]:
+        results = []
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        (tmp_path / "c").mkdir()
+        async with harness(tmp_path / "a", fake_claude, socket_name, omp_path=str(old)) as h:
+            results.append("omp" in h.executor.capabilities())
+        # No tmux configured: omp is there but cannot run.
+        async with Harness(tmp_path / "b", fake_claude, omp_path=str(good)) as h:
+            results.append("omp" in h.executor.capabilities())
+            refused = await h.do("start_session", mode="interactive", tool="omp", cwd=str(h.root))
+            results.append(error(refused) == "omp_missing")
+        async with harness(tmp_path / "c", fake_claude, socket_name) as h:  # omp_path unset
+            results.append("omp" in h.executor.capabilities())
+        return results
+
+    assert run(scenario()) == [False, False, True, False]
+
+
+def test_registry_state_without_tool_loads_as_claude(tmp_path: Path) -> None:
+    from beacon_agent.registry import Registry
+
+    state = tmp_path / "state.json"
+    state.write_text(
+        json.dumps(
+            {"sessions": [{"session_id": str(uuid.uuid4()), "mode": "interactive", "cwd": "/w"}]}
+        )
+    )
+    (managed,) = Registry(state).sessions.values()
+    assert managed.tool == "claude"
+    assert managed.public()["tool"] == "claude"
