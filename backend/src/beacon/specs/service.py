@@ -30,6 +30,7 @@ from beacon.board import tasks as board_tasks
 from beacon.board.tasks import Acceptance, Brief, Ident, Title
 from beacon.clock import utcnow
 from beacon.config import Settings
+from beacon.domain.tasks import TaskStatus
 from beacon.errors import Conflict, Forbidden, NotFound, TooManyRequests, Unprocessable
 from beacon.ids import new_id
 from beacon.models import Assignment, AuditEntry, ExecutionSpec, Task
