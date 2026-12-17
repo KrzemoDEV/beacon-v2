@@ -12,6 +12,8 @@ export type MachineSummary = components["schemas"]["MachineSummary"];
 export type EnrollmentCreated = components["schemas"]["EnrollmentCreated"];
 export type EnrollmentStatus = components["schemas"]["EnrollmentStatus"];
 export type Project = components["schemas"]["ProjectOut"];
+export type StartSession = components["schemas"]["StartSessionIn"];
+export type AgentAction = components["schemas"]["AgentActionOut"];
 export type UnassignedRepo = components["schemas"]["UnassignedRepo"];
 export type ProjectCreate = components["schemas"]["ProjectCreate"];
 export type TaskSummary = components["schemas"]["TaskSummary"];
@@ -241,6 +243,12 @@ export const api = {
   updateProject: (slug: string, body: components["schemas"]["ProjectPatch"]) =>
     request<Project>(`/api/projects/${encodeURIComponent(slug)}`, {
       method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  // Queue a new session of the project on a machine, through its agent. The folder is the server's choice.
+  startProjectSession: (slug: string, body: StartSession) =>
+    request<AgentAction>(`/api/projects/${encodeURIComponent(slug)}/sessions`, {
+      method: "POST",
       body: JSON.stringify(body),
     }),
   archiveProject: (slug: string) =>

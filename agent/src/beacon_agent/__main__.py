@@ -43,6 +43,7 @@ def describe(config: Config) -> list[str]:
     else:
         lines.append("Allowed tools:   none, so every start that asks for a tool rule is refused")
     lines.append(f"claude:          {config.claude_path or 'not configured'}")
+    lines.append(f"omp:             {config.omp_path or 'not configured'}")
     lines.append(
         f"tmux:            {config.tmux_path or 'not configured (no interactive sessions)'}"
     )

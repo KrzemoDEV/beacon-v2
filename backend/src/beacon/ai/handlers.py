@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.agents import dispatch as agent_dispatch
 from beacon.agents import presence
+from beacon.agents.folders import latest_project_folder
 from beacon.ai import actions
 from beacon.ai.executor import ActionContext, ActionFailed, PrepareContext, handles, prepares
 from beacon.board import leases, permissions, tasks
@@ -257,19 +258,7 @@ async def start_session(ctx: ActionContext, payload: actions.StartSession) -> Qu
     if project_id is None:
         raise NotFound(f"no project with slug {payload.project!r}")
     machine, conn = await _connected(ctx, payload.machine)
-    # The folder comes from what the machine itself reported, never from the
-    # model: it cannot point a session at a path of its choosing (and the
-    # agent still checks it against its allowed roots).
-    cwd = await ctx.db.scalar(
-        select(AgentSession.cwd)
-        .where(
-            AgentSession.project_id == project_id,
-            AgentSession.machine == machine.name,
-            AgentSession.cwd.is_not(None),
-        )
-        .order_by(AgentSession.last_event_received_at.desc())
-        .limit(1)
-    )
+    cwd = await latest_project_folder(ctx.db, project_id, machine.name)
     if cwd is None:
         raise ActionFailed(
             f"no folder known for project {payload.project!r} on {machine.name}: "

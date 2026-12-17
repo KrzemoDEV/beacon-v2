@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from beacon_agent.private import write_private
-from beacon_agent.protocol import iso, utcnow
+from beacon_agent.protocol import Tool, iso, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +43,8 @@ class Managed:
     allowed_tools: list[str] = field(default_factory=list)
     model: str | None = None
     name: str | None = None
+    # Which CLI runs it; state files from before omp have no key: claude.
+    tool: Tool = "claude"
 
     def public(self) -> dict[str, Any]:
         """What ``hello`` and ``list_sessions`` report."""
@@ -52,6 +54,7 @@ class Managed:
             "state": self.state,
             "cwd": self.cwd,
             "started_at": self.started_at,
+            "tool": self.tool,
         }
         if self.pid is not None:
             data["pid"] = self.pid

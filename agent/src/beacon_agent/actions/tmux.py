@@ -1,4 +1,4 @@
-"""Interactive sessions: Claude Code in a detached tmux session (macOS and
+"""Interactive sessions: Claude Code (or omp) in a detached tmux session (macOS and
 Linux), so a human can ``tmux attach -t beacon-<id>`` and take over.
 
 * start: ``tmux new-session -d -s beacon-<first 8 of id> -c <cwd> --
@@ -161,19 +161,35 @@ class Tmux:
                 return
             await asyncio.sleep(0.2)
 
-    async def start(self, params: StartSession) -> dict[str, Any]:
-        if not self.executor.caps.get("interactive"):
-            raise ActionFailed("unsupported", "interactive sessions are not available here")
-        cwd = guards.allowed_cwd(params.cwd, self.config.allowed_roots)
-        guards.tools_permitted(params.allowed_tools, self.config.allowed_tools)
-        claude = guards.claude_executable(self.config.claude_path)
-        session_id = str(uuid.uuid4())
-        name = session_name(session_id)
-        command = [claude, "--session-id", session_id, "--permission-mode", params.permission_mode]
+    def _command(self, params: StartSession, session_id: str) -> list[str]:
+        """The program and arguments tmux runs for a new session."""
+        if params.tool == "omp":
+            # omp keeps its own approval modes: nothing but the id and model.
+            omp = guards.omp_executable(self.config.omp_path)
+            command = [omp, "--session-id", session_id]
+        else:
+            guards.tools_permitted(params.allowed_tools, self.config.allowed_tools)
+            claude = guards.claude_executable(self.config.claude_path)
+            command = [
+                claude, "--session-id", session_id, "--permission-mode", params.permission_mode
+            ]  # fmt: skip
         if params.model:
             command += ["--model", params.model]
-        if params.allowed_tools:
+        if params.tool == "claude" and params.allowed_tools:
             command += ["--allowedTools", *params.allowed_tools]
+        return command
+
+    async def start(self, params: StartSession) -> dict[str, Any]:
+        capability = "omp" if params.tool == "omp" else "interactive"
+        if not self.executor.caps.get(capability):
+            raise ActionFailed(
+                "unsupported" if params.tool == "claude" else "omp_missing",
+                f"{params.tool} interactive sessions are not available here",
+            )
+        cwd = guards.allowed_cwd(params.cwd, self.config.allowed_roots)
+        session_id = str(uuid.uuid4())
+        name = session_name(session_id)
+        command = self._command(params, session_id)
         # Checking the limit and counting the new session are one step (see
         # SessionExecutor.launching); the prompt is pasted after, unlocked.
         async with self.executor.launching:
@@ -194,6 +210,7 @@ class Tmux:
                 allowed_tools=list(params.allowed_tools),
                 model=params.model,
                 name=params.name,
+                tool=params.tool,
             )
             self.registry.add(managed)
         self._ensure_watcher()

@@ -1215,6 +1215,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{slug}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Project Session Route
+         * @description Start a new session of the project on a machine, through its agent.
+         *
+         *     Queued, not done: the action's row (the same as in the machine's action
+         *     list) is answered with 202, and the session appears on the board once it
+         *     runs. It starts in the folder of the project's latest session on that
+         *     machine that reported one. Claude Code opens in a terminal (tmux) where
+         *     the agent can, else it runs the prompt headless; OMP always opens in one.
+         */
+        post: operations["start_project_session_route_api_projects__slug__sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{slug}/unarchive": {
         parameters: {
             query?: never;
@@ -4474,6 +4500,25 @@ export interface components {
          * @enum {string}
          */
         SpecStatus: "queued" | "running" | "done" | "failed";
+        /**
+         * StartSessionIn
+         * @description What the panel may ask for. The folder is not here: it is always the
+         *     one the machine reported for the project.
+         */
+        StartSessionIn: {
+            /** Machine */
+            machine: string;
+            /** Model */
+            model?: string | null;
+            /** Prompt */
+            prompt?: string | null;
+            /**
+             * Tool
+             * @default claude
+             * @enum {string}
+             */
+            tool: "claude" | "omp";
+        };
         /** StatusChange */
         StatusChange: {
             /** Result */
@@ -7153,6 +7198,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_project_session_route_api_projects__slug__sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartSessionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentActionOut"];
                 };
             };
             /** @description Validation Error */

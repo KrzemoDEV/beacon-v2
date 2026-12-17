@@ -55,8 +55,10 @@ Setting omp up is opt-in. Nothing below happens unless you ask for it with `--om
   SIGTERM without telling its extensions, and on SIGKILL (or a crash of the machine) it tells
   nothing in any mode: the session stays in the state it was in (*working* if a turn was running,
   else *idle*), then turns *stale* after the project's stale threshold.
-- **No remote control.** The optional [machine agent](agent.md) starts and feeds Claude Code
-  sessions only.
+- **Remote control is limited.** The optional [machine agent](agent.md) can start an omp session
+  (interactive, in tmux, when `omp_path` is configured) and feed or stop it like a Claude Code one;
+  it has no headless mode for omp and no permission-mode or tool-rule control, since omp keeps its
+  own approval settings.
 - **Task briefs and replies are off by default** for omp (see `BEACON_OMP_DIRECTIVES`).
 
 ## Install

@@ -9,6 +9,7 @@ import { BranchIcon } from "../sessions/icons";
 import { Button, DetailHeader, Menu, MenuItem, MetaItem, StatusPill, useMenuClose } from "../ui";
 import { ArchiveConfirm } from "./ArchiveConfirm";
 import { CopyMenuItem } from "./CopyMenuItem";
+import { StartSessionDialog } from "./StartSessionDialog";
 import { BookIcon } from "./icons";
 
 /** "Archive…" in the ⋯ menu: opens its confirmation; the menu closes when the project is archived. */
@@ -71,6 +72,16 @@ export function ProjectHeader({ project, onEdit }: { project: Project; onEdit: (
       {phone ? "Edit details" : "Edit"}
     </Button>
   );
+  const start = archived ? null : (
+    <StartSessionDialog
+      slug={project.slug}
+      trigger={(props) => (
+        <Button size={size} block={phone} variant="secondary" {...props}>
+          Start session
+        </Button>
+      )}
+    />
+  );
   const menu = (
     <Menu label="More actions for this project" size={phone ? "lg" : "md"}>
       <CopyMenuItem label="Copy slug" value={project.slug} />
@@ -120,6 +131,7 @@ export function ProjectHeader({ project, onEdit }: { project: Project; onEdit: (
         actions={
           <>
             {action}
+            {start}
             {menu}
           </>
         }

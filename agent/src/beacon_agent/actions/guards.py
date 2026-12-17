@@ -9,6 +9,7 @@ from pathlib import Path, PurePath
 
 from beacon_agent.actions.base import ActionFailed
 from beacon_agent.procs import IS_WINDOWS
+from beacon_agent.protocol import ErrorCode
 
 
 def _plain(path: str | Path) -> PurePath:
@@ -67,23 +68,32 @@ def tools_permitted(rules: tuple[str, ...] | list[str], permitted: tuple[str, ..
         )
 
 
-def claude_executable(path: Path | None) -> str:
-    """The configured claude, if it can be run as a native executable."""
+def _executable(path: Path | None, key: str, code: ErrorCode, exe: str) -> str:
     if path is None:
-        raise ActionFailed("claude_missing", "claude_path is not configured on this machine")
+        raise ActionFailed(code, f"{key} is not configured on this machine")
     if IS_WINDOWS and path.suffix.lower() != ".exe":
         # A .cmd or .bat shim is run by cmd.exe, which re-parses its
         # arguments (the "BatBadBut" class of bugs): only the native exe.
         raise ActionFailed(
-            "claude_missing",
-            f"{path} is not claude.exe; .cmd/.bat shims are refused, point claude_path "
+            code,
+            f"{path} is not {exe}.exe; .cmd/.bat shims are refused, point {key} "
             "at the native executable",
         )
     if not path.is_file():
-        raise ActionFailed("claude_missing", f"{path} does not exist")
+        raise ActionFailed(code, f"{path} does not exist")
     if not IS_WINDOWS and not os.access(path, os.X_OK):
-        raise ActionFailed("claude_missing", f"{path} is not executable")
+        raise ActionFailed(code, f"{path} is not executable")
     return str(path)
+
+
+def claude_executable(path: Path | None) -> str:
+    """The configured claude, if it can be run as a native executable."""
+    return _executable(path, "claude_path", "claude_missing", "claude")
+
+
+def omp_executable(path: Path | None) -> str:
+    """The configured omp, under the same rules as claude."""
+    return _executable(path, "omp_path", "omp_missing", "omp")
 
 
 def capacity(running: int, max_concurrent: int) -> None:

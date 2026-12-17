@@ -172,3 +172,25 @@ def test_a_result_too_large_to_send_becomes_an_error() -> None:
 def test_a_cwd_holds_no_control_characters(cwd: str) -> None:
     with pytest.raises(ProtocolError, match="control characters"):
         protocol.parse_params("start_session", {"mode": "headless", "cwd": cwd, "prompt": "x"})
+
+
+def test_tool_defaults_to_claude_and_accepts_omp() -> None:
+    base = {"mode": "interactive", "cwd": "/w"}
+    assert protocol.parse_params("start_session", base).tool == "claude"  # type: ignore[union-attr]
+    omp = protocol.parse_params("start_session", {**base, "tool": "omp", "model": "sonnet"})
+    assert omp.tool == "omp"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"tool": "codex"},
+        {"tool": None},
+        {"tool": "omp", "permission_mode": "plan"},
+        {"tool": "omp", "allowed_tools": ["Read"]},
+    ],
+)
+def test_bad_tool_params_are_refused(extra: dict[str, object]) -> None:
+    with pytest.raises(ProtocolError) as caught:
+        protocol.parse_params("start_session", {"mode": "interactive", "cwd": "/w", **extra})
+    assert caught.value.code == "invalid_params"

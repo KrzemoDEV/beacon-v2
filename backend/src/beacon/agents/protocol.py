@@ -62,11 +62,15 @@ ErrorCode = Literal[
     "limit_reached",
     "expired",
     "claude_missing",
+    "omp_missing",
     "tmux_missing",
     "spawn_failed",
     "internal",
 ]
 Mode = Literal["headless", "interactive"]
+# The coding tool a session runs: Claude Code, or OMP (oh-my-pi), which the
+# agent starts in interactive mode only.
+Tool = Literal["claude", "omp"]
 # The only permission modes Beacon ever asks for; the agent refuses the
 # rest too (bypassPermissions above all).
 PermissionMode = Literal["default", "acceptEdits", "plan"]
@@ -161,11 +165,28 @@ class StartSessionParams(Model):
     ] = []
     model: Annotated[str, Field(pattern=MODEL)] | None = None
     name: Annotated[str, Field(pattern=r"^[A-Za-z0-9._\- ]{1,100}$")] | None = None
+    # Left out (None, so not sent) means Claude Code: an agent that predates
+    # OMP support refuses a parameter it does not know, so Claude sessions
+    # must keep their old shape.
+    tool: Tool | None = None
 
     @model_validator(mode="after")
     def headless_needs_a_prompt(self) -> Self:
         if self.mode == "headless" and self.prompt is None:
             raise ValueError("a headless session needs a prompt")
+        return self
+
+    @model_validator(mode="after")
+    def omp_keeps_its_own_approvals(self) -> Self:
+        if self.tool != "omp":
+            return self
+        if self.mode != "interactive":
+            raise ValueError("omp sessions are interactive only")
+        if self.permission_mode != "default" or self.allowed_tools:
+            raise ValueError(
+                "omp keeps its own approval modes: permission_mode and allowed_tools "
+                "are for Claude Code sessions"
+            )
         return self
 
 
@@ -220,6 +241,8 @@ class Capabilities(Model):
     resume: StrictBool
     tmux: Annotated[str, Field(max_length=100)] | None = None
     claude: Annotated[str, Field(max_length=100)] | None = None
+    # The OMP version, present only where the agent can start OMP sessions.
+    omp: Annotated[str, Field(max_length=100)] | None = None
     permission_prompts: StrictBool | None = None
 
 
@@ -230,6 +253,7 @@ class Managed(Model):
     cwd: Annotated[str, Field(max_length=4096)] | None = None
     pid: StrictInt | None = None
     started_at: AwareDatetime | None = None
+    tool: Tool | None = None
 
 
 class Hello(Model):

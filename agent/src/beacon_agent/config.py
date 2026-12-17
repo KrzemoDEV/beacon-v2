@@ -66,6 +66,7 @@ class Config:
     allowed_roots: tuple[Path, ...] = ()
     max_concurrent: int = DEFAULT_MAX_CONCURRENT
     claude_path: Path | None = None
+    omp_path: Path | None = None
     tmux_path: Path | None = None
     tmux_socket: str = ""
     ca_file: Path | None = None
@@ -189,6 +190,7 @@ def load(path: Path | None = None, *, env: dict[str, str] | None = None) -> Conf
         allowed_roots=tuple(roots),
         max_concurrent=max_concurrent,
         claude_path=_path(raw.get("claude_path"), "claude_path"),
+        omp_path=_path(raw.get("omp_path"), "omp_path"),
         tmux_path=_path(raw.get("tmux_path"), "tmux_path"),
         tmux_socket=socket_name,
         ca_file=ca_file,
@@ -207,6 +209,7 @@ KNOWN_KEYS = frozenset(
         "allowed_roots",
         "max_concurrent",
         "claude_path",
+        "omp_path",
         "tmux_path",
         "tmux_socket",
         "ca_file",

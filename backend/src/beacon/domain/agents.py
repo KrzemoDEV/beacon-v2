@@ -53,6 +53,7 @@ ERROR_CODES = frozenset(
         "limit_reached",
         "expired",
         "claude_missing",
+        "omp_missing",
         "tmux_missing",
         "spawn_failed",
         "internal",

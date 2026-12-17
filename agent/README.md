@@ -34,6 +34,7 @@ allowed_roots = ["/home/<user>/src"]            # empty: every start is refused
 allowed_tools = ["Read", "Edit", "Bash(npm test *)"]  # empty: any tool rule is refused
 max_concurrent = 2
 claude_path = "/home/<user>/.local/bin/claude"  # absolute: services get a tiny PATH
+omp_path = ""                                   # optional absolute path to omp (interactive sessions only)
 tmux_path = "/usr/bin/tmux"                     # optional; without it, no interactive sessions
 tmux_socket = ""                                # optional `tmux -L` server name
 ca_file = ""                                    # optional private CA bundle

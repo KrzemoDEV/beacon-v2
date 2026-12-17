@@ -5,6 +5,7 @@ the user's own tmux server (PLAN-009 acceptance 5, 6, 7)."""
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import subprocess

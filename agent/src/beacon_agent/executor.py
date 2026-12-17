@@ -79,7 +79,31 @@ class SessionExecutor(Executor):
         if tmux_version is not None:
             caps["tmux"] = tmux_version
         caps["interactive"] = bool(tmux_version and caps["headless"])
+        # omp runs interactive only, so it needs tmux too.
+        omp_version = await self._detect_omp() if tmux_version is not None else None
+        if omp_version is not None:
+            caps["omp"] = omp_version
         self.caps = caps
+
+    async def _detect_omp(self) -> str | None:
+        """omp's version if it can be started: a runnable omp whose --help
+        lists --session-id (how Beacon links the session it starts)."""
+        try:
+            omp = guards.omp_executable(self.config.omp_path)
+        except ActionFailed as exc:
+            if self.config.omp_path is not None:
+                log.warning("no omp sessions: %s", exc.message)
+            return None
+        version = await procs.run_capture([omp, "--version"])
+        helptext = await procs.run_capture([omp, "--help"])
+        if version is None or helptext is None:
+            log.warning("no omp sessions: %s does not answer --version/--help", omp)
+            return None
+        if "--session-id" not in helptext[1]:
+            log.warning("no omp sessions: %s has no --session-id; update omp", omp)
+            return None
+        found = VERSION.search(version[1])
+        return found.group(0) if found else version[1].strip()[:50]
 
     def capabilities(self) -> dict[str, Any]:
         return dict(self.caps)
@@ -116,6 +140,8 @@ class SessionExecutor(Executor):
     async def _start(self, action: Action) -> dict[str, Any]:
         params = action.params
         assert isinstance(params, StartSession)
+        if params.tool == "omp" and params.mode == "headless":
+            raise ActionFailed("unsupported", "omp sessions can only be interactive")
         if params.mode == "headless":
             return await self.headless.start(params)
         return await self.tmux.start(params)

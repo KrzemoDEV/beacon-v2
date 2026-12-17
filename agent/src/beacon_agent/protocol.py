@@ -55,17 +55,20 @@ ErrorCode = Literal[
     "limit_reached",
     "expired",
     "claude_missing",
+    "omp_missing",
     "tmux_missing",
     "spawn_failed",
     "internal",
 ]
 Mode = Literal["headless", "interactive"]
+Tool = Literal["claude", "omp"]
 
 AGENT_MESSAGES: frozenset[str] = frozenset(get_args(AgentMessage))
 SERVER_MESSAGES: frozenset[str] = frozenset(get_args(ServerMessage))
 ACTION_KINDS: frozenset[str] = frozenset(get_args(ActionKind))
 ERROR_CODES: frozenset[str] = frozenset(get_args(ErrorCode))
 MODES: frozenset[str] = frozenset(get_args(Mode))
+TOOLS: frozenset[str] = frozenset(get_args(Tool))
 # The only permission modes a Beacon-started session may use. Every other
 # one, `bypassPermissions` above all, is refused: a session nobody watches
 # must not run tools without the user's rules.
@@ -247,6 +250,7 @@ class StartSession:
     allowed_tools: tuple[str, ...] = ()
     model: str | None = None
     name: str | None = None
+    tool: Tool = "claude"
     kind: Literal["start_session"] = "start_session"
 
 
@@ -281,19 +285,24 @@ def parse_params(kind: str, params: Any) -> Params:
         _keys(
             params,
             {"mode", "cwd"},
-            {"prompt", "permission_mode", "allowed_tools", "model", "name"},
+            {"prompt", "permission_mode", "allowed_tools", "model", "name", "tool"},
             kind,
         )
         mode = params["mode"]
         if mode not in MODES:
             raise ProtocolError(f"mode must be one of {sorted(MODES)}")
+        tool = params.get("tool", "claude")
+        if tool not in TOOLS:
+            raise ProtocolError(f"tool must be one of {sorted(TOOLS)}")
         cwd = _str(params["cwd"], "cwd", max_len=MAX_PATH)
         if PATH_CONTROL_CHARS.search(cwd):
             raise ProtocolError("cwd contains control characters")
         if not is_absolute(cwd):
             raise ProtocolError("cwd must be an absolute path")
         prompt = None if params.get("prompt") is None else _text(params["prompt"], "prompt")
-        if mode == "headless" and prompt is None:
+        # omp has no headless mode here: that is the executor's `unsupported`,
+        # not a malformed request, so only claude needs the prompt checked.
+        if mode == "headless" and tool == "claude" and prompt is None:
             raise ProtocolError("a headless session needs a prompt")
         permission_mode = params.get("permission_mode", "default")
         if permission_mode not in PERMISSION_MODES:
@@ -315,6 +324,11 @@ def parse_params(kind: str, params: Any) -> Params:
         name = params.get("name")
         if name is not None and (not isinstance(name, str) or not SESSION_NAME.fullmatch(name)):
             raise ProtocolError("name may hold letters, digits, spaces and ._-")
+        if tool == "omp" and (permission_mode != "default" or tools):
+            raise ProtocolError(
+                "omp keeps its own approval modes: permission_mode and allowed_tools "
+                "cannot be set for tool omp"
+            )
         return StartSession(
             mode=mode,
             cwd=cwd,
@@ -323,6 +337,7 @@ def parse_params(kind: str, params: Any) -> Params:
             allowed_tools=tuple(tools),
             model=model,
             name=name,
+            tool=tool,
         )
     if kind == "send_input":
         _keys(params, {"session_id", "text"}, {"submit"}, kind)

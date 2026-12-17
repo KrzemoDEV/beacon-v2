@@ -3,13 +3,14 @@
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Query, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from beacon import audit
 from beacon.agents import dispatch
-from beacon.agents.protocol import CLOSE_DISABLED
+from beacon.agents.protocol import CLOSE_DISABLED, MAX_TEXT, MODEL, Tool
+from beacon.agents.start import start_project_session
 from beacon.agents.wake import request_close
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.machines import MachineSummary, machine_summary
@@ -97,3 +98,45 @@ async def list_agent_actions(
         .limit(limit)
     )
     return [AgentActionOut.model_validate(row, from_attributes=True) for row in rows]
+
+
+class StartSessionIn(BaseModel):
+    """What the panel may ask for. The folder is not here: it is always the
+    one the machine reported for the project."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    machine: Annotated[str, Field(min_length=1, max_length=100)]
+    tool: Tool = "claude"
+    prompt: Annotated[str, Field(min_length=1, max_length=MAX_TEXT)] | None = None
+    model: Annotated[str, Field(pattern=MODEL)] | None = None
+
+
+@router.post(
+    "/projects/{slug}/sessions",
+    response_model=AgentActionOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def start_project_session_route(
+    slug: UrlText, body: StartSessionIn, db: Db, settings: SettingsDep, actor: HumanPrincipal
+) -> AgentActionOut:
+    """Start a new session of the project on a machine, through its agent.
+
+    Queued, not done: the action's row (the same as in the machine's action
+    list) is answered with 202, and the session appears on the board once it
+    runs. It starts in the folder of the project's latest session on that
+    machine that reported one. Claude Code opens in a terminal (tmux) where
+    the agent can, else it runs the prompt headless; OMP always opens in one.
+    """
+    row = await start_project_session(
+        db,
+        settings,
+        actor=actor,
+        slug=slug,
+        machine_name=body.machine,
+        tool=body.tool,
+        prompt=body.prompt,
+        model=body.model,
+    )
+    await db.commit()
+    return AgentActionOut.model_validate(row, from_attributes=True)

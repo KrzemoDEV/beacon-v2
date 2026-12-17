@@ -61,6 +61,9 @@ POLL_SECONDS = 1.0
 OPEN = [state.value for state in OPEN_STATES]
 
 
+AGENTS_OFF = "machine agents are off on this Beacon (BEACON_AGENT_ENABLED)"
+
+
 class DispatchRefused(Conflict):
     """The action cannot be sent (409)."""
 
@@ -110,7 +113,7 @@ async def dispatch(
     (409): agents off, machine revoked or not enabled, no agent connected,
     or a capability this agent does not have."""
     if not settings.agent_enabled:
-        raise DispatchRefused("machine agents are off on this Beacon (BEACON_AGENT_ENABLED)")
+        raise DispatchRefused(AGENTS_OFF)
     # Locked: a disable or revoke of this machine waits until this action
     # is committed, and then finds it among the actions it expires.
     machine = await db.get(Machine, machine_id, with_for_update=True)
@@ -140,6 +143,8 @@ async def dispatch(
         mode = clean["mode"]
         if not caps.get(mode):
             raise DispatchRefused(f"{machine.name}'s agent cannot start {mode} sessions")
+        if clean.get("tool") == "omp" and not caps.get("omp"):
+            raise DispatchRefused(f"{machine.name}'s agent cannot start omp sessions")
 
     row = AgentAction(
         action_id=str(uuid.uuid4()),

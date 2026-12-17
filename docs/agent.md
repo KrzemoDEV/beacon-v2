@@ -44,8 +44,9 @@ notice was missed.
 
 ## Who can send an action
 
-In this release: an operator with a shell in the Beacon container, and the chat's session actions
-once the operator approves them.
+In this release: an operator with a shell in the Beacon container, the chat's session actions
+once the operator approves them, and the signed-in operator starting a session from a project in the
+panel.
 
 ```bash
 docker compose exec app beacon-agent-dispatch <machine> list_sessions
@@ -56,6 +57,31 @@ docker compose exec app beacon-agent-dispatch <machine> start_session \
 It is audited as `human` / `cli`, prints the action's row once it is final (or after `--wait`
 seconds, 30 by default) and exits 0 when the action succeeded, 1 when it did not, 2 when Beacon
 refused to send it. `GET /api/machines/{machine_id}/agent/actions` lists a machine's latest actions.
+
+### From a project in the panel
+
+`POST /api/projects/{slug}/sessions` (a signed-in person only) starts a new session of the project
+on a machine:
+
+```json
+{"machine": "mac-mini", "tool": "omp", "prompt": "Fix the failing build", "model": "gpt-5"}
+```
+
+`machine` is the machine's name; `tool` is `claude` (the default) or `omp`; `prompt` and `model` are
+optional. There is no way to name a folder: `cwd` is the folder of the project's most recent session
+on that machine that reported one, so the machine has to have run the project once. The answer is
+202 with the queued action (the row `GET /api/machines/{machine_id}/agent/actions` lists), audited as
+`agent.dispatch` by the person who asked; the session shows up on the board once it runs. The tool
+decides the mode:
+
+- `claude` opens in a terminal (tmux) where the agent can, else it runs the prompt headless, which
+  needs one (422 without).
+- `omp` always opens in a terminal and needs an agent that reports the `omp` capability (409
+  otherwise: OMP is not installed, `omp_path` is not set, or there is no tmux). OMP keeps its own
+  approval modes, so Beacon sets no `permission_mode` or `allowed_tools` for it.
+
+Unknown project or machine is 404; agents off, no agent connected for the machine, or no known
+folder is 409, with a message that says which.
 
 ### From the chat
 
@@ -84,7 +110,7 @@ for the machine, the proposal fails with "no machine agent connected" and nothin
 | Kind | Parameters | What the agent does |
 |---|---|---|
 | `list_sessions` | none | Lists the 100 most recent sessions it started, running or ended. |
-| `start_session` | `mode` (`headless` or `interactive`), `cwd` (absolute), `prompt` (required for headless), `permission_mode` (`default`, `acceptEdits` or `plan`), `allowed_tools` (up to 50 permission rules), `model`, `name` | Headless: `claude -p --session-id <new uuid> --output-format stream-json --verbose --permission-mode <mode> [--permission-prompts none] [--model] [--allowedTools ...]`, the prompt on stdin, output to a file, in its own process group. Interactive (macOS, Linux; tmux 3 or newer): the same claude without `-p` in a detached `tmux` session `beacon-<first 8 of the id>`, then the prompt is pasted in. |
+| `start_session` | `mode` (`headless` or `interactive`), `cwd` (absolute), `prompt` (required for headless), `permission_mode` (`default`, `acceptEdits` or `plan`), `allowed_tools` (up to 50 permission rules), `model`, `name`, `tool` (`claude`, the default, or `omp`) | Headless: `claude -p --session-id <new uuid> --output-format stream-json --verbose --permission-mode <mode> [--permission-prompts none] [--model] [--allowedTools ...]`, the prompt on stdin, output to a file, in its own process group. Interactive (macOS, Linux; tmux 3 or newer): the same claude without `-p` in a detached `tmux` session `beacon-<first 8 of the id>`, then the prompt is pasted in. `tool: omp` is interactive only (`headless` is `unsupported`): `omp --session-id <new uuid> [--model]` in the same kind of tmux session; omp keeps its own approval modes, so a `permission_mode` other than `default` or any `allowed_tools` is `invalid_params`. It needs `omp_path` in the config and shows as the `omp` capability (the omp version) only when that omp's `--help` lists `--session-id` and tmux 3+ is available; otherwise `omp_missing`. The session id is omp's own, so [Beacon's omp reporter](omp.md) links it to the board. |
 | `send_input` | `session_id`, `text`, `submit` (default true) | Headless: resumes the finished session with `text` as its next turn (`busy` while a run is going). Interactive: pastes `text` with bracketed paste and presses Enter if `submit`; refused with `busy` while Claude Code shows a dialog (its Enter would answer it), and with `not_found` once the session has ended or when the tmux session is not the one the agent started. Typing into a session can do anything typing at that terminal can do. |
 | `stop_session` | `session_id`, `grace_s` (0-30, default 10) | Headless: SIGINT to the run's group, SIGTERM after `grace_s`, SIGKILL 5 s later (Windows: Ctrl-Break, then terminate). Interactive: Escape, `/exit` and Enter, then `kill-session` after `grace_s`. |
 
@@ -116,8 +142,8 @@ Whatever Beacon sends, on the machine:
 - Every tool rule must be on the machine's `allowed_tools` list, exactly, or the start (or a later
   resume) is refused with `invalid_params` and claude is never run.
 - At most `max_concurrent` sessions run (default 2); a start or resume is counted under a lock.
-- `claude_path` is an absolute path to an executable (on Windows only a native `.exe`: `.cmd` and
-  `.bat` shims are refused because `cmd.exe` re-parses their arguments).
+- `claude_path` and `omp_path` are absolute paths to executables (on Windows only a native `.exe`:
+  `.cmd` and `.bat` shims are refused because `cmd.exe` re-parses their arguments).
 - Only sessions it started can be fed or stopped (`not_managed` otherwise).
 - Every process is started from an argument list; nothing goes through a shell. The prompt is on
   stdin, never in the command line.
@@ -147,7 +173,7 @@ JSON text frames, at most 64 KiB (`uvicorn --ws-max-size 65536` in the image), e
 | agent → Beacon | `session_exited` | `session_id`, `exit_code`, and for headless runs `result_text`, `cost_usd`, `is_error` |
 
 Error codes: `unsupported`, `invalid_params`, `not_found`, `not_managed`, `busy`, `cwd_not_allowed`,
-`limit_reached`, `expired`, `claude_missing`, `tmux_missing`, `spawn_failed`, `internal`.
+`limit_reached`, `expired`, `claude_missing`, `omp_missing`, `tmux_missing`, `spawn_failed`, `internal`.
 
 `agent/protocol/examples/` holds one valid frame of each kind and `agent/protocol/invalid/` frames
 that must be refused (a skipping permission mode, a relative cwd, a flag as a tool rule, control
