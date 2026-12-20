@@ -22,7 +22,7 @@ from tests.ai_helpers import new_conversation, turn
 from tests.conftest import PASSWORD
 from tests.fakes.openai_server import FakeOpenAI, Reply
 
-KEY = "sk-or-v1-test-secret-key-0123456789"
+KEY = "sk-or-SECRET-0123"
 REMOTE = "anthropic/claude-test"
 REMOTE_TWO = "openai/gpt-test"
 LOCAL_KEY = "sk-test-secret-key"
