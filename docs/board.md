@@ -331,12 +331,24 @@ It lets the session's next requests for that tool through.
 ## What workers may do through MCP
 
 Beacon v1 kept worker sessions blind to the board: a session that could list tasks could also see
-everyone else's work. v2 gives a session five tools and keeps that property:
+everyone else's work. v2 gives a session these tools and keeps that property:
 
 - **`task_list`** lists the queued tasks the operator **pinned to the caller's machine**, best
   first (title, priority, project, dependency, attempts, whether the session may claim it, and the
   complexity and model tier of the task's execution spec, None while it has none). It never shows
-  the brief, and never a task pinned to another machine or to none.
+  the brief, and never a task pinned to another machine or to none. It is **machine-wide**: a
+  task of another project pinned to the same machine is listed too (with its `project_id`). The
+  operator pins work to a machine on purpose, and one operator owns all its machines, so this is
+  the operator's queue for that machine, not a project's board.
+- **`task_board`** (session principal) lists the **session's own project** board in any state,
+  pinned or not, with status, priority, who filed it (`filed_by_this_session`), the holding
+  session and created/updated times; filters `status`, `query` (title or brief text) and
+  `filed_by_me`. The project is the one the server derived for the session, never an argument:
+  another project's tasks are never listed, even when pinned to the same machine.
+- **`task_get`** (session principal) reads one task of the session's project by id: state, who
+  filed it, its title, brief, acceptance and last result fenced as data (not instructions), and
+  its history (the `task.*` audit rows, newest 100). A task of another project answers "no task".
+  It claims nothing.
 - **`task_claim`** takes one of those tasks for the calling session (it needs the session
   principal) and returns the brief, fenced as data like the one a hook delivers. The task goes
   straight to `in_progress`, so no hook delivers the brief a second time. All the checks of an
@@ -356,7 +368,7 @@ everyone else's work. v2 gives a session five tools and keeps that property:
 - **`task_create`** files a new task for work the session found outside its own (a bug next to
   its change, a missing test). See [Tasks a session files](#tasks-a-session-files).
 
-`task_list`, `task_claim` and `task_create` are offered only when briefs are on
+`task_list`, `task_claim`, `task_board`, `task_get` and `task_create` are offered only when briefs are on
 (`BEACON_DIRECTIVES_ENABLED`): a claim hands a brief over, and a filed task only makes sense on a
 board that hands work out. Work not pinned to a machine is handed out by you or by the
 orchestrator, never taken by a session.
