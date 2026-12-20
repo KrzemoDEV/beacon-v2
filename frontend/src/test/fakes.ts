@@ -334,6 +334,8 @@ export function aiStatus(overrides: Partial<AiStatus> = {}): AiStatus {
     embed_backlog: 0,
     models: ["orchestrator", "orchestrator-fast"],
     model_descriptions: { orchestrator: "The default: answers every conversation that picks no other model" },
+    model_endpoints: { orchestrator: "local", "orchestrator-fast": "local" },
+    endpoints: [],
     checked_at: null,
     ...overrides,
   };

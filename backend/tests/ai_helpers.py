@@ -111,16 +111,18 @@ def turn(
     message: str | None = "hello",
     *,
     cancel_on: str | None = None,
+    model: str | None = None,
 ) -> list[TurnEvent]:
     """Run one turn to the end; ``cancel_on``: set the cancel flag when the
-    first event of that kind arrives (a closed tab)."""
+    first event of that kind arrives (a closed tab); ``model``: the
+    conversation's model (default: the settings' default model)."""
 
     async def go() -> list[TurnEvent]:
         engine = create_engine(settings.database_url)
         ai = AiClient(settings)
         state = TurnState(
             conversation_id=cid,
-            model=settings.ai_model or "",
+            model=model or settings.ai_model or "",
             settings=settings,
             session_factory=create_session_factory(engine),
             ai=ai,

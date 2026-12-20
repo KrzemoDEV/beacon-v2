@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Ai Status
-         * @description ``fresh=true`` asks the endpoint again instead of taking the cached
+         * @description ``fresh=true`` asks the endpoints again instead of taking the cached
          *     answer (the panel's "Check again"), unless the last check is under 2 s old.
          */
         get: operations["ai_status_api_ai_status_get"];
@@ -2231,6 +2231,11 @@ export interface components {
             embed_backlog?: number | null;
             /** Embed Model */
             embed_model?: string | null;
+            /**
+             * Endpoints
+             * @default []
+             */
+            endpoints: components["schemas"]["EndpointStatus"][];
             /** Fast Model */
             fast_model?: string | null;
             /**
@@ -2239,6 +2244,13 @@ export interface components {
              */
             model_descriptions: {
                 [key: string]: string | null;
+            };
+            /**
+             * Model Endpoints
+             * @default {}
+             */
+            model_endpoints: {
+                [key: string]: "local" | "openrouter";
             };
             /**
              * Models
@@ -2774,6 +2786,36 @@ export interface components {
             project_id: string;
             /** Title */
             title: string;
+        };
+        /**
+         * EndpointStatus
+         * @description One model endpoint: whether it answers, and what Beacon expects of it.
+         */
+        EndpointStatus: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Detail */
+            detail: string | null;
+            /**
+             * Endpoint
+             * @enum {string}
+             */
+            endpoint: "local" | "openrouter";
+            /** Label */
+            label: string;
+            /** Models */
+            models: string[];
+            /** Purposes */
+            purposes: string[] | null;
+            /** Reachable */
+            reachable: boolean;
+            /** Remote */
+            remote: boolean;
+            /** Unlisted Models */
+            unlisted_models: string[];
         };
         /** EnrollRequest */
         EnrollRequest: {
@@ -3315,6 +3357,8 @@ export interface components {
             content_captured: boolean;
             /** Duration Ms */
             duration_ms: number | null;
+            /** Endpoint */
+            endpoint?: ("local" | "openrouter") | null;
             /** Finish Reason */
             finish_reason: string | null;
             /** Model */
@@ -3365,6 +3409,8 @@ export interface components {
             content_captured: boolean;
             /** Duration Ms */
             duration_ms: number | null;
+            /** Endpoint */
+            endpoint?: ("local" | "openrouter") | null;
             /** Finish Reason */
             finish_reason: string | null;
             /** Input */

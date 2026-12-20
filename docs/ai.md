@@ -20,6 +20,7 @@ alerts, summaries), `backend/src/beacon/retrieval/` (chunking, embedding backlog
 | `BEACON_AI_BASE_URL` + `BEACON_AI_MODEL` | The chat, read tools, proposals, alert one-liners and chat summaries. |
 | `+ BEACON_AI_EMBED_MODEL` | History is chunked and embedded; the `search_history` tool is offered. |
 | `+ BEACON_KB_SEARCH_URL` | The `search_kb` tool is offered: KB pages marked `visibility: shared`, of every linked project, only (see [`kb.md`](kb.md)). |
+| `+ BEACON_OPENROUTER_API_KEY`, `_MODELS`, `_PURPOSES` | A second, third-party endpoint: its models join the picker, marked remote ([below](#openrouter)). All three together, or none. |
 
 There is **no fallback between models**: a model that is down shows "orchestrator offline" in the
 chat (`max_retries=0`, so a retry cannot hide it), and Beacon never quietly asks another model.
@@ -28,7 +29,8 @@ chat (`max_retries=0`, so a retry cannot hide it), and Beacon never quietly asks
 when in `checked_at`; `?fresh=true` (the panel's "Check again") asks again unless the last check
 is under 2 s old.
 
-A conversation can switch to any model of `BEACON_AI_MODELS` (the default first). The picker shows
+A conversation can switch to any model of `BEACON_AI_MODELS` (the default first) or, when OpenRouter
+is set up, of `BEACON_OPENROUTER_MODELS`. The picker shows
 one line about each, from `BEACON_AI_MODEL_NOTES`: `model=description` entries separated by `;`
 (a description may hold commas), for example
 `BEACON_AI_MODEL_NOTES="qwen3-32b=Local, private; gpt-5=Strongest, for hard questions"`. Without a
@@ -36,6 +38,12 @@ note the default model says it is the default and the fast model says what it do
 nothing. A note for a model that is not offered, a description longer than 120 characters, or one
 with a control character stops the server at start. `GET /api/ai/status` returns them as
 `model_descriptions` (model → line or `null`).
+
+`GET /api/ai/status` reports **each configured endpoint** in `endpoints` (the local one first,
+then OpenRouter), each asked and cached on its own: `reachable`, `detail`, `checked_at`, the
+offered `models` that run there, `unlisted_models` (those the endpoint did not list), and for
+OpenRouter the `purposes` it may serve. The top-level `reachable`, `detail` and `checked_at` are the
+local endpoint's, as before; `model_endpoints` says where each offered model runs.
 
 Every request names its purpose in the OpenAI `user` field: `beacon.chat` (the chat),
 `beacon.alert` (alert one-liners), `beacon.summary` (chat summaries), `beacon.kb-index` (embedding
@@ -46,7 +54,57 @@ never a person or session text; the LLM calls tab shows them as the caller (see
 
 **Never point Beacon at an "abliterated" (refusal-removed) model.** The chat reads text that coding
 agents and repositories produced; a model trained to refuse nothing is the easiest one to steer with
-it.
+it. The rule covers OpenRouter's models too; Beacon refuses a name that says `abliterated` at start,
+but a name is only a hint, so check what a model is before you list it.
+
+## OpenRouter
+
+OpenRouter ([openrouter.ai](https://openrouter.ai), OpenAI-compatible) can serve models **next to**
+the local endpoint: some conversations on a strong hosted model, the rest on yours. It is a third
+party, so everything sent there leaves your network. That is why it is opt-in, and why you name
+what may go there.
+
+| Setting | Meaning |
+|---|---|
+| `BEACON_OPENROUTER_API_KEY` | The key (a secret: never logged, shown or put in an error). |
+| `BEACON_OPENROUTER_MODELS` | OpenRouter's model ids, comma-separated (`anthropic/claude-sonnet-4.5`). |
+| `BEACON_OPENROUTER_PURPOSES` | What may be sent: `beacon.chat` (always needed), `beacon.alert`, `beacon.summary`, `beacon.spec`. |
+| `BEACON_OPENROUTER_BASE_URL` | Default `https://openrouter.ai/api/v1`; a proxy in front of it works. |
+| `BEACON_OPENROUTER_REFERER`, `BEACON_OPENROUTER_TITLE` | OpenRouter's optional attribution headers; sent only when set. |
+| `BEACON_OPENROUTER_CONTEXT_TOKENS` | The prompt budget of an OpenRouter model (default 32768); history is trimmed to it, with the usage-calibrated estimate of every model (`ai/budget.py`). |
+
+* **Fail closed.** None of the key, models and purposes set: no OpenRouter traffic at all, and
+  nothing changes. Some but not all, an unknown purpose, a model that is also a local one, or
+  OpenRouter without `BEACON_AI_BASE_URL` stops the server at start.
+* **A model name runs on exactly one endpoint.** A name in `BEACON_OPENROUTER_MODELS` goes to
+  OpenRouter, any other to the local endpoint. The picker lists both, and
+  `GET /api/ai/status` says where each runs (`model_endpoints`); the panel marks OpenRouter's
+  as **remote**. The default model, the embeddings and the review model stay on their own endpoints.
+* **Purposes.** A model that runs on OpenRouter is called only for a purpose you listed. The chat
+  needs `beacon.chat`, because that is the picker. `beacon.alert` and `beacon.summary` matter when
+  `BEACON_AI_FAST_MODEL` names an OpenRouter model, and `beacon.spec` when a spec tier does
+  (`BEACON_AI_TIER_MODELS`); the server refuses to start when a model is named for a purpose that is
+  not listed. Otherwise the alert one-liners and chat summaries stay on the local fast model, so a
+  conversation on a remote model still has its summary written locally.
+  **Embeddings (`beacon.search`, `beacon.kb-index`) are never offered to OpenRouter**: they read the
+  whole history, and the vectors of two models cannot share one index. The **review model** has
+  its own endpoint and settings (`BEACON_REVIEW_AI_*`, [`github.md`](github.md)); pointing it at
+  OpenRouter is a separate, explicit choice.
+* **No fallback.** A failure of either endpoint is shown as that endpoint's error. Beacon never
+  repeats the call on the other one: a local model that is down does not send text to OpenRouter, and
+  the other way round.
+* **Errors.** OpenRouter's 401, 402 and 429 become plain sentences (bad key, no credit, rate
+  limit); anything else is shown with OpenRouter's own message, prefixed with its name. A key that an
+  error text happened to contain is replaced before it is shown or logged.
+* **Seeing the calls.** Each request that goes to OpenRouter writes one log line (purpose and
+  model, no text, no key). Beacon's own requests to OpenRouter do not pass through your LiteLLM, so
+  the **Audit → LLM calls** tab lists them only when `BEACON_OPENROUTER_BASE_URL` points at a proxy
+  that exports traces ([`observability.md`](observability.md)); OpenRouter's own activity page lists
+  all of them. In the tab a call has an `endpoint` (`local`, `openrouter` or none for a model
+  Beacon does not know), taken from the model's name; the `user` field still holds only the purpose.
+* **Cost.** Prompt budgets are per model: the estimate is calibrated from each model's reported
+  usage, and `BEACON_OPENROUTER_CONTEXT_TOKENS` sets the window for its models. Beacon does not
+  count money; set a spending limit on the OpenRouter key.
 
 ## Session text is untrusted data
 

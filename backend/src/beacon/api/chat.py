@@ -122,7 +122,10 @@ def check_model(settings: Settings, model: str | None) -> None:
     """A conversation may only switch to a model the operator offered."""
     if model is not None and model not in settings.ai_model_list:
         offered = ", ".join(settings.ai_model_list) or "none: AI is not configured"
-        raise Unprocessable(f"model {model!r} is not offered (BEACON_AI_MODELS: {offered})")
+        raise Unprocessable(
+            f"model {model!r} is not offered (BEACON_AI_MODELS, BEACON_OPENROUTER_MODELS: "
+            f"{offered})"
+        )
 
 
 @router.get("/conversations", response_model=list[ConversationOut])

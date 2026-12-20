@@ -17,8 +17,10 @@ from fastapi import APIRouter, Path, Query, Request
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
-from beacon.api.deps import CurrentUser
+from beacon.ai.endpoints import LOCAL, OPENROUTER, EndpointName
+from beacon.api.deps import CurrentUser, SettingsDep
 from beacon.api.params import UrlText
+from beacon.config import Settings
 from beacon.errors import BadGateway, Conflict, NotFound, Unprocessable
 from beacon.llm.masking import mask_calls, mask_detail
 from beacon.llm.phoenix import InvalidCursor, PhoenixClient, PhoenixError
@@ -71,6 +73,10 @@ class LlmCall(BaseModel):
     content_captured: bool
     # The call's trace page in Phoenix; None without BEACON_PHOENIX_BROWSE_URL.
     url: str | None
+    # Which of Beacon's endpoints the model is configured on, by its name (the
+    # span records no address); None for a model Beacon does not know, such as
+    # another client's of the same proxy.
+    endpoint: EndpointName | None = None
 
 
 class LlmMessage(BaseModel):
@@ -157,6 +163,20 @@ class LlmSummary(_FromAttributes):
     duration: LlmDurations
 
 
+def endpoint_of_call(
+    settings: Settings, model: str | None, upstream_model: str | None
+) -> EndpointName | None:
+    """The endpoint Beacon configured ``model`` on. A call through a proxy that
+    forwards to OpenRouter is named by either the alias or the OpenRouter id."""
+    remote = settings.openrouter_model_list
+    if (model is not None and model in remote) or (
+        upstream_model is not None and upstream_model in remote
+    ):
+        return OPENROUTER
+    local = {*settings.local_model_list, settings.ai_fast, settings.ai_embed_model}
+    return LOCAL if model is not None and model in local else None
+
+
 def get_phoenix(request: Request) -> PhoenixClient:
     phoenix: PhoenixClient = request.app.state.phoenix
     return phoenix
@@ -209,6 +229,7 @@ async def llm_summary(request: Request, window: SummaryWindow = "24h") -> LlmSum
 @router.get("/calls", response_model=LlmCallPage)
 async def list_calls(
     request: Request,
+    settings: SettingsDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     cursor: Annotated[UrlText | None, Query(min_length=1, max_length=MAX_CURSOR_CHARS)] = None,
 ) -> LlmCallPage:
@@ -224,7 +245,12 @@ async def list_calls(
     # scanner then looks for a cut secret): not on the event loop either.
     calls = await run_in_threadpool(mask_calls, page.calls)
     return LlmCallPage(
-        calls=[LlmCall.model_validate(call) for call in calls],
+        calls=[
+            LlmCall.model_validate(call).model_copy(
+                update={"endpoint": endpoint_of_call(settings, call.model, call.upstream_model)}
+            )
+            for call in calls
+        ],
         next_cursor=page.next_cursor,
     )
 
@@ -232,6 +258,7 @@ async def list_calls(
 @router.get("/calls/{span_id}", response_model=LlmCallDetail)
 async def get_call(
     request: Request,
+    settings: SettingsDep,
     # The id goes into a request to the tracing server: only 16 hex digits pass.
     span_id: Annotated[str, Path(pattern=f"^{SPAN_ID_PATTERN}$")],
 ) -> LlmCallDetail:
@@ -247,6 +274,7 @@ async def get_call(
     detail = await run_in_threadpool(mask_detail, detail)
     return LlmCallDetail(
         **asdict(detail.call),
+        endpoint=endpoint_of_call(settings, detail.call.model, detail.call.upstream_model),
         input=[LlmMessage.model_validate(m) for m in detail.input],
         output=[LlmMessage.model_validate(m) for m in detail.output],
     )

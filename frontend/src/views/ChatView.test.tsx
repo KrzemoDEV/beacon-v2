@@ -28,6 +28,8 @@ const ON: AiStatus = {
   embed_model: null,
   models: ["local-coder", "big-model"],
   model_descriptions: { "local-coder": "The default", "big-model": "Strongest, slow" },
+  model_endpoints: { "local-coder": "local", "big-model": "local" },
+  endpoints: [],
 };
 
 /** A request that never answers: the view stays in its loading state. */
@@ -319,6 +321,26 @@ test("the picker shows the model and changes it from the next message", async ()
       expect.objectContaining({ method: "PATCH", body: JSON.stringify({ model: "big-model" }) }),
     ),
   );
+});
+
+test("the picker marks a model that runs on OpenRouter as remote", async () => {
+  openConversation(detail({ model: "vendor/remote-model" }), {
+    "GET /api/ai/status": () =>
+      json(200, {
+        ...ON,
+        models: ["local-coder", "vendor/remote-model"],
+        model_descriptions: { "local-coder": "The default", "vendor/remote-model": null },
+        model_endpoints: { "local-coder": "local", "vendor/remote-model": "openrouter" },
+      }),
+  });
+  renderWithProviders("/chat/c1");
+  const picker = await screen.findByRole("button", { name: /Model: vendor\/remote-model/ });
+  expect(picker).toHaveTextContent("remote");
+  await userEvent.click(picker);
+  const group = await screen.findByRole("radiogroup", { name: "Model" });
+  expect(within(group).getByRole("radio", { name: /vendor\/remote-model.*OpenRouter, a third party/ })).toBeChecked();
+  // The local model carries no such mark.
+  expect(within(group).getByRole("radio", { name: /local-coder/ })).not.toHaveAccessibleName(/OpenRouter/);
 });
 
 test("the picker keeps the focus while the change is saved", async () => {
