@@ -96,7 +96,13 @@ async def sweep_leases(db: AsyncSession, now: datetime, *, settings: Settings) -
     report = SweepReport()
     rows = (
         await db.execute(
-            _DUE, {"default_stale_after": settings.stale_after, "now": now, "limit": BATCH}
+            _DUE,
+            {
+                "default_stale_after": settings.stale_after,
+                "tool_call_max": TOOL_CALL_MAX,
+                "now": now,
+                "limit": BATCH,
+            },
         )
     ).all()
     for row in rows:
