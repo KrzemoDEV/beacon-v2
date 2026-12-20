@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
-from sqlalchemy import ColumnElement, case, func, select
+from sqlalchemy import ColumnElement, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -505,6 +505,8 @@ async def list_tasks(
     project_id: str | None = None,
     machine: str | None = None,
     session_id: str | None = None,
+    text: str | None = None,
+    created_by: tuple[str, str] | None = None,
     created_from: datetime | None = None,
     created_to: datetime | None = None,
     newest_first: bool = False,
@@ -517,6 +519,8 @@ async def list_tasks(
     ``newest_first`` is the panel's order: inside each group the newest
     created first, then the most urgent. ``created_from`` (inclusive) and
     ``created_to`` (exclusive) keep the tasks created in that window.
+    ``text`` keeps the tasks whose title or brief contains it (any case);
+    ``created_by`` (kind, id) those that principal filed.
 
     The list is capped, and finished tasks never leave the table, so they
     sort last: otherwise enough old ones would push live work off the board.
@@ -529,6 +533,17 @@ async def list_tasks(
         query = query.where(Task.project_id == project_id)
     if machine is not None:
         query = query.where(Task.machine == machine)
+    if text is not None:
+        query = query.where(
+            or_(
+                Task.title.icontains(text, autoescape=True),
+                Task.brief.icontains(text, autoescape=True),
+            )
+        )
+    if created_by is not None:
+        query = query.where(
+            Task.created_by_kind == created_by[0], Task.created_by_id == created_by[1]
+        )
     if session_id is not None:
         query = query.where(
             Task.task_id.in_(
