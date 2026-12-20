@@ -687,7 +687,11 @@ test("Quarantine is offered for a session in a project only", async () => {
 
   const inProject = (await within(await monitor()).findByText("alpha")).closest("tr")!;
   const outside = within(await monitor()).getByText("beta").closest("tr")!;
-  expect(within(outside).queryByRole("button", { name: /More actions/ })).not.toBeInTheDocument();
+  // Every session can be archived; only one in a project has a ledger to quarantine.
+  await user.click(within(outside).getByRole("button", { name: /More actions/ }));
+  expect(await screen.findByRole("menuitem", { name: "Archive…" })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: /Quarantine ledger/ })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
 
   await user.click(within(inProject).getByRole("button", { name: /More actions/ }));
   expect(await screen.findByRole("menuitem", { name: /Quarantine ledger/ })).toBeInTheDocument();

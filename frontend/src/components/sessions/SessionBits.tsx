@@ -7,6 +7,7 @@ import { shortId } from "../../tasks";
 import { BoardIcon, CheckIcon, CopyIcon, ShieldIcon } from "../icons";
 import { hasControlChars, readable } from "../SafeCopy";
 import { QuarantineMenuItem } from "../QuarantineMenuItem";
+import { ArchiveMenuItem } from "./ArchiveMenuItem";
 import { useKeepFocusWhenRemoved } from "../useKeepFocus";
 import { Button, Menu, Tag, type ButtonSize, type ButtonVariant } from "../ui";
 
@@ -142,21 +143,21 @@ export function QuarantinedTag({ sessionId }: { sessionId: string }) {
 }
 
 /**
- * The ⋯ menu of a session: Quarantine, for a session in a project only (its ledger entries live
- * in projects). A session with nothing to offer has no menu.
+ * The ⋯ menu of a session: Archive (or Unarchive), and Quarantine for a session in a project only
+ * (its ledger entries live in projects).
  */
 export function SessionMenu({
   session,
   size = "md",
 }: {
-  session: Pick<SessionSummary, "session_id" | "machine" | "project" | "project_id">;
+  session: Pick<SessionSummary, "session_id" | "machine" | "project" | "project_id" | "archived_at">;
   size?: "md" | "lg";
 }) {
-  if (!session.project_id) return null;
   const where = whereLabel(session);
   return (
     <Menu label={`More actions for ${where}`} size={size}>
-      <QuarantineMenuItem sourceKind="session" sourceId={session.session_id} name={where} />
+      <ArchiveMenuItem sessionId={session.session_id} name={where} archived={session.archived_at !== null} />
+      {session.project_id && <QuarantineMenuItem sourceKind="session" sourceId={session.session_id} name={where} />}
     </Menu>
   );
 }

@@ -7,7 +7,7 @@ import { kbKey } from "../../kb";
 import { ledgerKey } from "../../ledger";
 import { machinesKey, projectSessionsRootKey } from "../../queries";
 import { sessionMessagesKey } from "../../sessionMessages";
-import { sessionKey, writeSessionStats, writeSessionUpdate } from "../../sessionQueries";
+import { archivedSessionsKey, sessionKey, writeSessionStats, writeSessionUpdate } from "../../sessionQueries";
 import { retryDelayMs } from "./autoRetry";
 import { taskSpecKey, taskSpecsKey } from "../../taskSpecs";
 import { tasksKey } from "../../tasks";
@@ -65,7 +65,9 @@ export function usePanelStream(
       source.addEventListener("session", (event) => {
         const { session } = dataOf(event) as { session: SessionSummary };
         writeSessionUpdate(queryClient, session, { inPlace: pointerOverTable.current });
-        if (session.project_id === null) {
+        // The archived list re-reads whenever a session joins or leaves it.
+        void queryClient.invalidateQueries({ queryKey: archivedSessionsKey, exact: true });
+        if (session.project_id === null || session.archived_at !== null) {
           // It may still be open on its own page (which keeps working for any
           // stored session) or listed under the project it just left.
           void queryClient.invalidateQueries({ queryKey: sessionKey(session.session_id) });

@@ -119,6 +119,36 @@
   font: 600 12px / 1 var(--font-mono);
   color: var(--color-ink-muted);
 }
+/* The ID of a task copies it: a reset button that looks like the text. Its focus ring is drawn
+   inside the box, because the meta value clips its overflow. */
+.tk-id {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: copy;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.tk-id:hover {
+  color: var(--color-ink);
+}
+.tk-id:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+@media (max-width: 860px) {
+  .tk-id {
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
 .tk-tool {
   display: inline-flex;
   align-items: center;
@@ -190,6 +220,20 @@
   align-items: center;
   gap: 12px 16px;
   min-width: 0;
+}
+.tk-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.tk-filter-sheet {
+  display: grid;
+  gap: 16px;
+}
+.tk-filter-sheet-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
 }
 .tk-hint {
   margin: 0 0 0 auto;
@@ -926,6 +970,21 @@
 
 /* The assign dialog: live sessions that can take the task. */
 .tk-assign {
+  display: grid;
+  gap: 10px;
+}
+/* "New session": start one on a machine for the task. */
+.tk-assign-new {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-line);
+}
+.tk-assign-title {
+  margin: 0;
+  font: 600 var(--text-sm) / 1.3 var(--font-sans);
+}
+.tk-new-session {
   display: grid;
   gap: 10px;
 }

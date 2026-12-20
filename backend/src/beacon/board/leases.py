@@ -79,6 +79,16 @@ async def assign_task(
     return task
 
 
+async def check_startable(db: AsyncSession, actor: Principal, task: Task) -> None:
+    """The checks of ``assign_task`` that need no session, for a task a new
+    session is about to be started for (``board/task_starts.py``): it is
+    queued, its dependency is done and attempts remain. The rest is checked
+    when the session's first event leases the task to it."""
+    tasks.check_actor(actor)
+    _check_assignable(task, actor, task.task_id, claimed_by_session=False)
+    await _check_task_ready(db, task)
+
+
 async def claim_task(
     db: AsyncSession,
     session: Principal,
@@ -197,6 +207,8 @@ async def _check_session_live(
     knows the session is still open (a terminal left idle for a while)."""
     if session.status is SessionStatus.DONE:
         raise Conflict("that session has ended")
+    if session.archived_at is not None:
+        raise Conflict("that session is archived")
     if allow_stale:
         return
     stale_after = await project_counts.stale_after_for(db, session.project_id, settings.stale_after)

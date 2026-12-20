@@ -3,9 +3,9 @@ import type { TaskDetail } from "../../api/client";
 import { ago } from "../../sessions";
 import { shortId, taskRef } from "../../tasks";
 import { useIsMobile } from "../../useIsMobile";
-import { ClockIcon, CopyIcon, MonitorIcon, PencilIcon } from "../icons";
+import { ClockIcon, MonitorIcon, PencilIcon } from "../icons";
 import { HashIcon } from "../sessions/icons";
-import { Button, DetailHeader, Menu, MenuItem, MetaItem, Tag, taskTone, useMenuClose } from "../ui";
+import { Button, DetailHeader, Menu, MenuItem, MetaItem, Tag, taskTone } from "../ui";
 import { FlagIcon } from "./icons";
 import { MoveTo } from "./MoveTo";
 import { AssignButton } from "./AssignButton";
@@ -23,8 +23,9 @@ function madeBy(task: Pick<TaskDetail, "created_by_kind" | "created_by_id">): st
 /**
  * The task's head card and the page's `h1`: its status, priority and spec, the title with its
  * project, a meta line (ID, machine, attempt, when and by whom it was made) and the actions: Assign
- * while it is queued (the one yellow action), Move to…, Edit and the ⋯ menu with Copy ID and Delete
+ * while it is queued (the one yellow action), Move to…, Edit and the ⋯ menu with Delete
  * task…. On a phone only the ⋯ menu stays here; Move to… is under the card with Reply.
+ * The ID in the meta line copies the full ID.
  */
 export function TaskHeader({
   task,
@@ -59,9 +60,7 @@ export function TaskHeader({
       }
       meta={
         <>
-          <MetaItem icon={<HashIcon />} mono>
-            <span title={task.task_id}>{taskRef(task.task_id)}</span>
-          </MetaItem>
+          <TaskIdCopy taskId={task.task_id} />
           {task.machine && <MetaItem icon={<MonitorIcon />}>{task.machine}</MetaItem>}
           <MetaItem icon={<FlagIcon />}>
             attempt {task.attempts} of {task.max_attempts}
@@ -84,7 +83,6 @@ export function TaskHeader({
             </Button>
           )}
           <Menu label={`More actions for ${task.title}`} size={phone ? "lg" : "md"}>
-            <CopyIdItem taskId={task.task_id} />
             {phone && <EditItem onEdit={onEdit} />}
             <DeleteTaskItem task={task} />
           </Menu>
@@ -98,29 +96,47 @@ function EditItem({ onEdit }: { onEdit: () => void }) {
   return <MenuItem label="Edit task" icon={<PencilIcon />} onSelect={onEdit} />;
 }
 
-/** Copy ID: the menu stays open a moment so the answer ("Copied") is seen, then closes and returns the focus. */
-function CopyIdItem({ taskId }: { taskId: string }) {
-  const close = useMenuClose();
+/** How long the "Copied" note stays after a copy. */
+const COPIED_MS = 2_000;
+
+/**
+ * The short reference of the task, a button that copies its full ID (the one the API and the
+ * agents use). The result is said to a screen reader ("Copied"); if the browser refuses the
+ * clipboard the full ID is shown to copy by hand.
+ */
+function TaskIdCopy({ taskId }: { taskId: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     if (state !== "copied") return;
-    const timer = window.setTimeout(close, 700);
+    const timer = window.setTimeout(() => setState("idle"), COPIED_MS);
     return () => window.clearTimeout(timer);
-  }, [state, close]);
+  }, [state]);
+
+  async function copy() {
+    try {
+      // Outside a secure context `navigator.clipboard` is undefined and this line throws: a refusal.
+      await navigator.clipboard.writeText(taskId);
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+  }
+
   return (
-    <MenuItem
-      keepOpen
-      icon={<CopyIcon />}
-      label={state === "copied" ? "Copied" : state === "failed" ? "The browser blocked the clipboard" : "Copy ID"}
-      onSelect={() => {
-        // Outside a secure context `navigator.clipboard` is undefined: the same outcome as a refusal.
-        void Promise.resolve()
-          .then(() => navigator.clipboard.writeText(taskId))
-          .then(
-            () => setState("copied"),
-            () => setState("failed"),
-          );
-      }}
-    />
+    <>
+      <MetaItem icon={<HashIcon />} mono>
+        <button type="button" className="tk-id" title={taskId} aria-label="Copy task ID" onClick={() => void copy()}>
+          {taskRef(taskId)}
+        </button>
+      </MetaItem>
+      <span role="status" className="visually-hidden">
+        {state === "copied" && "Copied"}
+      </span>
+      {state === "failed" && (
+        <p role="alert" className="tk-error">
+          The browser blocked the clipboard. Copy it by hand: <code>{taskId}</code>
+        </p>
+      )}
+    </>
   );
 }

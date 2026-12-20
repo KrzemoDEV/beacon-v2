@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { BoardIcon, PlusIcon } from "../components/icons";
 import { PageError } from "../components/shell";
 import { ProjectFilter, type ProjectChoice } from "../components/tasks/ProjectFilter";
+import { TaskFilters } from "../components/tasks/TaskFilters";
 import { TaskCard } from "../components/tasks/TaskCard";
 import { TaskLane } from "../components/tasks/TaskLane";
 import { Button, Card, EmptyState, Lamp, SegmentedTabs, Skeleton } from "../components/ui";
@@ -13,11 +14,14 @@ import {
   CLOSED_VISIBLE,
   LANES,
   closedSummary,
+  createdWindow,
   filterByProject,
   groupByLane,
   laneTotals,
   NO_PROJECT,
   projectTotals,
+  readRange,
+  readSort,
   statusCounts,
   statusTotal,
   useNow,
@@ -39,14 +43,17 @@ const LANE_IDS = LANES.map((lane) => lane.id);
 export function TasksView() {
   const phone = useIsMobile();
   const navigate = useNavigate();
-  const query = useTasks();
-  const counts = useTaskCounts().data;
+  const [params, setParams] = useSearchParams();
+  const sort = readSort(params);
+  const range = readRange(params);
+  const created = createdWindow(range);
+  const query = useTasks(created);
+  const counts = useTaskCounts(created).data;
   const sessions = new Map(useSessions().data?.map((s) => [s.session_id, s]));
   const projects = useProjects().data ?? [];
   const now = useNow();
   const [creating, setCreating] = useState(false);
   const [showOlder, setShowOlder] = useState(false);
-  const [params, setParams] = useSearchParams();
   const tasks = query.data ?? [];
 
   // The project filter: only projects that have tasks (from the server's counts, so a project whose
@@ -71,7 +78,7 @@ export function TasksView() {
         ? null
         : projects.find((p) => p.slug === chosen.value)?.project_id;
 
-  const lanes = groupByLane(filterByProject(tasks, filterId));
+  const lanes = groupByLane(filterByProject(tasks, filterId), sort, (id) => projects.find((p) => p.project_id === id)?.slug);
   const byId = new Map(tasks.map((t) => [t.task_id, t]));
   const by = counts ? statusCounts(counts, filterId) : undefined;
   // The server's totals when it has sent them, else what the list holds.
@@ -90,7 +97,19 @@ export function TasksView() {
     setParams(next, { replace: true });
   }
 
-  const nothingYet = query.data !== undefined && tasks.length === 0 && (counts === undefined || statusTotal(counts.by_status) === 0);
+  function updateRange({ from, to }: { from: string; to: string }) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of [["from", from], ["to", to]]) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next, { replace: true });
+  }
+
+  const windowed = created.created_from !== undefined || created.created_to !== undefined;
+  // An empty window is a filter that matched nothing, not an empty board.
+  const nothingYet =
+    !windowed && query.data !== undefined && tasks.length === 0 && (counts === undefined || statusTotal(counts.by_status) === 0);
 
   const newTask = (
     <Button variant="primary" size={phone ? "lg" : "md"} icon={<PlusIcon />} aria-label="New task" onClick={() => setCreating(true)}>
@@ -181,7 +200,8 @@ export function TasksView() {
         <>
           <div className="tk-toolbar">
             <ProjectFilter choices={choices} value={chosen.value} onChange={(value) => update("project", value)} phone={phone} />
-            {!phone && <p className="tk-hint">A card opens its task · priority first, closed work newest first</p>}
+            <TaskFilters sort={sort} range={range} onSort={(value) => update("sort", value === "created" ? null : value)} onRange={updateRange} phone={phone} />
+            {!phone && <p className="tk-hint">A card opens its task · newest first, then by priority</p>}
           </div>
           {phone ? (
             <>

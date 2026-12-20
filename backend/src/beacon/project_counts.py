@@ -48,8 +48,10 @@ async def counts_by_project(
     projects there are, or for just ``project_id``. A project with nothing to
     count has no key; use ``ProjectCounts()`` for it."""
     sessions: dict[str, dict[SessionStatus, int]] = {}
-    session_rows = select(AgentSession.project_id, AgentSession.status, func.count()).group_by(
-        AgentSession.project_id, AgentSession.status
+    session_rows = (
+        select(AgentSession.project_id, AgentSession.status, func.count())
+        .where(AgentSession.archived_at.is_(None))
+        .group_by(AgentSession.project_id, AgentSession.status)
     )
     task_rows = select(Task.project_id, func.count()).group_by(Task.project_id)
     # One row per subject with a proposal waiting; the left join to the ledger

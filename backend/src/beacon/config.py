@@ -121,6 +121,10 @@ class Settings(BaseSettings):
     hook_project_notice: bool = False
     # How long stored hook answers are kept for replaying retried POSTs.
     hook_outputs_retention_days: int = Field(default=7, ge=1)
+    # Sessions silent this long are archived by the worker (and stopped on their
+    # machine). At least 7 days: the longest staleness threshold, so the lease
+    # sweep has always taken a session's task back first.
+    session_archive_after_days: int = Field(default=7, ge=7, le=3650)
 
     # --- agent ledger -----------------------------------------------------------
     # `status` entries are visible this many days ...
@@ -225,6 +229,10 @@ class Settings(BaseSettings):
     agent_action_ttl_seconds: int = Field(default=60, ge=10, le=600)
     # The same for list_sessions (a read, useless when late).
     agent_list_ttl_seconds: int = Field(default=15, ge=5, le=600)
+    # A session started for a task (the Assign dialog's "New session") that
+    # has not reported this long after the start is given up on; the task
+    # stays queued.
+    task_start_timeout_seconds: int = Field(default=600, ge=60, le=3600)
 
     # --- GitHub App: task pull requests and reviews (docs/github.md) ----------
     # The master switch. Off: Beacon never calls GitHub; tasks still get their

@@ -23,6 +23,9 @@ export type TaskCounts = components["schemas"]["TaskCounts"];
 export type TaskSpec = components["schemas"]["TaskSpec"];
 export type TaskPatch = components["schemas"]["TaskPatch"];
 export type Assignment = components["schemas"]["AssignmentOut"];
+export type TaskStart = components["schemas"]["TaskStartOut"];
+export type StartTaskSession = components["schemas"]["StartSessionRequest"];
+export type TaskSessionStarted = components["schemas"]["StartSessionOut"];
 export type Grant = components["schemas"]["GrantOut"];
 export type ReviewPage = components["schemas"]["ReviewPageOut"];
 export type ReviewFile = components["schemas"]["FileOut"];
@@ -101,6 +104,18 @@ export async function apiErrorFrom(response: Response, method: string, path: str
     path,
     statusText: response.statusText,
   });
+}
+
+/** The board's date window on when tasks were created: ISO instants, either end optional. */
+export type CreatedWindow = { created_from?: string; created_to?: string };
+
+/** The window as a query string (with its "?"), or "" for none. */
+function createdQuery(window: CreatedWindow): string {
+  const query = new URLSearchParams();
+  if (window.created_from) query.set("created_from", window.created_from);
+  if (window.created_to) query.set("created_to", window.created_to);
+  const text = query.toString();
+  return text ? `?${text}` : "";
 }
 
 /** What `request` takes besides a `fetch` init: how long to wait for this one call. */
@@ -274,8 +289,9 @@ export const api = {
       { method: "DELETE" },
     ),
   unassignedRepos: () => request<UnassignedRepo[]>("/api/repos/unassigned"),
-  taskCounts: () => request<TaskCounts>("/api/tasks/counts"),
-  tasks: () => request<TaskSummary[]>("/api/tasks"),
+  // The window is optional: the tasks created from `created_from` (inclusive) to `created_to` (exclusive).
+  taskCounts: (window: CreatedWindow = {}) => request<TaskCounts>(`/api/tasks/counts${createdQuery(window)}`),
+  tasks: (window: CreatedWindow = {}) => request<TaskSummary[]>(`/api/tasks${createdQuery(window)}`),
   task: (taskId: string) => request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}`),
   taskAssignments: (taskId: string) =>
     request<Assignment[]>(`/api/tasks/${encodeURIComponent(taskId)}/assignments`),
@@ -296,6 +312,14 @@ export const api = {
     request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/assign`, {
       method: "POST",
       body: JSON.stringify({ session_id: sessionId }),
+    }),
+  /** Machines where Beacon knows a folder of the task's project (and that fit its pin). */
+  taskStartMachines: (taskId: string) =>
+    request<string[]>(`/api/tasks/${encodeURIComponent(taskId)}/start-machines`),
+  startTaskSession: (taskId: string, body: StartTaskSession) =>
+    request<TaskSessionStarted>(`/api/tasks/${encodeURIComponent(taskId)}/start-session`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   releaseTask: (taskId: string) =>
     request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/release`, { method: "POST" }),

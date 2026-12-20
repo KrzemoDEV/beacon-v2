@@ -31,6 +31,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 
@@ -63,10 +64,17 @@ def creationflags(*, breakaway: bool) -> int:
 
 
 async def spawn(
-    argv: list[str], *, cwd: Path, stdin_text: str, stdout: IO[bytes], stderr: IO[bytes]
+    argv: list[str],
+    *,
+    cwd: Path,
+    stdin_text: str,
+    stdout: IO[bytes],
+    stderr: IO[bytes],
+    env: dict[str, str] | None = None,
 ) -> asyncio.subprocess.Process:
     """Start ``argv`` detached from the agent, feed it ``stdin_text`` and
-    close its stdin. Raises SpawnError."""
+    close its stdin. ``env``: variables added to the agent's own environment.
+    Raises SpawnError."""
     global breakaway_refused
     kwargs: dict[str, Any] = {
         "cwd": str(cwd),
@@ -74,6 +82,8 @@ async def spawn(
         "stdout": stdout,
         "stderr": stderr,
     }
+    if env:
+        kwargs["env"] = {**os.environ, **env}
     if IS_WINDOWS:
         kwargs["creationflags"] = creationflags(breakaway=not breakaway_refused)
     else:
@@ -136,6 +146,122 @@ async def is_run_of(pid: int, session_id: str) -> bool:
     ps = shutil.which("ps") or "/bin/ps"
     found = await run_capture([ps, "-ww", "-o", "command=", "-p", str(pid)])
     return found is not None and found[0] == 0 and session_id in found[1]
+
+
+async def command_line(pid: int) -> str | None:
+    """Process ``pid``'s command line, or None (gone, or unreadable)."""
+    if not pid_alive(pid):
+        return None
+    if sys.platform == "win32":
+        return _windows_command_line(pid)
+    ps = shutil.which("ps") or "/bin/ps"
+    found = await run_capture([ps, "-ww", "-o", "command=", "-p", str(pid)])
+    if found is None or found[0] != 0 or not found[1].strip():
+        return None
+    return found[1].strip()
+
+
+async def process_table() -> dict[int, tuple[int, str]]:
+    """Every process this user can see: pid -> (parent pid, command line). POSIX only;
+    empty when ``ps`` cannot run."""
+    ps = shutil.which("ps") or "/bin/ps"
+    found = await run_capture([ps, "-A", "-ww", "-o", "pid=,ppid=,command="])
+    if found is None or found[0] != 0:
+        return {}
+    table: dict[int, tuple[int, str]] = {}
+    for line in found[1].splitlines():
+        parts = line.split(None, 2)
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            table[int(parts[0])] = (int(parts[1]), parts[2] if len(parts) == 3 else "")
+    return table
+
+
+async def process_cwd(pid: int) -> str | None:
+    """Process ``pid``'s working directory, or None where it cannot be read (gone, not
+    ours, or Windows, which keeps it in the process's own memory)."""
+    if sys.platform == "win32":
+        return None
+    if sys.platform.startswith("linux"):
+        try:
+            return os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            return None
+    lsof = shutil.which("lsof") or "/usr/sbin/lsof"
+    found = await run_capture([lsof, "-a", "-p", str(pid), "-d", "cwd", "-Fn"])
+    if found is None or found[0] != 0:
+        return None
+    for line in found[1].splitlines():
+        if line.startswith("n/"):
+            return line[1:]
+    return None
+
+
+def parse_etime(text: str) -> int | None:
+    """``ps -o etime`` (``[[dd-]hh:]mm:ss``) in seconds, or None."""
+    days, _, clock = text.strip().rpartition("-")
+    parts = clock.split(":")
+    if (days and not days.isdigit()) or not 2 <= len(parts) <= 3:
+        return None
+    if not all(part.isdigit() for part in parts):
+        return None
+    seconds = 0
+    for part in parts:
+        seconds = seconds * 60 + int(part)
+    return seconds + int(days or 0) * 86_400
+
+
+async def process_started(pid: int) -> datetime | None:
+    """When process ``pid`` started (to the second), or None when that cannot be read."""
+    if sys.platform == "win32":
+        return _windows_started(pid)
+    ps = shutil.which("ps") or "/bin/ps"
+    found = await run_capture([ps, "-o", "etime=", "-p", str(pid)])
+    if found is None or found[0] != 0:
+        return None
+    elapsed = parse_etime(found[1])
+    if elapsed is None:
+        return None
+    return datetime.now(UTC) - timedelta(seconds=elapsed)
+
+
+def _windows_started(pid: int) -> datetime | None:
+    """The creation time GetProcessTimes reports, or None."""
+    import ctypes
+    from ctypes import wintypes
+
+    if sys.platform != "win32":
+        raise RuntimeError("Windows only")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+        if not kernel32.GetProcessTimes(
+            handle,
+            ctypes.byref(created),
+            ctypes.byref(exited),
+            ctypes.byref(kernel),
+            ctypes.byref(user),
+        ):
+            return None
+        ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime  # 100 ns since 1601
+        return datetime(1601, 1, 1, tzinfo=UTC) + timedelta(microseconds=ticks // 10)
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def signal_process(pid: int, *, hard: bool) -> None:
+    """SIGTERM (or SIGKILL with ``hard``) to the one process, not its group: a session a
+    human started shares its group with whatever else runs in that terminal."""
+    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+        if sys.platform == "win32":
+            _windows_terminate(pid)
+        else:
+            os.kill(pid, signal.SIGKILL if hard else signal.SIGTERM)
 
 
 def _windows_command_line(pid: int) -> str | None:

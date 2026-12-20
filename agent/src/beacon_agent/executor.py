@@ -19,10 +19,11 @@ from beacon_agent import procs
 from beacon_agent.actions import guards
 from beacon_agent.actions.base import ActionFailed, Executor
 from beacon_agent.actions.headless import Headless
+from beacon_agent.actions.kill import Killer
 from beacon_agent.actions.listing import list_sessions_handler
 from beacon_agent.actions.tmux import Tmux
 from beacon_agent.config import Config
-from beacon_agent.protocol import Action, SendInput, StartSession, StopSession
+from beacon_agent.protocol import Action, KillSession, SendInput, StartSession, StopSession
 from beacon_agent.registry import Managed, Registry
 
 log = logging.getLogger(__name__)
@@ -47,11 +48,20 @@ class SessionExecutor(Executor):
         self.handlers["start_session"] = self._start
         self.handlers["send_input"] = self._send
         self.handlers["stop_session"] = self._stop
+        self.killer = Killer(config)
+        self.handlers["kill_session"] = self._kill
 
     # --- capabilities ----------------------------------------------------------------
 
     async def detect(self) -> None:
-        caps: dict[str, Any] = {"headless": False, "interactive": False, "resume": False}
+        # preset_session_id: start_session takes the new session's id from
+        # Beacon (a session started for a task).
+        caps: dict[str, Any] = {
+            "headless": False,
+            "interactive": False,
+            "resume": False,
+            "preset_session_id": True,
+        }
         try:
             claude = guards.claude_executable(self.config.claude_path)
         except ActionFailed as exc:
@@ -83,6 +93,9 @@ class SessionExecutor(Executor):
         omp_version = await self._detect_omp() if tmux_version is not None else None
         if omp_version is not None:
             caps["omp"] = omp_version
+        # Sessions a human started can be ended by pid everywhere, by tmux pane where
+        # there is tmux (actions/kill.py).
+        caps["kill_session"] = True
         self.caps = caps
 
     async def _detect_omp(self) -> str | None:
@@ -142,6 +155,8 @@ class SessionExecutor(Executor):
         assert isinstance(params, StartSession)
         if params.tool == "omp" and params.mode == "headless":
             raise ActionFailed("unsupported", "omp sessions can only be interactive")
+        if params.session_id is not None and self.registry.get(params.session_id) is not None:
+            raise ActionFailed("invalid_params", f"session {params.session_id} exists already")
         if params.mode == "headless":
             return await self.headless.start(params)
         return await self.tmux.start(params)
@@ -161,6 +176,18 @@ class SessionExecutor(Executor):
         if managed.mode == "headless":
             return await self.headless.stop(managed, params)
         return await self.tmux.stop(managed, params)
+
+    async def _kill(self, action: Action) -> dict[str, Any]:
+        params = action.params
+        assert isinstance(params, KillSession)
+        managed = self.registry.get(params.session_id)
+        if managed is not None:
+            # One of this agent's own: stopped the way it was started.
+            stop = StopSession(session_id=params.session_id, grace_s=params.grace_s)
+            if managed.mode == "headless":
+                return await self.headless.stop(managed, stop)
+            return await self.tmux.stop(managed, stop)
+        return await self.killer.kill(params)
 
 
 def build_executor(config: Config) -> Executor:

@@ -601,6 +601,13 @@ stateDiagram-v2
   `FOR UPDATE ... SKIP LOCKED`. It releases leases of ended or quiet sessions, refunds the attempt
   when the brief never arrived, and requeues the task, or fails it when `max_attempts` (3 by
   default) are used up.
+- **Archived sessions.** A session's ⋯ menu has "Archive…": the session leaves the lists and
+  counts, its task goes back to the queue, and its machine's agent is asked to end it
+  (`stop_session` for a session Beacon started, `kill_session` for one a human started; best
+  effort, the archive goes through even with the agent offline). The worker archives sessions
+  silent for `BEACON_SESSION_ARCHIVE_AFTER_DAYS` (7, never less) every hour, stopping only the
+  sessions Beacon started. A newer event (not the session's end) brings an archived session
+  back; "Show archived" on the board lists them, with Unarchive.
 - **Every write re-checks ownership.** Delivering a brief, answering a permission request and
   `task_report` all confirm, under the task's lock, that the lease is still live and still this
   session's.

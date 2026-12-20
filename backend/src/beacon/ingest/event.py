@@ -12,7 +12,14 @@ import re
 from datetime import timedelta
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    model_validator,
+)
 
 from beacon import machines
 from beacon.domain.remotes import MAX_LENGTH
@@ -105,6 +112,13 @@ def _without_nul(value: Any) -> Any:
     return value
 
 
+def _plausible_pid(value: Any) -> int | None:
+    """A process id, or None (a hook is never refused over it)."""
+    if type(value) is int and 1 < value < 2**31:
+        return value
+    return None
+
+
 def _drop_long_remote(url: str | None) -> str | None:
     return url if url is not None and len(url) <= MAX_LENGTH else None
 
@@ -157,6 +171,9 @@ class IngestEvent(BaseModel):
     # enrolled machine (see `machines.record_platform`).
     os: machines.OsText = None
     arch: machines.ArchText = None
+    # The agent process (claude, omp) the hook ran for: where the machine agent's
+    # kill_session aims for a session a human started. An implausible one is dropped.
+    pid: Annotated[int | None, BeforeValidator(_plausible_pid)] = None
 
 
 def redacted(event: IngestEvent) -> IngestEvent:

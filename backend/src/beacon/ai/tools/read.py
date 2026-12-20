@@ -241,12 +241,12 @@ class ListSessionsArgs(Args):
 
 @read_tool("list_sessions", ListSessionsArgs)
 async def list_sessions(ctx: ToolContext, args: ListSessionsArgs) -> ToolOutput:
-    """The coding-agent sessions that belong to a project, newest activity
-    first: id, machine, tool, project, status, how long since the last event,
+    """The coding-agent sessions that belong to a project and are not archived, newest
+    activity first: id, machine, tool, project, status, how long since the last event,
     whether it is stale or alerting, and its last message."""
     query = (
         select(AgentSession)
-        .where(AgentSession.project_id.is_not(None))
+        .where(AgentSession.project_id.is_not(None), AgentSession.archived_at.is_(None))
         .order_by(desc(AgentSession.last_event_received_at))
     )
     if args.status is not None:
@@ -367,7 +367,9 @@ async def list_machines(ctx: ToolContext, args: NoArgs) -> ToolOutput:
         (
             await ctx.db.execute(
                 select(AgentSession.machine, func.count())
-                .where(AgentSession.status != SessionStatus.DONE)
+                .where(
+                    AgentSession.status != SessionStatus.DONE, AgentSession.archived_at.is_(None)
+                )
                 .group_by(AgentSession.machine)
             )
         ).all()

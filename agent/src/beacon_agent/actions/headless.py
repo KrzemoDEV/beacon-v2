@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from beacon_agent import procs
 from beacon_agent.actions import guards
-from beacon_agent.actions.base import ActionFailed
+from beacon_agent.actions.base import TASK_SESSION_ENV, ActionFailed
 from beacon_agent.config import Config
 from beacon_agent.private import private_dir, private_file
 from beacon_agent.protocol import (
@@ -119,7 +119,13 @@ class Headless:
         ):
             try:
                 proc = await procs.spawn(
-                    argv, cwd=Path(managed.cwd), stdin_text=text, stdout=out, stderr=err
+                    argv,
+                    cwd=Path(managed.cwd),
+                    stdin_text=text,
+                    stdout=out,
+                    stderr=err,
+                    # Every run of a session started for a task, resumes too.
+                    env={TASK_SESSION_ENV: managed.session_id} if managed.for_task else None,
                 )
             except procs.SpawnError as exc:
                 raise ActionFailed("spawn_failed", f"cannot start claude: {exc}") from None
@@ -134,13 +140,14 @@ class Headless:
             raise ActionFailed("unsupported", self.executor.claude_problem or "no headless claude")
         assert params.prompt is not None  # the protocol requires one for headless
         managed = Managed(
-            session_id=str(uuid.uuid4()),
+            session_id=params.session_id or str(uuid.uuid4()),
             mode="headless",
             cwd=str(cwd),
             permission_mode=params.permission_mode,
             allowed_tools=list(params.allowed_tools),
             model=params.model,
             name=params.name,
+            for_task=params.session_id is not None,
         )
         # Checking the limit and counting the new run are one step, so two
         # starts arriving together cannot both pass the check.

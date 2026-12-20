@@ -112,6 +112,8 @@ export function session(overrides: Partial<SessionSummary> = {}): SessionSummary
     waiting_for: null,
     can_reply: true,
     reply_blocked: null,
+    archived_at: null,
+    archived_by: null,
     ...overrides,
   };
 }
@@ -176,6 +178,8 @@ export function task(overrides: Partial<TaskDetail> = {}): TaskDetail {
     spec_complexity: null,
     spec_regeneration: null,
     spec_status: null,
+    pending_start: null,
+    last_start: null,
     ...overrides,
   };
 }

@@ -10,7 +10,7 @@ both refuse every file in ``agent/protocol/invalid/``). The agent cannot
 import Beacon's code (they run on different machines), so the shared
 fixtures are what keeps the two sides in step.
 
-The action set is **closed**: four kinds, each with a fixed set of
+The action set is **closed**: five kinds, each with a fixed set of
 parameters. Anything else (an unknown kind, an extra parameter, a
 permission mode that skips prompts) is refused here, before any code that
 could act on it runs, whatever the server sent.
@@ -44,12 +44,13 @@ RESULT_TEXT_LIMIT = 4000
 # type back into a tuple at run time, so the list exists only once.
 AgentMessage = Literal["hello", "heartbeat", "action_ack", "action_result", "session_exited"]
 ServerMessage = Literal["welcome", "action"]
-ActionKind = Literal["list_sessions", "start_session", "send_input", "stop_session"]
+ActionKind = Literal["list_sessions", "start_session", "send_input", "stop_session", "kill_session"]
 ErrorCode = Literal[
     "unsupported",
     "invalid_params",
     "not_found",
     "not_managed",
+    "not_allowed",
     "busy",
     "cwd_not_allowed",
     "limit_reached",
@@ -87,6 +88,9 @@ MODEL_ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,99}")
 PATH_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 SESSION_NAME = re.compile(r"[A-Za-z0-9._\- ]{1,100}")
+# A tmux pane id (TMUX_PANE): kill_session aims at nothing else in tmux.
+TMUX_PANE = re.compile(r"%[0-9]{1,9}")
+MAX_PID = 2**31 - 1
 
 
 class ProtocolError(ValueError):
@@ -251,6 +255,8 @@ class StartSession:
     model: str | None = None
     name: str | None = None
     tool: Tool = "claude"
+    # Chosen by Beacon (a session started for a task); None: the agent picks.
+    session_id: str | None = None
     kind: Literal["start_session"] = "start_session"
 
 
@@ -269,8 +275,22 @@ class StopSession:
     kind: Literal["stop_session"] = "stop_session"
 
 
+@dataclass(frozen=True)
+class KillSession:
+    """A session a human started: its tmux pane, its agent process, or both."""
+
+    session_id: str
+    # The session's last event as Beacon received it: its process was running then, so
+    # one that started later reuses the pid or the pane and is not touched.
+    started_before: datetime
+    tmux_target: str | None = None
+    pid: int | None = None
+    grace_s: int = 10
+    kind: Literal["kill_session"] = "kill_session"
+
+
 # A hand-written discriminated union: one of these, told apart by `kind`.
-Params = ListSessions | StartSession | SendInput | StopSession
+Params = ListSessions | StartSession | SendInput | StopSession | KillSession
 
 
 def parse_params(kind: str, params: Any) -> Params:
@@ -285,7 +305,7 @@ def parse_params(kind: str, params: Any) -> Params:
         _keys(
             params,
             {"mode", "cwd"},
-            {"prompt", "permission_mode", "allowed_tools", "model", "name", "tool"},
+            {"prompt", "permission_mode", "allowed_tools", "model", "name", "tool", "session_id"},
             kind,
         )
         mode = params["mode"]
@@ -338,6 +358,11 @@ def parse_params(kind: str, params: Any) -> Params:
             model=model,
             name=name,
             tool=tool,
+            session_id=(
+                None
+                if params.get("session_id") is None
+                else _uuid(params["session_id"], "session_id")
+            ),
         )
     if kind == "send_input":
         _keys(params, {"session_id", "text"}, {"submit"}, kind)
@@ -345,6 +370,23 @@ def parse_params(kind: str, params: Any) -> Params:
             session_id=_uuid(params["session_id"], "session_id"),
             text=_text(params["text"], "text"),
             submit=_bool(params.get("submit", True), "submit"),
+        )
+    if kind == "kill_session":
+        _keys(params, {"session_id", "started_before"}, {"tmux_target", "pid", "grace_s"}, kind)
+        target = params.get("tmux_target")
+        if target is not None and (not isinstance(target, str) or not TMUX_PANE.fullmatch(target)):
+            raise ProtocolError("tmux_target must be a tmux pane id (%N)")
+        pid = params.get("pid")
+        if pid is not None:
+            pid = _int(pid, "pid", low=2, high=MAX_PID)
+        if target is None and pid is None:
+            raise ProtocolError("kill_session needs a tmux_target or a pid")
+        return KillSession(
+            session_id=_uuid(params["session_id"], "session_id"),
+            started_before=parse_ts(params["started_before"], "started_before"),
+            tmux_target=target,
+            pid=pid,
+            grace_s=_int(params.get("grace_s", 10), "grace_s", low=0, high=MAX_GRACE_S),
         )
     _keys(params, {"session_id"}, {"grace_s"}, kind)
     return StopSession(
@@ -434,15 +476,18 @@ def _hello(data: dict[str, Any]) -> None:
     _keys(
         caps,
         {"headless", "interactive", "resume"},
-        {"tmux", "claude", "permission_prompts"},
+        {"tmux", "claude", "permission_prompts", "preset_session_id", "kill_session"},
         "capabilities",
     )
     for flag in ("headless", "interactive", "resume"):
         _bool(caps[flag], flag)
     for name in ("tmux", "claude"):
         _opt_str(caps.get(name), name, max_len=100)
-    if "permission_prompts" in caps:
-        _bool(caps["permission_prompts"], "permission_prompts")
+    for flag in ("permission_prompts", "kill_session"):
+        if flag in caps:
+            _bool(caps[flag], flag)
+    if "preset_session_id" in caps:
+        _bool(caps["preset_session_id"], "preset_session_id")
     _int(data["max_concurrent"], "max_concurrent", low=0, high=64)
     if "managed" in data:
         _managed(data["managed"])

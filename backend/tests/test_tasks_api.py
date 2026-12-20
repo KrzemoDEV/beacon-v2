@@ -69,6 +69,14 @@ def test_filters(user_client: TestClient) -> None:
     assert user_client.get("/api/tasks", params={"status": "nope"}).status_code == 422
 
 
+def test_the_panel_lists_newest_first_then_most_urgent(user_client: TestClient) -> None:
+    first = _create(user_client, title="first", priority=3)
+    second = _create(user_client, title="second", priority=0)
+    third = _create(user_client, title="third", priority=2)
+    ids = [t["task_id"] for t in user_client.get("/api/tasks").json()]
+    assert ids == [third["task_id"], second["task_id"], first["task_id"]]
+
+
 def test_bad_input_is_400_404_or_422(user_client: TestClient) -> None:
     bad_tool = user_client.post("/api/tasks", json={**BRIEF, "permitted_tools": ["Bash*"]})
     assert bad_tool.status_code == 400

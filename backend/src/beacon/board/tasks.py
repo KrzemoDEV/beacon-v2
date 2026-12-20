@@ -20,11 +20,11 @@ deadlocking. The lease sweep never waits at all (``SKIP LOCKED``).
 """
 
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
-from sqlalchemy import case, func, select
+from sqlalchemy import ColumnElement, case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -505,16 +505,23 @@ async def list_tasks(
     project_id: str | None = None,
     machine: str | None = None,
     session_id: str | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
+    newest_first: bool = False,
     limit: int = 500,
 ) -> tuple[Sequence[Task], dict[str, Assignment]]:
     """The board: live work before finished work, then best first (priority
     descending, then FIFO). Two queries (tasks, then their live leases),
     however many tasks there are.
 
+    ``newest_first`` is the panel's order: inside each group the newest
+    created first, then the most urgent. ``created_from`` (inclusive) and
+    ``created_to`` (exclusive) keep the tasks created in that window.
+
     The list is capped, and finished tasks never leave the table, so they
     sort last: otherwise enough old ones would push live work off the board.
     """
-    query = select(Task)
+    query = select(Task).where(*_created_between(created_from, created_to))
     finished = Task.status.in_(TERMINAL_TASK_STATUSES)
     if status is not None:
         query = query.where(Task.status == status)
@@ -530,18 +537,19 @@ async def list_tasks(
                 )
             )
         )
-    tasks = (
-        await db.scalars(
-            query.order_by(
-                finished,
-                # Live work: best first. Finished work: newest first, so a cap
-                # keeps what happened lately, not what happened first.
-                case((finished, 0), else_=Task.priority).desc(),
-                case((finished, Task.updated_at)).desc().nulls_last(),
-                Task.created_at,
-            ).limit(limit)
+    order = (
+        (finished, Task.created_at.desc(), Task.priority.desc())
+        if newest_first
+        else (
+            finished,
+            # Live work: best first. Finished work: newest first, so a cap
+            # keeps what happened lately, not what happened first.
+            case((finished, 0), else_=Task.priority).desc(),
+            case((finished, Task.updated_at)).desc().nulls_last(),
+            Task.created_at,
         )
-    ).all()
+    )
+    tasks = (await db.scalars(query.order_by(*order).limit(limit))).all()
     ids = [task.task_id for task in tasks]
     live = await db.scalars(
         select(Assignment).where(Assignment.task_id.in_(ids), Assignment.released_at.is_(None))
@@ -549,12 +557,31 @@ async def list_tasks(
     return tasks, {a.task_id: a for a in live}
 
 
-async def count_tasks(db: AsyncSession) -> list[tuple[str | None, TaskStatus, int]]:
-    """How many tasks there are, per project and status, all time: one
-    grouped query, ``(project_id, status, count)`` rows (project None: tasks
-    of no project). Unlike ``list_tasks`` nothing is capped, so finished
-    work is counted in full."""
+def _created_between(
+    created_from: datetime | None, created_to: datetime | None
+) -> list[ColumnElement[bool]]:
+    window: list[ColumnElement[bool]] = []
+    if created_from is not None:
+        window.append(Task.created_at >= created_from)
+    if created_to is not None:
+        window.append(Task.created_at < created_to)
+    return window
+
+
+async def count_tasks(
+    db: AsyncSession,
+    *,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
+) -> list[tuple[str | None, TaskStatus, int]]:
+    """How many tasks there are, per project and status, all time (or
+    created in the ``list_tasks`` window): one grouped query,
+    ``(project_id, status, count)`` rows (project None: tasks of no
+    project). Unlike ``list_tasks`` nothing is capped, so finished work is
+    counted in full."""
     rows = await db.execute(
-        select(Task.project_id, Task.status, func.count()).group_by(Task.project_id, Task.status)
+        select(Task.project_id, Task.status, func.count())
+        .where(*_created_between(created_from, created_to))
+        .group_by(Task.project_id, Task.status)
     )
     return [(project_id, status, count) for project_id, status, count in rows]

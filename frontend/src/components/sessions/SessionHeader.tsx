@@ -9,7 +9,8 @@ import { AckButton, QuarantinedTag, SessionMenu, whereLabel } from "./SessionBit
 /**
  * The session's head card, and the page's `h1`: its status (and "needs you"), `machine / project`,
  * and a meta line (tool, branch, when it last reported, when it started, ID). Actions: Ack when
- * it needs you, Copy ID, and the ⋯ menu with Quarantine. A phone keeps only the ⋯ menu: Ack and
+ * it needs you, Copy ID, and the ⋯ menu with Archive (Unarchive) and Quarantine. An archived
+ * session wears an "archived" pill. A phone keeps only the ⋯ menu: Ack and
  * Reply are on the callout, and the ID is in the Workspace card.
  */
 export function SessionHeader({
@@ -29,6 +30,7 @@ export function SessionHeader({
       status={s.stale ? <StatusPill tone="stale" label="stale" /> : <StatusPill tone={s.status} />}
       flags={
         <>
+          {s.archived_at !== null && <StatusPill tone="idle" label="archived" />}
           {s.alerting && <StatusPill tone="accent" label="needs you" />}
           <QuarantinedTag sessionId={s.session_id} />
         </>

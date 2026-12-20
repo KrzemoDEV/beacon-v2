@@ -4,12 +4,16 @@ import {
   CLOSED_VISIBLE,
   closedSummary,
   columnOf,
+  createdWindow,
   groupByLane,
   laneTotals,
   leaseFraction,
   openTaskCount,
   priorityHint,
+  presetOf,
   priorityLevel,
+  readRange,
+  readSort,
   shortId,
   statusCounts,
   taskRef,
@@ -54,14 +58,66 @@ test("grouping keeps the server's order and loses no task", () => {
   expect(CLOSED_VISIBLE).toBeGreaterThan(0);
 });
 
-test("a blocked task comes first in the Active lane, the server's order kept otherwise", () => {
-  const lanes = groupByLane([
+test("a blocked task comes first in the Active lane only when sorted by priority", () => {
+  const input = [
     task({ task_id: "w1", status: "in_progress" }),
     task({ task_id: "b1", status: "blocked" }),
     task({ task_id: "a1", status: "assigned" }),
     task({ task_id: "b2", status: "blocked" }),
-  ]);
-  expect(lanes.active.map((t) => t.task_id)).toEqual(["b1", "b2", "w1", "a1"]);
+  ];
+  expect(groupByLane(input).active.map((t) => t.task_id)).toEqual(["w1", "b1", "a1", "b2"]);
+  expect(groupByLane(input, "priority").active.map((t) => t.task_id)).toEqual(["b1", "b2", "w1", "a1"]);
+});
+
+test("sorting by priority puts the most urgent first and keeps the server's order among equals", () => {
+  const lanes = groupByLane(
+    [
+      task({ task_id: "a", priority: 0 }),
+      task({ task_id: "b", priority: 3 }),
+      task({ task_id: "c", priority: 0 }),
+      task({ task_id: "d", priority: 3 }),
+    ],
+    "priority",
+  );
+  expect(lanes.queued.map((t) => t.task_id)).toEqual(["b", "d", "a", "c"]);
+});
+
+test("sorting by project goes by slug, tasks of no project last, the server's order within a project", () => {
+  const slugs: Record<string, string> = { p1: "zeta", p2: "alpha" };
+  const lanes = groupByLane(
+    [
+      task({ task_id: "a", project_id: "p1" }),
+      task({ task_id: "b", project_id: null }),
+      task({ task_id: "c", project_id: "p2" }),
+      task({ task_id: "d", project_id: "p1" }),
+    ],
+    "project",
+    (id) => slugs[id],
+  );
+  expect(lanes.queued.map((t) => t.task_id)).toEqual(["c", "a", "d", "b"]);
+});
+
+test("the sort and the range are read from the address, bad values ignored", () => {
+  expect(readSort(new URLSearchParams("sort=priority"))).toBe("priority");
+  expect(readSort(new URLSearchParams("sort=nope"))).toBe("created");
+  expect(readSort(new URLSearchParams(""))).toBe("created");
+  expect(readRange(new URLSearchParams("from=2026-11-01&to=2026-11-31"))).toEqual({ from: "2026-11-01", to: "" });
+  expect(readRange(new URLSearchParams("from=yesterday"))).toEqual({ from: "", to: "" });
+});
+
+test("a range is the local midnight of its first day to the midnight after its last", () => {
+  const w = createdWindow({ from: "2026-11-01", to: "2026-11-30" });
+  expect(w.created_from).toBe(new Date(2026, 10, 1).toISOString());
+  expect(w.created_to).toBe(new Date(2026, 11, 1).toISOString());
+  expect(createdWindow({ from: "", to: "" })).toEqual({});
+  expect(createdWindow({ from: "", to: "2026-11-30" })).toEqual({ created_to: new Date(2026, 11, 1).toISOString() });
+});
+
+test("a preset is recognised by its first day, open-ended", () => {
+  const now = new Date(2026, 10, 20, 15);
+  expect(presetOf({ from: "2026-11-14", to: "" }, now)).toBe("week");
+  expect(presetOf({ from: "2026-11-14", to: "2026-11-20" }, now)).toBeNull();
+  expect(presetOf({ from: "2026-11-10", to: "" }, now)).toBeNull();
 });
 
 test("a task waits only for a dependency that is not done", () => {

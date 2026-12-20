@@ -135,12 +135,15 @@ async def _session_rollups(
     db: AsyncSession, names: list[str], default_stale: timedelta
 ) -> dict[str, _Rollup]:
     """Tools and session counts for machines, by machine name, in one query
-    however many machines there are. Every session of the machine counts, with
-    a project or without (the board's counts take linked sessions only)."""
+    however many machines there are. Every unarchived session of the machine counts,
+    with a project or without (the board's counts take linked sessions only)."""
     if not names:
         return {}
     tallies = await tally_sessions(
-        db, AgentSession.machine.in_(names), now=utcnow(), default_stale=default_stale
+        db,
+        AgentSession.machine.in_(names) & AgentSession.archived_at.is_(None),
+        now=utcnow(),
+        default_stale=default_stale,
     )
     return {
         machine: _Rollup(

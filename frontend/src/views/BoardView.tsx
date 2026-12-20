@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useOutletContext } from "react-router";
+import { useOutletContext, useSearchParams } from "react-router";
+import { ArchivedSessions } from "../components/sessions/ArchivedSessions";
 import { MobileSessions } from "../components/sessions/MobileSessions";
 import { NeedsYouCard } from "../components/sessions/NeedsYouCard";
 import { MachineFilterChip } from "../components/sessions/MachineFilterChip";
@@ -7,7 +8,7 @@ import { SessionMonitor } from "../components/sessions/SessionMonitor";
 import { SummaryStrip } from "../components/sessions/SummaryStrip";
 import { useMachineFilter } from "../components/sessions/useMachineFilter";
 import { PageError } from "../components/shell";
-import { Card, Skeleton } from "../components/ui";
+import { Card, Skeleton, Switch } from "../components/ui";
 import type { PanelContext } from "../PanelLayout";
 import { useProjects, useSessions } from "../queries";
 import { sortSessionLists, useSessionStats } from "../sessionQueries";
@@ -40,6 +41,20 @@ export function BoardView() {
   const held = tasksBySession(useTasks().data ?? []);
   const now = useNow(CLOCK_MS);
   const mobile = useIsMobile();
+  // `?archived=1` shows the archived sessions under the live ones (they are in no other list).
+  const [params, setParams] = useSearchParams();
+  const showArchived = params.get("archived") === "1";
+  function setShowArchived(on: boolean) {
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (on) next.set("archived", "1");
+        else next.delete("archived");
+        return next;
+      },
+      { replace: true },
+    );
+  }
 
   // A row must not move away from under a click: while the pointer is over the table the cache
   // keeps its order, and this catches up on it when the pointer leaves.
@@ -83,6 +98,12 @@ export function BoardView() {
               />
             </>
           )}
+          <div className="sess-archived-toggle">
+            <Switch checked={showArchived} onChange={setShowArchived} size={mobile ? "lg" : "md"}>
+              Show archived
+            </Switch>
+          </div>
+          {showArchived && <ArchivedSessions now={now} />}
         </>
       )}
     </div>

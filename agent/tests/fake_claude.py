@@ -37,7 +37,14 @@ def option(argv: list, name: str):
 def headless(argv: list) -> int:
     session = option(argv, "--session-id") or option(argv, "--resume")
     prompt = sys.stdin.read()
-    record({"argv": argv, "cwd": os.getcwd(), "prompt": prompt})
+    record(
+        {
+            "argv": argv,
+            "cwd": os.getcwd(),
+            "prompt": prompt,
+            "task_session": os.environ.get("BEACON_TASK_SESSION"),
+        }
+    )
 
     def on_term(signum, frame):  # noqa: ANN001
         emit({"type": "result", "is_error": True, "result": "terminated", "session_id": session})
@@ -81,7 +88,14 @@ DIALOG = "Do you want to proceed?\n\u276f 1. Yes\n  2. No"
 
 
 def interactive(argv: list) -> int:
-    record({"argv": argv, "cwd": os.getcwd(), "interactive": True})
+    record(
+        {
+            "argv": argv,
+            "cwd": os.getcwd(),
+            "interactive": True,
+            "task_session": os.environ.get("BEACON_TASK_SESSION"),
+        }
+    )
     # A dialog like Claude Code's: FAKE_CLAUDE_DIALOG=1 opens one at start,
     # typing ASK opens one later. Its next line answers it; one starting
     # with Escape declines it.

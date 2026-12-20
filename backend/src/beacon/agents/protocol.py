@@ -57,6 +57,7 @@ ErrorCode = Literal[
     "invalid_params",
     "not_found",
     "not_managed",
+    "not_allowed",
     "busy",
     "cwd_not_allowed",
     "limit_reached",
@@ -169,6 +170,11 @@ class StartSessionParams(Model):
     # OMP support refuses a parameter it does not know, so Claude sessions
     # must keep their old shape.
     tool: Tool | None = None
+    # The new session's id, chosen by Beacon (a session started for a task:
+    # its first event names it). Left out, the agent picks one. Only sent to
+    # an agent with the ``preset_session_id`` capability, which also gives
+    # the session's hooks the task's brief (``BEACON_TASK_SESSION``).
+    session_id: Uuid | None = None
 
     @model_validator(mode="after")
     def headless_needs_a_prompt(self) -> Self:
@@ -201,11 +207,31 @@ class StopSessionParams(Model):
     grace_s: Annotated[StrictInt, Field(ge=0, le=30)] = 10
 
 
+class KillSessionParams(Model):
+    """A session a human started: by its tmux pane (``%12``), its agent process id, or
+    both. The agent kills it only if its own guards agree (see ``agent/.../kill.py``),
+    among them that the process started before ``started_before`` (the session's last
+    event): a pid or pane reused since by another claude is never touched."""
+
+    session_id: Uuid
+    tmux_target: Annotated[str, Field(pattern=r"^%[0-9]{1,9}$")] | None = None
+    pid: Annotated[StrictInt, Field(ge=2, le=2**31 - 1)] | None = None
+    started_before: AwareDatetime
+    grace_s: Annotated[StrictInt, Field(ge=0, le=30)] = 10
+
+    @model_validator(mode="after")
+    def names_a_target(self) -> Self:
+        if self.tmux_target is None and self.pid is None:
+            raise ValueError("kill_session needs a tmux_target or a pid")
+        return self
+
+
 PARAMS: dict[AgentActionKind, type[Model]] = {
     AgentActionKind.LIST_SESSIONS: ListSessionsParams,
     AgentActionKind.START_SESSION: StartSessionParams,
     AgentActionKind.SEND_INPUT: SendInputParams,
     AgentActionKind.STOP_SESSION: StopSessionParams,
+    AgentActionKind.KILL_SESSION: KillSessionParams,
 }
 
 
@@ -244,6 +270,10 @@ class Capabilities(Model):
     # The OMP version, present only where the agent can start OMP sessions.
     omp: Annotated[str, Field(max_length=100)] | None = None
     permission_prompts: StrictBool | None = None
+    # The agent can kill sessions a human started (``kill_session``).
+    kill_session: StrictBool | None = None
+    # The agent takes a ``session_id`` in ``start_session``.
+    preset_session_id: StrictBool | None = None
 
 
 class Managed(Model):

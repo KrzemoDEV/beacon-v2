@@ -11,7 +11,7 @@ export function TaskPill({ status, size = "md" }: { status: TaskStatus; size?: "
   return <StatusPill tone={taskTone(status)} label={statusLabel(status)} size={size} />;
 }
 
-/** The short reference of a task ("t-4f1c9d"): the full ID is in its menu's Copy ID. */
+/** The short reference of a task ("t-4f1c9d"), with its full ID as the title. */
 export function TaskRef({ taskId }: { taskId: string }) {
   return (
     <span className="tk-ref" title={taskId}>

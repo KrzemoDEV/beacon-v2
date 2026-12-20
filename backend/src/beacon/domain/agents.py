@@ -1,4 +1,4 @@
-"""The machine agent's closed vocabulary (PLAN-009, ADR-035): the four
+"""The machine agent's closed vocabulary (PLAN-009, ADR-035): the five
 action kinds, the states an action goes through, the platforms.
 
 Here rather than in ``beacon/agents`` because the models build their CHECK
@@ -15,6 +15,9 @@ class AgentActionKind(StrEnum):
     START_SESSION = "start_session"
     SEND_INPUT = "send_input"
     STOP_SESSION = "stop_session"
+    # A session a human started (Beacon only stops its own with stop_session):
+    # by its tmux pane or its process id, under the agent's own guards.
+    KILL_SESSION = "kill_session"
 
 
 class AgentActionState(StrEnum):
@@ -48,6 +51,7 @@ ERROR_CODES = frozenset(
         "invalid_params",
         "not_found",
         "not_managed",
+        "not_allowed",
         "busy",
         "cwd_not_allowed",
         "limit_reached",

@@ -45,6 +45,9 @@ class Managed:
     name: str | None = None
     # Which CLI runs it; state files from before omp have no key: claude.
     tool: Tool = "claude"
+    # Started under an id Beacon chose, for a task: its runs get
+    # BEACON_TASK_SESSION (actions/base.py).
+    for_task: bool = False
 
     def public(self) -> dict[str, Any]:
         """What ``hello`` and ``list_sessions`` report."""

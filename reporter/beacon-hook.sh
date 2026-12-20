@@ -44,6 +44,8 @@ command -v python3 >/dev/null 2>&1 || exit 0
 [ -f "$REPORTER" ] || exit 0
 
 # $PPID is the Claude Code process running this hook: the wake-up watcher
-# (beacon_wake.py) forgets the session once that process is gone.
-BEACON_AGENT_PID="$PPID" python3 "$REPORTER" report --hook-type "$HOOK_TYPE" || true
+# (beacon_wake.py) forgets the session once that process is gone, and Beacon
+# learns which process to end when the session is archived. omp's extension
+# may run this script through a short-lived shell, so it passes its own pid.
+BEACON_AGENT_PID="${BEACON_AGENT_PID:-$PPID}" python3 "$REPORTER" report --hook-type "$HOOK_TYPE" || true
 exit 0

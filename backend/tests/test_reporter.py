@@ -494,6 +494,19 @@ def test_capabilities_per_tool(
     assert reporter.capabilities(env) == expected
 
 
+@pytest.mark.parametrize("tool", ["claude-code", "omp"])
+def test_a_session_started_for_a_task_takes_briefs_for_its_own_id_only(
+    reporter: ModuleType, tool: str
+) -> None:
+    env = {"BEACON_TOOL": tool, "BEACON_TASK_SESSION": "s-task"}
+    assert reporter.capabilities(env, session_id="s-task") == ["context", "directives"]
+    assert reporter.capabilities(env, session_id="s-other") == ["context"]
+    assert reporter.capabilities(env) == ["context"]
+    assert reporter.capabilities({"BEACON_TOOL": tool, "BEACON_TASK_SESSION": ""}, "") == [
+        "context"
+    ]
+
+
 @pytest.mark.parametrize("omp_directives", ["", "1"])
 def test_omp_never_asks_for_permissions(reporter: ModuleType, omp_directives: str) -> None:
     env = {"BEACON_TOOL": "omp", "BEACON_OMP_DIRECTIVES": omp_directives, "BEACON_PERMISSIONS": "1"}

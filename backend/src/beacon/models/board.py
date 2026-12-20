@@ -11,7 +11,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from beacon.db import Base
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.reviews import PrState
-from beacon.domain.tasks import AssignmentOutcome, TaskStatus
+from beacon.domain.tasks import AssignmentOutcome, TaskStartOutcome, TaskStatus
 from beacon.models.base import ACTOR_KINDS_SQL, Timestamp, sql_in, task_status
 from beacon.specs.content import OPEN_STATUSES, SpecStatus
 from beacon.specs.tiers import COMPLEXITIES, MODEL_TIERS
@@ -144,6 +144,62 @@ class Assignment(Base):
         CheckConstraint(
             f"outcome IN {sql_in([o.value for o in AssignmentOutcome])}", name="outcome"
         ),
+    )
+
+
+class TaskStart(Base):
+    """A session Beacon started on a machine for one queued task.
+
+    Beacon chose the session's id (``start_session``'s ``session_id``), so
+    the session's first event names it: that event leases the task to the
+    session (``linked_at``) and carries the brief on its answer. Until then
+    the start is open; it fails (``failed_at``, ``outcome`` says why) when
+    the agent refuses, the session never reports, or the task is taken.
+    """
+
+    __tablename__ = "task_starts"
+
+    start_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    task_id: Mapped[str] = mapped_column(Text, ForeignKey("tasks.task_id", ondelete="CASCADE"))
+    action_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("agent_actions.action_id", ondelete="CASCADE")
+    )
+    # No foreign key: the session row exists only once its first event is in.
+    session_id: Mapped[str] = mapped_column(Text)
+    machine: Mapped[str] = mapped_column(Text)
+    tool: Mapped[str] = mapped_column(Text)
+    # The knowledge pack, built when the start was asked for (the embedder
+    # is never called while an event is being ingested).
+    knowledge: Mapped[str | None] = mapped_column(Text)
+    # False: a dialog was open in the new terminal, so the kickoff prompt was
+    # not typed; None: no answer from the agent yet, or no prompt involved.
+    prompt_sent: Mapped[bool | None] = mapped_column(Boolean)
+    created_by_kind: Mapped[str] = mapped_column(Text)
+    created_by_id: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    linked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    failed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    outcome: Mapped[str | None] = mapped_column(Text)
+    # Beacon's own sentence for a failure (never the agent's text).
+    error: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        # One open start per task: two clicks cannot start two sessions.
+        Index(
+            "uq_task_starts_open",
+            "task_id",
+            unique=True,
+            postgresql_where=text("linked_at IS NULL AND failed_at IS NULL"),
+        ),
+        # Every ingested event looks its session up here.
+        Index("uq_task_starts_session_id", "session_id", unique=True),
+        Index("ix_task_starts_action_id", "action_id"),
+        CheckConstraint("tool IN ('claude', 'omp')", name="tool"),
+        CheckConstraint(
+            f"outcome IS NULL OR outcome IN {sql_in([o.value for o in TaskStartOutcome])}",
+            name="outcome",
+        ),
+        CheckConstraint(f"created_by_kind IN {ACTOR_KINDS_SQL}", name="created_by_kind"),
     )
 
 

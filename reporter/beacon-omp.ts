@@ -885,7 +885,22 @@ export interface TransportOptions {
 // `PYTHONPATH` or `BEACON_ENV_FILE` from a repository would otherwise run that repository's code
 // in the hook, or send the machine's report (and token) elsewhere. Beacon's own settings come
 // from `~/.beacon/env`, which the hook reads.
-const CHILD_ENV_KEYS = new Set(["HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "TZ", "LANG", "TMUX", "TMUX_PANE"]);
+// `BEACON_TASK_SESSION` too: Beacon's agent sets it to the id of a session it started for a task, and
+// the reporter honours it only for that very session id, which a repository cannot know in advance.
+const CHILD_ENV_KEYS = new Set([
+	"HOME",
+	"PATH",
+	"USER",
+	"LOGNAME",
+	"SHELL",
+	"TMPDIR",
+	"TERM",
+	"TZ",
+	"LANG",
+	"TMUX",
+	"TMUX_PANE",
+	"BEACON_TASK_SESSION",
+]);
 
 function childEnv(): Record<string, string | undefined> {
 	const env: Record<string, string | undefined> = {};
@@ -893,6 +908,9 @@ function childEnv(): Record<string, string | undefined> {
 		if (CHILD_ENV_KEYS.has(key) || key.startsWith("LC_")) env[key] = value;
 	}
 	env.BEACON_TOOL = "omp";
+	// The omp process itself: the detached path runs the hook through `/bin/sh`, whose pid
+	// the hook would otherwise report as the session's.
+	env.BEACON_AGENT_PID = String(process.pid);
 	return env;
 }
 
@@ -1268,11 +1286,14 @@ export function parseEnvSwitches(text: string): Switches {
  */
 export function readSwitches(env: Switches, hookPath: string): Switches {
 	const own: Switches = env.BEACON_OMP === undefined ? {} : { BEACON_OMP: env.BEACON_OMP };
-	if (!hookPath) return own;
+	// Only from omp's own environment (the agent sets it), never from the env file.
+	const task: Switches = env.BEACON_TASK_SESSION ? { BEACON_TASK_SESSION: env.BEACON_TASK_SESSION } : {};
+	if (!hookPath) return { ...own, ...task };
 	try {
-		return { ...own, ...parseEnvSwitches(readFileSync(join(dirname(hookPath), "env"), "utf8")) };
+		const { BEACON_TASK_SESSION: _ignored, ...file } = parseEnvSwitches(readFileSync(join(dirname(hookPath), "env"), "utf8"));
+		return { ...own, ...file, ...task };
 	} catch {
-		return own;
+		return { ...own, ...task };
 	}
 }
 
@@ -1287,7 +1308,8 @@ function switchOn(switches: Switches, name: string, fallback: boolean): boolean 
 export function capabilities(switches: Switches): string[] {
 	const caps: string[] = [];
 	if (switchOn(switches, "BEACON_OMP_CONTEXT", true)) caps.push("context");
-	if (switchOn(switches, "BEACON_OMP_DIRECTIVES", false)) caps.push("directives");
+	// A session Beacon started for a task gets its brief (the reporter checks the id matches).
+	if (switches.BEACON_TASK_SESSION || switchOn(switches, "BEACON_OMP_DIRECTIVES", false)) caps.push("directives");
 	return caps;
 }
 

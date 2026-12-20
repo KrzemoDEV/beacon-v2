@@ -28,6 +28,7 @@ from beacon.models.board import (
     Directive,
     ExecutionSpec,
     Task,
+    TaskStart,
     ToolGrant,
 )
 from beacon.models.chat import (
@@ -157,6 +158,7 @@ __all__ = [
     "RevokedLogin",
     "SeenRemote",
     "Task",
+    "TaskStart",
     "Timestamp",
     "ToolGrant",
     "WorkerHeartbeat",
