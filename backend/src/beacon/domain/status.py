@@ -113,10 +113,39 @@ def waiting_for(status: SessionStatus, newest_hooks: Sequence[str | None]) -> Wa
     return "input"
 
 
+# How long one tool call may run before a silent session counts as gone. A
+# session whose newest event is a ``PreToolUse`` (a long test run, a build, a
+# web fetch) sends nothing until the tool ends, so ``stale_after`` alone would
+# call a working session dead. The cap bounds the benefit of the doubt: a
+# crashed process never sends the closing event.
+TOOL_CALL_MAX: Final = timedelta(hours=6)
+
+
+def quiet_deadline(
+    last_event_received_at: datetime,
+    stale_after: timedelta,
+    tool_call_since: datetime | None = None,
+) -> datetime:
+    """The moment a silent session turns stale: ``stale_after`` after its last
+    event, or, while a tool call is in flight (``tool_call_since``: when its
+    ``PreToolUse`` arrived, None once any other event followed), ``TOOL_CALL_MAX``
+    after the call started, whichever is later. The one formula behind the
+    ``stale`` flag, the lease's expiry and the lease sweep."""
+    deadline = last_event_received_at + stale_after
+    if tool_call_since is not None:
+        deadline = max(deadline, tool_call_since + TOOL_CALL_MAX)
+    return deadline
+
+
 def is_stale(
-    status: SessionStatus, last_event_received_at: datetime, now: datetime, stale_after: timedelta
+    status: SessionStatus,
+    last_event_received_at: datetime,
+    now: datetime,
+    stale_after: timedelta,
+    tool_call_since: datetime | None = None,
 ) -> bool:
-    """True when a live session has not reported for longer than ``stale_after``.
+    """True when a live session has not reported for longer than ``stale_after``
+    (longer than ``TOOL_CALL_MAX`` while it runs one tool call).
 
     Measured from Beacon's own receive time, not the event's timestamp, so a
     reporting machine with a wrong clock cannot make its sessions look fresh
@@ -124,7 +153,7 @@ def is_stale(
     """
     if status is SessionStatus.DONE:
         return False
-    return now - last_event_received_at > stale_after
+    return now > quiet_deadline(last_event_received_at, stale_after, tool_call_since)
 
 
 # A project may set its own staleness threshold within these bounds; the

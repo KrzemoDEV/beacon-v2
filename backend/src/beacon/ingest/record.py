@@ -144,6 +144,7 @@ def _upsert_session(
         "git_remote": git_remote,
         "git_branch": event.git_branch,
         "git_head": event.git_head,
+        "tool_call_since": now if event.hook_event_name == "PreToolUse" else None,
         "pid": event.pid,
         "tmux_target": event.tmux.target if event.tmux is not None else None,
     }
@@ -193,7 +194,14 @@ def _update_columns(upsert: Insert, *, is_turn: bool, has_remote: bool) -> dict[
 
     set_: dict[str, Any] = {
         column: if_newer(excluded[column], getattr(AgentSession, column))
-        for column in ("project", "cwd", "status", "last_message", "last_event_at")
+        for column in (
+            "project",
+            "cwd",
+            "status",
+            "last_message",
+            "last_event_at",
+            "tool_call_since",  # replaced even by NULL: any later event ends the call
+        )
     }
     # The turn columns move together, and only for a turn event that is not
     # older than the stored turn (a session with no turn yet takes it). Any

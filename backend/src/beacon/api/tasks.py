@@ -254,7 +254,7 @@ async def assignment_outs(
     and for a live lease whether it still waits to be delivered)."""
     live = [row for row in rows if row.released_at is None]
     # session_id -> (last event received, the lease's staleness threshold)
-    seen: dict[str, tuple[datetime, timedelta]] = {}
+    seen: dict[str, tuple[datetime, timedelta, datetime | None]] = {}
     if live:
         # LEFT JOIN (outerjoin): a session without a project still counts,
         # with NULL for the threshold, which means the server default.
@@ -263,13 +263,14 @@ async def assignment_outs(
                 AgentSession.session_id,
                 AgentSession.last_event_received_at,
                 Project.stale_after_seconds,
+                AgentSession.tool_call_since,
             )
             .outerjoin(Project, Project.project_id == AgentSession.project_id)
             .where(AgentSession.session_id.in_([row.session_id for row in live]))
         )
         seen = {
-            session_id: (at, effective_stale_after(seconds, default_stale_after))
-            for session_id, at, seconds in seen_rows
+            session_id: (at, effective_stale_after(seconds, default_stale_after), tool_since)
+            for session_id, at, seconds, tool_since in seen_rows
         }
     briefs = await _briefs(db, [row.assignment_id for row in rows])
     out = []
@@ -277,8 +278,8 @@ async def assignment_outs(
         session = seen.get(row.session_id)
         expires = None
         if row.released_at is None and session is not None:
-            last, stale_after = session
-            expires = leases.lease_expires_at(row.claimed_at, last, stale_after)
+            last, stale_after, tool_since = session
+            expires = leases.lease_expires_at(row.claimed_at, last, stale_after, tool_since)
         brief = briefs.get(row.assignment_id)
         out.append(
             AssignmentOut(

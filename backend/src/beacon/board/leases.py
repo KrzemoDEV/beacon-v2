@@ -21,7 +21,7 @@ from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain import criteria
 from beacon.domain.directives import DirectiveKind
-from beacon.domain.status import SessionStatus, is_stale
+from beacon.domain.status import SessionStatus, is_stale, quiet_deadline
 from beacon.domain.tasks import (
     HELD_TASK_STATUSES,
     OUTCOME_FOR_STATUS,
@@ -47,14 +47,18 @@ REPORT_STATUS: dict[str, TaskStatus] = {
 
 
 def lease_expires_at(
-    claimed_at: datetime, last_event_received_at: datetime, stale_after: timedelta
+    claimed_at: datetime,
+    last_event_received_at: datetime,
+    stale_after: timedelta,
+    tool_call_since: datetime | None = None,
 ) -> datetime:
     """When a live lease runs out. Not stored: every event the session sends
     pushes it further, so a session that keeps working keeps its task. It is
     the board's own staleness rule, so "gone dark" has one definition:
     ``stale_after`` is the session's project's threshold (else the server
-    default), the same one its ``stale`` flag uses."""
-    return max(claimed_at, last_event_received_at) + stale_after
+    default), the same one its ``stale`` flag uses; a tool call in flight
+    stretches it to ``TOOL_CALL_MAX`` after the call started."""
+    return quiet_deadline(max(claimed_at, last_event_received_at), stale_after, tool_call_since)
 
 
 async def live_assignment(db: AsyncSession, task_id: str) -> Assignment | None:
@@ -212,7 +216,13 @@ async def _check_session_live(
     if allow_stale:
         return
     stale_after = await project_counts.stale_after_for(db, session.project_id, settings.stale_after)
-    if is_stale(session.status, session.last_event_received_at, now, stale_after):
+    if is_stale(
+        session.status,
+        session.last_event_received_at,
+        now,
+        stale_after,
+        session.tool_call_since,
+    ):
         raise Conflict("that session is stale (it has not reported recently)")
 
 

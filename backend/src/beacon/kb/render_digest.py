@@ -24,12 +24,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import secret_scan
 from beacon.config import Settings
-from beacon.domain.status import SessionStatus, effective_stale_after
+from beacon.domain.status import TOOL_CALL_MAX, SessionStatus, effective_stale_after
 from beacon.kb import frontmatter, paths, sanitize
 from beacon.kb import panel_url as kb_panel_url
 from beacon.ledger import queries
@@ -293,7 +293,10 @@ async def build(
         .where(
             AgentSession.project_id == pid,
             AgentSession.status != SessionStatus.DONE,
-            AgentSession.last_event_received_at >= now - stale_after,
+            or_(
+                AgentSession.last_event_received_at >= now - stale_after,
+                AgentSession.tool_call_since >= now - TOOL_CALL_MAX,
+            ),
         )
         .order_by(AgentSession.machine, AgentSession.tool, AgentSession.session_id)
     )

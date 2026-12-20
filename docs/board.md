@@ -89,6 +89,17 @@ lease lapses, a foreign key just dangles. The lease history is also what `attemp
 - **Expiry is computed, never stored:** `greatest(claimed_at, session.last_event_received_at) +
   stale_after`. A session that keeps reporting keeps its task, and "gone dark" has one definition,
   the same as the sessions board's `stale`.
+- **A tool call in flight keeps the lease.** A session running one long tool (a test run, a build)
+  sends `PreToolUse` and then nothing until the tool ends. `sessions.tool_call_since` holds when
+  the newest event was a `PreToolUse` (NULL once any other event follows, so `PostToolUse`, `Stop`,
+  a prompt, `Notification` or `PermissionRequest` ends it: a session waiting on a human is
+  judged by `stale_after` as before). While it is set, the session is live until
+  `tool_call_since + 6 h` (`domain.status.TOOL_CALL_MAX`), or `stale_after` after its last event,
+  whichever is later. The cap is what lets a crashed process lose its task. `SessionEnd` releases
+  the lease at once whatever is in flight. One formula, `quiet_deadline`, drives the `stale` flag,
+  `lease_expires_at` and the sweep. Not covered: long model thinking or a human's pause
+  between turns; those still expire after `stale_after` (a periodic reporter heartbeat would
+  cover them and needs no server change beyond ordinary events).
 - **`stale_after` is per project.** It is the session's project's `stale_after_seconds` (set with
   `PATCH /api/projects/{slug}`, 60 s to 7 days), or the server default
   `BEACON_STALE_AFTER_SECONDS` (900 s) when the project sets none or the session has no project.

@@ -155,3 +155,20 @@ def test_the_stored_session_holds_only_one_line_values(
 
     [row] = fetch(settings, "SELECT cwd, git_branch, git_head, project FROM sessions")
     assert tuple(row) == (None, "main rm -rf ~", None, "app ]0;title")
+
+
+def test_a_tool_call_is_in_flight_from_its_pre_tool_use_until_the_next_event(
+    user_client: TestClient, settings: Settings
+) -> None:
+    def post(hook: str) -> None:
+        event = make_event(hook_event_name=hook)
+        assert user_client.post("/events", json=event, headers=auth_for(event)).status_code == 204
+
+    def in_flight() -> bool:
+        [row] = fetch(settings, "SELECT tool_call_since FROM sessions")
+        return row.tool_call_since is not None
+
+    post("PreToolUse")
+    assert in_flight()
+    post("PostToolUse")
+    assert not in_flight()
