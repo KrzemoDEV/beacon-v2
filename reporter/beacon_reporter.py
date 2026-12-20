@@ -674,6 +674,14 @@ def event_timestamp(payload: dict[str, Any], now: datetime | None = None) -> str
     return now.isoformat()
 
 
+def hook_agent_pid() -> int | None:
+    """The agent process (claude, omp) this hook runs for, as beacon-hook.sh passes it on."""
+    # isascii(): isdigit() also accepts digits int() cannot read, like "²".
+    pid_text = os.environ.get("BEACON_AGENT_PID", "")
+    valid = pid_text.isascii() and pid_text.isdigit() and 1 < int(pid_text) < 2**31
+    return int(pid_text) if valid else None
+
+
 def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
     cwd = payload.get("cwd")
     event: dict[str, Any] = {
@@ -703,6 +711,10 @@ def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
     tmux = tmux_capture()
     if tmux:
         event["tmux"] = tmux
+    # Where Beacon's machine agent finds the session to end it when it is archived.
+    agent_pid = hook_agent_pid()
+    if agent_pid is not None:
+        event["pid"] = agent_pid
     if TRANSCRIPT_ENABLED and hook_type in TRANSCRIPT_HOOKS:
         transcript = read_transcript(payload.get("transcript_path"))
         if transcript:
@@ -739,8 +751,12 @@ def _switch(env: Any, name: str, default: bool) -> bool:
     return value.strip().lower() in ("1", "true", "yes", "on")
 
 
-def capabilities(env: Any = None) -> list[str]:
+def capabilities(env: Any = None, session_id: Any = None) -> list[str]:
     """What this machine lets Beacon do, from ~/.beacon/env.
+
+    A session Beacon's agent started for a task has ``BEACON_TASK_SESSION`` set to its own
+    id: for that session (``session_id``) ``directives`` is on, so its brief reaches it. Bound
+    to the id, which a repository's settings cannot know in advance.
 
     ``context`` (notes and digests: text only) is on unless turned off;
     ``directives`` and ``permissions`` change what a session does, so they
@@ -752,16 +768,18 @@ def capabilities(env: Any = None) -> list[str]:
     """
     env = os.environ if env is None else env
     caps = []
+    for_task = isinstance(session_id, str) and session_id != ""
+    for_task = for_task and env.get("BEACON_TASK_SESSION") == session_id
     if reporting_tool(env) == "omp":
         if _switch(env, "BEACON_OMP_CONTEXT", True):
             caps.append("context")
-        if _switch(env, "BEACON_OMP_DIRECTIVES", False):
+        if for_task or _switch(env, "BEACON_OMP_DIRECTIVES", False):
             caps.append("directives")
         return caps
     legacy = _switch(env, "BEACON_LEDGER_DIGEST", True)
     if _switch(env, "BEACON_HOOK_CONTEXT", legacy):
         caps.append("context")
-    if _switch(env, "BEACON_DIRECTIVES", False):
+    if for_task or _switch(env, "BEACON_DIRECTIVES", False):
         caps.append("directives")
     if _switch(env, "BEACON_PERMISSIONS", False):
         caps.append("permissions")
@@ -827,7 +845,7 @@ def send_event(args: argparse.Namespace, payload: dict[str, Any]) -> bool:
     if token is None:
         return False  # no credential at all: nothing to do
 
-    caps = capabilities()
+    caps = capabilities(session_id=event["session_id"])
     # Asking for an answer only when this machine will act on one: Beacon
     # claims a task brief when it answers, so a brief sent to a reporter that
     # then drops it would be lost.
@@ -897,12 +915,10 @@ def note_for_wake(
     if wake is None:
         return
     with contextlib.suppress(Exception):
-        # beacon-hook.sh passes on its parent, the Claude Code process that runs the hook.
-        # isascii(): isdigit() also accepts digits int() cannot read, like "²".
-        pid_text = os.environ.get("BEACON_AGENT_PID", "")
-        valid = pid_text.isascii() and pid_text.isdigit() and int(pid_text) > 1
-        agent_pid = int(pid_text) if valid else None
-        wanted = reporting_tool() == DEFAULT_TOOL and "directives" in capabilities()
+        agent_pid = hook_agent_pid()
+        wanted = reporting_tool() == DEFAULT_TOOL and "directives" in capabilities(
+            session_id=payload.get("session_id")
+        )
         idle = wake.note_hook(
             WAKE_RUN_DIR,
             args.hook_type,
@@ -986,9 +1002,9 @@ def waiting_replies(beacon_url: str, payload: Any) -> list[str]:
     session's hooks would not carry the reply), when the session id is
     unusable, or when there is no credential.
     """
-    if "directives" not in capabilities():
-        return []
     session_id = payload.get("session_id") if isinstance(payload, dict) else None
+    if "directives" not in capabilities(session_id=session_id):
+        return []
     if not isinstance(session_id, str) or not 0 < len(session_id) <= MAX_SESSION_ID:
         return []
     token = credential(session_id)

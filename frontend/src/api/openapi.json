@@ -993,6 +993,50 @@
         "title": "AppendOut",
         "type": "object"
       },
+      "ArchiveResult": {
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Id"
+          },
+          "kill": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sent",
+                  "not_found",
+                  "agent_offline",
+                  "already_ended",
+                  "unsupported",
+                  "skipped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kill"
+          },
+          "session": {
+            "$ref": "#/components/schemas/SessionSummary"
+          }
+        },
+        "required": [
+          "session",
+          "kill",
+          "action_id"
+        ],
+        "title": "ArchiveResult",
+        "type": "object"
+      },
       "AssignRequest": {
         "properties": {
           "session_id": {
@@ -3640,6 +3684,17 @@
               }
             ],
             "title": "Permission Mode"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pid"
           },
           "project": {
             "anyOf": [
@@ -7124,6 +7179,29 @@
             "title": "Alerting",
             "type": "boolean"
           },
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "archived_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived By"
+          },
           "can_reply": {
             "title": "Can Reply",
             "type": "boolean"
@@ -7352,6 +7430,8 @@
           "waiting_for",
           "can_reply",
           "reply_blocked",
+          "archived_at",
+          "archived_by",
           "recent_events",
           "event_count",
           "turn_count"
@@ -7513,6 +7593,29 @@
           "alerting": {
             "title": "Alerting",
             "type": "boolean"
+          },
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "archived_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived By"
           },
           "can_reply": {
             "title": "Can Reply",
@@ -7726,7 +7829,9 @@
           "started_by_beacon",
           "waiting_for",
           "can_reply",
-          "reply_blocked"
+          "reply_blocked",
+          "archived_at",
+          "archived_by"
         ],
         "title": "SessionSummary",
         "type": "object"
@@ -8291,6 +8396,66 @@
         "title": "StartSessionIn",
         "type": "object"
       },
+      "StartSessionOut": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "start_id": {
+            "title": "Start Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_id",
+          "action_id",
+          "session_id"
+        ],
+        "title": "StartSessionOut",
+        "type": "object"
+      },
+      "StartSessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "machine": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Machine",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-\\[\\]]{0,99}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "tool": {
+            "default": "claude",
+            "enum": [
+              "claude",
+              "omp"
+            ],
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "machine"
+        ],
+        "title": "StartSessionRequest",
+        "type": "object"
+      },
       "StatusChange": {
         "properties": {
           "result": {
@@ -8449,6 +8614,16 @@
             "title": "Grants",
             "type": "array"
           },
+          "last_start": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskStartOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "machine": {
             "anyOf": [
               {
@@ -8463,6 +8638,16 @@
           "max_attempts": {
             "title": "Max Attempts",
             "type": "integer"
+          },
+          "pending_start": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskStartOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "permitted_tools": {
             "anyOf": [
@@ -8672,13 +8857,15 @@
           "criteria_owner_checked",
           "spec_complexity",
           "spec_status",
+          "pending_start",
           "brief",
           "acceptance",
           "result",
           "grants",
           "criteria",
           "spec",
-          "spec_regeneration"
+          "spec_regeneration",
+          "last_start"
         ],
         "title": "TaskDetail",
         "type": "object"
@@ -8979,6 +9166,121 @@
         "title": "TaskSpec",
         "type": "object"
       },
+      "TaskStartOut": {
+        "description": "A session Beacon started for the task (``board/task_starts.py``).",
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "failed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed At"
+          },
+          "linked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked At"
+          },
+          "machine": {
+            "title": "Machine",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskStartOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt_sent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Sent"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "start_id": {
+            "title": "Start Id",
+            "type": "string"
+          },
+          "tool": {
+            "enum": [
+              "claude",
+              "omp"
+            ],
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_id",
+          "action_id",
+          "session_id",
+          "machine",
+          "tool",
+          "created_at",
+          "linked_at",
+          "failed_at",
+          "outcome",
+          "error",
+          "prompt_sent"
+        ],
+        "title": "TaskStartOut",
+        "type": "object"
+      },
+      "TaskStartOutcome": {
+        "enum": [
+          "linked",
+          "start_failed",
+          "no_session",
+          "task_taken"
+        ],
+        "title": "TaskStartOutcome",
+        "type": "string"
+      },
       "TaskStatus": {
         "enum": [
           "queued",
@@ -9066,6 +9368,16 @@
           "max_attempts": {
             "title": "Max Attempts",
             "type": "integer"
+          },
+          "pending_start": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskStartOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "permitted_tools": {
             "anyOf": [
@@ -9243,7 +9555,8 @@
           "criteria_total",
           "criteria_owner_checked",
           "spec_complexity",
-          "spec_status"
+          "spec_status",
+          "pending_start"
         ],
         "title": "TaskSummary",
         "type": "object"
@@ -14282,7 +14595,7 @@
     },
     "/api/sessions": {
       "get": {
-        "description": "Newest activity first; ``?project=<slug>`` keeps one project's sessions,\n``?machine=<name>`` one machine's and ``?status=<status>`` one status, all filtered\nbefore the cap of ``LIST_LIMIT`` so a tab can reach sessions beyond the newest page.\n\nOnly sessions that belong to a project are listed, unless\n``?include_unlinked=true`` (a repo removed from its project leaves\nsessions behind with no project).",
+        "description": "Newest activity first; ``?project=<slug>`` keeps one project's sessions,\n``?machine=<name>`` one machine's and ``?status=<status>`` one status, all filtered\nbefore the cap of ``LIST_LIMIT`` so a tab can reach sessions beyond the newest page.\n\nOnly sessions that belong to a project are listed, unless\n``?include_unlinked=true`` (a repo removed from its project leaves\nsessions behind with no project). Archived sessions are left out;\n``?archived=true`` lists them instead (and only them).",
         "operationId": "list_sessions_api_sessions_get",
         "parameters": [
           {
@@ -14342,6 +14655,16 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Archived",
+              "type": "boolean"
             }
           }
         ],
@@ -14489,6 +14812,49 @@
           }
         },
         "summary": "Acknowledge",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{session_id}/archive": {
+      "post": {
+        "description": "Archive the session: it leaves the live lists and counts, the tasks it holds go back\nto the queue, and its machine's agent is asked to end it unless it has ended. The\narchive always goes ahead; ``kill`` says what happened on the machine (``sent``: a\n``stop_session`` or ``kill_session`` action, ``action_id``, is on its way). Idempotent:\nan archived session answers ``kill: null``.",
+        "operationId": "archive_api_sessions__session_id__archive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Archive",
         "tags": [
           "sessions"
         ]
@@ -14728,6 +15094,49 @@
           }
         },
         "summary": "Cancel Message",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{session_id}/unarchive": {
+      "post": {
+        "description": "Bring an archived session back to the live lists. Idempotent. A new event from\nthe session does the same.",
+        "operationId": "unarchive_api_sessions__session_id__unarchive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unarchive",
         "tags": [
           "sessions"
         ]
@@ -15040,7 +15449,7 @@
     },
     "/api/tasks": {
       "get": {
-        "description": "Priority descending, then oldest first. Five queries in total,\nhowever many tasks there are (never one per task).",
+        "description": "The board's order: live work before finished work, each newest\ncreated first, then most urgent first. ``created_from`` (inclusive) and\n``created_to`` (exclusive) keep the tasks created in that window. Five\nqueries in total, however many tasks there are (never one per task).",
         "operationId": "list_tasks_api_tasks_get",
         "parameters": [
           {
@@ -15108,6 +15517,40 @@
                 }
               ],
               "title": "Session Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created To"
             }
           }
         ],
@@ -15184,8 +15627,44 @@
     },
     "/api/tasks/counts": {
       "get": {
-        "description": "True totals per status, overall and per project, over every task\never (finished ones too; the list above is capped). One query.",
+        "description": "True totals per status, overall and per project, over every task\never (finished ones too; the list above is capped), or those created in\nthe same window as the list. One query.",
         "operationId": "task_counts_api_tasks_counts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "created_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Created To"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -15196,6 +15675,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Task Counts",
@@ -16110,6 +16599,106 @@
         "summary": "Generate Spec",
         "tags": [
           "task-specs"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/start-machines": {
+      "get": {
+        "description": "The machines where a session could be started for the task: those\nwhere its project has a known folder (and only its pinned machine, if\nit has one). Whether each one's agent is connected and able is on the\nmachine list; this says only where Beacon knows the folder.",
+        "operationId": "start_machines_api_tasks__task_id__start_machines_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Response Start Machines Api Tasks  Task Id  Start Machines Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Machines",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/start-session": {
+      "post": {
+        "description": "Start a new session for a queued task on a machine, and lease the task\nto it as soon as it reports.\n\nQueued, not done (202): the task shows the start as ``pending_start``\nuntil the session's first event leases it the task (the brief goes on\nthat event's answer), or the start fails (``last_start``). 409 when the\ntask cannot be assigned now, has no project, is pinned elsewhere, is\nbeing started already, or the machine's agent is off, too old or knows\nno folder of the project.",
+        "operationId": "start_task_session_route_api_tasks__task_id__start_session_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartSessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartSessionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Task Session Route",
+        "tags": [
+          "tasks"
         ]
       }
     },

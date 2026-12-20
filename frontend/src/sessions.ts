@@ -42,14 +42,15 @@ export function upsertSession(
  * `upsertSession`, except for a session that belongs to no project: the
  * sessions list shows linked sessions only (the server hides the others), so
  * such a session is removed from it. This happens when a repository leaves a
- * project and its sessions lose their link.
+ * project and its sessions lose their link. An archived session is removed
+ * too: the live lists leave archived sessions out.
  */
 export function applySessionUpdate(
   sessions: SessionSummary[],
   updated: SessionSummary,
   options: { inPlace?: boolean } = {},
 ): SessionSummary[] {
-  if (updated.project_id === null) {
+  if (updated.project_id === null || updated.archived_at !== null) {
     return sessions.filter((s) => s.session_id !== updated.session_id);
   }
   return upsertSession(sessions, updated, options);

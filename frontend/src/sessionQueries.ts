@@ -10,6 +10,7 @@ import { api, type SessionSummary } from "./api/client";
 import { sessionsApi, type EventPage, type SessionFilter, type SessionStats } from "./api/sessions";
 import { sessionsKey } from "./queries";
 import { STATUS_ORDER, applySessionUpdate, sortSessions } from "./sessions";
+import { tasksKey } from "./tasks";
 
 // One session with its recent events. Under ["sessions"], so everything that
 // invalidates the sessions (the stream's hello/resync, a project change)
@@ -171,5 +172,44 @@ export function useAckSession() {
       // The counts: the server also sends them after the change, this one is for the tab that acked.
       void queryClient.invalidateQueries({ queryKey: sessionStatsKey });
     },
+  });
+}
+
+// The archived sessions (`?archived=true`): a list of its own, read only while it is shown.
+export const archivedSessionsKey = [...sessionsKey, "archived"] as const;
+
+export function useArchivedSessions(enabled: boolean) {
+  return useQuery({ queryKey: archivedSessionsKey, queryFn: sessionsApi.archived, enabled });
+}
+
+/** After an archive or an unarchive: every list, the session's page and the counts. */
+function afterArchiveChange(queryClient: QueryClient, updated: SessionSummary): void {
+  // An archived session leaves the live lists (`applySessionUpdate`); an unarchived one joins them.
+  writeSessionUpdate(queryClient, updated);
+  void queryClient.invalidateQueries({ queryKey: sessionKey(updated.session_id), exact: true });
+  void queryClient.invalidateQueries({ queryKey: archivedSessionsKey, exact: true });
+  void queryClient.invalidateQueries({ queryKey: sessionStatsKey });
+}
+
+/**
+ * Archive a session. It always archives; the result's `kill` says whether its machine was asked to
+ * end it. The task it held goes back to the queue, so the tasks are re-read too.
+ */
+export function useArchiveSession() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) => sessionsApi.archive(sessionId),
+    onSuccess: (result) => {
+      afterArchiveChange(queryClient, result.session);
+      void queryClient.invalidateQueries({ queryKey: tasksKey });
+    },
+  });
+}
+
+export function useUnarchiveSession() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) => sessionsApi.unarchive(sessionId),
+    onSuccess: (updated: SessionSummary) => afterArchiveChange(queryClient, updated),
   });
 }

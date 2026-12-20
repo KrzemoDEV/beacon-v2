@@ -1,6 +1,5 @@
 import { useRef } from "react";
-import type { TaskSummary } from "../../api/client";
-import { AssignDialog } from "../AssignDialog";
+import { AssignDialog, type AssignableTask } from "../AssignDialog";
 import { PlayIcon } from "../sessions/icons";
 import { Button, type ButtonVariant } from "../ui";
 import { useKeepFocusWhenRemoved } from "../useKeepFocus";
@@ -17,7 +16,7 @@ export function AssignButton({
   label,
   onAssigned,
 }: {
-  task: Pick<TaskSummary, "task_id" | "title" | "machine" | "project_id">;
+  task: AssignableTask;
   size: "md" | "lg";
   variant?: ButtonVariant;
   /** The button's accessible name when "Assign" alone does not say which task (a card on a board). */

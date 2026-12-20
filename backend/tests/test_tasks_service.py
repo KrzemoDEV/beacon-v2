@@ -96,6 +96,18 @@ def test_the_board_is_priority_first_then_fifo(settings: Settings) -> None:
     assert run_db(settings, go) == [high, low, low_later]
 
 
+def test_newest_first_orders_by_created_then_priority(settings: Settings) -> None:
+    oldest = create(settings, title="oldest", priority=9)
+    newer = create(settings, title="newer", priority=0)
+    newest = create(settings, title="newest", priority=0)
+
+    async def go(db: AsyncSession) -> list[str]:
+        tasks, _ = await board_tasks.list_tasks(db, newest_first=True)
+        return [t.task_id for t in tasks]
+
+    assert run_db(settings, go) == [newest, newer, oldest]
+
+
 def test_title_is_one_line_and_blank_text_is_refused() -> None:
     spec = board_tasks.TaskSpec(title="  two\nlines  ", brief="b")
     assert spec.title == "two lines"

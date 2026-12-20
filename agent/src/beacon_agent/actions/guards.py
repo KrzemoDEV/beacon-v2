@@ -5,6 +5,7 @@ outside the allowed roots, with a shim, or past the concurrency limit)."""
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta
 from pathlib import Path, PurePath
 
 from beacon_agent.actions.base import ActionFailed
@@ -94,6 +95,74 @@ def claude_executable(path: Path | None) -> str:
 def omp_executable(path: Path | None) -> str:
     """The configured omp, under the same rules as claude."""
     return _executable(path, "omp_path", "omp_missing", "omp")
+
+
+# The programs kill_session may end: a coding agent, never anything else.
+AGENT_PROGRAMS = frozenset({"claude", "omp"})
+# Programs that run a script named after them (``node .../claude``): only then does the
+# second word count. ``vim claude`` or ``tail -f claude`` is an editor or a pager.
+INTERPRETERS = frozenset({"node", "bun", "deno"})
+# How far the machine's clock may be behind Beacon's for a process start to still count as
+# "before the session's last event".
+START_SKEW = timedelta(seconds=60)
+
+
+def _program(token: str) -> str:
+    return PurePath(token.strip('"')).name.lower().removesuffix(".exe")
+
+
+def is_agent_command(command: str, configured: tuple[Path | None, ...] = ()) -> bool:
+    """Does this command line run claude or omp? Its program, or the script an
+    interpreter runs (``node .../claude``), is named so or is the configured
+    claude_path / omp_path."""
+    paths = {str(path) for path in configured if path is not None}
+    words = command.split()[:2]
+    if not words:
+        return False
+
+    def agent(token: str) -> bool:
+        return _program(token) in AGENT_PROGRAMS or token.strip('"') in paths
+
+    if agent(words[0]):
+        return True
+    first = _program(words[0])
+    interpreter = first in INTERPRETERS or first.startswith("python")
+    return interpreter and len(words) == 2 and agent(words[1])
+
+
+def started_in_time(pid: int, started: datetime | None, before: datetime) -> None:
+    """The process was running when the session last reported: one started later reuses
+    the session's pid or pane and belongs to someone else."""
+    if started is None:
+        raise ActionFailed("not_allowed", f"when process {pid} started cannot be read")
+    if started > before + START_SKEW:
+        raise ActionFailed(
+            "not_allowed", f"process {pid} started after the session last reported: not its process"
+        )
+
+
+def killable_process(
+    pid: int,
+    command: str | None,
+    cwd: str | None,
+    roots: tuple[Path, ...],
+    configured: tuple[Path | None, ...],
+) -> None:
+    """A process kill_session may end: it runs claude or omp, and works in a folder under
+    the allowed roots. Where the folder cannot be read (Windows), only the configured
+    claude or omp executable itself qualifies."""
+    if command is None or not is_agent_command(command, configured):
+        raise ActionFailed("not_allowed", f"process {pid} is not a claude or omp session")
+    if cwd is None:
+        if IS_WINDOWS and command.split()[0].strip('"') in {
+            str(path) for path in configured if path is not None
+        }:
+            return
+        raise ActionFailed("not_allowed", f"the folder process {pid} works in cannot be read")
+    try:
+        allowed_cwd(cwd, roots)
+    except ActionFailed as exc:
+        raise ActionFailed("not_allowed", f"process {pid}: {exc.message}") from None
 
 
 def capacity(running: int, max_concurrent: int) -> None:

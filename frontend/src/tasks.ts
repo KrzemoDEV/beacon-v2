@@ -1,9 +1,10 @@
-import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
   ApiError,
   api,
   type Assignment,
+  type CreatedWindow,
   type SessionSummary,
   type TaskCounts,
   type TaskStatus,
@@ -26,12 +27,31 @@ export const taskCountsKey = ["tasks", "counts"] as const;
 // board is also re-read on an interval, like the sessions list.
 const REFRESH_MS = 30_000;
 
-export function useTasks() {
-  return useQuery({ queryKey: tasksKey, queryFn: api.tasks, refetchInterval: REFRESH_MS });
+const isWindowed = (window: CreatedWindow) => Boolean(window.created_from || window.created_to);
+
+/** The board of a date window: its own cache entry, under ["tasks"] like the rest; no window is the plain board. */
+export const windowedTasksKey = (window: CreatedWindow = {}) =>
+  isWindowed(window) ? ([...tasksKey, window] as const) : tasksKey;
+export const windowedCountsKey = (window: CreatedWindow = {}) =>
+  isWindowed(window) ? ([...taskCountsKey, window] as const) : taskCountsKey;
+
+export function useTasks(window: CreatedWindow = {}) {
+  return useQuery({
+    queryKey: windowedTasksKey(window),
+    queryFn: () => api.tasks(window),
+    // A new window keeps the board on screen until its answer comes.
+    placeholderData: keepPreviousData,
+    refetchInterval: REFRESH_MS,
+  });
 }
 
-export function useTaskCounts() {
-  return useQuery({ queryKey: taskCountsKey, queryFn: api.taskCounts, refetchInterval: REFRESH_MS });
+export function useTaskCounts(window: CreatedWindow = {}) {
+  return useQuery({
+    queryKey: windowedCountsKey(window),
+    queryFn: () => api.taskCounts(window),
+    placeholderData: keepPreviousData,
+    refetchInterval: REFRESH_MS,
+  });
 }
 
 /** Tasks that are not finished: everything except done, cancelled and failed. */
@@ -120,18 +140,106 @@ export function columnOf(status: TaskStatus): Column {
   return COLUMN_OF[status];
 }
 
+/** How the cards of a lane are ordered: newest created first (the default), most urgent first, or by project. */
+export type TaskSort = "created" | "priority" | "project";
+
+export const TASK_SORTS: readonly { value: TaskSort; label: string }[] = [
+  { value: "created", label: "Created" },
+  { value: "priority", label: "Priority" },
+  { value: "project", label: "Project" },
+];
+
+/** The sort in the address (`?sort=priority`); what it does not know is the default. */
+export function readSort(params: URLSearchParams): TaskSort {
+  const wanted = params.get("sort");
+  return TASK_SORTS.find((s) => s.value === wanted)?.value ?? "created";
+}
+
 /**
- * The board's tasks by lane. The server sends them in its order (live work by
- * priority then oldest first, finished work newest first); grouping keeps that
- * order inside each lane, except that a blocked task goes first in Active: it
- * is the one that waits for you.
+ * The board's tasks by lane. The server sends them newest created first, then
+ * most urgent first (live work before finished work), and that order is the
+ * default inside each lane. "priority" puts the most urgent first (ties stay
+ * newest first), and puts a blocked task first in Active: it is the one that
+ * waits for you. "project" groups by project slug, tasks of no project last
+ * (`slugOf` maps a project id to its slug).
  */
-export function groupByLane(tasks: TaskSummary[]): Record<Column, TaskSummary[]> {
+export function groupByLane(
+  tasks: TaskSummary[],
+  sort: TaskSort = "created",
+  slugOf: (projectId: string) => string | undefined = () => undefined,
+): Record<Column, TaskSummary[]> {
   const lanes: Record<Column, TaskSummary[]> = { queued: [], active: [], review: [], closed: [] };
   for (const task of tasks) lanes[columnOf(task.status)].push(task);
   // Array.prototype.sort is stable: the server's order survives inside each group.
-  lanes.active.sort((a, b) => Number(b.status === "blocked") - Number(a.status === "blocked"));
+  for (const lane of Object.values(lanes)) {
+    if (sort === "priority") lane.sort((a, b) => b.priority - a.priority);
+    if (sort === "project") {
+      const slug = (t: TaskSummary) => (t.project_id ? (slugOf(t.project_id) ?? t.project_id) : null);
+      lane.sort((a, b) => {
+        const [x, y] = [slug(a), slug(b)];
+        if (x === y) return 0;
+        if (x === null) return 1;
+        if (y === null) return -1;
+        return x < y ? -1 : 1;
+      });
+    }
+  }
+  if (sort === "priority") {
+    lanes.active.sort((a, b) => Number(b.status === "blocked") - Number(a.status === "blocked"));
+  }
   return lanes;
+}
+
+/** The board's date window: local days, "YYYY-MM-DD", either end optional (`to` is the last day shown). */
+export type DateRange = { from: string; to: string };
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** `value` if it is a real calendar day, else "". */
+function validDay(value: string | null): string {
+  if (!value || !DAY.test(value)) return "";
+  const [y, m, d] = value.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d ? value : "";
+}
+
+/** The range in the address (`?from=2026-11-01&to=2026-11-30`); a malformed day is ignored. */
+export function readRange(params: URLSearchParams): DateRange {
+  return { from: validDay(params.get("from")), to: validDay(params.get("to")) };
+}
+
+/** A local day as "YYYY-MM-DD", `daysAgo` days before `now`. */
+export function dayString(now: Date, daysAgo = 0): string {
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo);
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+}
+
+/** The presets of the range select: today, or the last N days counting today. */
+export const RANGE_PRESETS: readonly { value: string; label: string; days: number }[] = [
+  { value: "today", label: "Today", days: 0 },
+  { value: "week", label: "Last 7 days", days: 6 },
+  { value: "month", label: "Last 30 days", days: 29 },
+];
+
+/** The preset that `range` is exactly (open-ended up to now), or null: any range or a custom one. */
+export function presetOf(range: DateRange, now: Date): string | null {
+  if (!range.from || range.to) return null;
+  return RANGE_PRESETS.find((p) => dayString(now, p.days) === range.from)?.value ?? null;
+}
+
+/**
+ * The server's window for a range: local midnight of the first day to local midnight after the last
+ * (the server's end is exclusive). An empty range is no window.
+ */
+export function createdWindow(range: DateRange): CreatedWindow {
+  const at = (day: string, plus: number) => {
+    const [y, m, d] = day.split("-").map(Number);
+    return new Date(y, m - 1, d + plus).toISOString();
+  };
+  const window: CreatedWindow = {};
+  if (range.from) window.created_from = at(range.from, 0);
+  if (range.to) window.created_to = at(range.to, 1);
+  return window;
 }
 
 /** The URL value of the "tasks without a project" filter; no slug can look like it. */

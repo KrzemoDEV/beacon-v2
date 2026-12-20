@@ -296,6 +296,7 @@ async def set_stale_after(
         .where(
             AgentSession.project_id == project.project_id,
             AgentSession.status != SessionStatus.DONE,
+            AgentSession.archived_at.is_(None),
         )
         .order_by(AgentSession.session_id)
         .limit(FRAME_LIMIT + 1)

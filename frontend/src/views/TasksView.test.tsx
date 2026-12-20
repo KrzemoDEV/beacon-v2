@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import type { TaskCounts, TaskDetail } from "../api/client";
@@ -41,7 +41,7 @@ function board(tasks: TaskDetail[], over: Routes = {}, totals?: TaskCounts) {
 }
 
 describe("the lanes", () => {
-  test("each task lands in the lane of its status, blocked work first in Active", async () => {
+  test("each task lands in the lane of its status", async () => {
     board([
       task({ task_id: "q", title: "Queued one" }),
       task({ task_id: "a", title: "Just assigned", status: "assigned", assignment: lease({ task_id: "a" }) }),
@@ -59,7 +59,7 @@ describe("the lanes", () => {
     expect(queued).toHaveTextContent("Waiting for a session");
 
     const active = screen.getByRole("region", { name: "Active" });
-    expect(within(active).getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(["Stuck", "Just assigned", "Running"]);
+    expect(within(active).getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(["Just assigned", "Stuck", "Running"]);
     expect(active).toHaveTextContent("One session each · 1 blocked");
 
     expect(within(screen.getByRole("region", { name: "Review" })).getByRole("article", { name: "Waiting for review" })).toBeInTheDocument();
@@ -375,7 +375,7 @@ describe("assigning from a card", () => {
 
     await user.click(await screen.findByRole("button", { name: "Assign Write the guide" }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("No open session matches this task’s machine and project. Start one, or edit the task.");
+    expect(dialog).toHaveTextContent("No open session matches this task’s machine and project. Start a new one below, or edit the task.");
   });
 
   test("the dialog is a sheet on a phone and returns the focus to the button when closed", async () => {
@@ -389,6 +389,130 @@ describe("assigning from a card", () => {
     const sheet = await screen.findByRole("dialog");
     await user.click(within(sheet).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(button).toHaveFocus());
+  });
+});
+
+describe("the sort and the date range", () => {
+  const projects = [project({ project_id: "p1", slug: "billing-api" }), project({ project_id: "p2", slug: "field-app" })];
+  const tasks = [
+    task({ task_id: "n", title: "Newest", priority: 0, project_id: "p2" }),
+    task({ task_id: "u", title: "Urgent", priority: 3, project_id: null }),
+    task({ task_id: "o", title: "Oldest", priority: 1, project_id: "p1" }),
+  ];
+  const routes: Routes = { "GET /api/projects": () => json(200, projects) };
+  const titles = () => screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"));
+  /** The board, answering any date window with the same tasks. */
+  function windowed() {
+    const plain = board(tasks, routes);
+    vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+      if (input.startsWith("/api/tasks/counts?")) return Promise.resolve(json(200, counts({ queued: 3 })));
+      if (input.startsWith("/api/tasks?")) return Promise.resolve(json(200, tasks));
+      return plain(input, init);
+    });
+  }
+
+  test("cards stay in the server's order (newest first); Priority and Project are in the address", async () => {
+    board(tasks, routes);
+    const user = userEvent.setup();
+    const { router } = renderWithProviders("/tasks");
+    await screen.findByRole("article", { name: "Newest" });
+    expect(titles()).toEqual(["Newest", "Urgent", "Oldest"]);
+
+    await user.click(screen.getByRole("button", { name: /^Sort/ }));
+    await user.click(await screen.findByRole("option", { name: "Priority" }));
+    expect(router.state.location.search).toBe("?sort=priority");
+    expect(titles()).toEqual(["Urgent", "Oldest", "Newest"]);
+
+    await user.click(screen.getByRole("button", { name: /^Sort/ }));
+    await user.click(await screen.findByRole("option", { name: "Project" }));
+    expect(router.state.location.search).toBe("?sort=project");
+    expect(titles()).toEqual(["Oldest", "Newest", "Urgent"]);
+
+    await user.click(screen.getByRole("button", { name: /^Sort/ }));
+    await user.click(await screen.findByRole("option", { name: "Created" }));
+    expect(router.state.location.search).toBe("");
+  });
+
+  test("a sort from the address is applied; an unknown one is the default", async () => {
+    board(tasks, routes);
+    renderWithProviders("/tasks?sort=priority");
+    await screen.findByRole("article", { name: "Newest" });
+    expect(titles()).toEqual(["Urgent", "Oldest", "Newest"]);
+  });
+
+  test("blocked work leads Active only when sorted by priority", async () => {
+    const active = [
+      task({ task_id: "w", title: "Running", status: "in_progress", assignment: lease({ task_id: "w" }) }),
+      task({ task_id: "b", title: "Stuck", status: "blocked", assignment: lease({ task_id: "b" }) }),
+    ];
+    board(active);
+    renderWithProviders("/tasks?sort=priority");
+    await screen.findByRole("article", { name: "Stuck" });
+    expect(titles()).toEqual(["Stuck", "Running"]);
+  });
+
+  test("a date range asks the server for local day bounds, for the list and the counts", async () => {
+    const asked: string[] = [];
+    const record = (url: string, body: unknown) => () => (asked.push(url), json(200, body));
+    // Local midnights: the first day, and the day after the last.
+    const query = new URLSearchParams({
+      created_from: new Date(2026, 10, 1).toISOString(),
+      created_to: new Date(2026, 10, 3).toISOString(),
+    }).toString();
+    routeFetch({
+      [`GET /api/tasks?${query}`]: record("tasks", [tasks[0]]),
+      [`GET /api/tasks/counts?${query}`]: record("counts", counts({ queued: 1 })),
+      "GET /api/sessions": () => json(200, []),
+      "GET /api/projects": () => json(200, []),
+      "GET /api/machines": () => json(200, []),
+    });
+    renderWithProviders("/tasks?from=2026-11-01&to=2026-11-02");
+    expect(await screen.findByRole("article", { name: "Newest" })).toBeInTheDocument();
+    expect(asked.sort()).toEqual(["counts", "tasks"]);
+    expect(screen.getByLabelText("From")).toHaveValue("2026-11-01");
+    expect(screen.getByLabelText("To")).toHaveValue("2026-11-02");
+  });
+
+  test("a preset writes from= and Any time clears it", async () => {
+    windowed();
+    const user = userEvent.setup();
+    const { router } = renderWithProviders("/tasks");
+    await screen.findByRole("article", { name: "Newest" });
+
+    await user.click(screen.getByRole("button", { name: /^Created/ }));
+    await user.click(await screen.findByRole("option", { name: "Last 7 days" }));
+    expect(router.state.location.search).toMatch(/^\?from=\d{4}-\d{2}-\d{2}$/);
+
+    await user.click(screen.getByRole("button", { name: /^Created/ }));
+    await user.click(await screen.findByRole("option", { name: "Any time" }));
+    expect(router.state.location.search).toBe("");
+  });
+
+  test("Custom range shows two date inputs that write from and to", async () => {
+    windowed();
+    const user = userEvent.setup();
+    const { router } = renderWithProviders("/tasks");
+    await screen.findByRole("article", { name: "Newest" });
+
+    await user.click(screen.getByRole("button", { name: /^Created/ }));
+    await user.click(await screen.findByRole("option", { name: "Custom range" }));
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-11-01" } });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-11-05" } });
+    expect(router.state.location.search).toBe("?from=2026-11-01&to=2026-11-05");
+  });
+
+  test("a range that matches nothing keeps the filters on screen", async () => {
+    const query = new URLSearchParams({ created_from: new Date(2025, 0, 1).toISOString() }).toString();
+    routeFetch({
+      [`GET /api/tasks?${query}`]: () => json(200, []),
+      [`GET /api/tasks/counts?${query}`]: () => json(200, counts({})),
+      "GET /api/sessions": () => json(200, []),
+      "GET /api/projects": () => json(200, []),
+      "GET /api/machines": () => json(200, []),
+    });
+    renderWithProviders("/tasks?from=2025-01-01");
+    expect(await screen.findByRole("button", { name: /^Created/ })).toBeInTheDocument();
+    expect(screen.queryByText("No tasks yet")).not.toBeInTheDocument();
   });
 });
 
@@ -431,6 +555,18 @@ describe("the phone", () => {
 
     await user.click(within(lanes).getByRole("radio", { name: /Queued/ }));
     expect(screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(["Queued one"]);
+  });
+
+  test("Sort and Created live in a Filters sheet", async () => {
+    board(tasks);
+    const user = userEvent.setup();
+    renderWithProviders("/tasks");
+    await screen.findByRole("radiogroup", { name: "Lane" });
+    expect(screen.queryByRole("button", { name: /^Sort/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    expect(await screen.findByRole("button", { name: /^Sort/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Created/ })).toBeInTheDocument();
   });
 
   test("the lane in the address is honoured", async () => {

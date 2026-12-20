@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.api.deps import Db, SettingsDep
 from beacon.auth.principals import Principal, authenticate_ingest
+from beacon.board import task_starts
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.hookout.compose import HookContext, compose, parse_capabilities
@@ -78,6 +79,9 @@ async def ingest_event(
             await db.commit()
             return _answer(None)
         case Stored(event=stored):
+            # A session Beacon started for a task takes it on its first
+            # event, so this event's answer can carry the brief.
+            await task_starts.link(db, settings, stored.session_id)
             body = await _hook_answer(
                 db, settings, principal, stored, x_beacon_hook_output, received_at
             )

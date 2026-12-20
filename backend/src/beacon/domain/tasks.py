@@ -112,6 +112,15 @@ class AssignmentOutcome(StrEnum):
     CANCELLED = "cancelled"
 
 
+# How a session started for a task (the Assign dialog's "New session")
+# ended up: leased the task, or why it did not.
+class TaskStartOutcome(StrEnum):
+    LINKED = "linked"  # the session's first event came; the task is leased to it
+    START_FAILED = "start_failed"  # the agent refused or failed, or never answered
+    NO_SESSION = "no_session"  # the session never reported to Beacon in time
+    TASK_TAKEN = "task_taken"  # the task could no longer be leased to it
+
+
 # The outcome recorded when a task leaves the held states for `target`.
 OUTCOME_FOR_STATUS: dict[TaskStatus, AssignmentOutcome] = {
     TaskStatus.QUEUED: AssignmentOutcome.RELEASED,

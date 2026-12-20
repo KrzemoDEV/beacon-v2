@@ -1,6 +1,7 @@
 """The session response models shared by several routes, and how to build them."""
 
 from datetime import datetime, timedelta
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -8,6 +9,14 @@ from beacon.board.messages import ReplyBlocked
 from beacon.domain.status import SessionStatus, TurnKind, WaitingFor, is_alerting, is_stale
 from beacon.ingest.redaction import LIST_MESSAGE_LIMIT, cut
 from beacon.models import AgentSession, Event
+
+# What archiving did to the session on its machine: a stop or kill was sent to its agent,
+# its machine is unknown or revoked, no agent is connected (or agents are off), it had
+# ended already, nothing can end it (an agent without kill_session, no pane or pid), or
+# the archive sweep left a session a human started running (only a person kills one).
+KillOutcome = Literal[
+    "sent", "not_found", "agent_offline", "already_ended", "unsupported", "skipped"
+]
 
 
 class SessionSummary(BaseModel):
@@ -43,6 +52,10 @@ class SessionSummary(BaseModel):
     # reply carries as well): one rule for the list, the live frames and the detail.
     can_reply: bool
     reply_blocked: ReplyBlocked | None
+    # Archived sessions are left out of the live lists and counts; who archived
+    # it is a user id, or "system" for the archive sweep.
+    archived_at: datetime | None
+    archived_by: str | None
 
     @classmethod
     def build(
@@ -90,6 +103,8 @@ class SessionSummary(BaseModel):
             waiting_for=waiting_for,
             can_reply=reply_blocked is None,
             reply_blocked=reply_blocked,
+            archived_at=row.archived_at,
+            archived_by=row.archived_by,
         )
 
 
@@ -131,6 +146,13 @@ class EventPage(BaseModel):
 
     events: list[EventSummary]
     next_cursor: str | None
+
+
+class ArchiveResult(BaseModel):
+    session: SessionSummary
+    # None when the session was archived already (nothing was tried again).
+    kill: KillOutcome | None
+    action_id: str | None
 
 
 class SessionDetail(SessionSummary):

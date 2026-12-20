@@ -15,7 +15,8 @@
       "resume": true,
       "tmux": "3.5a",
       "claude": "2.1.330",
-      "permission_prompts": true
+      "permission_prompts": true,
+      "preset_session_id": true
     },
     "max_concurrent": 2,
     "managed": [

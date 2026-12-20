@@ -70,15 +70,21 @@ describe("the head card", () => {
     expect(await screen.findByText("P0")).toBeInTheDocument();
   });
 
-  test("the ⋯ menu copies the full ID of the task", async () => {
-    serve({ task_id: "t1" });
+  test("the task ID copies the full ID, and the ⋯ menu has no Copy ID", async () => {
+    const fullId = "0123456789abcdef";
+    serve({ task_id: fullId });
     const user = userEvent.setup(); // brings the clipboard stand-in
     renderWithProviders("/tasks/t1");
 
-    await user.click(await screen.findByRole("button", { name: /More actions for Round totals/ }));
-    await user.click(screen.getByRole("menuitem", { name: "Copy ID" }));
-    expect(await screen.findByRole("menuitem", { name: "Copied" })).toBeInTheDocument();
-    expect(await navigator.clipboard.readText()).toBe("t1");
+    const id = await screen.findByRole("button", { name: "Copy task ID" });
+    expect(id).toHaveTextContent("t-012345");
+    expect(id).toHaveAttribute("title", fullId);
+    await user.click(id);
+    expect(await screen.findByText("Copied")).toHaveAttribute("role", "status");
+    expect(await navigator.clipboard.readText()).toBe(fullId);
+
+    await user.click(screen.getByRole("button", { name: /More actions for Round totals/ }));
+    expect(screen.queryByRole("menuitem", { name: "Copy ID" })).not.toBeInTheDocument();
   });
 
   test("a task frame on the stream re-reads the task", async () => {

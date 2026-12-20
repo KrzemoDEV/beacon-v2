@@ -46,8 +46,18 @@ export function HeldCard({
 }) {
   const titleId = useId();
   const lease = task.assignment;
+  const start = task.last_start;
   if (!lease) {
     if (task.status !== "queued") return null;
+    if (task.pending_start) {
+      return (
+        <TaskSection id={titleId} tone="working" icon={<PulseIcon />} title="Starting a session" caption={`On ${task.pending_start.machine}`} flat={flat}>
+          <p className="tk-side-text" role="status">
+            Starting a session on {task.pending_start.machine}&hellip; The task goes to it, with its brief, when it first reports.
+          </p>
+        </TaskSection>
+      );
+    }
     return (
       <TaskSection id={titleId} tone="idle" icon={<PulseIcon />} title="Not assigned" caption="Waiting for a session" flat={flat}>
         <p className="tk-side-text">
@@ -57,6 +67,15 @@ export function HeldCard({
           {task.project_id && "in its project"}
           {(task.machine || task.project_id) && "."} Assign it from the header, or a session can take it with its own tools.
         </p>
+        {start?.failed_at && (
+          <p className="tk-note">
+            <BanIcon />
+            <span>
+              The session started on {start.machine} <time dateTime={start.failed_at}>{ago(start.failed_at, now)} ago</time> did not
+              take it: {start.error ?? start.outcome}.
+            </span>
+          </p>
+        )}
       </TaskSection>
     );
   }
@@ -78,6 +97,12 @@ export function HeldCard({
         </p>
       )}
       {sent && <p className="tk-side-text">{sent}</p>}
+      {start?.session_id === lease.session_id && start.prompt_sent === false && (
+        <p className="tk-note">
+          <ClockIcon />
+          <span>A dialog was open in the new terminal, so the kickoff prompt was not typed: answer it there, then tell the session to start.</span>
+        </p>
+      )}
       <div className="tk-side-actions">
         <LinkButton to={sessionPath(lease.session_id)} icon={<PulseIcon />} size={flat ? "lg" : "md"}>
           Open session

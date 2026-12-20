@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Text, text
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -55,6 +55,16 @@ class AgentSession(Base):
     git_remote: Mapped[str | None] = mapped_column(Text)
     git_branch: Mapped[str | None] = mapped_column(Text)
     git_head: Mapped[str | None] = mapped_column(Text)
+    # Set by "archive" (a human, or the session archive sweep after
+    # ``session_archive_after_days`` of silence): the session leaves the live
+    # lists and counts. Cleared by "unarchive" and by any new event.
+    archived_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    archived_by: Mapped[str | None] = mapped_column(Text)
+    # Where the session runs on its machine, as its newest event said: the
+    # agent process id (claude or omp) and the tmux pane. What the machine
+    # agent's ``kill_session`` aims at for a session a human started.
+    pid: Mapped[int | None] = mapped_column(Integer)
+    tmux_target: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         CheckConstraint(
@@ -67,6 +77,12 @@ class AgentSession(Base):
             "ix_sessions_unassigned_remote",
             "git_remote",
             postgresql_where=text("project_id IS NULL"),
+        ),
+        # The lists and counts read live sessions only.
+        Index(
+            "ix_sessions_live_last_event_received_at",
+            "last_event_received_at",
+            postgresql_where=text("archived_at IS NULL"),
         ),
     )
 

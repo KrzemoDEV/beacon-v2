@@ -50,6 +50,15 @@ test("a session update without a project removes the session from the list", () 
   expect(applySessionUpdate([b], { ...a, project_id: null })).toEqual([b]);
 });
 
+test("an archived session leaves the live lists, and comes back when unarchived", () => {
+  const a = session({ session_id: "a" });
+  const b = session({ session_id: "b" });
+  const archived = { ...a, archived_at: "2026-11-21T13:00:00Z", archived_by: "owner" };
+  expect(applySessionUpdate([a, b], archived).map((s) => s.session_id)).toEqual(["b"]);
+  expect(applySessionUpdate([b], archived)).toEqual([b]);
+  expect(applySessionUpdate([b], a).map((s) => s.session_id).sort()).toEqual(["a", "b"]);
+});
+
 test("a session update with a project upserts like before", () => {
   const a = session({ session_id: "a", last_event_received_at: "2026-11-21T10:00:00Z" });
   const aNewer = { ...a, status: "waiting" as const, last_event_received_at: "2026-11-21T12:00:00Z" };

@@ -22,6 +22,12 @@ Handler = Callable[[Action], Awaitable[dict[str, Any]]]
 # How an executor tells the server about something that happened on its own
 # (a session exited): a message type and its data.
 Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
+# Set in the environment of a session Beacon started for a task, to the
+# session's own id: the reporter then lets Beacon's answers carry that
+# session's brief, whatever the machine's directive switches say. Bound to
+# the id, so no other session (nor a repository's .env, which cannot know
+# it) turns it on.
+TASK_SESSION_ENV = "BEACON_TASK_SESSION"
 
 
 class ActionFailed(Exception):

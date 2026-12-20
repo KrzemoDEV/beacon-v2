@@ -1,4 +1,5 @@
-"""The board: list sessions, count them, look at one and its history, acknowledge its alert."""
+"""The board: list sessions, count them, look at one and its history, acknowledge its alert,
+archive it."""
 
 import base64
 from datetime import UTC, datetime
@@ -20,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from beacon import projects
-from beacon.api.deps import CurrentUser, Db, SettingsDep
+from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
 from beacon.api.schemas import (
     MachineSessionStats,
@@ -37,8 +38,19 @@ from beacon.machines import MACHINE_NAME
 from beacon.models import AgentSession, Event, Machine, Timestamp
 from beacon.realtime.bus import follower, rehydrator
 from beacon.sessions.clauses import tally_sessions
-from beacon.sessions.service import acknowledge_session, summarize
-from beacon.sessions.views import EventPage, EventSummary, SessionDetail, SessionSummary
+from beacon.sessions.service import (
+    acknowledge_session,
+    archive_session,
+    summarize,
+    unarchive_session,
+)
+from beacon.sessions.views import (
+    ArchiveResult,
+    EventPage,
+    EventSummary,
+    SessionDetail,
+    SessionSummary,
+)
 
 # Every route in this router needs a logged-in user.
 router = APIRouter(prefix="/sessions", tags=["sessions"], dependencies=[CurrentUser])
@@ -100,6 +112,7 @@ async def list_sessions(
     include_unlinked: Annotated[bool, Query()] = False,
     # Not named `status`: that is the fastapi module imported above.
     only_status: Annotated[SessionStatus | None, Query(alias="status")] = None,
+    archived: Annotated[bool, Query()] = False,
 ) -> list[SessionSummary]:
     """Newest activity first; ``?project=<slug>`` keeps one project's sessions,
     ``?machine=<name>`` one machine's and ``?status=<status>`` one status, all filtered
@@ -107,8 +120,12 @@ async def list_sessions(
 
     Only sessions that belong to a project are listed, unless
     ``?include_unlinked=true`` (a repo removed from its project leaves
-    sessions behind with no project)."""
+    sessions behind with no project). Archived sessions are left out;
+    ``?archived=true`` lists them instead (and only them)."""
     query = select(AgentSession).order_by(AgentSession.last_event_received_at.desc())
+    query = query.where(
+        AgentSession.archived_at.is_not(None) if archived else AgentSession.archived_at.is_(None)
+    )
     if not include_unlinked:
         # Filter before LIST_LIMIT so unlinked rows never crowd out linked ones.
         query = query.where(AgentSession.project_id.is_not(None))
@@ -127,11 +144,12 @@ async def list_sessions(
 
 
 async def compute_stats(db: AsyncSession, settings: Settings) -> SessionStats:
-    """True counts over every linked session (the ones the list shows, without its cap of
-    ``LIST_LIMIT``), grouped in the database: overall, per project and per machine."""
+    """True counts over every linked, unarchived session (the ones the list shows, without
+    its cap of ``LIST_LIMIT``), grouped in the database: overall, per project and per
+    machine."""
     tallies = await tally_sessions(
         db,
-        AgentSession.project_id.is_not(None),
+        AgentSession.project_id.is_not(None) & AgentSession.archived_at.is_(None),
         now=utcnow(),
         default_stale=settings.stale_after,
     )
@@ -355,6 +373,33 @@ async def acknowledge(
     """Silence this session's alert until an event newer than the one the
     user saw. Idempotent."""
     row = await acknowledge_session(db, session_id, body.seen_event_received_at, settings)
+    await db.commit()
+    [summary] = await summarize(db, [row], settings)
+    return summary
+
+
+@router.post("/{session_id}/archive", response_model=ArchiveResult)
+async def archive(
+    session_id: UrlText, db: Db, settings: SettingsDep, actor: HumanPrincipal
+) -> ArchiveResult:
+    """Archive the session: it leaves the live lists and counts, the tasks it holds go back
+    to the queue, and its machine's agent is asked to end it unless it has ended. The
+    archive always goes ahead; ``kill`` says what happened on the machine (``sent``: a
+    ``stop_session`` or ``kill_session`` action, ``action_id``, is on its way). Idempotent:
+    an archived session answers ``kill: null``."""
+    archived = await archive_session(db, actor, session_id, settings)
+    await db.commit()
+    [summary] = await summarize(db, [archived.row], settings)
+    return ArchiveResult(session=summary, kill=archived.kill, action_id=archived.action_id)
+
+
+@router.post("/{session_id}/unarchive", response_model=SessionSummary)
+async def unarchive(
+    session_id: UrlText, db: Db, settings: SettingsDep, actor: HumanPrincipal
+) -> SessionSummary:
+    """Bring an archived session back to the live lists. Idempotent. A new event from
+    the session does the same."""
+    row = await unarchive_session(db, actor, session_id, settings)
     await db.commit()
     [summary] = await summarize(db, [row], settings)
     return summary

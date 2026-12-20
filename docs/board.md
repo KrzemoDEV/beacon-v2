@@ -41,8 +41,15 @@ session holds a lease. Leaving them ends the attempt, and the attempt's outcome 
 `undelivered`). `review` is not held: a reviewed task must not be requeued just because its
 session went quiet afterwards.
 
-The task list (`GET /api/tasks`) stops at 500 tasks, live work first. True totals per status,
-overall and per project, over every task ever, come from `GET /api/tasks/counts`. Each task in
+The task list (`GET /api/tasks`) stops at 500 tasks, live work first, each group newest created
+first and then most urgent first (a higher `priority` number; P3 is urgent). Both it and
+`GET /api/tasks/counts` take `created_from` (inclusive) and `created_to` (exclusive) to keep only
+the tasks created in that window, so the cap and the totals follow the panel's date range. The
+service's own `list_tasks` keeps priority-first order for the MCP `task_list` tool and the AI tool.
+True totals per status, overall and per project, over every task ever, come from
+`GET /api/tasks/counts`. The panel's board sorts inside each lane by Created (the default), Priority
+or Project (`?sort=`) and filters by creation day (`?from=` and `?to=`, local days; presets Today,
+Last 7 days, Last 30 days or a custom range); a phone keeps both behind its Filters button. Each task in
 the list carries `result_excerpt`: the first 200 characters of its result on one line (the reason
 of a `blocked` task, for example), and its execution spec's `spec_complexity` and `spec_status`
 ([`specs.md`](specs.md)).
@@ -96,6 +103,27 @@ lease lapses, a foreign key just dangles. The lease history is also what `attemp
   lease runs `stale_after` from the assignment, and the sweep requeues the task if the session
   stays silent that long. An ended session is still refused, and so is a stale one for the
   orchestrator.
+- **Assign can start a new session for the task.** The Assign dialog's "New session" picks a
+  machine (its agent connected, reporting `preset_session_id`, a folder of the task's project known
+  there, the task's machine pin honoured: `GET /api/tasks/{id}/start-machines`) and a tool, and
+  calls `POST /api/tasks/{id}/start-session` `{"machine", "tool", "model"?}` (202: `start_id`,
+  `action_id`, `session_id`). Beacon chooses the new session's id, sends `start_session` with it
+  and a fixed kickoff prompt of its own (the task id and "work on the brief in your Beacon
+  context"; never the brief, which is not typed in with the person's authority), and records a
+  `task_starts` row; the task stays queued and shows `pending_start`. The session's first ingested
+  event leases it the task as the person who asked (`task.assign`), and the brief goes on that
+  same event's answer, fenced as data like every brief. The agent starts the session with
+  `BEACON_TASK_SESSION=<its id>`, so its reporter accepts the brief even where the machine's
+  directive switches are off. It does not matter whether the agent's result or the first event
+  comes first. Checked before anything is sent (409): the task could be assigned now, it has a
+  project, it fits the pin, no other start of it is open (one per task, a partial unique index),
+  and the agent is on, connected, new enough and knows a folder. A start fails, leaving the task
+  queued (`last_start` on the task, audited `task.start_failed`), when the agent refuses or the
+  action expires (`start_failed`), the session has not reported after
+  `BEACON_TASK_START_TIMEOUT_SECONDS` (600 s; the `task_start_sweep` job: `no_session`), or the task
+  was taken meanwhile (`task_taken`: the session keeps running). A kickoff prompt not typed because
+  a dialog was open is shown on the task (`prompt_sent: false`, audited
+  `task.start_prompt_unsent`).
 - **The lease sweep** is a worker job (`lease_sweep`, every 60 s), so it runs while the app is down.
   It releases leases of ended and quiet sessions, refunds the attempt when the brief never arrived,
   and requeues the task or fails it when the attempts are used up. It uses

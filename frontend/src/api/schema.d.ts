@@ -1355,7 +1355,8 @@ export interface paths {
          *
          *     Only sessions that belong to a project are listed, unless
          *     ``?include_unlinked=true`` (a repo removed from its project leaves
-         *     sessions behind with no project).
+         *     sessions behind with no project). Archived sessions are left out;
+         *     ``?archived=true`` lists them instead (and only them).
          */
         get: operations["list_sessions_api_sessions_get"];
         put?: never;
@@ -1418,6 +1419,30 @@ export interface paths {
          *     user saw. Idempotent.
          */
         post: operations["acknowledge_api_sessions__session_id__ack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive
+         * @description Archive the session: it leaves the live lists and counts, the tasks it holds go back
+         *     to the queue, and its machine's agent is asked to end it unless it has ended. The
+         *     archive always goes ahead; ``kill`` says what happened on the machine (``sent``: a
+         *     ``stop_session`` or ``kill_session`` action, ``action_id``, is on its way). Idempotent:
+         *     an archived session answers ``kill: null``.
+         */
+        post: operations["archive_api_sessions__session_id__archive_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1495,6 +1520,27 @@ export interface paths {
          *     cancelled or expired).
          */
         post: operations["cancel_message_api_sessions__session_id__messages__message_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unarchive
+         * @description Bring an archived session back to the live lists. Idempotent. A new event from
+         *     the session does the same.
+         */
+        post: operations["unarchive_api_sessions__session_id__unarchive_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1629,8 +1675,10 @@ export interface paths {
         };
         /**
          * List Tasks
-         * @description Priority descending, then oldest first. Five queries in total,
-         *     however many tasks there are (never one per task).
+         * @description The board's order: live work before finished work, each newest
+         *     created first, then most urgent first. ``created_from`` (inclusive) and
+         *     ``created_to`` (exclusive) keep the tasks created in that window. Five
+         *     queries in total, however many tasks there are (never one per task).
          */
         get: operations["list_tasks_api_tasks_get"];
         put?: never;
@@ -1652,7 +1700,8 @@ export interface paths {
         /**
          * Task Counts
          * @description True totals per status, overall and per project, over every task
-         *     ever (finished ones too; the list above is capped). One query.
+         *     ever (finished ones too; the list above is capped), or those created in
+         *     the same window as the list. One query.
          */
         get: operations["task_counts_api_tasks_counts_get"];
         put?: never;
@@ -2007,6 +2056,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/{task_id}/start-machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start Machines
+         * @description The machines where a session could be started for the task: those
+         *     where its project has a known folder (and only its pinned machine, if
+         *     it has one). Whether each one's agent is connected and able is on the
+         *     machine list; this says only where Beacon knows the folder.
+         */
+        get: operations["start_machines_api_tasks__task_id__start_machines_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/start-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Task Session Route
+         * @description Start a new session for a queued task on a machine, and lease the task
+         *     to it as soon as it reports.
+         *
+         *     Queued, not done (202): the task shows the start as ``pending_start``
+         *     until the session's first event leases it the task (the brief goes on
+         *     that event's answer), or the start fails (``last_start``). 409 when the
+         *     task cannot be assigned now, has no project, is pinned elsewhere, is
+         *     being started already, or the machine's agent is off, too old or knows
+         *     no folder of the project.
+         */
+        post: operations["start_task_session_route_api_tasks__task_id__start_session_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/{task_id}/status": {
         parameters: {
             query?: never;
@@ -2320,6 +2420,14 @@ export interface components {
             valid_until: string | null;
             /** Visibility */
             visibility: string;
+        };
+        /** ArchiveResult */
+        ArchiveResult: {
+            /** Action Id */
+            action_id: string | null;
+            /** Kill */
+            kill: ("sent" | "not_found" | "agent_offline" | "already_ended" | "unsupported" | "skipped") | null;
+            session: components["schemas"]["SessionSummary"];
         };
         /** AssignRequest */
         AssignRequest: {
@@ -3139,6 +3247,8 @@ export interface components {
             os?: string | null;
             /** Permission Mode */
             permission_mode?: string | null;
+            /** Pid */
+            pid?: number | null;
             /** Project */
             project?: string | null;
             /** Result */
@@ -4175,6 +4285,10 @@ export interface components {
             acked_at: string | null;
             /** Alerting */
             alerting: boolean;
+            /** Archived At */
+            archived_at: string | null;
+            /** Archived By */
+            archived_by: string | null;
             /** Can Reply */
             can_reply: boolean;
             /** Cwd */
@@ -4298,6 +4412,10 @@ export interface components {
             acked_at: string | null;
             /** Alerting */
             alerting: boolean;
+            /** Archived At */
+            archived_at: string | null;
+            /** Archived By */
+            archived_by: string | null;
             /** Can Reply */
             can_reply: boolean;
             /** Cwd */
@@ -4519,6 +4637,28 @@ export interface components {
              */
             tool: "claude" | "omp";
         };
+        /** StartSessionOut */
+        StartSessionOut: {
+            /** Action Id */
+            action_id: string;
+            /** Session Id */
+            session_id: string;
+            /** Start Id */
+            start_id: string;
+        };
+        /** StartSessionRequest */
+        StartSessionRequest: {
+            /** Machine */
+            machine: string;
+            /** Model */
+            model?: string | null;
+            /**
+             * Tool
+             * @default claude
+             * @enum {string}
+             */
+            tool: "claude" | "omp";
+        };
         /** StatusChange */
         StatusChange: {
             /** Result */
@@ -4567,10 +4707,12 @@ export interface components {
             depends_on: string | null;
             /** Grants */
             grants: components["schemas"]["GrantOut"][];
+            last_start: components["schemas"]["TaskStartOut"] | null;
             /** Machine */
             machine: string | null;
             /** Max Attempts */
             max_attempts: number;
+            pending_start: components["schemas"]["TaskStartOut"] | null;
             /** Permitted Tools */
             permitted_tools: string[] | null;
             /** Pr Head Sha */
@@ -4679,6 +4821,44 @@ export interface components {
             title: string;
         };
         /**
+         * TaskStartOut
+         * @description A session Beacon started for the task (``board/task_starts.py``).
+         */
+        TaskStartOut: {
+            /** Action Id */
+            action_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Failed At */
+            failed_at: string | null;
+            /** Linked At */
+            linked_at: string | null;
+            /** Machine */
+            machine: string;
+            outcome: components["schemas"]["TaskStartOutcome"] | null;
+            /** Prompt Sent */
+            prompt_sent: boolean | null;
+            /** Session Id */
+            session_id: string;
+            /** Start Id */
+            start_id: string;
+            /**
+             * Tool
+             * @enum {string}
+             */
+            tool: "claude" | "omp";
+        };
+        /**
+         * TaskStartOutcome
+         * @enum {string}
+         */
+        TaskStartOutcome: "linked" | "start_failed" | "no_session" | "task_taken";
+        /**
          * TaskStatus
          * @enum {string}
          */
@@ -4709,6 +4889,7 @@ export interface components {
             machine: string | null;
             /** Max Attempts */
             max_attempts: number;
+            pending_start: components["schemas"]["TaskStartOut"] | null;
             /** Permitted Tools */
             permitted_tools: string[] | null;
             /** Pr Head Sha */
@@ -7398,6 +7579,7 @@ export interface operations {
                 machine?: string | null;
                 include_unlinked?: boolean;
                 status?: components["schemas"]["SessionStatus"] | null;
+                archived?: boolean;
             };
             header?: never;
             path?: never;
@@ -7498,6 +7680,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_api_sessions__session_id__archive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveResult"];
                 };
             };
             /** @description Validation Error */
@@ -7631,6 +7844,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionMessage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unarchive_api_sessions__session_id__unarchive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSummary"];
                 };
             };
             /** @description Validation Error */
@@ -7861,6 +8105,8 @@ export interface operations {
                 project_id?: string | null;
                 machine?: string | null;
                 session_id?: string | null;
+                created_from?: string | null;
+                created_to?: string | null;
             };
             header?: never;
             path?: never;
@@ -7923,7 +8169,10 @@ export interface operations {
     };
     task_counts_api_tasks_counts_get: {
         parameters: {
-            query?: never;
+            query?: {
+                created_from?: string | null;
+                created_to?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7937,6 +8186,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskCounts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8549,6 +8807,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpecOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_machines_api_tasks__task_id__start_machines_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_task_session_route_api_tasks__task_id__start_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartSessionOut"];
                 };
             };
             /** @description Validation Error */

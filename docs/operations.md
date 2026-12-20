@@ -172,6 +172,17 @@ The dump does not carry roles. With the optional tracing profile, `docker compos
 up -d` runs `phoenix-db-init` again, which recreates Phoenix's role. If the dump is older than the
 image, the app migrates it forward when it starts.
 
+## Archived sessions
+
+The worker's `session_archive_sweep` runs hourly and archives every session that has not reported
+for `BEACON_SESSION_ARCHIVE_AFTER_DAYS` (default 7, the minimum: the lease sweep has always taken a
+quiet session's task back by then). It stops sessions Beacon started; a session a person started is
+never killed by the sweep (`kill=skipped`), only by a person's Archive. Each archive is in the
+audit log as `session.archive` by `system`, with what happened on the machine (`kill=sent`,
+`skipped`, `agent_offline`, `unsupported`, ...). An agent offline at that moment never hears of
+it: the session may still run there. A newer event from an archived session that is not its end
+unarchives it.
+
 ## Logs
 
 Each service keeps its last 30 MB of log (three files of 10 MB), so a long-running host does not

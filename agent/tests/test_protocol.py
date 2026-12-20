@@ -63,6 +63,15 @@ def test_parsed_start_session() -> None:
     assert action.params.allowed_tools == ("Read", "Edit", "Bash(npm test *)")
 
 
+def test_parsed_start_for_a_task() -> None:
+    raw = json.loads((PROTOCOL_DIR / "examples" / "action_start_for_task.json").read_text())
+    action = protocol.parse_action(raw["data"])
+    assert isinstance(action.params, protocol.StartSession)
+    assert action.params.session_id == "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+    plain = protocol.parse_params("start_session", {"mode": "interactive", "cwd": "/w"})
+    assert plain.session_id is None  # type: ignore[union-attr]
+
+
 @pytest.mark.parametrize("mode", ["bypassPermissions", "dontAsk", "auto", "", None, 1])
 def test_only_three_permission_modes(mode: object) -> None:
     params = {"mode": "headless", "cwd": "/w", "prompt": "x", "permission_mode": mode}

@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 
 from beacon_agent import procs
 from beacon_agent.actions import guards
-from beacon_agent.actions.base import ActionFailed
+from beacon_agent.actions.base import TASK_SESSION_ENV, ActionFailed
 from beacon_agent.config import Config
 from beacon_agent.protocol import SendInput, StartSession, StopSession
 from beacon_agent.registry import Managed, Registry
@@ -187,16 +187,18 @@ class Tmux:
                 f"{params.tool} interactive sessions are not available here",
             )
         cwd = guards.allowed_cwd(params.cwd, self.config.allowed_roots)
-        session_id = str(uuid.uuid4())
+        session_id = params.session_id or str(uuid.uuid4())
         name = session_name(session_id)
         command = self._command(params, session_id)
+        # A session Beacon named was started for a task (TASK_SESSION_ENV).
+        env = [] if params.session_id is None else ["-e", f"{TASK_SESSION_ENV}={session_id}"]
         # Checking the limit and counting the new session are one step (see
         # SessionExecutor.launching); the prompt is pasted after, unlocked.
         async with self.executor.launching:
             guards.capacity(self.executor.running(), self.config.max_concurrent)
             code, out = await self.tmux(
                 "new-session", "-d", "-s", name, "-c", tmux_literal(str(cwd)),
-                "-x", "200", "-y", "50", "--", *command,
+                "-x", "200", "-y", "50", *env, "--", *command,
             )  # fmt: skip
             if code != 0:
                 raise ActionFailed("spawn_failed", f"tmux new-session failed: {out.strip()[:200]}")

@@ -10,19 +10,23 @@ Every route needs the login cookie. A machine's ``bm_…`` token is refused
 (401) like no credential at all: no reporter credential reaches the board.
 """
 
+import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Query, status
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.agents.folders import project_folder_machines
+from beacon.agents.protocol import MODEL, Tool
+from beacon.agents.start import start_task_session
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
 from beacon.api.task_specs import SpecOut, spec_out
-from beacon.board import deletion, grants, leases, permissions
+from beacon.board import deletion, grants, leases, permissions, task_starts
 from beacon.board import tasks as board_tasks
 from beacon.board.directives import SpecSent
 from beacon.board.tasks import TaskPatch, TaskSpec
@@ -32,9 +36,17 @@ from beacon.domain import criteria
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.reviews import PrState
 from beacon.domain.status import effective_stale_after
-from beacon.domain.tasks import TaskStatus
+from beacon.domain.tasks import TaskStartOutcome, TaskStatus
 from beacon.errors import Conflict, NotFound
-from beacon.models import AgentSession, Assignment, Directive, Project, Task, ToolGrant
+from beacon.models import (
+    AgentSession,
+    Assignment,
+    Directive,
+    Project,
+    Task,
+    TaskStart,
+    ToolGrant,
+)
 from beacon.retrieval import pack
 from beacon.specs import store as specs_store
 from beacon.specs.content import SpecStatus
@@ -67,6 +79,42 @@ class AssignmentOut(BaseModel):
     # None: no spec was ready at assign, or the brief has not been delivered
     # (still waiting, cancelled or expired).
     spec_sent: SpecSent | None
+
+
+class TaskStartOut(BaseModel):
+    """A session Beacon started for the task (``board/task_starts.py``)."""
+
+    start_id: str
+    action_id: str
+    session_id: str
+    machine: str
+    tool: Tool
+    created_at: datetime
+    # Set when the session's first event leased it the task.
+    linked_at: datetime | None
+    # Set when the start failed; `outcome` and `error` say why.
+    failed_at: datetime | None
+    # None while the start is open.
+    outcome: TaskStartOutcome | None
+    error: str | None
+    # False: a dialog was open in the new terminal, so the kickoff prompt was
+    # not typed (answer it there, then tell the session to start). None:
+    # unknown yet, or no terminal.
+    prompt_sent: bool | None
+
+
+class StartSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    machine: Annotated[str, Field(min_length=1, max_length=100)]
+    tool: Tool = "claude"
+    model: Annotated[str, Field(pattern=MODEL)] | None = None
+
+
+class StartSessionOut(BaseModel):
+    start_id: str
+    action_id: str
+    session_id: str
 
 
 class TaskSummary(BaseModel):
@@ -108,6 +156,9 @@ class TaskSummary(BaseModel):
     # status of the task's newest spec generation (None: never generated).
     spec_complexity: Complexity | None
     spec_status: SpecStatus | None
+    # A new session being started for the task (Assign, "New session"):
+    # the task is leased to it on its first event. None: no start is open.
+    pending_start: TaskStartOut | None
 
 
 class CriterionOut(BaseModel):
@@ -175,6 +226,8 @@ class TaskDetail(TaskSummary):
     # A generation newer than the current spec: a Regenerate queued,
     # running or failed (the current spec stays until a new one is done).
     spec_regeneration: SpecOut | None
+    # The newest session started for the task, open, linked or failed.
+    last_start: TaskStartOut | None
 
 
 class GrantRequest(BaseModel):
@@ -310,6 +363,7 @@ def _summary_fields(
     assignment: AssignmentOut | None,
     found: list[CriterionOut],
     mark: specs_store.BoardMark | None,
+    pending_start: TaskStart | None,
 ) -> dict[str, object]:
     return {
         "task_id": task.task_id,
@@ -339,7 +393,12 @@ def _summary_fields(
         "criteria_owner_checked": sum(1 for c in found if c.owner_checked_at is not None),
         "spec_complexity": None if mark is None else mark.complexity,
         "spec_status": None if mark is None else mark.status,
+        "pending_start": None if pending_start is None else _start_out(pending_start),
     }
+
+
+def _start_out(row: TaskStart) -> TaskStartOut:
+    return TaskStartOut.model_validate(row, from_attributes=True)
 
 
 async def task_detail(db: AsyncSession, task_id: str, settings: Settings) -> TaskDetail:
@@ -356,8 +415,11 @@ async def task_detail(db: AsyncSession, task_id: str, settings: Settings) -> Tas
         active = [_grant_out(g) for g in await grants.active(db, live.assignment_id)]
     found = _criteria(task)
     specs = await specs_store.for_task(db, task_id)
+    last_start = await task_starts.latest_start(db, task_id)
+    pending = last_start if last_start is not None and last_start.outcome is None else None
     return TaskDetail(
-        **_summary_fields(task, assignment, found, _mark(specs)),
+        **_summary_fields(task, assignment, found, _mark(specs), pending),
+        last_start=None if last_start is None else _start_out(last_start),
         brief=task.brief,
         acceptance=task.acceptance,
         result=task.result,
@@ -398,20 +460,36 @@ async def list_tasks(
     project_id: Annotated[UrlText | None, Query(max_length=200)] = None,
     machine: Annotated[UrlText | None, Query(max_length=200)] = None,
     session_id: Annotated[UrlText | None, Query(max_length=200)] = None,
+    created_from: AwareDatetime | None = None,
+    created_to: AwareDatetime | None = None,
 ) -> list[TaskSummary]:
-    """Priority descending, then oldest first. Five queries in total,
-    however many tasks there are (never one per task)."""
+    """The board's order: live work before finished work, each newest
+    created first, then most urgent first. ``created_from`` (inclusive) and
+    ``created_to`` (exclusive) keep the tasks created in that window. Five
+    queries in total, however many tasks there are (never one per task)."""
     tasks, live = await board_tasks.list_tasks(
-        db, status=status, project_id=project_id, machine=machine, session_id=session_id
+        db,
+        status=status,
+        project_id=project_id,
+        machine=machine,
+        session_id=session_id,
+        created_from=created_from,
+        created_to=created_to,
+        newest_first=True,
     )
     outs = {
         a.task_id: a for a in await assignment_outs(db, list(live.values()), settings.stale_after)
     }
     marks = await specs_store.board_marks(db, [task.task_id for task in tasks])
+    starts = await task_starts.open_starts(db, [task.task_id for task in tasks])
     return [
         TaskSummary(
             **_summary_fields(
-                task, outs.get(task.task_id), _criteria(task), marks.get(task.task_id)
+                task,
+                outs.get(task.task_id),
+                _criteria(task),
+                marks.get(task.task_id),
+                starts.get(task.task_id),
             )
         )
         for task in tasks
@@ -419,13 +497,20 @@ async def list_tasks(
 
 
 @router.get("/counts", response_model=TaskCounts)
-async def task_counts(db: Db) -> TaskCounts:
+async def task_counts(
+    db: Db,
+    created_from: AwareDatetime | None = None,
+    created_to: AwareDatetime | None = None,
+) -> TaskCounts:
     """True totals per status, overall and per project, over every task
-    ever (finished ones too; the list above is capped). One query."""
+    ever (finished ones too; the list above is capped), or those created in
+    the same window as the list. One query."""
     zero = {s.value: 0 for s in TaskStatus}
     overall = dict(zero)
     per_project: dict[str | None, dict[str, int]] = {}
-    for project_id, task_status, count in await board_tasks.count_tasks(db):
+    for project_id, task_status, count in await board_tasks.count_tasks(
+        db, created_from=created_from, created_to=created_to
+    ):
         overall[task_status.value] += count
         per_project.setdefault(project_id, dict(zero))[task_status.value] += count
     # None (no project) sorts last.
@@ -507,6 +592,63 @@ async def assign_task(
     )
     await db.commit()
     return await task_detail(db, task_id, settings)
+
+
+@router.get("/{task_id}/start-machines", response_model=list[str])
+async def start_machines(task_id: UrlText, db: Db) -> list[str]:
+    """The machines where a session could be started for the task: those
+    where its project has a known folder (and only its pinned machine, if
+    it has one). Whether each one's agent is connected and able is on the
+    machine list; this says only where Beacon knows the folder."""
+    task = await db.get(Task, task_id)
+    if task is None:
+        raise NotFound(f"no task {task_id!r}")
+    if task.project_id is None:
+        return []
+    names = await project_folder_machines(db, task.project_id)
+    return [name for name in names if task.machine is None or name == task.machine]
+
+
+@router.post(
+    "/{task_id}/start-session",
+    response_model=StartSessionOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def start_task_session_route(
+    task_id: UrlText,
+    body: StartSessionRequest,
+    db: Db,
+    settings: SettingsDep,
+    actor: HumanPrincipal,
+) -> StartSessionOut:
+    """Start a new session for a queued task on a machine, and lease the task
+    to it as soon as it reports.
+
+    Queued, not done (202): the task shows the start as ``pending_start``
+    until the session's first event leases it the task (the brief goes on
+    that event's answer), or the start fails (``last_start``). 409 when the
+    task cannot be assigned now, has no project, is pinned elsewhere, is
+    being started already, or the machine's agent is off, too old or knows
+    no folder of the project.
+    """
+    # Before any lock: the embedder is never waited on inside a transaction.
+    session_id = str(uuid.uuid4())
+    knowledge = await pack.for_task(db, settings, task_id, session_id)
+    start = await start_task_session(
+        db,
+        settings,
+        actor=actor,
+        task_id=task_id,
+        machine_name=body.machine,
+        tool=body.tool,
+        model=body.model,
+        knowledge=knowledge,
+        session_id=session_id,
+    )
+    await db.commit()
+    return StartSessionOut(
+        start_id=start.start_id, action_id=start.action_id, session_id=start.session_id
+    )
 
 
 @router.post("/{task_id}/release", response_model=TaskDetail)

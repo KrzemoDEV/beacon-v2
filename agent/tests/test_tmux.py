@@ -140,6 +140,36 @@ def test_start_types_the_prompt_and_send_pastes_more(
     assert typed == ["Look at the failing build", "and the lint"]
 
 
+def test_start_for_a_task_takes_beacons_session_id(
+    tmp_path: Path, fake_claude: Path, socket_name: str
+) -> None:
+    preset = str(uuid.uuid4())
+
+    async def scenario() -> tuple[dict[str, Any], dict[str, Any], str | None, Harness]:
+        async with harness(tmp_path, fake_claude, socket_name) as h:
+            started = ok(
+                await h.do("start_session", mode="interactive", cwd=str(h.root), session_id=preset)
+            )
+            again = await h.do(
+                "start_session", mode="interactive", cwd=str(h.root), session_id=preset
+            )
+            plain = ok(await h.do("start_session", mode="interactive", cwd=str(h.root)))
+            await _launched(h)
+            async with asyncio.timeout(5):
+                while sum(1 for c in h.calls() if c.get("interactive")) < 2:  # noqa: ASYNC110
+                    await asyncio.sleep(0.02)
+            return started, again, plain["session_id"], h
+
+    started, again, plain_id, h = run(scenario())
+    assert started["session_id"] == preset
+    assert started["tmux_session"] == "beacon-" + preset[:8]
+    assert error(again) == "invalid_params"  # an id already in use is never reused
+    launches = {c["argv"][1]: c for c in h.calls() if c.get("interactive")}
+    # Only the session started for a task gets its id in BEACON_TASK_SESSION.
+    assert launches[preset]["task_session"] == preset
+    assert launches[plain_id]["task_session"] is None
+
+
 def test_stop_sends_exit_and_reports_the_end(
     tmp_path: Path, fake_claude: Path, socket_name: str
 ) -> None:

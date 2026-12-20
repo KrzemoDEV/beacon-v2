@@ -1,5 +1,7 @@
 """GET /api/tasks/counts (true totals) and the board's result excerpt."""
 
+from datetime import UTC, datetime, timedelta
+
 from fastapi.testclient import TestClient
 
 from beacon.config import Settings
@@ -89,3 +91,40 @@ def test_the_summary_carries_the_start_of_the_result_on_one_line(
     )
     detail = user_client.get(f"/api/tasks/{short['task_id']}").json()
     assert detail["result_excerpt"] == "dup"
+
+
+def _backdate(settings: Settings, task_id: str, days: int) -> None:
+    execute(
+        settings,
+        "UPDATE tasks SET created_at = now() - make_interval(days => :days) "
+        "WHERE task_id = :task_id",
+        days=days,
+        task_id=task_id,
+    )
+
+
+def test_counts_and_list_take_a_created_window(user_client: TestClient, settings: Settings) -> None:
+    old = user_client.post("/api/tasks", json={"title": "old", "brief": "b"}).json()["task_id"]
+    mid = user_client.post("/api/tasks", json={"title": "mid", "brief": "b"}).json()["task_id"]
+    new = user_client.post("/api/tasks", json={"title": "new", "brief": "b"}).json()["task_id"]
+    _backdate(settings, old, 10)
+    _backdate(settings, mid, 3)
+    day = 24 * 3600
+    now = datetime.now(UTC)
+    window = {
+        "created_from": (now - timedelta(seconds=5 * day)).isoformat(),
+        "created_to": (now - timedelta(seconds=day)).isoformat(),
+    }
+
+    listed = user_client.get("/api/tasks", params=window).json()
+    assert [t["task_id"] for t in listed] == [mid]
+    assert user_client.get("/api/tasks/counts", params=window).json()["by_status"] == {
+        **ZERO,
+        "queued": 1,
+    }
+
+    since = {"created_from": window["created_from"]}
+    assert [t["task_id"] for t in user_client.get("/api/tasks", params=since).json()] == [new, mid]
+    assert user_client.get("/api/tasks/counts", params=since).json()["by_status"]["queued"] == 2
+    assert user_client.get("/api/tasks", params={"created_from": "2020-01-01"}).status_code == 422
+    assert len(user_client.get("/api/tasks").json()) == 3

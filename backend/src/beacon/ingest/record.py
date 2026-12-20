@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Row, case, exists, func, literal, or_, select
+from sqlalchemy import Row, and_, case, exists, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import Insert, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -144,6 +144,8 @@ def _upsert_session(
         "git_remote": git_remote,
         "git_branch": event.git_branch,
         "git_head": event.git_head,
+        "pid": event.pid,
+        "tmux_target": event.tmux.target if event.tmux is not None else None,
     }
     if is_turn:
         session_values["last_turn_kind"] = turn_kind
@@ -215,6 +217,21 @@ def _update_columns(upsert: Insert, *, is_turn: bool, has_remote: bool) -> dict[
     for column in ("git_remote", "git_branch", "git_head"):
         current = getattr(AgentSession, column)
         set_[column] = if_newer(func.coalesce(excluded[column], current), current)
+    # Where the session runs: an event that does not say keeps what is known.
+    for column in ("pid", "tmux_target"):
+        current = getattr(AgentSession, column)
+        set_[column] = if_newer(func.coalesce(excluded[column], current), current)
+    # A session that is alive again comes back from the archive: only for an event that is
+    # newer than what the session shows, received after the archive, and not an ending
+    # (the SessionEnd that archiving's own kill makes must not bring it back).
+    comes_back = and_(
+        AgentSession.archived_at.is_not(None),
+        AgentSession.last_event_at <= excluded.last_event_at,
+        AgentSession.archived_at < excluded.last_event_received_at,
+        excluded.status != SessionStatus.DONE,
+    )
+    for column in ("archived_at", "archived_by"):
+        set_[column] = case((comes_back, None), else_=getattr(AgentSession, column))
     # The project follows the remote: re-resolved whenever a remote is sent.
     set_["project_id"] = (
         if_newer(excluded.project_id, AgentSession.project_id)

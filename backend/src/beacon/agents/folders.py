@@ -24,3 +24,15 @@ async def latest_project_folder(db: AsyncSession, project_id: str, machine_name:
         .order_by(AgentSession.last_event_received_at.desc())
         .limit(1)
     )
+
+
+async def project_folder_machines(db: AsyncSession, project_id: str) -> list[str]:
+    """The machines where ``latest_project_folder`` knows a folder of the
+    project, by name."""
+    rows = await db.scalars(
+        select(AgentSession.machine)
+        .where(AgentSession.project_id == project_id, AgentSession.cwd.is_not(None))
+        .distinct()
+        .order_by(AgentSession.machine)
+    )
+    return list(rows)

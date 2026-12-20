@@ -113,6 +113,7 @@ for the machine, the proposal fails with "no machine agent connected" and nothin
 | `start_session` | `mode` (`headless` or `interactive`), `cwd` (absolute), `prompt` (required for headless), `permission_mode` (`default`, `acceptEdits` or `plan`), `allowed_tools` (up to 50 permission rules), `model`, `name`, `tool` (`claude`, the default, or `omp`) | Headless: `claude -p --session-id <new uuid> --output-format stream-json --verbose --permission-mode <mode> [--permission-prompts none] [--model] [--allowedTools ...]`, the prompt on stdin, output to a file, in its own process group. Interactive (macOS, Linux; tmux 3 or newer): the same claude without `-p` in a detached `tmux` session `beacon-<first 8 of the id>`, then the prompt is pasted in. `tool: omp` is interactive only (`headless` is `unsupported`): `omp --session-id <new uuid> [--model]` in the same kind of tmux session; omp keeps its own approval modes, so a `permission_mode` other than `default` or any `allowed_tools` is `invalid_params`. It needs `omp_path` in the config and shows as the `omp` capability (the omp version) only when that omp's `--help` lists `--session-id` and tmux 3+ is available; otherwise `omp_missing`. The session id is omp's own, so [Beacon's omp reporter](omp.md) links it to the board. |
 | `send_input` | `session_id`, `text`, `submit` (default true) | Headless: resumes the finished session with `text` as its next turn (`busy` while a run is going). Interactive: pastes `text` with bracketed paste and presses Enter if `submit`; refused with `busy` while Claude Code shows a dialog (its Enter would answer it), and with `not_found` once the session has ended or when the tmux session is not the one the agent started. Typing into a session can do anything typing at that terminal can do. |
 | `stop_session` | `session_id`, `grace_s` (0-30, default 10) | Headless: SIGINT to the run's group, SIGTERM after `grace_s`, SIGKILL 5 s later (Windows: Ctrl-Break, then terminate). Interactive: Escape, `/exit` and Enter, then `kill-session` after `grace_s`. |
+| `kill_session` | `session_id`, `started_before` (the session's last event), `tmux_target` (a pane id, `%12`) and/or `pid`, `grace_s` (0-30, default 10) | For a session a human started, when Beacon archives it (a session the agent started is stopped as `stop_session` would). Pane (macOS, Linux; the user's default tmux server): a claude or omp must run in it; Escape, `/exit` and Enter, then `kill-pane` if it is still there after `grace_s`. Otherwise the process: it must run claude or omp in a folder under `allowed_roots` (on Windows, where the folder cannot be read, it must be the configured `claude_path`/`omp_path` itself); SIGTERM to that process only, SIGKILL after `grace_s`. The process (or the agent in the pane) must have started before `started_before` (60 s of clock skew allowed), so a reused pid or pane is left alone. Anything else is `not_allowed`; a pane or process that is gone is `already_exited`. The reporter sends the pane and the pid with every event. |
 
 Prompts and typed text are at most 10,000 characters and may not hold control characters other
 than tab, newline and carriage return. A tool rule or model may not start with `-`. Beacon refuses
@@ -122,6 +123,16 @@ mode other than the three above) is refused on both sides.
 The session id is chosen by the agent and passed to claude, so the hook events the reporter sends
 carry it: `GET /api/sessions` marks a session `started_by_beacon` when a `start_session` on the
 same machine chose its id.
+
+A session started for a task (the Assign dialog's "New session", `docs/board.md`) carries a
+`session_id` (a UUID) chosen by Beacon instead. Only an agent whose `hello` reports the
+`preset_session_id` capability is sent one (older agents refuse unknown parameters; Beacon answers
+409 "update beacon-agent"). The agent refuses an id it already runs (`invalid_params`), and starts
+that session with `BEACON_TASK_SESSION=<the id>` in its environment (`tmux new-session -e`, or the
+headless run's environment, resumes included). The reporter (Claude Code and OMP) turns
+`directives` on for a session whose id equals that variable, so the task's brief reaches it even
+where `BEACON_DIRECTIVES` / `BEACON_OMP_DIRECTIVES` are off. The variable is bound to the id, so a
+repository's `.env` cannot switch directives on for any other session.
 
 An interactive start with a prompt does not type the prompt into a dialog Claude Code shows at start
 (trusting the folder, say): the result then says `prompt_sent: false` and the dialog is left to the
@@ -144,7 +155,10 @@ Whatever Beacon sends, on the machine:
 - At most `max_concurrent` sessions run (default 2); a start or resume is counted under a lock.
 - `claude_path` and `omp_path` are absolute paths to executables (on Windows only a native `.exe`:
   `.cmd` and `.bat` shims are refused because `cmd.exe` re-parses their arguments).
-- Only sessions it started can be fed or stopped (`not_managed` otherwise).
+- Only sessions it started can be fed or stopped (`not_managed` otherwise). `kill_session` ends a
+  session a human started only after its own checks (a claude or omp, under `allowed_roots`;
+  `not_allowed` otherwise). Agents from before it lack the `kill_session` capability, and Beacon
+  then archives without ending the session.
 - Every process is started from an argument list; nothing goes through a shell. The prompt is on
   stdin, never in the command line.
 - An action past its expiry (with 30 s of clock-skew tolerance) is refused.
@@ -172,7 +186,7 @@ JSON text frames, at most 64 KiB (`uvicorn --ws-max-size 65536` in the image), e
 | agent → Beacon | `action_result` | `action_id`, `ok`, `result` or `error` (`code`, `message`) |
 | agent → Beacon | `session_exited` | `session_id`, `exit_code`, and for headless runs `result_text`, `cost_usd`, `is_error` |
 
-Error codes: `unsupported`, `invalid_params`, `not_found`, `not_managed`, `busy`, `cwd_not_allowed`,
+Error codes: `unsupported`, `invalid_params`, `not_found`, `not_managed`, `not_allowed`, `busy`, `cwd_not_allowed`,
 `limit_reached`, `expired`, `claude_missing`, `omp_missing`, `tmux_missing`, `spawn_failed`, `internal`.
 
 `agent/protocol/examples/` holds one valid frame of each kind and `agent/protocol/invalid/` frames

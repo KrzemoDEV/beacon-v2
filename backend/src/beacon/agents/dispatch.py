@@ -44,6 +44,7 @@ from beacon.agents.registry import Connection, Registry
 from beacon.agents.wake import wake_for_action
 from beacon.ai import executor
 from beacon.auth.principals import SYSTEM, Principal
+from beacon.board import task_starts
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.agents import OPEN_STATES, TERMINAL_STATES, AgentActionKind, AgentActionState
@@ -145,6 +146,10 @@ async def dispatch(
             raise DispatchRefused(f"{machine.name}'s agent cannot start {mode} sessions")
         if clean.get("tool") == "omp" and not caps.get("omp"):
             raise DispatchRefused(f"{machine.name}'s agent cannot start omp sessions")
+        if "session_id" in clean and not caps.get("preset_session_id"):
+            raise DispatchRefused(
+                f"{machine.name}'s agent cannot start a session for a task: update beacon-agent"
+            )
 
     row = AgentAction(
         action_id=str(uuid.uuid4()),
@@ -347,6 +352,7 @@ async def apply_result(
         )
         await _announce(db, row)
         await executor.finish_agent_action(db, row, machine_principal(conn))
+        await task_starts.on_action_final(db, row)
         await db.commit()
 
 
@@ -414,6 +420,7 @@ async def _expire(
     )
     await _announce(db, row)
     await executor.finish_agent_action(db, row, SYSTEM)
+    await task_starts.on_action_final(db, row)
 
 
 async def expire_due(db: AsyncSession, now: datetime) -> int:

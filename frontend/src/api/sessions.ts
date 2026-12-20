@@ -5,6 +5,8 @@ import type { components } from "./schema";
 export type SessionStats = components["schemas"]["SessionStats"];
 export type EventPage = components["schemas"]["EventPage"];
 export type ReplyBlocked = NonNullable<components["schemas"]["SessionDetail"]["reply_blocked"]>;
+export type ArchiveResult = components["schemas"]["ArchiveResult"];
+export type KillOutcome = NonNullable<ArchiveResult["kill"]>;
 
 /** What the server filters the list by, before its cap; both together when both are given. */
 export type SessionFilter = { status?: SessionStatus; machine?: string };
@@ -21,6 +23,15 @@ export const sessionsApi = {
     if (machine) query.set("machine", machine);
     return request<SessionSummary[]>(`/api/sessions?${query}`);
   },
+  /** The archived sessions, newest activity first (the live list leaves them out). */
+  archived: () => request<SessionSummary[]>("/api/sessions?archived=true"),
+  /**
+   * Archive a session: it leaves the live lists, its task goes back to the queue, and its machine's
+   * agent is asked to end it. Always archives; `kill` says what happened on the machine.
+   */
+  archive: (sessionId: string) => request<ArchiveResult>(`${session(sessionId)}/archive`, { method: "POST" }),
+  unarchive: (sessionId: string) =>
+    request<SessionSummary>(`${session(sessionId)}/unarchive`, { method: "POST" }),
   /**
    * A session's events, newest first: back to and including the `turns`-th most recent prompt
    * (older than the `before` cursor when given). `next_cursor` is the `before` of the next page.
