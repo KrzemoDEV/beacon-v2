@@ -178,7 +178,7 @@ async def build_messages(db: AsyncSession, state: TurnState) -> list[dict[str, A
     head = [{"role": "system", "content": system}]
     tools = tool_schemas(state.settings)
     available = (
-        state.settings.ai_context_tokens
+        state.settings.context_tokens_for(state.model)
         - budget.RESERVE_TOKENS
         - budget.estimate(json.dumps(tools), state.model)
         - budget.message_tokens(head[0], state.model)

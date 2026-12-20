@@ -137,6 +137,9 @@ function CallBody({
           value={duration === null ? "—" : `${duration}${call.finish_reason ? ` · finish ${call.finish_reason}` : ""}`}
         />
         <FactRow label="Tokens" mono value={tokens ?? "—"} />
+        {call.endpoint && (
+          <FactRow label="Endpoint" mono value={call.endpoint === "openrouter" ? "OpenRouter (remote)" : "local"} />
+        )}
         <FactRow label="Caller" mono value={call.caller ?? "—"} />
         <FactRow label="Route" mono value={call.route ?? "—"} />
         <FactRow label="Trace" mono value={phone ? <CutId id={call.trace_id} /> : call.trace_id} />

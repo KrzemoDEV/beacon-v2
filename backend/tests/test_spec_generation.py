@@ -14,7 +14,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.ai.client import CALLER_SPEC, AiClient
+from beacon.ai.client import AiClient
+from beacon.ai.endpoints import CALLER_SPEC
 from beacon.auth.principals import OWNER
 from beacon.config import Settings
 from beacon.errors import TooManyRequests

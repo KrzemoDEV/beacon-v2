@@ -46,7 +46,9 @@ export function LlmCallRow({
   const tokens = formatTokens(call);
   const started = new Date(call.started_at);
   const sameDay = started.toDateString() === new Date(now).toDateString();
-  const where = [call.caller, call.route].filter(Boolean).join(" · ");
+  const where = [call.endpoint === "openrouter" ? "OpenRouter" : null, call.caller, call.route]
+    .filter(Boolean)
+    .join(" · ");
   const finish = call.finish_reason ?? (call.status === "unknown" ? "not recorded" : "no finish");
 
   return (

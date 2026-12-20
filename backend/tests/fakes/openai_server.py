@@ -74,6 +74,8 @@ class FakeOpenAI:
     # Every chat request body and every embeddings request body, in order.
     chat_requests: list[dict[str, Any]] = field(default_factory=list)
     embed_requests: list[dict[str, Any]] = field(default_factory=list)
+    # The headers (lower-cased names) of every request, any path, in order.
+    request_headers: list[dict[str, str]] = field(default_factory=list)
     first_token_delay: float = 0.0
     token_delay: float = 0.0
     # Every endpoint answers 503 while True.
@@ -109,6 +111,7 @@ class FakeOpenAI:
         return JSONResponse({"error": {"message": "model host is down (fake)"}}, status_code=503)
 
     async def _models(self, request: Request) -> Response:
+        self.request_headers.append(dict(request.headers))
         if self.down:
             return self._unavailable()
         return JSONResponse(
@@ -121,6 +124,7 @@ class FakeOpenAI:
     async def _chat(self, request: Request) -> Response:
         body = await request.json()
         self.chat_requests.append(body)
+        self.request_headers.append(dict(request.headers))
         if self.log:
             self.log(f"chat model={body.get('model')} stream={bool(body.get('stream'))}")
         if self.down:

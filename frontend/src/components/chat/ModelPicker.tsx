@@ -7,7 +7,9 @@ import { ModelIcon } from "./chatIcons";
  * The model a conversation talks to, and the way to change it: a button showing the model in
  * mono (and "default" when it is the server's), opening a Popover of `ChoiceRow`s on a desktop and
  * a BottomSheet on a phone. Each row carries the line the server gives for its model
- * (`model_descriptions`: the operator's note, or what the default and the fast model are for).
+ * (`model_descriptions`: the operator's note, or what the default and the fast model are for);
+ * a model that runs on a third party (`model_endpoints`: OpenRouter) is marked "remote", in the
+ * button and in its row, because what a conversation says there leaves the network.
  * `value` is the conversation's own choice, `null` for the default.
  * It works before the first message too: the choice is then made when the conversation starts.
  * One offered model is no choice, so then there is no button.
@@ -27,7 +29,18 @@ export function ModelPicker({
 }) {
   if (ai.models.length < 2) return null;
   const shown = value ?? ai.default_model ?? "";
-  const note = value === null ? "default" : value === ai.fast_model ? "fast" : null;
+  const remote = new Set(
+    Object.entries(ai.model_endpoints)
+      .filter(([, endpoint]) => endpoint === "openrouter")
+      .map(([model]) => model),
+  );
+  const note = remote.has(shown)
+    ? "remote"
+    : value === null
+      ? "default"
+      : value === ai.fast_model
+        ? "fast"
+        : null;
 
   return (
     <ResponsiveOverlay
@@ -82,7 +95,13 @@ export function ModelPicker({
               key={model}
               value={model}
               label={model}
-              description={ai.model_descriptions[model] ?? undefined}
+              description={
+                remote.has(model)
+                  ? ["Remote: runs on OpenRouter, a third party", ai.model_descriptions[model]]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : (ai.model_descriptions[model] ?? undefined)
+              }
               tone="idle"
             />
           ))}

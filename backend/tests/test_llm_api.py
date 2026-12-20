@@ -306,6 +306,8 @@ def test_the_list_maps_the_spans_newest_first(llm: TestClient, fake: FakePhoenix
         "route": "/v1/chat/completions",
         "content_captured": True,
         "url": f"{BROWSE}/projects/{PROJECT_ID}/traces/{trace_id(3)}",
+        # "orchestrator" is not a model of this test's settings (no AI configured).
+        "endpoint": None,
     }
 
 

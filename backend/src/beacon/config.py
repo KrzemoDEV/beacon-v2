@@ -13,6 +13,16 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from beacon.ai.endpoints import (
+    CALLER_ALERT,
+    CALLER_CHAT,
+    CALLER_SPEC,
+    CALLER_SUMMARY,
+    LOCAL,
+    OPENROUTER,
+    EndpointName,
+    parse_purposes,
+)
 from beacon.ai.model_notes import DEFAULT_MODEL_NOTE, FAST_MODEL_NOTE, parse_model_notes
 from beacon.domain.status import MAX_STALE_AFTER_SECONDS, MIN_STALE_AFTER_SECONDS
 from beacon.limits import DEFAULT_MAX_BODY_BYTES
@@ -219,6 +229,30 @@ class Settings(BaseSettings):
     # (answer_permission uses permission_answer_ttl_seconds instead).
     ai_proposal_ttl_seconds: int = Field(default=86_400, ge=60)
 
+    # --- OpenRouter: a second model endpoint (docs/ai.md#openrouter) ----------
+    # OpenAI-compatible, hosted by a third party, used *next to* the endpoint
+    # above, never instead of it and never as its fallback. All three of the
+    # key, the models and the purposes are needed together; none set means no
+    # OpenRouter traffic at all. It also needs the local endpoint above: its
+    # models join the picker, and the default model and the embeddings stay local.
+    openrouter_api_key: SecretStr | None = None
+    # The models offered from OpenRouter, comma-separated, in OpenRouter's own
+    # ids (``anthropic/claude-sonnet-4.5``). A name must not also be a local one.
+    openrouter_models: str | None = None
+    # The purposes a request may go to OpenRouter for, comma-separated: any of
+    # beacon.chat (always needed: the models join the chat's picker),
+    # beacon.alert, beacon.summary, beacon.spec. A third party reads what is
+    # sent, so the operator names them; nothing else goes there.
+    openrouter_purposes: str | None = None
+    # Unset: https://openrouter.ai/api/v1 (a proxy in front of it may differ).
+    openrouter_base_url: str | None = None
+    # OpenRouter's optional attribution headers (HTTP-Referer and X-Title);
+    # sent only when set.
+    openrouter_referer: str | None = None
+    openrouter_title: str | None = None
+    # The prompt budget in tokens of an OpenRouter model (docs/ai.md).
+    openrouter_context_tokens: int = Field(default=32768, ge=2048)
+
     # --- machine agent (docs/agent.md) -----------------------------------------
     # The master switch for beacon-agent connections. Off: /api/agent/ws
     # refuses every agent and nothing can be dispatched, whatever the
@@ -295,11 +329,31 @@ class Settings(BaseSettings):
         "ai_api_key",
         "phoenix_api_key",
         "review_ai_api_key",
+        "openrouter_api_key",
     )
     @classmethod
     def blank_secret_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
         if value is None or not value.get_secret_value().strip():
             return None
+        return value
+
+    @field_validator("openrouter_models", "openrouter_purposes", "openrouter_base_url")
+    @classmethod
+    def blank_openrouter_text_is_unset(cls, value: str | None) -> str | None:
+        return None if value is None or not value.strip() else value.strip()
+
+    @field_validator("openrouter_referer", "openrouter_title")
+    @classmethod
+    def attribution_header_is_one_short_line(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str | None:
+        """A header value, so one line without control characters; blank is unset."""
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        name = str(info.field_name).upper()
+        if len(value) > 200 or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+            raise ValueError(f"BEACON_{name} is one line of at most 200 characters")
         return value
 
     @field_validator("public_url")
@@ -337,6 +391,7 @@ class Settings(BaseSettings):
     @field_validator(
         "ai_base_url",
         "review_ai_base_url",
+        "openrouter_base_url",
         "github_api_url",
         "phoenix_url",
         "phoenix_browse_url",
@@ -384,6 +439,66 @@ class Settings(BaseSettings):
     def review_ai_needs_a_model(self) -> Self:
         if self.review_ai_base_url is not None and not (self.review_ai_model or "").strip():
             raise ValueError("BEACON_REVIEW_AI_BASE_URL is set but BEACON_REVIEW_AI_MODEL is not")
+        return self
+
+    @model_validator(mode="after")
+    def openrouter_is_all_or_nothing(self) -> Self:
+        """Refused at start: half a setup would send text to a third party by
+        accident of what was left out (no purposes, a name that is both local and
+        remote) or never work (no key)."""
+        named = {
+            "BEACON_OPENROUTER_API_KEY": self.openrouter_api_key is not None,
+            "BEACON_OPENROUTER_MODELS": bool(self.openrouter_models),
+            "BEACON_OPENROUTER_PURPOSES": bool(self.openrouter_purposes),
+        }
+        if not any(named.values()):
+            return self
+        missing = [name for name, is_set in named.items() if not is_set]
+        if missing:
+            raise ValueError(
+                f"OpenRouter needs its key, models and purposes together; not set: "
+                f"{', '.join(missing)}"
+            )
+        if self.ai_base_url is None:
+            raise ValueError(
+                "OpenRouter models are offered next to the local ones: "
+                "BEACON_AI_BASE_URL and BEACON_AI_MODEL are needed as well"
+            )
+        try:
+            purposes = parse_purposes(self.openrouter_purposes or "")
+        except ValueError as exc:
+            raise ValueError(f"BEACON_OPENROUTER_PURPOSES: {exc}") from exc
+        if CALLER_CHAT not in purposes:
+            raise ValueError(
+                "BEACON_OPENROUTER_PURPOSES needs beacon.chat: the models are offered in "
+                "the chat's model picker"
+            )
+        remote = set(self.openrouter_model_list)
+        for model in sorted(remote):
+            if "abliterat" in model.lower():
+                raise ValueError(
+                    f"BEACON_OPENROUTER_MODELS: {model} is an abliterated model, "
+                    "which Beacon is never pointed at (docs/ai.md)"
+                )
+        both = sorted(remote & set(self.local_model_list))
+        if both:
+            raise ValueError(
+                f"BEACON_OPENROUTER_MODELS: {', '.join(both)} is also a local model; "
+                "a model name runs on exactly one endpoint"
+            )
+        # A model that is not allowed for what it is used for would fail on every
+        # call (the alert one-liner silently): refused at start instead.
+        if self.ai_fast_model in remote and not {CALLER_ALERT, CALLER_SUMMARY} <= purposes:
+            raise ValueError(
+                "BEACON_AI_FAST_MODEL runs on OpenRouter, so BEACON_OPENROUTER_PURPOSES "
+                f"needs {CALLER_ALERT} and {CALLER_SUMMARY}"
+            )
+        tiers = parse_tier_models(self.ai_tier_models or "")
+        if any(model in remote for model in tiers.values()) and CALLER_SPEC not in purposes:
+            raise ValueError(
+                "BEACON_AI_TIER_MODELS names an OpenRouter model, so "
+                f"BEACON_OPENROUTER_PURPOSES needs {CALLER_SPEC}"
+            )
         return self
 
     @model_validator(mode="after")
@@ -450,12 +565,60 @@ class Settings(BaseSettings):
         return self.review_ai_base_url is not None
 
     @property
-    def ai_model_list(self) -> list[str]:
-        """The models a conversation may switch to; the default comes first."""
+    def openrouter_enabled(self) -> bool:
+        """OpenRouter is set up: a key and at least one model. Without both it
+        is off and no name resolves to it."""
+        return self.openrouter_api_key is not None and bool(self.openrouter_model_list)
+
+    @property
+    def openrouter_url(self) -> str:
+        return self.openrouter_base_url or "https://openrouter.ai/api/v1"
+
+    @property
+    def openrouter_model_list(self) -> list[str]:
+        if self.openrouter_api_key is None:
+            return []
+        names = [m.strip() for m in (self.openrouter_models or "").split(",") if m.strip()]
+        return list(dict.fromkeys(names))
+
+    @property
+    def openrouter_purpose_set(self) -> frozenset[str]:
+        """The purposes OpenRouter may serve (none when it is off)."""
+        if not self.openrouter_enabled:
+            return frozenset()
+        try:
+            return parse_purposes(self.openrouter_purposes or "")
+        except ValueError:
+            return frozenset()
+
+    @property
+    def local_model_list(self) -> list[str]:
+        """The models of the local endpoint; the default comes first."""
         if self.ai_model is None:
             return []
         extra = [m.strip() for m in (self.ai_models or "").split(",") if m.strip()]
         return list(dict.fromkeys([self.ai_model, *extra]))
+
+    @property
+    def ai_model_list(self) -> list[str]:
+        """The models a conversation may switch to, both endpoints'; the
+        default comes first, the local ones before OpenRouter's."""
+        if self.ai_model is None:
+            return []
+        return list(dict.fromkeys([*self.local_model_list, *self.openrouter_model_list]))
+
+    def endpoint_of(self, model: str) -> EndpointName:
+        """Where ``model`` runs: ``openrouter`` if it is one of
+        ``BEACON_OPENROUTER_MODELS`` (and OpenRouter is set up), else the
+        local endpoint. Exactly one, whatever the model's name looks like."""
+        return OPENROUTER if model in self.openrouter_model_list else LOCAL
+
+    def context_tokens_for(self, model: str) -> int:
+        """The prompt budget of ``model``'s endpoint (``BEACON_AI_CONTEXT_TOKENS``
+        or ``BEACON_OPENROUTER_CONTEXT_TOKENS``)."""
+        if self.endpoint_of(model) == OPENROUTER:
+            return self.openrouter_context_tokens
+        return self.ai_context_tokens
 
     @property
     def ai_fast(self) -> str | None:
@@ -468,6 +631,11 @@ class Settings(BaseSettings):
         notes = parse_model_notes(self.ai_model_notes or "")
         roles = {self.ai_fast: FAST_MODEL_NOTE, self.ai_model: DEFAULT_MODEL_NOTE}
         return {model: notes.get(model) or roles.get(model) for model in self.ai_model_list}
+
+    @property
+    def ai_model_endpoints(self) -> dict[str, EndpointName]:
+        """Where each model of ``ai_model_list`` runs (``local`` or ``openrouter``)."""
+        return {model: self.endpoint_of(model) for model in self.ai_model_list}
 
     @property
     def ai_tiers(self) -> dict[ModelTier, str | None]:

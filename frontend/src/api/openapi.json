@@ -647,6 +647,14 @@
             ],
             "title": "Embed Model"
           },
+          "endpoints": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EndpointStatus"
+            },
+            "title": "Endpoints",
+            "type": "array"
+          },
           "fast_model": {
             "anyOf": [
               {
@@ -671,6 +679,18 @@
             },
             "default": {},
             "title": "Model Descriptions",
+            "type": "object"
+          },
+          "model_endpoints": {
+            "additionalProperties": {
+              "enum": [
+                "local",
+                "openrouter"
+              ],
+              "type": "string"
+            },
+            "default": {},
+            "title": "Model Endpoints",
             "type": "object"
           },
           "models": {
@@ -2434,6 +2454,88 @@
           "model"
         ],
         "title": "DraftRequest",
+        "type": "object"
+      },
+      "EndpointStatus": {
+        "description": "One model endpoint: whether it answers, and what Beacon expects of it.",
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "endpoint": {
+            "enum": [
+              "local",
+              "openrouter"
+            ],
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "purposes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purposes"
+          },
+          "reachable": {
+            "title": "Reachable",
+            "type": "boolean"
+          },
+          "remote": {
+            "title": "Remote",
+            "type": "boolean"
+          },
+          "unlisted_models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unlisted Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "endpoint",
+          "label",
+          "remote",
+          "reachable",
+          "detail",
+          "checked_at",
+          "models",
+          "unlisted_models",
+          "purposes"
+        ],
+        "title": "EndpointStatus",
         "type": "object"
       },
       "EnrollRequest": {
@@ -4324,6 +4426,21 @@
             ],
             "title": "Duration Ms"
           },
+          "endpoint": {
+            "anyOf": [
+              {
+                "enum": [
+                  "local",
+                  "openrouter"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint"
+          },
           "finish_reason": {
             "anyOf": [
               {
@@ -4510,6 +4627,21 @@
               }
             ],
             "title": "Duration Ms"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "enum": [
+                  "local",
+                  "openrouter"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint"
           },
           "finish_reason": {
             "anyOf": [
@@ -9916,7 +10048,7 @@
   "paths": {
     "/api/ai/status": {
       "get": {
-        "description": "``fresh=true`` asks the endpoint again instead of taking the cached\nanswer (the panel's \"Check again\"), unless the last check is under 2 s old.",
+        "description": "``fresh=true`` asks the endpoints again instead of taking the cached\nanswer (the panel's \"Check again\"), unless the last check is under 2 s old.",
         "operationId": "ai_status_api_ai_status_get",
         "parameters": [
           {

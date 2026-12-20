@@ -18,7 +18,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai import client
-from beacon.ai.client import CALLER_KB_INDEX, AiClient, AiFailed, AiUnavailable
+from beacon.ai.client import AiClient, AiFailed, AiUnavailable
+from beacon.ai.endpoints import CALLER_KB_INDEX
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.models import Embedding

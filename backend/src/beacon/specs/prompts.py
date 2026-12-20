@@ -33,7 +33,8 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from beacon import secret_scan
 from beacon.ai import budget, fence
-from beacon.ai.client import CALLER_SPEC, AiClient, AiFailed, AiUnavailable
+from beacon.ai.client import AiClient, AiFailed, AiUnavailable
+from beacon.ai.endpoints import CALLER_SPEC
 from beacon.config import Settings
 from beacon.ingest.redaction import cut
 from beacon.specs.content import (
@@ -132,10 +133,10 @@ NOTES_HEADING: Final = "Beacon's notes:"
 
 def context_tokens(settings: Settings, model: str) -> int:
     """The context window of ``model``: the fast model's own setting when
-    it is the fast model (and not the default one), else the chat's."""
+    it is the fast model (and not the default one), else its endpoint's."""
     if model == settings.ai_fast_model and model != settings.ai_model:
         return settings.ai_fast_context_tokens
-    return settings.ai_context_tokens
+    return settings.context_tokens_for(model)
 
 
 @dataclass(frozen=True, slots=True)
