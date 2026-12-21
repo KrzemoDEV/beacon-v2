@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import ColumnElement, and_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.domain.status import ALERT_STATUSES, SessionStatus
+from beacon.domain.status import ALERT_STATUSES, TOOL_CALL_MAX, SessionStatus
 from beacon.models import AgentSession, Project, Timestamp
 
 
@@ -23,9 +23,15 @@ def stale_clause(now: datetime, default: timedelta) -> ColumnElement[bool]:
     else ``default``; a done session is never stale. Needs ``projects``
     outer-joined to ``sessions`` (a session without a project still counts)."""
     threshold = func.coalesce(Project.stale_after_seconds * timedelta(seconds=1), default)
+    at = literal(now, Timestamp)
     return and_(
         AgentSession.status != SessionStatus.DONE,
-        AgentSession.last_event_received_at < literal(now, Timestamp) - threshold,
+        AgentSession.last_event_received_at < at - threshold,
+        # A tool call in flight keeps the session live up to TOOL_CALL_MAX.
+        or_(
+            AgentSession.tool_call_since.is_(None),
+            AgentSession.tool_call_since < at - TOOL_CALL_MAX,
+        ),
     )
 
 

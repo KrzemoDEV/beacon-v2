@@ -9,7 +9,9 @@ container is down. One transaction per run. A live lease is released when:
   rule, measured from ``greatest(claimed_at, last_event_received_at)``, with
   the threshold of the session's project, else the server default: the same
   one the session's ``stale`` flag uses, so a session the board shows as
-  live never loses its task here):
+  live never loses its task here). While a tool call is in flight (the
+  newest event is a ``PreToolUse``) the session is live up to
+  ``TOOL_CALL_MAX`` after the call began (``domain.status.quiet_deadline``):
   outcome ``lease_expired``;
 * its brief never reached the session (the session went away first, or the
   brief expired waiting for a hook that can carry it): outcome
@@ -38,6 +40,7 @@ from beacon.auth.principals import SYSTEM
 from beacon.board import leases
 from beacon.board import tasks as board_tasks
 from beacon.config import Settings
+from beacon.domain.status import TOOL_CALL_MAX
 from beacon.domain.tasks import AssignmentOutcome, TaskStatus
 from beacon.worker.registry import JobContext, periodic
 
@@ -58,9 +61,13 @@ _DUE = text(
      WHERE a.released_at IS NULL
        AND (
              s.status = 'done'
-          OR greatest(a.claimed_at, s.last_event_received_at)
-             + coalesce(p.stale_after_seconds * interval '1 second', :default_stale_after)
-             < :now
+          OR (
+                greatest(a.claimed_at, s.last_event_received_at)
+                + coalesce(p.stale_after_seconds * interval '1 second', :default_stale_after)
+                < :now
+                -- a tool call in flight (domain.status.quiet_deadline) keeps the lease
+                AND (s.tool_call_since IS NULL OR s.tool_call_since + :tool_call_max < :now)
+             )
           OR EXISTS (
                 SELECT 1 FROM directives d
                  WHERE d.assignment_id = a.assignment_id AND d.kind = 'assign_task'
@@ -89,7 +96,13 @@ async def sweep_leases(db: AsyncSession, now: datetime, *, settings: Settings) -
     report = SweepReport()
     rows = (
         await db.execute(
-            _DUE, {"default_stale_after": settings.stale_after, "now": now, "limit": BATCH}
+            _DUE,
+            {
+                "default_stale_after": settings.stale_after,
+                "tool_call_max": TOOL_CALL_MAX,
+                "now": now,
+                "limit": BATCH,
+            },
         )
     ).all()
     for row in rows:

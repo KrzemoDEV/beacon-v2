@@ -1,7 +1,7 @@
 """The lease sweep (board/sweep.py), with an injected ``now``."""
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -12,7 +12,7 @@ from beacon.auth.principals import ORCHESTRATOR
 from beacon.board import leases
 from beacon.board.sweep import SweepReport, sweep_leases
 from beacon.config import Settings
-from beacon.domain.status import SessionStatus
+from beacon.domain.status import TOOL_CALL_MAX, SessionStatus, is_stale, quiet_deadline
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import Conflict
 from beacon.worker.registry import handlers, schedule
@@ -235,3 +235,68 @@ def test_a_project_without_a_threshold_uses_the_default(settings: Settings) -> N
 
     assert early.released == []
     assert due.released == [(task_id, "lease_expired", "queued")]
+
+
+def _tool_call_started(settings: Settings, at: datetime) -> None:
+    async def go(db: AsyncSession) -> None:
+        await db.execute(
+            text("UPDATE sessions SET tool_call_since = :at, last_event_received_at = :at"),
+            {"at": at},
+        )
+
+    run_db(settings, go)
+
+
+def test_a_tool_call_in_flight_keeps_the_lease_past_stale_after(settings: Settings) -> None:
+    add_session(settings)
+    task_id = create(settings)
+    assign(settings, task_id)
+    started = now()
+    _tool_call_started(settings, started)
+    # Past stale_after, and past an hour: still the same running tool call.
+    assert sweep(settings, started + STALE + timedelta(minutes=1)).released == []
+    assert sweep(settings, started + timedelta(hours=2)).released == []
+    # A crashed process never closes the call: the cap ends the benefit of the doubt.
+    report = sweep(settings, started + TOOL_CALL_MAX + timedelta(minutes=1))
+    assert report.released == [(task_id, "lease_expired", "queued")]
+
+
+def test_a_session_without_a_tool_call_in_flight_is_released(settings: Settings) -> None:
+    add_session(settings)
+    task_id = create(settings)
+    assign(settings, task_id)
+    quiet_since = now()
+    _tool_call_started(settings, quiet_since)
+
+    async def call_ended(db: AsyncSession) -> None:
+        await db.execute(text("UPDATE sessions SET tool_call_since = NULL"))
+
+    run_db(settings, call_ended)
+    report = sweep(settings, quiet_since + STALE + timedelta(minutes=1))
+    assert report.released == [(task_id, "lease_expired", "queued")]
+
+
+def test_a_session_that_ended_mid_tool_call_is_released_at_once(settings: Settings) -> None:
+    add_session(settings)
+    task_id = create(settings)
+    assign(settings, task_id)
+    started = now()
+    _tool_call_started(settings, started)
+
+    async def end(db: AsyncSession) -> None:
+        await db.execute(text("UPDATE sessions SET status = 'done'"))
+
+    run_db(settings, end)
+    assert sweep(settings, started + timedelta(minutes=1)).released == [
+        (task_id, "session_ended", "queued")
+    ]
+
+
+def test_the_stale_flag_and_the_lease_expiry_follow_the_same_deadline() -> None:
+    last = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    for since in (None, last):
+        deadline = quiet_deadline(last, STALE, since)
+        assert deadline == leases.lease_expires_at(last, last, STALE, since)
+        for at in (deadline - timedelta(seconds=1), deadline + timedelta(seconds=1)):
+            assert is_stale(SessionStatus.WORKING, last, at, STALE, since) is (at > deadline)
+    assert quiet_deadline(last, STALE, last) == last + TOOL_CALL_MAX

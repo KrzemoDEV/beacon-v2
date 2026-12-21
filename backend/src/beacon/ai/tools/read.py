@@ -207,7 +207,9 @@ def session_facts(
         project=row.project,
         status=row.status.value,
         seconds_since_last_event=ago(ctx.now, row.last_event_received_at),
-        stale=is_stale(row.status, row.last_event_received_at, ctx.now, stale_after),
+        stale=is_stale(
+            row.status, row.last_event_received_at, ctx.now, stale_after, row.tool_call_since
+        ),
         alerting=is_alerting(row.status, row.last_event_received_at, row.acked_at),
         last_message=fence.clip(row.last_message, fence.MAX_MESSAGE_CHARS),
         git_branch=row.git_branch,

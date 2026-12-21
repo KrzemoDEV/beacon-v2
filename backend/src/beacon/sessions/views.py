@@ -97,7 +97,9 @@ class SessionSummary(BaseModel):
             git_remote=row.git_remote,
             git_branch=row.git_branch,
             git_head=row.git_head,
-            stale=is_stale(row.status, row.last_event_received_at, now, stale_after),
+            stale=is_stale(
+                row.status, row.last_event_received_at, now, stale_after, row.tool_call_since
+            ),
             alerting=is_alerting(row.status, row.last_event_received_at, row.acked_at),
             started_by_beacon=started_by_beacon,
             waiting_for=waiting_for,

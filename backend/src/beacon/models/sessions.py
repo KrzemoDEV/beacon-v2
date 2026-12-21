@@ -63,6 +63,10 @@ class AgentSession(Base):
     # Where the session runs on its machine, as its newest event said: the
     # agent process id (claude or omp) and the tmux pane. What the machine
     # agent's ``kill_session`` aims at for a session a human started.
+    # When the newest event was a PreToolUse (Beacon's clock); NULL once any
+    # other event follows. A tool call in flight keeps a silent session live
+    # (``domain.status.quiet_deadline``).
+    tool_call_since: Mapped[datetime | None] = mapped_column(Timestamp)
     pid: Mapped[int | None] = mapped_column(Integer)
     tmux_target: Mapped[str | None] = mapped_column(Text)
 
