@@ -170,6 +170,37 @@ look for a `chat <model>` span in Phoenix (or in Audit → LLM calls). An older 
 reported to drop spans from the proxy silently (BerriAI/litellm#27388, closed without a fix);
 the OpenTelemetry v2 path in 1.109 delivered them.
 
+## Beacon's own OpenRouter calls
+
+Beacon's requests to OpenRouter ([`ai.md`](ai.md#openrouter)) go straight to it, past your proxy,
+so the proxy never traces them. Beacon can send them to Phoenix itself:
+
+```
+BEACON_PHOENIX_EXPORT_OPENROUTER=true
+BEACON_PHOENIX_EXPORT_API_KEY=<PHOENIX_EXPORT_API_KEY from .env>
+```
+
+It needs `BEACON_PHOENIX_URL` (the server refuses to start without it) and sends to that address,
+into `BEACON_PHOENIX_PROJECT`, so the calls appear in Audit → LLM calls next to the proxy's.
+`BEACON_PHOENIX_API_KEY` belongs to a read-only user and cannot write, hence the second key.
+
+* **One span per call** to an OpenRouter model, from the chat, the summaries, the alert one-liners
+  and execution specs, whichever purposes you allowed. Calls to the local endpoint are never sent
+  (your proxy traces those), nor are the review model's (`BEACON_REVIEW_AI_*`).
+* **What a span holds:** the model, `llm.provider` `openrouter`, the purpose as the caller
+  (`beacon.chat`, ...), the request's messages, the answer and its tool calls, why it stopped,
+  tokens, and the status: `OK`, `ERROR` with the sentence the chat showed, or `UNSET` when the reader
+  stopped before the answer was complete (the chat's Stop).
+* **Masked before it leaves:** every text goes through the same scanner as hook events before the
+  span is built, and is cut at 32,000 characters. Unlike a proxy's spans, Phoenix never holds the
+  original.
+* **Never in the way of the call:** the span is posted in the background after the call has
+  ended (`POST /v1/projects/{project}/spans`). A Phoenix that is down, slow or refuses the key
+  costs one warning in the log (without the key), never a failed call. At most 32 posts wait at a
+  time; more are dropped and the log counts them. At shutdown Beacon waits up to 5 s for the rest.
+
+Code: `backend/src/beacon/llm/export.py`, called from `ai/client.py`.
+
 ## What the tab shows, and what it never shows
 
 The list is metadata only: time, the model the client asked for, the upstream model, how long it

@@ -208,6 +208,15 @@ class Settings(BaseSettings):
     # Where a human opens Phoenix in a browser (it may differ from
     # phoenix_url). Unset: the panel shows no links into Phoenix.
     phoenix_browse_url: str | None = None
+    # Beacon's own requests to OpenRouter pass no model proxy, so no proxy
+    # traces them. On: Beacon sends each one to phoenix_url as a span of
+    # phoenix_project itself, its text masked (docs/observability.md). Needs
+    # phoenix_url; nothing else is ever exported.
+    phoenix_export_openrouter: bool = False
+    # The key those spans are sent with (Bearer). The read key above belongs to
+    # a read-only user, which Phoenix does not let write: use the export key
+    # docker/phoenix-keys.sh makes. Optional for a Phoenix without login.
+    phoenix_export_api_key: SecretStr | None = None
 
     # --- MCP ------------------------------------------------------------------
     # Serve Beacon's MCP tools at /mcp. On by default, unlike the hook
@@ -355,6 +364,7 @@ class Settings(BaseSettings):
         "kb_search_token",
         "ai_api_key",
         "phoenix_api_key",
+        "phoenix_export_api_key",
         "review_ai_api_key",
         "openrouter_api_key",
     )
@@ -474,6 +484,14 @@ class Settings(BaseSettings):
     def ai_needs_a_model(self) -> Self:
         if self.ai_base_url is not None and not (self.ai_model or "").strip():
             raise ValueError("BEACON_AI_BASE_URL is set but BEACON_AI_MODEL is not")
+        return self
+
+    @model_validator(mode="after")
+    def phoenix_export_needs_phoenix(self) -> Self:
+        if self.phoenix_export_openrouter and self.phoenix_url is None:
+            raise ValueError(
+                "BEACON_PHOENIX_EXPORT_OPENROUTER is on but BEACON_PHOENIX_URL is not set"
+            )
         return self
 
     @model_validator(mode="after")
@@ -708,6 +726,11 @@ class Settings(BaseSettings):
     @property
     def phoenix_enabled(self) -> bool:
         return self.phoenix_url is not None
+
+    @property
+    def phoenix_export_enabled(self) -> bool:
+        """Beacon's OpenRouter calls go to Phoenix as spans."""
+        return self.phoenix_export_openrouter and self.phoenix_enabled and self.openrouter_enabled
 
     @property
     def kb_writes_enabled(self) -> bool:

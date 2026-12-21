@@ -1,4 +1,4 @@
-"""An in-memory imitation of the Phoenix REST API Beacon reads, for tests.
+"""An in-memory imitation of the Phoenix REST API Beacon uses, for tests.
 
 Never a real Phoenix in CI. It reproduces what the client relies on:
 
@@ -13,12 +13,17 @@ Never a real Phoenix in CI. It reproduces what the client relies on:
   ``span_kind`` (repeatable: any of them), ``start_time`` (inclusive) and
   ``end_time`` (exclusive) filter as Phoenix's API description says; the
   ``attribute`` filter is ignored;
+* ``POST /v1/projects/{name}/spans`` with ``{data: [span]}`` -> ``202``
+  ``{total_received, total_queued}``; the spans are kept in ``created`` (with
+  the project name) and, for the known project, listed first by the routes above
+  (Phoenix creates any other project with its first span);
 * a key is checked as a Bearer token when the fake is given one (401 if not).
 
 Reach it through ``fake.transport()``. Every request is kept in ``requests``;
 ``failure`` makes the next requests fail in one named way.
 """
 
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -139,6 +144,8 @@ class FakePhoenix:
     # A server that ignores ?span_id= and answers with its first span.
     ignores_span_filter: bool = False
     requests: list[httpx2.Request] = field(default_factory=list)
+    # (project name, span) of every span posted, in order.
+    created: list[tuple[str, Any]] = field(default_factory=list)
 
     def transport(self) -> httpx2.MockTransport:
         return httpx2.MockTransport(self._handle)
@@ -155,6 +162,9 @@ class FakePhoenix:
             return httpx2.Response(
                 200, json={"data": self.projects[:LIST_PAGE], "next_cursor": "next"}
             )
+        posted = re.fullmatch(r"/v1/projects/([^/]+)/spans", request.url.path)
+        if request.method == "POST" and posted is not None:
+            return self._create(posted.group(1), request)
         by_name = re.fullmatch(r"/v1/projects/([^/]+)", request.url.path)
         if by_name is not None:
             return self._project(by_name.group(1))
@@ -164,6 +174,16 @@ class FakePhoenix:
         if found.group(1) != PROJECT_NAME:
             return httpx2.Response(404, text=f"Project with name {found.group(1)} not found")
         return self._spans(request)
+
+    def _create(self, name: str, request: httpx2.Request) -> httpx2.Response:
+        data = json.loads(request.content).get("data")
+        if not isinstance(data, list):
+            return httpx2.Response(422, json={"detail": "data is required"})
+        for span in data:
+            self.created.append((name, span))
+            if name == PROJECT_NAME:
+                self.spans.insert(0, span)
+        return httpx2.Response(202, json={"total_received": len(data), "total_queued": len(data)})
 
     def _project(self, name: str) -> httpx2.Response:
         if self.project_failure is not None:

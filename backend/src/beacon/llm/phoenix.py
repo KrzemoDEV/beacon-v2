@@ -1,4 +1,5 @@
-"""Beacon's one connection to a Phoenix server (read only).
+"""Beacon's connection to a Phoenix server for reading (the export of
+Beacon's own OpenRouter calls is ``export.py``, which shares the helpers here).
 
 What the REST API does (checked against a live server):
 
@@ -92,7 +93,7 @@ class CallPage:
     next_cursor: str | None
 
 
-def _failure(exc: Exception) -> PhoenixError:
+def failure(exc: Exception) -> PhoenixError:
     """A transport exception as a sentence (the class, never its text: some
     carry the URL)."""
     if isinstance(exc, httpx2.TimeoutException | TimeoutError):
@@ -102,7 +103,7 @@ def _failure(exc: Exception) -> PhoenixError:
     return PhoenixError("the tracing server could not be reached")
 
 
-def _refusal(status: int) -> PhoenixError:
+def refusal(status: int) -> PhoenixError:
     if status in (401, 403):
         return PhoenixError(
             f"the tracing server refused the API key (HTTP {status})", status=status
@@ -162,23 +163,19 @@ class PhoenixClient:
                     ) as response,
                 ):
                     if not response.is_success:
-                        raise _refusal(response.status_code)
+                        raise refusal(response.status_code)
                     body = await _read_capped(response)
         # InvalidURL is not an HTTPError: a configured address httpx cannot
         # parse ("http://[::1") would otherwise be a 500 with the URL in the log.
         except (httpx2.HTTPError, httpx2.InvalidURL, TimeoutError) as exc:
-            raise _failure(exc) from None
+            raise failure(exc) from None
         try:
             return json.loads(body)
         except ValueError:  # JSONDecodeError and bad UTF-8 are both ValueErrors
             raise PhoenixError("the tracing server's answer is not JSON") from None
 
     def _project_path(self) -> str:
-        # The project name is configuration, but it still goes into a path. Its
-        # dots are escaped too: the HTTP client resolves "." and ".." segments,
-        # so a project named ".." would otherwise ask for "/v1/spans".
-        name = quote(self.settings.phoenix_project, safe="").replace(".", "%2E")
-        return f"/v1/projects/{name}"
+        return project_path(self.settings.phoenix_project)
 
     def _spans_path(self) -> str:
         return f"{self._project_path()}/spans"
@@ -323,6 +320,15 @@ class PhoenixClient:
         # model_copy() in tests skips the settings validator: strip again.
         base = f"{browse.rstrip('/')}/projects/{quote(project_id, safe='')}/traces"
         return [replace(call, url=f"{base}/{call.trace_id}") for call in calls]
+
+
+def project_path(project: str) -> str:
+    """``/v1/projects/<project>``, escaped. The project name is configuration,
+    but it still goes into a path. Its dots are escaped too: the HTTP client
+    resolves "." and ".." segments, so a project named ".." would otherwise ask
+    for "/v1/spans"."""
+    name = quote(project, safe="").replace(".", "%2E")
+    return f"/v1/projects/{name}"
 
 
 def _calls_params(limit: int) -> dict[str, str | int | list[str]]:
