@@ -152,6 +152,10 @@ def test_append_tail_and_digest_end_to_end(
     assert cli.main(["append", "finding", "x"], app) == 1
     assert "no session id" in capsys.readouterr().err
     assert cli.main(["append", "nonsense", "x", "--session", "s-1"], app) == 1
+    capsys.readouterr()
+    # A decision without a subject fails before the request, naming the flag.
+    assert cli.main(["append", "decision", "Pool size 9", "--session", "s-1"], app) == 1
+    assert "needs --subject" in capsys.readouterr().err
 
 
 def test_session_id_comes_from_the_flag_then_beacon_then_omp(cli: ModuleType) -> None:
