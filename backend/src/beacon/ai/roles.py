@@ -11,7 +11,10 @@ A role has an optional model; None means the role's default:
 
 A model chosen for a role must be one of the offered models, except the
 reviewer's: the review endpoint is a separate one whose models Beacon does not
-list. Exactly one role is the orchestrator.
+list. An OpenRouter model must also be allowed for the role's purpose
+(``BEACON_OPENROUTER_PURPOSES``); a default that is not (the orchestrator's
+OpenRouter model for the spec generator) falls back to ``BEACON_AI_MODEL``.
+Exactly one role is the orchestrator.
 """
 
 import re
@@ -22,6 +25,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
+from beacon.ai.endpoints import CALLER_ALERT, CALLER_CHAT, CALLER_SPEC, CALLER_SUMMARY
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
@@ -40,6 +44,19 @@ EMBEDDER = "embedder"
 FIXED_MODEL = frozenset({EMBEDDER})
 
 ROLE_ID = re.compile(r"[a-z][a-z0-9_]{1,39}")
+
+# What a role's calls are sent as (the OpenAI user field, and what
+# BEACON_OPENROUTER_PURPOSES allows); a custom role is a chat one.
+_PURPOSES = {SUMMARIZER: CALLER_SUMMARY, ALERTER: CALLER_ALERT, SPEC_GENERATOR: CALLER_SPEC}
+
+
+def purpose_of(role_id: str) -> str:
+    return _PURPOSES.get(role_id, CALLER_CHAT)
+
+
+def models_for_role(settings: Settings, role_id: str) -> list[str]:
+    """The offered models ``role_id`` may choose (not the reviewer's: free)."""
+    return settings.models_for(purpose_of(role_id))
 
 
 def _require_human(actor: Principal) -> None:
@@ -99,20 +116,23 @@ def default_model(settings: Settings, role_id: str, orchestrator: str | None) ->
         return settings.review_ai_model
     if role_id == ORCHESTRATOR:
         return settings.ai_model
-    return orchestrator or settings.ai_model
+    return _offered(settings, orchestrator, purpose_of(role_id)) or settings.ai_model
 
 
 def usable_choice(settings: Settings, row: AiRole) -> str | None:
     """The model the operator chose for ``row``, if it can still be used."""
     if row.model is None or row.role_id in FIXED_MODEL:
         return None
-    return row.model if row.role_id == REVIEWER else _offered(settings, row.model)
+    if row.role_id == REVIEWER:
+        return row.model
+    return _offered(settings, row.model, purpose_of(row.role_id))
 
 
-def _offered(settings: Settings, model: str | None) -> str | None:
-    """``model`` if it is still offered, else None (a role's choice outlives
-    a change of ``BEACON_AI_MODELS``; it then falls back to the default)."""
-    return model if model in settings.ai_model_list else None
+def _offered(settings: Settings, model: str | None, purpose: str) -> str | None:
+    """``model`` if it is still offered for ``purpose``, else None (a role's
+    choice outlives a change of ``BEACON_AI_MODELS`` or
+    ``BEACON_OPENROUTER_PURPOSES``; it then falls back to the default)."""
+    return model if model is not None and model in settings.models_for(purpose) else None
 
 
 async def orchestrator_model(db: AsyncSession, settings: Settings) -> str | None:
@@ -120,15 +140,16 @@ async def orchestrator_model(db: AsyncSession, settings: Settings) -> str | None
     row = await db.scalar(
         select(AiRole).where(AiRole.orchestrator), execution_options={"populate_existing": True}
     )
-    chosen = _offered(settings, row.model) if row is not None else None
+    chosen = _offered(settings, row.model, CALLER_CHAT) if row is not None else None
     return chosen or settings.ai_model
 
 
 async def model_for_role(db: AsyncSession, settings: Settings, role_id: str) -> str | None:
     """The model ``role_id`` runs on now: its choice, else its default."""
     row = await db.get(AiRole, role_id, populate_existing=True)
-    if row is not None and usable_choice(settings, row) is not None:
-        return row.model
+    chosen = usable_choice(settings, row) if row is not None else None
+    if chosen is not None:
+        return chosen
     return default_model(settings, role_id, await orchestrator_model(db, settings))
 
 
@@ -138,6 +159,12 @@ def _check_model(settings: Settings, role_id: str, model: str) -> None:
     if model not in settings.ai_model_list:
         offered = ", ".join(settings.ai_model_list) or "none: AI is not configured"
         raise Unprocessable(f"{model!r} is not one of the offered models ({offered})")
+    purpose = purpose_of(role_id)
+    if not settings.allows(model, purpose):
+        raise Unprocessable(
+            f"{model} runs on OpenRouter, which is not allowed for {purpose} "
+            "(BEACON_OPENROUTER_PURPOSES)"
+        )
 
 
 async def _get(db: AsyncSession, role_id: str) -> AiRole:

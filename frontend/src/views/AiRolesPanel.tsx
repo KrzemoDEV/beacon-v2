@@ -71,14 +71,16 @@ function RoleList({ data }: { data: AiRoles }) {
       />
       <ul className="settings-rows">
         {data.roles.map((role) => (
-          <RoleRow key={role.role_id} role={role} models={data.models} />
+          <RoleRow key={role.role_id} role={role} />
         ))}
       </ul>
     </Card>
   );
 }
 
-function RoleRow({ role, models }: { role: AiRole; models: string[] }) {
+function RoleRow({ role }: { role: AiRole }) {
+  // Only what the role's purpose may be sent to (BEACON_OPENROUTER_PURPOSES).
+  const models = role.models;
   const change = useAiRoleMutation(
     (body: Parameters<typeof chatApi.changeAiRole>[1]) =>
       chatApi.changeAiRole(role.role_id, body),

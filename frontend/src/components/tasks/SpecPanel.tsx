@@ -52,7 +52,7 @@ import { SpecEditForm } from "./SpecEditForm";
 export type SpecAi =
   | Pick<
       AiStatus,
-      "configured" | "reachable" | "models" | "default_model" | "spec_model"
+      "configured" | "reachable" | "spec_models" | "default_model" | "spec_model"
     >
   | undefined;
 
@@ -109,7 +109,8 @@ export function SpecPanel(props: Props) {
   // The spec an edit was opened on: a save goes to it even if a newer one becomes current meanwhile.
   const [editing, setEditing] = useState<string | null>(null);
 
-  const models = ai?.models ?? [];
+  // Only the models allowed to see specs: an OpenRouter one needs beacon.spec.
+  const models = ai?.spec_models ?? [];
   // The model of the spec generator role comes first, then the chat's default.
   const fallback = [ai?.spec_model, ai?.default_model].find(
     (name) => name && models.includes(name),

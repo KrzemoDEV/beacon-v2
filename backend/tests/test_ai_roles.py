@@ -1,8 +1,17 @@
 """Settings -> AI: a model per role, custom roles, the orchestrator."""
 
+from collections.abc import Iterator
+
+import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from beacon.config import Settings
+from beacon.main import create_app
+from tests.conftest import PASSWORD
 
 URL = "/api/settings/ai-roles"
+REMOTE = "vendor/remote-model"
 
 
 def _by_id(body: dict) -> dict:  # type: ignore[type-arg]
@@ -88,3 +97,35 @@ def test_embedder_is_shown_but_fixed_and_alerter_is_a_role(ai_client_app: TestCl
 def test_status_offers_the_spec_generator_model(ai_client_app: TestClient) -> None:
     ai_client_app.patch(f"{URL}/spec_generator", json={"model": "test-strong"})
     assert ai_client_app.get("/api/ai/status").json()["spec_model"] == "test-strong"
+
+
+@pytest.fixture
+def chat_only_remote(ai_settings: Settings) -> Iterator[TestClient]:
+    """OpenRouter allowed for the chat only (BEACON_OPENROUTER_PURPOSES=beacon.chat)."""
+    remote = ai_settings.model_copy(
+        update={
+            "openrouter_api_key": SecretStr("sk-or-test"),
+            "openrouter_models": REMOTE,
+            "openrouter_purposes": "beacon.chat",
+        }
+    )
+    with TestClient(create_app(remote)) as c:
+        assert c.post("/api/auth/login", json={"password": PASSWORD}).status_code == 204
+        yield c
+
+
+def test_a_remote_chat_model_is_not_inherited_or_offered_for_specs(
+    chat_only_remote: TestClient,
+) -> None:
+    client = chat_only_remote
+    made = _by_id(client.patch(f"{URL}/orchestrator", json={"model": REMOTE}).json())
+    assert made["orchestrator"]["effective_model"] == REMOTE
+    assert REMOTE in made["orchestrator"]["models"]
+    # The spec generator inherits the chat's model only where specs may go.
+    assert made["spec_generator"]["effective_model"] == "test-orchestrator"
+    assert REMOTE not in made["spec_generator"]["models"]
+    assert client.patch(f"{URL}/spec_generator", json={"model": REMOTE}).status_code == 422
+    status = client.get("/api/ai/status").json()
+    assert status["spec_model"] == "test-orchestrator"
+    assert REMOTE in status["models"]
+    assert REMOTE not in status["spec_models"]

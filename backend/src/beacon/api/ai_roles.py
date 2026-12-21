@@ -31,12 +31,15 @@ class AiRoleOut(BaseModel):
     model: str | None
     # What the role runs on now (the choice, else the default); None: AI is off.
     effective_model: str | None
+    # The models this role may choose: the offered ones its purpose allows
+    # (BEACON_OPENROUTER_PURPOSES); the reviewer's model is free text.
+    models: list[str]
     updated_at: datetime
 
 
 class AiRolesOut(BaseModel):
     roles: list[AiRoleOut]
-    # The models a role (but the reviewer) may choose.
+    # The models a new (custom, chat) role may choose.
     models: list[str]
 
 
@@ -73,6 +76,7 @@ def _out(row: AiRole, settings: Settings, orchestrator: str | None) -> AiRoleOut
         orchestrator=row.orchestrator,
         model=row.model,
         effective_model=effective,
+        models=roles.models_for_role(settings, row.role_id),
         updated_at=row.updated_at,
     )
 

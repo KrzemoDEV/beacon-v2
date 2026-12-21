@@ -654,6 +654,15 @@ class Settings(BaseSettings):
         local endpoint. Exactly one, whatever the model's name looks like."""
         return OPENROUTER if model in self.openrouter_model_list else LOCAL
 
+    def allows(self, model: str, purpose: str) -> bool:
+        """``model`` may serve ``purpose``: a local model serves any, an
+        OpenRouter one only the purposes of ``BEACON_OPENROUTER_PURPOSES``."""
+        return self.endpoint_of(model) != OPENROUTER or purpose in self.openrouter_purpose_set
+
+    def models_for(self, purpose: str) -> list[str]:
+        """The models of ``ai_model_list`` that may serve ``purpose``, in its order."""
+        return [model for model in self.ai_model_list if self.allows(model, purpose)]
+
     def context_tokens_for(self, model: str) -> int:
         """The prompt budget of ``model``'s endpoint (``BEACON_AI_CONTEXT_TOKENS``
         or ``BEACON_OPENROUTER_CONTEXT_TOKENS``)."""

@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import event
 
 from beacon.config import Settings
@@ -164,6 +165,27 @@ def test_a_model_that_is_not_offered_is_422(panel: TestClient, route: str) -> No
 
     response = panel.post(path, json=body)
 
+    assert response.status_code == 422
+    assert response.json()["code"] == "unknown_model"
+
+
+def test_an_openrouter_model_without_the_spec_purpose_is_refused_up_front(
+    on: Settings,
+) -> None:
+    remote = on.model_copy(
+        update={
+            "openrouter_api_key": SecretStr("sk-or-test"),
+            "openrouter_models": "vendor/remote-model",
+            "openrouter_purposes": "beacon.chat",
+        }
+    )
+    with logged_in(remote) as client:
+        task_id = create_task(client)["task_id"]
+        response = client.post(
+            f"/api/tasks/{task_id}/spec/generate", json={"model": "vendor/remote-model"}
+        )
+
+    # Refused before anything is queued, not failed later by the worker.
     assert response.status_code == 422
     assert response.json()["code"] == "unknown_model"
 

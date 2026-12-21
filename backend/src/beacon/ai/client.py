@@ -252,7 +252,7 @@ class AiClient:
         """
         endpoint = self.settings.endpoint_of(model)
         if endpoint == OPENROUTER:
-            if purpose not in self.settings.openrouter_purpose_set:
+            if not self.settings.allows(model, purpose):
                 raise AiFailed(
                     f"{model} runs on OpenRouter, which is not allowed for {purpose} "
                     "(BEACON_OPENROUTER_PURPOSES)"

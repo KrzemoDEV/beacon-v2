@@ -337,6 +337,8 @@ export function aiStatus(overrides: Partial<AiStatus> = {}): AiStatus {
     embed_model: "embed-small",
     embed_backlog: 0,
     models: ["orchestrator", "orchestrator-fast"],
+    // The spec panel's list follows `models` unless a test narrows it.
+    spec_models: overrides.models ?? ["orchestrator", "orchestrator-fast"],
     model_descriptions: { orchestrator: "The default: answers every conversation that picks no other model" },
     model_endpoints: { orchestrator: "local", "orchestrator-fast": "local" },
     endpoints: [],

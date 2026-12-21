@@ -25,6 +25,7 @@ function role(overrides: Partial<AiRole>): AiRole {
     orchestrator: false,
     model: null,
     effective_model: "fast",
+    models: ["main", "strong"],
     updated_at: new Date().toISOString(),
     ...overrides,
   };

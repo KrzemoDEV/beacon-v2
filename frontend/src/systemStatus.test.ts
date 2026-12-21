@@ -47,7 +47,7 @@ test("machines count as reporting within the staleness threshold; revoked ones n
 
 test("the AI endpoint is off when not configured", () => {
   const ai = (reachable: boolean | null, configured = true) => ({
-    data: { configured, reachable, models: [], model_descriptions: {}, model_endpoints: {}, endpoints: [] },
+    data: { configured, reachable, models: [], spec_models: [], model_descriptions: {}, model_endpoints: {}, endpoints: [] },
     error: null,
   });
   expect(aiLine(ai(null, false))).toEqual({ tone: "unknown", text: "off" });

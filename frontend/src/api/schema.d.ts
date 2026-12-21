@@ -2445,6 +2445,8 @@ export interface components {
             label: string;
             /** Model */
             model: string | null;
+            /** Models */
+            models: string[];
             /** Orchestrator */
             orchestrator: boolean;
             /** Role Id */
@@ -2506,6 +2508,11 @@ export interface components {
             reachable?: boolean | null;
             /** Spec Model */
             spec_model?: string | null;
+            /**
+             * Spec Models
+             * @default []
+             */
+            spec_models: string[];
             tier_models?: components["schemas"]["TierModels"];
         };
         /** AppendOut */

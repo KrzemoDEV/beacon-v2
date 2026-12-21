@@ -288,10 +288,14 @@ session" with `create_task` + `assign_task`, and "stop <session>" with `stop_ses
 (specs requested through MCP) and `reviewer` (PR reviews). "Default" keeps the environment's
 model (`BEACON_AI_MODEL`, `BEACON_AI_FAST_MODEL`, `BEACON_REVIEW_AI_MODEL`). A chosen model must be one of the
 offered models (`BEACON_AI_MODELS`, `BEACON_OPENROUTER_MODELS`), except the reviewer's, whose endpoint
-Beacon cannot list. If a model is later taken off the offered list, the role falls back to its default.
+Beacon cannot list. An OpenRouter model is offered to a role only if `BEACON_OPENROUTER_PURPOSES`
+allows that role's purpose (`beacon.summary`, `beacon.alert`, `beacon.spec`; the orchestrator and
+custom roles are `beacon.chat`); the spec panel's model list follows the same rule. If a model is later
+taken off the offered list, or its purpose is no longer allowed, the role falls back to its default.
 
 You can add custom roles and make any role the **orchestrator**: its model answers in the chat by
 default (a conversation can still switch model for itself). A role without a model inherits the
-orchestrator's. Built-in roles cannot be deleted or renamed, and one role is always the orchestrator.
+orchestrator's, unless that is an OpenRouter model not allowed for the role's purpose: then it runs
+on `BEACON_AI_MODEL`. Built-in roles cannot be deleted or renamed, and one role is always the orchestrator.
 Changes are human-only and audited (`ai_role.created`, `ai_role.changed`, `ai_role.deleted`).
 Endpoints: `GET/POST /api/settings/ai-roles`, `PATCH/DELETE /api/settings/ai-roles/{role_id}`.

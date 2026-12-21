@@ -27,6 +27,7 @@ const ON: AiStatus = {
   fast_model: "local-fast",
   embed_model: null,
   models: ["local-coder", "big-model"],
+  spec_models: ["local-coder", "big-model"],
   model_descriptions: { "local-coder": "The default", "big-model": "Strongest, slow" },
   model_endpoints: { "local-coder": "local", "big-model": "local" },
   endpoints: [],

@@ -68,6 +68,9 @@ class AiStatus(BaseModel):
     fast_model: str | None = None
     # The spec_generator role's model: what the spec panel offers first.
     spec_model: str | None = None
+    # The models of ``models`` the spec panel offers: OpenRouter ones only
+    # when BEACON_OPENROUTER_PURPOSES allows beacon.spec.
+    spec_models: list[str] = []
     embed_model: str | None = None
     # The per-conversation switch (BEACON_AI_MODELS), default first.
     models: list[str] = []
@@ -136,6 +139,7 @@ async def ai_status(
         spec_model=await roles.model_for_role(db, settings, roles.SPEC_GENERATOR),
         embed_model=settings.ai_embed_model,
         models=settings.ai_model_list,
+        spec_models=roles.models_for_role(settings, roles.SPEC_GENERATOR),
         model_descriptions=settings.ai_model_descriptions,
         tier_models=TierModels(**settings.ai_tiers),
         embed_backlog=await embed_job.backlog(db) if settings.ai_embed_model else None,

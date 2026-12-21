@@ -25,6 +25,7 @@ from sqlalchemy import ColumnElement, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
+from beacon.ai.endpoints import CALLER_SPEC
 from beacon.auth.principals import Principal
 from beacon.board import tasks as board_tasks
 from beacon.board.tasks import Acceptance, Brief, Ident, Title
@@ -105,9 +106,12 @@ async def _check_may_generate(db: AsyncSession, actor: Principal, task: Task) ->
 def _check_model(settings: Settings, model: str) -> None:
     if not settings.ai_enabled:
         raise Conflict(AI_OFF, code="ai_off")
-    if model not in settings.ai_model_list:
+    # Refused here, not by the worker: an OpenRouter model that may not see
+    # specs (BEACON_OPENROUTER_PURPOSES) would only fail the generation later.
+    offered = settings.models_for(CALLER_SPEC)
+    if model not in offered:
         raise Unprocessable(
-            f"{model!r} is not one of the offered models ({', '.join(settings.ai_model_list)})",
+            f"{model!r} is not one of the models offered for specs ({', '.join(offered)})",
             code="unknown_model",
         )
 
