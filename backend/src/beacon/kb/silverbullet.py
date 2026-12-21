@@ -10,6 +10,9 @@ What the API does (probed read-only before this was written):
 * ``HEAD`` answers ``405``, so every check is a ``GET``.
 * ``PUT`` replaces the whole file. There is no locking, ETag or If-Match:
   the guard is our own read-before and read-back-after.
+* A server that requires a login takes ``Authorization: Bearer <token>``
+  (``SB_AUTH_TOKEN``, or an account's API token): ``BEACON_KB_TOKEN`` is
+  sent on every request when it is set.
 
 Every request has a 10 s timeout and a fresh client (one poll a minute does
 not need a connection pool). Bodies are read in chunks and refused as soon as
@@ -21,6 +24,7 @@ import json
 from urllib.parse import quote
 
 import httpx2
+from pydantic import SecretStr
 
 from beacon.kb.base import KbConflict, KbError, Page, PageMeta
 
@@ -35,14 +39,27 @@ class SilverBulletKb:
     adapter = "silverbullet"
     writable = True
 
-    def __init__(self, base_url: str, *, transport: httpx2.AsyncBaseTransport | None = None):
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        token: SecretStr | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
+    ):
         self.base_url = base_url.rstrip("/")
+        self.token = token
         # Tests pass an ASGI transport that reaches an in-process fake KB.
         self.transport = transport
 
     def _client(self) -> httpx2.AsyncClient:
+        headers = {}
+        if self.token is not None:
+            headers["Authorization"] = f"Bearer {self.token.get_secret_value()}"
         return httpx2.AsyncClient(
-            transport=self.transport, timeout=TIMEOUT_SECONDS, follow_redirects=False
+            transport=self.transport,
+            timeout=TIMEOUT_SECONDS,
+            follow_redirects=False,
+            headers=headers,
         )
 
     def _url(self, path: str) -> str:
@@ -74,8 +91,11 @@ class SilverBulletKb:
         if 300 <= status < 400:
             raise KbError(
                 f"the KB answered {status} to the listing: is "
-                "BEACON_KB_URL a SilverBullet .fs address (ending in /.fs)?"
+                "BEACON_KB_URL a SilverBullet .fs address (ending in /.fs), "
+                "and BEACON_KB_TOKEN set if the KB requires a login?"
             )
+        if status in (401, 403):
+            raise KbError(f"the KB refused the listing (HTTP {status}): check BEACON_KB_TOKEN")
         if status != 200:
             raise KbError(f"KB listing answered HTTP {status}")
         try:

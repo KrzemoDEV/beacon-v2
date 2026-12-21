@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 
 import httpx2
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from beacon.config import Settings
 from beacon.kb import build_kb, silverbullet
@@ -51,6 +51,35 @@ def test_unreachable_kb_is_a_kb_error() -> None:
         asyncio.run(kb.list_pages())
     with pytest.raises(KbError):
         asyncio.run(kb.read("x"))
+
+
+def test_the_token_goes_on_every_request_and_a_refusal_names_it() -> None:
+    seen: list[str | None] = []
+    pages: dict[str, bytes] = {}
+
+    async def guarded(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request.headers.get("Authorization"))
+        if request.headers.get("Authorization") != "Bearer kb-token":
+            return httpx2.Response(401)
+        path = request.url.path
+        if request.method == "PUT":
+            pages[path] = request.content
+            return httpx2.Response(200)
+        if path.endswith("/"):
+            return httpx2.Response(200, json=[])
+        if path not in pages:
+            return httpx2.Response(404)
+        return httpx2.Response(200, content=pages[path], headers={"X-Last-Modified": "7"})
+
+    transport = httpx2.MockTransport(guarded)
+    kb = SilverBulletKb(BASE_URL, token=SecretStr("kb-token"), transport=transport)
+    assert asyncio.run(kb.list_pages()) == []
+    assert asyncio.run(kb.create("projects/demo/80-Agents/digest", "x")) == 7
+    assert set(seen) == {"Bearer kb-token"}
+
+    without = SilverBulletKb(BASE_URL, transport=transport)
+    with pytest.raises(KbError, match="BEACON_KB_TOKEN"):
+        asyncio.run(without.list_pages())
 
 
 CHUNK = 64 * 1024

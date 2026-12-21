@@ -25,6 +25,7 @@ Design and safety notes: ``docs/kb.md``.
 """
 
 import httpx2
+from pydantic import SecretStr
 
 from beacon.config import Settings
 from beacon.kb.base import KnowledgeBase, ReadOnlyKb, SplitKb
@@ -32,10 +33,12 @@ from beacon.kb.folder import FolderKb
 from beacon.kb.silverbullet import SilverBulletKb
 
 
-def _adapter(url: str, transport: httpx2.AsyncBaseTransport | None) -> KnowledgeBase:
+def _adapter(
+    url: str, token: SecretStr | None, transport: httpx2.AsyncBaseTransport | None
+) -> KnowledgeBase:
     if url.startswith("file://"):
         return FolderKb.from_url(url)
-    return SilverBulletKb(url, transport=transport)
+    return SilverBulletKb(url, token=token, transport=transport)
 
 
 def build_kb(
@@ -49,10 +52,10 @@ def build_kb(
     """
     if settings.kb_url is None:
         return None
-    reader = _adapter(settings.kb_url, transport)
+    reader = _adapter(settings.kb_url, settings.kb_token, transport)
     if settings.kb_write_url is None:
         return ReadOnlyKb(reader)
-    return SplitKb(reader, _adapter(settings.kb_write_url, transport))
+    return SplitKb(reader, _adapter(settings.kb_write_url, settings.kb_token, transport))
 
 
 def panel_url(settings: Settings) -> str | None:

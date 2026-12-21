@@ -12,6 +12,12 @@
   min-width: 0;
 }
 
+/* --- Knowledge base MCP commands ----------------------------------------------------- */
+.mach-mcp {
+  display: grid;
+  gap: 16px;
+}
+
 /* --- KPI row ------------------------------------------------------------------------ */
 .mach-kpis {
   display: grid;

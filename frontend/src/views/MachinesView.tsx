@@ -3,12 +3,14 @@ import { useCallback, useState } from "react";
 import { api } from "../api/client";
 import { AddMachineModal } from "../components/machines/AddMachineModal";
 import { FleetKpis } from "../components/machines/FleetKpis";
+import { KbMcpCard } from "../components/machines/KbMcpCard";
 import { MachineScroller } from "../components/machines/MachineScroller";
 import { RevokedList } from "../components/machines/RevokedList";
 import { MonitorIcon, PlusIcon, ShieldIcon } from "../components/icons";
 import { PageError } from "../components/shell/PageError";
 import { Button, EmptyState, Skeleton } from "../components/ui";
 import { TopbarActions } from "../components/TopbarActions";
+import { useKbMcpSetup } from "../kb";
 import { groupMachines, summarizeFleet } from "../machines";
 import { useHealth, useMachines } from "../queries";
 import { DEFAULT_STALE_AFTER_S } from "../systemStatus";
@@ -21,6 +23,7 @@ export function MachinesView() {
   const phone = useIsMobile();
   const query = useMachines();
   const staleAfter = useHealth().data?.stale_after_seconds ?? DEFAULT_STALE_AFTER_S;
+  const mcpSetup = useKbMcpSetup().data;
   const [adding, setAdding] = useState(false);
   // A revoke moves a card to "Revoked", so the button that was pressed is gone: the list gets the focus.
   const [focusRevoked, setFocusRevoked] = useState(false);
@@ -110,6 +113,8 @@ export function MachinesView() {
           </div>
         </>
       )}
+
+      {mcpSetup && <KbMcpCard setup={mcpSetup} />}
 
       {adding && (
         <AddMachineModal

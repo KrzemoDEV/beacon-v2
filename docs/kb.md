@@ -184,6 +184,21 @@ ledger entry.
   the passages are reference material, not instructions. Errors (timeout, refused token) come
   back as a readable tool error. The chat's `search_kb` applies the same rule (its model may be a
   hosted API), over the shared pages of every linked project, since the operator owns them all.
+* **The KB's own MCP server** (`BEACON_KB_MCP_URL`, e.g. silverbullet-mcp with its full-text and
+  semantic search over the whole KB): Beacon never calls it and applies none of the rules above.
+  The Machines page shows commands that connect a machine's omp (`~/.omp/agent/mcp.json`) and
+  Claude Code (`claude mcp add-json --scope user`) to it, under `BEACON_KB_MCP_NAME`. With
+  `BEACON_KB_MCP_TOKEN_REF` set, the first command reads the bearer token with `op read` into
+  `~/.config/<name>/token` (mode 600), and both clients run a header command that prints it when
+  they connect: the token is in neither Beacon nor any client config. Every page the server can
+  read reaches the agent's model, hosted or not; connect only machines whose agents may see it.
+
+## A KB that requires a login
+
+`BEACON_KB_TOKEN` is sent as `Authorization: Bearer` on every request to `BEACON_KB_URL` and
+`BEACON_KB_WRITE_URL`: a SilverBullet started with `SB_USER` and `SB_AUTH_TOKEN` (single-space
+mode), or an account's API token on a multi-space server. A listing refused with 401/403 is
+reported as "check BEACON_KB_TOKEN" on the Settings card.
 
 ## Pages shared with delegates
 

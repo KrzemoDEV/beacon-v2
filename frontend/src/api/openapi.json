@@ -4077,6 +4077,44 @@
         "title": "Inventory",
         "type": "object"
       },
+      "KbMcpSetup": {
+        "properties": {
+          "commands": {
+            "items": {
+              "$ref": "#/components/schemas/McpCommand"
+            },
+            "title": "Commands",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "token_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Ref"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "token_ref",
+          "commands"
+        ],
+        "title": "KbMcpSetup",
+        "type": "object"
+      },
       "KbPageOut": {
         "properties": {
           "adr_number": {
@@ -5444,6 +5482,34 @@
           "sessions"
         ],
         "title": "MachineSummary",
+        "type": "object"
+      },
+      "McpCommand": {
+        "properties": {
+          "client": {
+            "enum": [
+              "token",
+              "omp",
+              "claude-code"
+            ],
+            "title": "Client",
+            "type": "string"
+          },
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client",
+          "label",
+          "command"
+        ],
+        "title": "McpCommand",
         "type": "object"
       },
       "MemoryCountOut": {
@@ -11202,6 +11268,36 @@
           }
         },
         "summary": "Retry Adr Request",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
+    "/api/kb/mcp-setup": {
+      "get": {
+        "description": "For the Machines page: commands only, the token stays in 1Password.",
+        "operationId": "mcp_setup_api_kb_mcp_setup_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/KbMcpSetup"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Mcp Setup Api Kb Mcp Setup Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Mcp Setup",
         "tags": [
           "kb"
         ]

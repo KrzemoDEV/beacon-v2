@@ -5,6 +5,7 @@ from ``BEACON_DATABASE_URL``). pydantic-settings parses and validates them once,
 so the rest of the code receives typed values instead of raw strings.
 """
 
+import re
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -28,6 +29,17 @@ from beacon.domain.status import MAX_STALE_AFTER_SECONDS, MIN_STALE_AFTER_SECOND
 from beacon.limits import DEFAULT_MAX_BODY_BYTES
 from beacon.security import origin_of
 from beacon.specs.tiers import MODEL_TIERS, ModelTier, parse_tier_models
+
+# What an address may look like before it is pasted into a shell command.
+# Deliberately strict: no quotes, spaces or `$`, so a generated command cannot
+# be turned into a different one.
+SHELL_SAFE_URL = re.compile(
+    r"https?://(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?(?:/[A-Za-z0-9._~\-/]*)?"
+)
+# A 1Password secret reference, ``op://vault/item[/section]/field``, with the
+# characters ``op`` accepts there; no quotes or `$` (it is single-quoted in a
+# shell command).
+OP_REFERENCE = r"^op://[A-Za-z0-9 ._-]+(/[A-Za-z0-9 ._-]+){2,3}$"
 
 
 class Settings(BaseSettings):
@@ -155,6 +167,10 @@ class Settings(BaseSettings):
     # Where Beacon writes (its own ``80-Agents/`` pages and new ADRs).
     # Normally the same as kb_url; unset means Beacon only reads.
     kb_write_url: str | None = None
+    # Sent as ``Authorization: Bearer`` on every request to kb_url and
+    # kb_write_url: a SilverBullet that requires a login (``SB_AUTH_TOKEN``,
+    # or an account's API token). Unset: no header.
+    kb_token: SecretStr | None = None
     # A kb-search style semantic search API (``GET /search?q=&n=``). Unset:
     # no ``kb_search`` MCP tool.
     kb_search_url: str | None = None
@@ -168,6 +184,16 @@ class Settings(BaseSettings):
     # the SessionStart answer of sessions in a linked project. Off by
     # default, like every other hook switch.
     kb_pointers_enabled: bool = False
+    # The KB's own MCP server (silverbullet-mcp, say), which agents connect
+    # to themselves. Beacon never calls it: the Machines page shows the
+    # commands that add it to omp and Claude Code on a machine.
+    kb_mcp_url: str | None = None
+    # The server's name in the agents' MCP configuration.
+    kb_mcp_name: str = Field(default="kb", pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
+    # Where a machine gets the server's bearer token: a 1Password secret
+    # reference (``op://vault/item/field``) the commands read with ``op
+    # read``. Not a secret itself. Unset: the commands send no token.
+    kb_mcp_token_ref: str | None = Field(default=None, pattern=OP_REFERENCE)
 
     # --- LLM call traces (Arize Phoenix) ---------------------------------------------
     # Off until configured: no URL means Beacon never contacts a tracing
@@ -325,6 +351,7 @@ class Settings(BaseSettings):
         "ingest_secret",
         "panel_password_hash",
         "secret_key",
+        "kb_token",
         "kb_search_token",
         "ai_api_key",
         "phoenix_api_key",
@@ -374,6 +401,20 @@ class Settings(BaseSettings):
     def log_level_any_case(cls, value: object) -> object:
         # "debug" is what people type; the logging module wants upper case.
         return value.strip().upper() if isinstance(value, str) else value
+
+    @field_validator("kb_mcp_url")
+    @classmethod
+    def kb_mcp_url_is_shell_safe(cls, value: str | None) -> str | None:
+        """Pasted into shell commands on the Machines page, so held to the
+        same pattern as the install command's address."""
+        if value is None or not value.strip():
+            return None
+        value = value.strip().rstrip("/")
+        if not SHELL_SAFE_URL.fullmatch(value):
+            raise ValueError(
+                "BEACON_KB_MCP_URL must be an http(s) address without quotes, spaces or $"
+            )
+        return value
 
     @field_validator("kb_url", "kb_write_url", "kb_search_url", "kb_browse_url")
     @classmethod
