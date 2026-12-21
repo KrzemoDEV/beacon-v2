@@ -654,6 +654,34 @@ test("the workspace lists where the session runs, and its paths, commit and ID c
   expect(await navigator.clipboard.readText()).toBe("s1");
 });
 
+test("a session Beacon started in a terminal offers tmux commands to watch or join it", async () => {
+  const user = userEvent.setup();
+  routes({
+    "GET /api/sessions/s1": () => json(200, detail({ started_by_beacon: true, tmux_session: "beacon-3f0c2a8e" })),
+  });
+  renderWithProviders("/sessions/s1");
+
+  const card = await screen.findByRole("region", { name: "Workspace" });
+  expect(within(card).getByText("tmux attach -r -t beacon-3f0c2a8e")).toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: /Copy.*watch command/ }));
+  expect(await navigator.clipboard.readText()).toBe("tmux attach -r -t beacon-3f0c2a8e");
+  await user.click(within(card).getByRole("button", { name: /Copy.*attach command/ }));
+  expect(await navigator.clipboard.readText()).toBe("tmux attach -t beacon-3f0c2a8e");
+});
+
+test("no tmux commands for a session without a terminal, or one that has ended", async () => {
+  routes({ "GET /api/sessions/s1": () => json(200, detail()) });
+  const first = renderWithProviders("/sessions/s1");
+  const card = await screen.findByRole("region", { name: "Workspace" });
+  expect(within(card).queryByRole("button", { name: /Copy.*watch command/ })).not.toBeInTheDocument();
+  first.unmount();
+
+  routes({ "GET /api/sessions/s1": () => json(200, detail({ status: "done", tmux_session: "beacon-3f0c2a8e" })) });
+  renderWithProviders("/sessions/s1");
+  const ended = await screen.findByRole("region", { name: "Workspace" });
+  expect(within(ended).queryByRole("button", { name: /Copy.*attach command/ })).not.toBeInTheDocument();
+});
+
 test("a directory or commit with control characters is shown escaped and cannot be copied", async () => {
   routes({
     "GET /api/sessions/s1": () =>

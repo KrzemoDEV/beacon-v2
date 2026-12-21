@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from beacon import projects
+from beacon.agents.linking import tmux_session
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
 from beacon.api.schemas import (
@@ -41,11 +42,13 @@ from beacon.sessions.clauses import tally_sessions
 from beacon.sessions.service import (
     acknowledge_session,
     archive_session,
+    close_session,
     summarize,
     unarchive_session,
 )
 from beacon.sessions.views import (
     ArchiveResult,
+    CloseResult,
     EventPage,
     EventSummary,
     SessionDetail,
@@ -333,6 +336,7 @@ async def get_session(session_id: UrlText, db: Db, settings: SettingsDep) -> Ses
         recent_events=recent.events,
         event_count=event_count,
         turn_count=turn_count,
+        tmux_session=await tmux_session(db, session_id),
     )
 
 
@@ -391,6 +395,22 @@ async def archive(
     await db.commit()
     [summary] = await summarize(db, [archived.row], settings)
     return ArchiveResult(session=summary, kill=archived.kill, action_id=archived.action_id)
+
+
+@router.post("/{session_id}/close", response_model=CloseResult)
+async def close(
+    session_id: UrlText, db: Db, settings: SettingsDep, actor: HumanPrincipal
+) -> CloseResult:
+    """End an archived session Beacon started: its machine's agent stops it and removes its
+    tmux session (or kills its process), which frees the agent's slot for it. 409 when the
+    session is not archived or a human started it (nothing is sent). Otherwise it always
+    answers; ``kill`` says what happened on the machine (``sent``: a ``stop_session``
+    action, ``action_id``, is on its way). Closing twice is harmless: an agent that no
+    longer runs the session says so."""
+    closed = await close_session(db, actor, session_id, settings)
+    await db.commit()
+    [summary] = await summarize(db, [closed.row], settings)
+    return CloseResult(session=summary, kill=closed.kill, action_id=closed.action_id)
 
 
 @router.post("/{session_id}/unarchive", response_model=SessionSummary)

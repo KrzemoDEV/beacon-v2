@@ -25,7 +25,7 @@ from beacon.config import Settings
 from beacon.domain.agents import AgentActionKind
 from beacon.domain.status import WAITING_LOOKBACK, SessionStatus, WaitingFor, waiting_for
 from beacon.domain.tasks import AssignmentOutcome, TaskStatus
-from beacon.errors import Invalid, NotFound
+from beacon.errors import Conflict, Invalid, NotFound
 from beacon.models import AgentSession, Assignment, Event, Machine
 from beacon.realtime.bus import notify
 from beacon.sessions.views import KillOutcome, SessionSummary
@@ -33,6 +33,10 @@ from beacon.sessions.views import KillOutcome, SessionSummary
 # The tmux panes kill_session takes (TMUX_PANE: "%" and a number); anything
 # else the reporter sent is not sent on.
 TMUX_PANE = re.compile(r"%[0-9]{1,9}")
+
+# How long the agent lets a closed session leave on its own (``/exit``) before it kills
+# its tmux session or process: closing frees the machine's slot, so it does not wait long.
+CLOSE_GRACE_S = 3
 
 
 async def _waiting_for(
@@ -129,6 +133,13 @@ class Archived:
     action_id: str | None
 
 
+@dataclass(slots=True)
+class Closed:
+    row: AgentSession
+    kill: KillOutcome
+    action_id: str | None
+
+
 async def _release_leases(
     db: AsyncSession, actor: Principal, session_id: str, now: datetime, settings: Settings
 ) -> list[str]:
@@ -221,8 +232,20 @@ async def _kill(
     if isinstance(found, str):
         return found, None
     kind, params = found
+    return await _dispatch_end(db, actor, machine, kind, params, settings)
+
+
+async def _dispatch_end(
+    db: AsyncSession,
+    actor: Principal,
+    machine: Machine,
+    kind: AgentActionKind,
+    params: dict[str, Any],
+    settings: Settings,
+) -> tuple[KillOutcome, str | None]:
+    """Queue the action that ends a session; a refusal is an outcome, never raised."""
     try:
-        # A savepoint: a refusal must not take the archive down with it.
+        # A savepoint: a refusal must not take the caller's write down with it.
         async with db.begin_nested():
             action = await agent_dispatch.dispatch(
                 db, machine.machine_id, kind, params, actor=actor, settings=settings
@@ -272,6 +295,49 @@ async def archive_session(
     )
     await announce(db, row, settings)
     return Archived(row=row, kill=kill, action_id=action_id)
+
+
+async def close_session(
+    db: AsyncSession, actor: Principal, session_id: str, settings: Settings
+) -> Closed:
+    """End an archived session Beacon started on its machine: its agent stops it, and kills
+    its tmux session (or process) if it does not leave within ``CLOSE_GRACE_S``. That frees
+    the slot the agent counts it in. Conflict for a session that is not archived (archiving
+    ends it too) or that a human started (its agent only touches sessions it started).
+    The caller commits."""
+    row = await db.get(AgentSession, session_id, with_for_update=True, populate_existing=True)
+    if row is None:
+        raise NotFound("unknown session")
+    if row.archived_at is None:
+        raise Conflict("archive the session first")
+    if row.session_id not in await started_by_beacon(db, [row.session_id]):
+        raise Conflict("only a session Beacon started can be closed")
+    machine = await db.scalar(
+        select(Machine).where(Machine.name == row.machine, Machine.revoked_at.is_(None))
+    )
+    if machine is None:
+        kill: KillOutcome = "not_found"
+        action_id = None
+    else:
+        # Whatever the status says: it may not have heard the session end, and an agent that
+        # no longer runs the session answers "already exited" without touching anything.
+        kill, action_id = await _dispatch_end(
+            db,
+            actor,
+            machine,
+            AgentActionKind.STOP_SESSION,
+            {"session_id": row.session_id, "grace_s": CLOSE_GRACE_S},
+            settings,
+        )
+    audit.record(
+        db,
+        actor,
+        "session.close",
+        target=session_id,
+        payload={"kill": kill, "action_id": action_id},
+        detail=audit.detail(kill=kill, machine=row.machine),
+    )
+    return Closed(row=row, kill=kill, action_id=action_id)
 
 
 async def unarchive_session(

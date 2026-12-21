@@ -183,6 +183,15 @@ audit log as `session.archive` by `system`, with what happened on the machine (`
 it: the session may still run there. A newer event from an archived session that is not its end
 unarchives it.
 
+A session Beacon started that is still running on its machine after its archive (the agent was
+offline, say) keeps one of the machine's `max_concurrent` slots, and a new start there fails with
+`limit_reached`. **Close…** in the board's archived list (`POST /api/sessions/{id}/close`, signed-in
+person only) sends the agent a `stop_session` with a 3 s grace: it ends the session and removes its
+tmux session, or kills the process, which frees the slot. Only an archived session Beacon started
+can be closed (409 otherwise); the audit log has `session.close` with the same `kill=` outcome.
+A task whose new session was refused for that reason says so on its page: how many sessions run and
+what the machine allows.
+
 ## Logs
 
 Each service keeps its last 30 MB of log (three files of 10 MB), so a long-running host does not

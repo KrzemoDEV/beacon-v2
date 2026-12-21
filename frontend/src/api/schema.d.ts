@@ -1449,6 +1449,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{session_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close
+         * @description End an archived session Beacon started: its machine's agent stops it and removes its
+         *     tmux session (or kills its process), which frees the agent's slot for it. 409 when the
+         *     session is not archived or a human started it (nothing is sent). Otherwise it always
+         *     answers; ``kill`` says what happened on the machine (``sent``: a ``stop_session``
+         *     action, ``action_id``, is on its way). Closing twice is harmless: an agent that no
+         *     longer runs the session says so.
+         */
+        post: operations["close_api_sessions__session_id__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{session_id}/events": {
         parameters: {
             query?: never;
@@ -2602,6 +2627,17 @@ export interface components {
             source_id: string;
             /** Visibility */
             visibility: string | null;
+        };
+        /** CloseResult */
+        CloseResult: {
+            /** Action Id */
+            action_id: string | null;
+            /**
+             * Kill
+             * @enum {string}
+             */
+            kill: "sent" | "not_found" | "agent_offline" | "already_ended" | "unsupported" | "skipped";
+            session: components["schemas"]["SessionSummary"];
         };
         /**
          * CommentAuthor
@@ -4387,6 +4423,8 @@ export interface components {
             /** Started By Beacon */
             started_by_beacon: boolean;
             status: components["schemas"]["SessionStatus"];
+            /** Tmux Session */
+            tmux_session: string | null;
             /** Tool */
             tool: string;
             /** Turn Count */
@@ -7757,6 +7795,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArchiveResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_api_sessions__session_id__close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloseResult"];
                 };
             };
             /** @description Validation Error */

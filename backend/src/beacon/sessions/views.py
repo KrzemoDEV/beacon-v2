@@ -157,8 +157,18 @@ class ArchiveResult(BaseModel):
     action_id: str | None
 
 
+class CloseResult(BaseModel):
+    session: SessionSummary
+    # What was done on the session's machine; never "skipped" or "already_ended".
+    kill: KillOutcome
+    action_id: str | None
+
+
 class SessionDetail(SessionSummary):
     recent_events: list[EventSummary]
     # True totals: ``recent_events`` is only the newest few.
     event_count: int
     turn_count: int
+    # The tmux session of a session Beacon started in a terminal, for ``tmux attach`` on its
+    # machine; None for a headless run or a session a person started.
+    tmux_session: str | None

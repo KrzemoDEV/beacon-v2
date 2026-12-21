@@ -44,6 +44,7 @@ export function sessionDetail(overrides: Partial<SessionDetail> = {}): SessionDe
     recent_events: [],
     event_count: 0,
     turn_count: 0,
+    tmux_session: null,
     ...overrides,
   };
 }

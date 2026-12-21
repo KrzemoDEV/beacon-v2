@@ -206,6 +206,15 @@ export function useArchiveSession() {
   });
 }
 
+/** Close an archived session on its machine; the result's `kill` says what the machine was asked. */
+export function useCloseSession() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) => sessionsApi.close(sessionId),
+    onSuccess: (result) => afterArchiveChange(queryClient, result.session),
+  });
+}
+
 export function useUnarchiveSession() {
   const queryClient = useQueryClient();
   return useMutation({

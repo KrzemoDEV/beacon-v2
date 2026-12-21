@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.agents.linking import tmux_session
 from beacon.auth.principals import OWNER
 from beacon.config import Settings
 from beacon.domain.status import SessionStatus
@@ -18,7 +19,7 @@ from beacon.domain.tasks import TaskStatus
 from beacon.errors import Conflict
 from beacon.ids import new_id
 from beacon.models import AgentAction, AgentConnection, Machine
-from beacon.sessions.service import Archived, archive_session
+from beacon.sessions.service import Archived, Closed, archive_session, close_session
 from beacon.sessions.sweep import ArchiveReport, sweep_sessions
 from beacon.worker.registry import handlers, schedule
 from tests.board_helpers import (
@@ -83,7 +84,12 @@ def add_agent(
     return machine_id
 
 
-def started_by_beacon(settings: Settings, machine_id: str, session_id: str = SESSION) -> None:
+def started_by_beacon(
+    settings: Settings,
+    machine_id: str,
+    session_id: str = SESSION,
+    result: dict[str, Any] | None = None,
+) -> None:
     async def go(db: AsyncSession) -> None:
         at = now()
         db.add(
@@ -97,6 +103,7 @@ def started_by_beacon(settings: Settings, machine_id: str, session_id: str = SES
                 actor_kind="human",
                 actor_id="owner",
                 state="succeeded",
+                result=result,
                 created_at=at,
                 expires_at=at + timedelta(seconds=60),
             )
@@ -118,6 +125,13 @@ def where_it_runs(settings: Settings, *, pid: int | None, tmux_target: str | Non
 def archive(settings: Settings, session_id: str = SESSION) -> Archived:
     async def go(db: AsyncSession) -> Archived:
         return await archive_session(db, OWNER, session_id, settings)
+
+    return run_db(settings, go)
+
+
+def close(settings: Settings, session_id: str = SESSION) -> Closed:
+    async def go(db: AsyncSession) -> Closed:
+        return await close_session(db, OWNER, session_id, settings)
 
     return run_db(settings, go)
 
@@ -298,6 +312,116 @@ def test_an_ended_session_is_not_stopped(agent_on: Settings) -> None:
     where_it_runs(agent_on, pid=4242, tmux_target="%7")
     assert archive(agent_on).kill == "already_ended"
     assert actions(agent_on) == []
+
+
+# --- attaching to it ------------------------------------------------------------------------
+
+
+def terminal_of(settings: Settings) -> str | None:
+    async def go(db: AsyncSession) -> str | None:
+        return await tmux_session(db, SESSION)
+
+    return run_db(settings, go)
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        ({"mode": "interactive", "tmux_session": "beacon-3f0c2a8e"}, "beacon-3f0c2a8e"),
+        ({"mode": "headless"}, None),  # no terminal to attach to
+        (None, None),
+        # The agent's text ends up in a command a person pastes: only its own shape passes.
+        ({"tmux_session": "beacon-3f0c2a8e; rm -rf ~"}, None),
+        ({"tmux_session": "main"}, None),
+    ],
+)
+def test_the_terminal_of_a_session_beacon_started(
+    agent_on: Settings, result: dict[str, Any] | None, expected: str | None
+) -> None:
+    machine_id = add_agent(agent_on)
+    add_session(agent_on, SESSION)
+    started_by_beacon(agent_on, machine_id, result=result)
+    assert terminal_of(agent_on) == expected
+
+
+def test_a_session_a_human_started_has_no_terminal_to_attach_to(agent_on: Settings) -> None:
+    add_agent(agent_on)
+    add_session(agent_on, SESSION)
+    where_it_runs(agent_on, pid=4242, tmux_target="%7")
+    assert terminal_of(agent_on) is None
+
+
+# --- closing an archived session ----------------------------------------------------------
+
+
+def test_closing_an_archived_beacon_session_stops_it_on_its_machine(agent_on: Settings) -> None:
+    machine_id = add_agent(agent_on)
+    add_session(agent_on, SESSION)
+    started_by_beacon(agent_on, machine_id)
+    archive(agent_on)
+    # Archiving sent its own stop; closing sends another, short one.
+    assert [a.kind for a in actions(agent_on)] == ["stop_session"]
+
+    closed = close(agent_on)
+
+    assert closed.kill == "sent" and closed.action_id is not None
+    stops = actions(agent_on)
+    assert [a.kind for a in stops] == ["stop_session", "stop_session"]
+    assert stops[-1].params == {"session_id": SESSION, "grace_s": 3}
+    [audit] = fetch(agent_on, "SELECT detail FROM audit WHERE action = 'session.close'")
+    assert audit.detail == "kill=sent machine=mac-mini"
+
+
+def test_closing_is_sent_even_when_the_session_looks_ended(agent_on: Settings) -> None:
+    # The agent may still run a session whose end Beacon never heard: it decides.
+    machine_id = add_agent(agent_on)
+    add_session(agent_on, SESSION, status=SessionStatus.DONE)
+    started_by_beacon(agent_on, machine_id)
+    archive(agent_on)
+    assert actions(agent_on) == []
+
+    assert close(agent_on).kill == "sent"
+    assert [a.kind for a in actions(agent_on)] == ["stop_session"]
+
+
+def test_closing_needs_an_agent_that_is_connected(agent_on: Settings) -> None:
+    machine_id = add_agent(agent_on, connected=False)
+    add_session(agent_on, SESSION)
+    started_by_beacon(agent_on, machine_id)
+    archive(agent_on)
+    assert close(agent_on).kill == "agent_offline"
+    assert actions(agent_on) == []
+
+
+def test_only_an_archived_session_can_be_closed(agent_on: Settings) -> None:
+    machine_id = add_agent(agent_on)
+    add_session(agent_on, SESSION)
+    started_by_beacon(agent_on, machine_id)
+    with pytest.raises(Conflict, match="archive"):
+        close(agent_on)
+    assert actions(agent_on) == []
+
+
+def test_a_session_a_human_started_cannot_be_closed(agent_on: Settings) -> None:
+    add_agent(agent_on)
+    add_session(agent_on, SESSION)
+    where_it_runs(agent_on, pid=4242, tmux_target="%7")
+    archive(agent_on)
+    killed = len(actions(agent_on))
+    with pytest.raises(Conflict, match="Beacon started"):
+        close(agent_on)
+    assert len(actions(agent_on)) == killed
+
+
+def test_the_panel_answers_a_close(user_client: TestClient) -> None:
+    post_event(user_client)
+    assert user_client.post("/api/sessions/session-1/close").status_code == 409
+    assert user_client.post("/api/sessions/nope/close").status_code == 404
+    user_client.post("/api/sessions/session-1/archive")
+    # Archived, but nothing Beacon started.
+    assert user_client.post("/api/sessions/session-1/close").status_code == 409
+    user_client.post("/api/auth/logout")
+    assert user_client.post("/api/sessions/session-1/close").status_code == 401
 
 
 # --- the sweep ------------------------------------------------------------------------------

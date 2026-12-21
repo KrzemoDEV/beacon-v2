@@ -26,6 +26,7 @@ event links, and only an open start, so a repeated event links nothing twice.
 The task itself never changes on a failure: it is still queued.
 """
 
+import re
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import cast
@@ -49,6 +50,23 @@ from beacon.worker.registry import JobContext, periodic
 
 # Per sweep run; the rest waits for the next one.
 BATCH = 200
+
+
+# The agent's ``limit_reached`` message, which carries two numbers and nothing else.
+LIMIT_REACHED = re.compile(r"(\d{1,4}) sessions are running; this machine allows (\d{1,4})")
+
+
+def start_failure(row: AgentAction) -> str:
+    """Beacon's sentence for a start the agent refused or failed: the error code and, for a
+    full machine, its two numbers, rebuilt from the agent's message. The rest of the
+    agent's message is its own text and is never copied."""
+    code = row.error_code or row.state
+    reason = f"the agent did not start the session ({code})"
+    if code == "limit_reached":
+        found = LIMIT_REACHED.fullmatch(row.error_message or "")
+        if found is not None:
+            reason += f": {found[1]} sessions are running; this machine allows {found[2]}"
+    return reason
 
 
 # Neither linked nor failed yet.
@@ -172,9 +190,7 @@ async def on_action_final(db: AsyncSession, row: AgentAction) -> None:
         return
     if start.linked_at is not None or start.failed_at is not None:
         return
-    # The error code only: the agent's message is its own text.
-    reason = f"the agent did not start the session ({row.error_code or row.state})"
-    await _fail(db, start, TaskStartOutcome.START_FAILED, reason, utcnow())
+    await _fail(db, start, TaskStartOutcome.START_FAILED, start_failure(row), utcnow())
 
 
 async def fail_overdue(db: AsyncSession, now: datetime, *, settings: Settings) -> int:

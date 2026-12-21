@@ -115,6 +115,15 @@ for the machine, the proposal fails with "no machine agent connected" and nothin
 | `stop_session` | `session_id`, `grace_s` (0-30, default 10) | Headless: SIGINT to the run's group, SIGTERM after `grace_s`, SIGKILL 5 s later (Windows: Ctrl-Break, then terminate). Interactive: Escape, `/exit` and Enter, then `kill-session` after `grace_s`. |
 | `kill_session` | `session_id`, `started_before` (the session's last event), `tmux_target` (a pane id, `%12`) and/or `pid`, `grace_s` (0-30, default 10) | For a session a human started, when Beacon archives it (a session the agent started is stopped as `stop_session` would). Pane (macOS, Linux; the user's default tmux server): a claude or omp must run in it; Escape, `/exit` and Enter, then `kill-pane` if it is still there after `grace_s`. Otherwise the process: it must run claude or omp in a folder under `allowed_roots` (on Windows, where the folder cannot be read, it must be the configured `claude_path`/`omp_path` itself); SIGTERM to that process only, SIGKILL after `grace_s`. The process (or the agent in the pane) must have started before `started_before` (60 s of clock skew allowed), so a reused pid or pane is left alone. Anything else is `not_allowed`; a pane or process that is gone is `already_exited`. The reporter sends the pane and the pid with every event. |
 
+**Watching a session.** The browser has no terminal into a machine: Beacon holds no shell
+credential for any host and the agent runs only the closed set of actions above, so nothing relays
+a terminal. A session Beacon started in tmux (`tmux_session` on `GET /api/sessions/{id}`, the
+agent's `beacon-<first 8 of the id>`, kept only in that shape because it ends up in a pasted
+command) shows two commands in the session page's Workspace card, to run on that machine:
+`tmux attach -r -t <name>` to watch read-only and `tmux attach -t <name>` to join and type. They
+leave out `-L`: an agent configured with `tmux_socket` needs it added by hand. A headless run, a
+session a person started and one that has ended show none.
+
 Prompts and typed text are at most 10,000 characters and may not hold control characters other
 than tab, newline and carriage return. A tool rule or model may not start with `-`. Beacon refuses
 such parameters at dispatch (422) and the agent refuses them again. `bypassPermissions` (or any

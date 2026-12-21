@@ -1607,6 +1607,43 @@
         "title": "ChunkSummary",
         "type": "object"
       },
+      "CloseResult": {
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Id"
+          },
+          "kill": {
+            "enum": [
+              "sent",
+              "not_found",
+              "agent_offline",
+              "already_ended",
+              "unsupported",
+              "skipped"
+            ],
+            "title": "Kill",
+            "type": "string"
+          },
+          "session": {
+            "$ref": "#/components/schemas/SessionSummary"
+          }
+        },
+        "required": [
+          "session",
+          "kill",
+          "action_id"
+        ],
+        "title": "CloseResult",
+        "type": "object"
+      },
       "CommentAuthor": {
         "enum": [
           "human",
@@ -7513,6 +7550,17 @@
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
           },
+          "tmux_session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tmux Session"
+          },
           "tool": {
             "title": "Tool",
             "type": "string"
@@ -7566,7 +7614,8 @@
           "archived_by",
           "recent_events",
           "event_count",
-          "turn_count"
+          "turn_count",
+          "tmux_session"
         ],
         "title": "SessionDetail",
         "type": "object"
@@ -14987,6 +15036,49 @@
           }
         },
         "summary": "Archive",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{session_id}/close": {
+      "post": {
+        "description": "End an archived session Beacon started: its machine's agent stops it and removes its\ntmux session (or kills its process), which frees the agent's slot for it. 409 when the\nsession is not archived or a human started it (nothing is sent). Otherwise it always\nanswers; ``kill`` says what happened on the machine (``sent``: a ``stop_session``\naction, ``action_id``, is on its way). Closing twice is harmless: an agent that no\nlonger runs the session says so.",
+        "operationId": "close_api_sessions__session_id__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloseResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Close",
         "tags": [
           "sessions"
         ]

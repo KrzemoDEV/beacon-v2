@@ -6,6 +6,7 @@ import { FactList, FactRow, SectionHeader } from "../ui";
 import { SessionSection } from "./SessionSection";
 import { Fragment } from "react";
 import { SafeCopyButton, hasControlChars, readable } from "../SafeCopy";
+import { CopyButton } from "../CopyButton";
 
 /** A commit is shown by its first characters, as git does; the copy takes it whole. */
 const SHORT_SHA = 10;
@@ -28,7 +29,9 @@ function BreakablePath({ path }: { path: string }) {
 /**
  * Where the session works: the project, the directory and the git state its hooks reported, the
  * tool, who started it and its ID. Paths, commits and the ID have a Copy button: they are pasted
- * into a terminal or an agent's chat.
+ * into a terminal or an agent's chat. A session Beacon started in a terminal also gets the tmux
+ * commands that watch (read-only) or join it, to run on its machine: the browser has no terminal
+ * of its own, since Beacon holds no shell on any machine.
  */
 export function Workspace({
   session: s,
@@ -74,6 +77,22 @@ export function Workspace({
             value={<span title={readable(s.git_head)}>{hasControlChars(s.git_head) ? readable(s.git_head) : s.git_head.slice(0, SHORT_SHA)}</span>}
             action={<SafeCopyButton value={s.git_head} what="commit hash" />}
           />
+        )}
+        {s.tmux_session && s.status !== "done" && (
+          <>
+            <FactRow
+              label="Watch"
+              mono
+              value={`tmux attach -r -t ${s.tmux_session}`}
+              action={<CopyButton value={`tmux attach -r -t ${s.tmux_session}`} what="watch command" />}
+            />
+            <FactRow
+              label="Attach"
+              mono
+              value={`tmux attach -t ${s.tmux_session}`}
+              action={<CopyButton value={`tmux attach -t ${s.tmux_session}`} what="attach command" />}
+            />
+          </>
         )}
         <FactRow label="Tool" value={s.tool} />
         <FactRow

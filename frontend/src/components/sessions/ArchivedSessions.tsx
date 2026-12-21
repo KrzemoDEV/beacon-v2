@@ -3,11 +3,13 @@ import { ago } from "../../sessions";
 import { useArchivedSessions, useUnarchiveSession } from "../../sessionQueries";
 import { PageError } from "../shell";
 import { Button, Card, EmptyState, Skeleton, StatusPill } from "../ui";
+import { CloseSessionButton } from "./CloseSessionButton";
 import { sessionPath, whereLabel } from "./SessionBits";
 
 /**
  * The archived sessions (the board's "Show archived"): where each ran, when it last reported, a
- * link to its page and Unarchive. Archived sessions are in no other list nor count.
+ * link to its page, Unarchive, and Close for one Beacon started that may still run on its machine.
+ * Archived sessions are in no other list nor count.
  */
 export function ArchivedSessions({ now }: { now: number }) {
   const query = useArchivedSessions(true);
@@ -40,6 +42,9 @@ export function ArchivedSessions({ now }: { now: number }) {
               <Link to={sessionPath(s.session_id)}>{whereLabel(s)}</Link>
               <StatusPill tone={s.status} />
               <span>seen {ago(s.last_event_received_at, now)} ago</span>
+              {s.started_by_beacon && s.status !== "done" && (
+                <CloseSessionButton sessionId={s.session_id} name={whereLabel(s)} />
+              )}
               <Button
                 size="sm"
                 loading={

@@ -7,6 +7,7 @@ export type EventPage = components["schemas"]["EventPage"];
 export type ReplyBlocked = NonNullable<components["schemas"]["SessionDetail"]["reply_blocked"]>;
 export type ArchiveResult = components["schemas"]["ArchiveResult"];
 export type KillOutcome = NonNullable<ArchiveResult["kill"]>;
+export type CloseResult = components["schemas"]["CloseResult"];
 
 /** What the server filters the list by, before its cap; both together when both are given. */
 export type SessionFilter = { status?: SessionStatus; machine?: string };
@@ -30,6 +31,11 @@ export const sessionsApi = {
    * agent is asked to end it. Always archives; `kill` says what happened on the machine.
    */
   archive: (sessionId: string) => request<ArchiveResult>(`${session(sessionId)}/archive`, { method: "POST" }),
+  /**
+   * End an archived session Beacon started: its machine's agent stops it and removes its terminal
+   * (tmux session). 409 for a session that is not archived or that a person started.
+   */
+  close: (sessionId: string) => request<CloseResult>(`${session(sessionId)}/close`, { method: "POST" }),
   unarchive: (sessionId: string) =>
     request<SessionSummary>(`${session(sessionId)}/unarchive`, { method: "POST" }),
   /**
