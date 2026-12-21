@@ -15,6 +15,7 @@ from datetime import datetime
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from beacon.ai import roles
 from beacon.ai.client import AiClient
 from beacon.ai.endpoints import ENDPOINT_LABELS, OPENROUTER, EndpointName
 from beacon.api.deps import CurrentUser, Db, SettingsDep
@@ -65,6 +66,8 @@ class AiStatus(BaseModel):
     checked_at: datetime | None = None
     default_model: str | None = None
     fast_model: str | None = None
+    # The spec_generator role's model: what the spec panel offers first.
+    spec_model: str | None = None
     embed_model: str | None = None
     # The per-conversation switch (BEACON_AI_MODELS), default first.
     models: list[str] = []
@@ -128,8 +131,9 @@ async def ai_status(
         checked_at=reach.checked_at,
         endpoints=list(checked),
         model_endpoints=settings.ai_model_endpoints,
-        default_model=settings.ai_model,
+        default_model=await roles.orchestrator_model(db, settings),
         fast_model=settings.ai_fast,
+        spec_model=await roles.model_for_role(db, settings, roles.SPEC_GENERATOR),
         embed_model=settings.ai_embed_model,
         models=settings.ai_model_list,
         model_descriptions=settings.ai_model_descriptions,

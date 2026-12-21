@@ -26,9 +26,10 @@ const AuditView = lazyPage(async () => {
   return module.AuditView;
 });
 const IntegrationsPanel = lazyPage(() => import("./views/SettingsView").then((module) => module.IntegrationsPanel));
+const AiRolesPanel = lazyPage(() => import("./views/AiRolesPanel").then((module) => module.AiRolesPanel));
 const ActionPoliciesPanel = lazyPage(() => import("./views/ActionPoliciesPanel").then((module) => module.ActionPoliciesPanel));
 const SettingsView = lazyPage(async () => {
-  const [module] = await Promise.all([import("./views/SettingsView"), IntegrationsPanel.preload(), ActionPoliciesPanel.preload()]);
+  const [module] = await Promise.all([import("./views/SettingsView"), IntegrationsPanel.preload(), ActionPoliciesPanel.preload(), AiRolesPanel.preload()]);
   return module.SettingsView;
 });
 
@@ -104,6 +105,7 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
               children: [
                 { index: true, element: <IntegrationsPanel /> },
                 { path: "actions", element: <ActionPoliciesPanel /> },
+                { path: "ai", element: <AiRolesPanel /> },
               ],
             },
             // A page the person did not ask for: focus goes to its title.

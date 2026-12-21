@@ -22,6 +22,8 @@ Their messages are safe to show the operator: a sentence of ours or the
 endpoint's own error text, never the key.
 """
 
+import copy
+
 import httpx2
 from openai import AsyncOpenAI
 
@@ -63,6 +65,19 @@ class ReviewModelClient:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._client: AsyncOpenAI | None = None
+        # The model of the reviewer role, when the operator chose one.
+        self._model: str | None = None
+
+    def using(self, model: str | None) -> "ReviewModelClient":
+        """This client, asking ``model`` (the reviewer role's) instead of
+        ``BEACON_REVIEW_AI_MODEL``. Shares the HTTP client, which is closed once."""
+        if model is None or model == self.settings.review_ai_model:
+            return self
+        if self.settings.review_ai_base_url is not None:
+            self.sdk()  # build it before the copy, so both share one
+        other = copy.copy(self)
+        other._model = model
+        return other
 
     @property
     def configured(self) -> bool:
@@ -102,7 +117,7 @@ class ReviewModelClient:
                 request, answered nothing, or ran out of ``max_tokens``.
         """
         sdk = self.sdk()
-        model = self.settings.review_ai_model
+        model = self._model or self.settings.review_ai_model
         # The settings refuse a base URL without a model name.
         assert model is not None
         try:

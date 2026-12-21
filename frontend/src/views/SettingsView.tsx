@@ -4,7 +4,7 @@ import { AiStatusCard, aiFailing } from "../components/settings/AiStatusCard";
 import { KbStatusCard, kbFailing } from "../components/settings/KbStatusCard";
 import { LlmStatusCard, llmFailing } from "../components/settings/LlmStatusCard";
 import { UnderlineTabs, type UnderlineItem } from "../components/ui";
-import { useAiStatus, useActionPolicies } from "../chat";
+import { useAiStatus, useActionPolicies, useAiRoles } from "../chat";
 import { useKbStatus } from "../kb";
 import { useLlmStatus } from "../llm";
 import { useIsMobile } from "../useIsMobile";
@@ -13,20 +13,23 @@ import { useIsMobile } from "../useIsMobile";
 const INTEGRATIONS = 3;
 
 /**
- * Settings: two tabs, each its own route (`/settings` Integrations, `/settings/actions` Actions).
+ * Settings: three tabs, each its own route (`/settings` Integrations, `/settings/actions` Actions, `/settings/ai` AI).
  * The page's `h1` is the shell's.
  */
 export function SettingsView() {
   const phone = useIsMobile();
   const policies = useActionPolicies();
   const onActions = useMatch("/settings/actions") !== null;
+  const onAi = useMatch("/settings/ai") !== null;
+  const roles = useAiRoles();
   const items: UnderlineItem[] = [
     { key: "integrations", to: "/settings", label: "Integrations", count: INTEGRATIONS },
     { key: "actions", to: "/settings/actions", label: "Actions", count: policies.data?.length },
+    { key: "ai", to: "/settings/ai", label: "AI", count: roles.data?.roles.length },
   ];
   return (
     <section className="settings-page">
-      <UnderlineTabs label="Settings sections" items={items} current={onActions ? "actions" : "integrations"} phone={phone} />
+      <UnderlineTabs label="Settings sections" items={items} current={onActions ? "actions" : onAi ? "ai" : "integrations"} phone={phone} />
       <Outlet />
     </section>
   );
