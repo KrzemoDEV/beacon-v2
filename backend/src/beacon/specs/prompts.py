@@ -50,8 +50,13 @@ from beacon.specs.service import AI_OFF
 from beacon.specs.tiers import COMPLEXITIES, Complexity
 
 # The answer gets at most this many tokens, and at most this share of the
-# context: a spec is a page or two, not an essay.
-MAX_ANSWER_TOKENS: Final = 4096
+# context. A spec is a page or two (about 3000 tokens), but a model that
+# thinks first spends its thinking from the same allowance (as the review
+# model's BEACON_REVIEW_AI_ANSWER_TOKENS).
+MAX_ANSWER_TOKENS: Final = 12288
+# Asked of an OpenRouter model: without it a model now and then thought past
+# MAX_ANSWER_TOKENS and left nothing for the answer.
+REASONING_EFFORT: Final = "low"
 ANSWER_SHARE_OF_CONTEXT: Final = 4
 # The fence's two markers, the notes' heading, two messages' framing.
 FRAMING_TOKENS: Final = 64
@@ -189,6 +194,7 @@ async def ask(
                 timeout_seconds=timeout_seconds,
                 max_tokens=max_tokens,
                 caller=CALLER_SPEC,
+                reasoning_effort=REASONING_EFFORT,
             ),
             timeout=timeout_seconds + SECOND_CLOCK_SECONDS,
         )

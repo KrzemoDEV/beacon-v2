@@ -110,7 +110,7 @@ model is told the repository was not read and why (so it asks in its open questi
 guessing). That is never a failure.
 
 **What fits.** The model's context is `BEACON_AI_CONTEXT_TOKENS` (`BEACON_AI_FAST_CONTEXT_TOKENS`
-for the fast model), less the answer's room (a quarter of it, at most 4,096 tokens) and the
+for the fast model), less the answer's room (a quarter of it, at most 12,288 tokens, since a model that thinks first spends its thinking from it; an OpenRouter model is asked for low reasoning effort) and the
 prompt's fixed part, at 3 characters a token. The task always goes; if it alone does not fit, the
 spec fails. The rest is added in this order while it fits, so the end of the list is cut first:
 
