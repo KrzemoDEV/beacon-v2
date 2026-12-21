@@ -625,6 +625,13 @@
             ],
             "title": "Model"
           },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
           "orchestrator": {
             "title": "Orchestrator",
             "type": "boolean"
@@ -648,6 +655,7 @@
           "orchestrator",
           "model",
           "effective_model",
+          "models",
           "updated_at"
         ],
         "title": "AiRoleOut",
@@ -814,6 +822,14 @@
               }
             ],
             "title": "Spec Model"
+          },
+          "spec_models": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Spec Models",
+            "type": "array"
           },
           "tier_models": {
             "$ref": "#/components/schemas/TierModels"
