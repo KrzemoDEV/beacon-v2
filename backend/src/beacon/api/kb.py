@@ -3,6 +3,8 @@
 * ``GET /kb/status``: is the KB link on, and how did the last poll go.
 * ``GET /kb/validate?path=``: what the KB has at a path, before it is saved
   as a project's ``kb_path``.
+* ``GET /kb/mcp-setup``: the commands that connect a machine's agents to the
+  KB's own MCP server (null when ``BEACON_KB_MCP_URL`` is unset).
 * ``GET /projects/{slug}/decisions/{seq}/adr-preview``: the ADR page that
   accepting a decision would create (the accept dialog shows it).
 * ``POST /kb/adr-requests/{id}/retry``: try a failed ADR page again.
@@ -27,6 +29,7 @@ from beacon.clock import utcnow
 from beacon.errors import BadGateway, Conflict, NotFound
 from beacon.kb import adr, jobs, knowledge, link, panel_url, resolve, writes
 from beacon.kb.base import KbError, KnowledgeBase, modified_at
+from beacon.kb.mcp_setup import KbMcpSetup, kb_mcp_setup
 from beacon.ledger import queries
 from beacon.models import KbAdrRequest, KbPage, KbSyncState, KbWrite
 
@@ -73,6 +76,12 @@ async def kb_status(db: Db, settings: SettingsDep, kb: Kb) -> KbStatus:
         pages_total=state.pages_total if state else 0,
         pages_indexed=state.pages_indexed if state else 0,
     )
+
+
+@router.get("/kb/mcp-setup", response_model=KbMcpSetup | None)
+async def mcp_setup(settings: SettingsDep) -> KbMcpSetup | None:
+    """For the Machines page: commands only, the token stays in 1Password."""
+    return kb_mcp_setup(settings)
 
 
 class PathCheckOut(BaseModel):

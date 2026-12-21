@@ -1146,10 +1146,14 @@ Everything is off until `BEACON_KB_URL` is set, and Beacon writes nothing until
 |---|---|---|
 | `BEACON_KB_URL` | unset (off) | Where Beacon lists and reads pages: `http://kb.example:3000/.fs` or `file:///kb`. |
 | `BEACON_KB_WRITE_URL` | unset (read-only) | Where it writes (normally the same as `BEACON_KB_URL`). |
+| `BEACON_KB_TOKEN` | unset | Bearer token for a SilverBullet that requires a login (`SB_AUTH_TOKEN` or an account's API token), sent to both. |
 | `BEACON_KB_BROWSE_URL` | unset | The KB's web UI, so the panel can link to pages (`https://kb.example`). |
 | `BEACON_KB_SEARCH_URL` | unset | A semantic search API (`GET /search?q=&n=`); offers agents the MCP tool `kb_search`. |
 | `BEACON_KB_SEARCH_TOKEN` | unset | Its bearer token. |
 | `BEACON_KB_POINTERS_ENABLED` | `false` | Add "Project knowledge" (accepted ADRs, canonical pages) to the `SessionStart` hook answer. |
+| `BEACON_KB_MCP_URL` | unset | The KB's own MCP server; the Machines page shows the commands that add it to omp and Claude Code. |
+| `BEACON_KB_MCP_NAME` | `kb` | Its name in the agents' MCP configuration. |
+| `BEACON_KB_MCP_TOKEN_REF` | unset | A 1Password reference (`op://vault/item/field`) the commands read its token from. Not the token. |
 | `TZ` | `UTC` | Where a daily log's day starts and ends. |
 
 Then set a project's **KB path** (for example `projects/demo`) on its Overview tab; **Check**

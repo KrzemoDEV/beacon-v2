@@ -1,6 +1,5 @@
 """Machines: enrollment from the panel, redemption from the machine, revocation."""
 
-import re
 from datetime import datetime, timedelta
 from typing import Annotated
 
@@ -20,7 +19,7 @@ from beacon.api.params import UrlText
 from beacon.api.schemas import StatusCounts
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
-from beacon.config import Settings
+from beacon.config import SHELL_SAFE_URL, Settings
 from beacon.errors import Invalid
 from beacon.ids import new_id
 from beacon.ingest.redaction import optional_line
@@ -33,17 +32,10 @@ from beacon.sessions.clauses import tally_sessions
 panel = APIRouter(tags=["machines"], dependencies=[CurrentUser])
 public = APIRouter(tags=["machines"])
 
-# What a base URL may look like before it is pasted into a shell command.
-# Deliberately strict: no quotes, spaces or `$`, so the generated command and
-# install script cannot be turned into a different command.
-SAFE_URL = re.compile(
-    r"https?://(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?(?:/[A-Za-z0-9._~\-/]*)?"
-)
-
 
 def base_url(request: Request, settings: Settings) -> str:
     url = (settings.public_url or str(request.base_url)).rstrip("/")
-    if not SAFE_URL.fullmatch(url):
+    if not SHELL_SAFE_URL.fullmatch(url):
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             f"cannot build an install command for {url!r}; set BEACON_PUBLIC_URL",
@@ -204,7 +196,7 @@ async def create_enrollment(
     # An address the user typed is checked like any other before it is pasted
     # into a shell command; the default (BEACON_PUBLIC_URL or the request's) is
     # only built when it is needed.
-    if custom and not SAFE_URL.fullmatch(custom):
+    if custom and not SHELL_SAFE_URL.fullmatch(custom):
         raise Invalid("not a usable address: use http(s)://host[:port][/path], no spaces or quotes")
     url = custom or base_url(request, settings)
     now = utcnow()

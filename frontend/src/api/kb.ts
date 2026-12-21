@@ -3,6 +3,7 @@ import type { components } from "./schema";
 
 // Types generated from the backend's OpenAPI schema (`npm run api:types`).
 export type KbStatus = components["schemas"]["KbStatus"];
+export type KbMcpSetup = components["schemas"]["KbMcpSetup"];
 export type PathCheck = components["schemas"]["PathCheckOut"];
 export type ProjectKb = components["schemas"]["ProjectKb"];
 export type KbPage = components["schemas"]["KbPageOut"];
@@ -35,6 +36,8 @@ export interface MemoryQuery {
 
 export const kbApi = {
   status: () => request<KbStatus>("/api/kb/status"),
+  // null when the KB has no MCP server configured (BEACON_KB_MCP_URL).
+  mcpSetup: () => request<KbMcpSetup | null>("/api/kb/mcp-setup"),
   // `slug`: the project being edited, so its own current path is no overlap.
   validate: (path: string, slug?: string) => {
     const query = new URLSearchParams({ path });

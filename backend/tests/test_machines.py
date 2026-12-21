@@ -11,8 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import machines
-from beacon.api.machines import SAFE_URL
-from beacon.config import Settings
+from beacon.config import SHELL_SAFE_URL, Settings
 from beacon.domain.status import SessionStatus
 from beacon.main import create_app
 from beacon.models import AgentSession, Enrollment, Machine
@@ -264,7 +263,7 @@ def test_a_bracketed_ipv6_host_is_a_safe_url(settings: Settings, url: str) -> No
     ],
 )
 def test_url_with_shell_metacharacters_is_refused(url: str) -> None:
-    assert SAFE_URL.fullmatch(url) is None
+    assert SHELL_SAFE_URL.fullmatch(url) is None
 
 
 def test_a_lost_enrollment_race_is_a_409_and_keeps_the_token(

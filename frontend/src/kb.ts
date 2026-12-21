@@ -12,6 +12,11 @@ export function useKbStatus() {
   return useQuery({ queryKey: kbStatusKey, queryFn: kbApi.status });
 }
 
+/** The Machines page's commands for the KB's own MCP server; it changes only with the server's settings. */
+export function useKbMcpSetup() {
+  return useQuery({ queryKey: ["kb", "mcp-setup"], queryFn: kbApi.mcpSetup, staleTime: Infinity });
+}
+
 export const projectKnowledgeKey = (slug: string) => ["kb", "knowledge", slug] as const;
 export const knowledgePageKey = (slug: string, path: string) =>
   ["kb", "knowledge", slug, "page", path] as const;

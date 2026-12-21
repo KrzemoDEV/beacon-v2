@@ -306,6 +306,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kb/mcp-setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mcp Setup
+         * @description For the Machines page: commands only, the token stays in 1Password.
+         */
+        get: operations["mcp_setup_api_kb_mcp_setup_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/kb/status": {
         parameters: {
             query?: never;
@@ -3467,6 +3487,17 @@ export interface components {
             sessions: components["schemas"]["SessionsOut"];
             tasks: components["schemas"]["TasksOut"];
         };
+        /** KbMcpSetup */
+        KbMcpSetup: {
+            /** Commands */
+            commands: components["schemas"]["McpCommand"][];
+            /** Name */
+            name: string;
+            /** Token Ref */
+            token_ref: string | null;
+            /** Url */
+            url: string;
+        };
         /** KbPageOut */
         KbPageOut: {
             /** Adr Number */
@@ -3848,6 +3879,18 @@ export interface components {
             sessions: components["schemas"]["SessionCounts"];
             /** Tools */
             tools: string[];
+        };
+        /** McpCommand */
+        McpCommand: {
+            /**
+             * Client
+             * @enum {string}
+             */
+            client: "token" | "omp" | "claude-code";
+            /** Command */
+            command: string;
+            /** Label */
+            label: string;
         };
         /** MemoryCountOut */
         MemoryCountOut: {
@@ -5847,6 +5890,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mcp_setup_api_kb_mcp_setup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbMcpSetup"] | null;
                 };
             };
         };

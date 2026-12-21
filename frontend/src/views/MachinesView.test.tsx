@@ -575,3 +575,40 @@ describe("the ⋯ menu", () => {
     expect(await screen.findByRole("button", { name: "More actions for gone" })).toBeInTheDocument();
   });
 });
+
+describe("the knowledge base MCP card", () => {
+  const setup = {
+    name: "team-kb",
+    url: "http://kb.test:4000/mcp",
+    token_ref: "op://Home Lab/kb mcp/credential",
+    commands: [
+      { client: "token", label: "Token from 1Password (once per machine)", command: "op read 'op://Home Lab/kb mcp/credential'" },
+      { client: "omp", label: "omp", command: "python3 -c 'omp' team-kb '{}'" },
+      { client: "claude-code", label: "Claude Code", command: "claude mcp add-json --scope user team-kb '{}'" },
+    ],
+  };
+
+  test("shows each command with its own copy button, also with no machines yet", async () => {
+    const user = userEvent.setup();
+    routeFetch({
+      "GET /api/machines": () => json(200, []),
+      "GET /api/kb/mcp-setup": () => json(200, setup),
+    });
+    renderWithProviders("/machines");
+
+    const card = within(await screen.findByRole("region", { name: "Knowledge base MCP · team-kb" }));
+    expect(card.getByRole("group", { name: "Claude Code" })).toHaveTextContent(setup.commands[2]!.command);
+    await user.click(card.getByRole("button", { name: "Copy omp" }));
+    expect(await navigator.clipboard.readText()).toBe(setup.commands[1]!.command);
+  });
+
+  test("is absent when the KB has no MCP server", async () => {
+    routeFetch({
+      "GET /api/machines": () => json(200, [reporting("mini")]),
+      "GET /api/kb/mcp-setup": () => json(200, null),
+    });
+    renderWithProviders("/machines");
+    await screen.findByRole("article", { name: "mini" });
+    expect(screen.queryByRole("region", { name: /Knowledge base MCP/ })).toBeNull();
+  });
+});
