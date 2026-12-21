@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
 
-from beacon.ai import executor, store
+from beacon.ai import executor, roles, store
 from beacon.ai.runner import ChatRunner
 from beacon.ai.schemas import ProposalOut, card, cards
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
@@ -56,7 +56,10 @@ async def _decide(
         conversation = await db.get(Conversation, row.conversation_id)
         if conversation is not None and conversation.archived_at is None:
             runner: ChatRunner = request.app.state.chat
-            runner.continue_later(row.conversation_id, store.model_for(conversation, settings))
+            default = await roles.orchestrator_model(db, settings)
+            runner.continue_later(
+                row.conversation_id, store.model_for(conversation, settings, default)
+            )
     return await card(db, row)
 
 

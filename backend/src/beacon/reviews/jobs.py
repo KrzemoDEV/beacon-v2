@@ -55,6 +55,7 @@ from sqlalchemy import ColumnElement, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
+from beacon.ai import roles
 from beacon.auth.principals import Principal
 from beacon.board import tasks
 from beacon.clock import utcnow
@@ -322,7 +323,7 @@ async def _step(db: AsyncSession, settings: Settings, target: _Target, step: int
     else:
         plan = target.plan
     read = _Pull(files, plan, room)
-    model = shared_model(settings)
+    model = shared_model(settings).using(await roles.model_for_role(db, settings, roles.REVIEWER))
     if step < len(plan.planned):
         reviewed = await _review_file(github, model, target, read, step, tokens)
         if reviewed is None:

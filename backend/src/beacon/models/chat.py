@@ -180,5 +180,35 @@ class ActionPolicy(Base):
     )
 
 
+class AiRole(Base):
+    """A job the AI does and the model that does it (Settings -> AI).
+
+    The four built-in roles are seeded by the migration; the operator adds
+    custom ones. ``model`` None means the role's default (see
+    ``beacon.ai.roles``). Exactly one role is the orchestrator, the one whose
+    model answers in the chat.
+    """
+
+    __tablename__ = "ai_roles"
+
+    role_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    label: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text, server_default="")
+    model: Mapped[str | None] = mapped_column(Text)
+    builtin: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    orchestrator: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    updated_at: Mapped[datetime] = mapped_column(Timestamp)
+
+    __table_args__ = (
+        # At most one orchestrator, kept in the database too.
+        Index(
+            "uq_ai_roles_orchestrator",
+            "orchestrator",
+            unique=True,
+            postgresql_where=text("orchestrator"),
+        ),
+    )
+
+
 # The embedder's output size. Fixed: changing it means a migration and
 # re-embedding everything (README: "Embeddings").

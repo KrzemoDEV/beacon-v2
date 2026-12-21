@@ -23,6 +23,7 @@ from beacon.ai.runner import ChatRunner
 from beacon.api import (
     action_policies,
     agents,
+    ai_roles,
     ai_status,
     audit,
     auth,
@@ -257,6 +258,7 @@ def _include_routes(app: FastAPI, mcp: McpFacade | None) -> None:
         chat.router,
         proposals.router,
         action_policies.router,
+        ai_roles.router,
     ):
         app.include_router(router, prefix="/api")
     # Beacon v1 reporters post to /events and /enroll at the root. Same

@@ -30,6 +30,7 @@ function routes(overrides: Routes = {}) {
     "GET /api/llm/status": () => json(200, llmStatus()),
     "GET /api/settings/action-policies": () =>
       json(200, Array.from({ length: 7 }, (_, i) => actionPolicy({ action: i === 0 ? "ack_session" : "create_task" }))),
+    "GET /api/settings/ai-roles": () => json(200, { roles: [], models: [] }),
     ...overrides,
   });
 }

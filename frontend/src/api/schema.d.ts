@@ -1605,6 +1605,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/ai-roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Roles */
+        get: operations["list_roles_api_settings_ai_roles_get"];
+        put?: never;
+        /**
+         * Create Role
+         * @description 409 for an id in use, 422 for a bad id or a model that is not offered.
+         */
+        post: operations["create_role_api_settings_ai_roles_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/ai-roles/{role_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Role
+         * @description 409 for a built-in role or the orchestrator.
+         */
+        delete: operations["delete_role_api_settings_ai_roles__role_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Role
+         * @description 409 for un-setting the orchestrator or renaming a built-in role, 422
+         *     for a model that is not offered.
+         */
+        patch: operations["update_role_api_settings_ai_roles__role_id__patch"];
+        trace?: never;
+    };
     "/api/stream": {
         parameters: {
             query?: never;
@@ -2316,6 +2362,35 @@ export interface components {
         AgentToggle: {
             /** Enabled */
             enabled: boolean;
+        };
+        /** AiRoleOut */
+        AiRoleOut: {
+            /** Builtin */
+            builtin: boolean;
+            /** Description */
+            description: string;
+            /** Effective Model */
+            effective_model: string | null;
+            /** Label */
+            label: string;
+            /** Model */
+            model: string | null;
+            /** Orchestrator */
+            orchestrator: boolean;
+            /** Role Id */
+            role_id: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** AiRolesOut */
+        AiRolesOut: {
+            /** Models */
+            models: string[];
+            /** Roles */
+            roles: components["schemas"]["AiRoleOut"][];
         };
         /** AiStatus */
         AiStatus: {
@@ -4263,6 +4338,34 @@ export interface components {
          * @enum {string}
          */
         ReviewState: "pending" | "submitted" | "failed";
+        /** RoleCreate */
+        RoleCreate: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Label */
+            label: string;
+            /** Model */
+            model?: string | null;
+            /** Role Id */
+            role_id: string;
+        };
+        /**
+         * RoleUpdate
+         * @description Only the fields sent change; ``model: null`` is back to the default.
+         */
+        RoleUpdate: {
+            /** Description */
+            description?: string | null;
+            /** Label */
+            label?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Orchestrator */
+            orchestrator?: boolean | null;
+        };
         /** RunOut */
         RunOut: {
             /** Comment Count */
@@ -8012,6 +8115,123 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionPolicyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_roles_api_settings_ai_roles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiRolesOut"];
+                };
+            };
+        };
+    };
+    create_role_api_settings_ai_roles_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiRolesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_role_api_settings_ai_roles__role_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_role_api_settings_ai_roles__role_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiRolesOut"];
                 };
             };
             /** @description Validation Error */

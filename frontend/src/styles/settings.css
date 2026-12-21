@@ -380,3 +380,29 @@
     padding: 14px 0;
   }
 }
+
+/* Settings -> AI: one row per role, a model select beside it. */
+.settings-role-select,
+.settings-role-input {
+  min-height: 36px;
+  max-width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font: 500 var(--text-sm) / 1.2 var(--font-sans);
+}
+.settings-role-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.settings-role-new {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  padding: 12px 20px 20px;
+}

@@ -11,6 +11,11 @@ export type Proposal = components["schemas"]["ProposalOut"];
 export type ActionNotice = components["schemas"]["ActionNotice"];
 export type ActionPolicy = components["schemas"]["ActionPolicyOut"];
 export type Policy = ActionPolicy["policy"];
+export type AiRole = components["schemas"]["AiRoleOut"];
+export type AiRoles = components["schemas"]["AiRolesOut"];
+/** A role change: only the fields sent change; `model: null` is back to the default. */
+export type AiRoleChange = components["schemas"]["RoleUpdate"];
+export type NewAiRole = components["schemas"]["RoleCreate"];
 
 /** The events of one chat turn (`POST .../messages`), as the server sends them. */
 export type TurnEvent =
@@ -57,6 +62,16 @@ export const chatApi = {
     request<Proposal>(`/api/proposals/${encodeURIComponent(proposalId)}/reject`, {
       method: "POST",
     }),
+  aiRoles: () => request<AiRoles>("/api/settings/ai-roles"),
+  createAiRole: (role: NewAiRole) =>
+    request<AiRoles>("/api/settings/ai-roles", { method: "POST", body: JSON.stringify(role) }),
+  changeAiRole: (roleId: string, change: AiRoleChange) =>
+    request<AiRoles>(`/api/settings/ai-roles/${encodeURIComponent(roleId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(change),
+    }),
+  deleteAiRole: (roleId: string) =>
+    request<void>(`/api/settings/ai-roles/${encodeURIComponent(roleId)}`, { method: "DELETE" }),
   policies: () => request<ActionPolicy[]>("/api/settings/action-policies"),
   setPolicy: (action: string, policy: Policy) =>
     request<ActionPolicy>(`/api/settings/action-policies/${encodeURIComponent(action)}`, {

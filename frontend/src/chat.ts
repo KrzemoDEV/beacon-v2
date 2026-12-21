@@ -25,6 +25,21 @@ export function useCheckAiAgain() {
   });
 }
 
+export const aiRolesKey = ["chat", "ai-roles"] as const;
+
+export function useAiRoles() {
+  return useQuery({ queryKey: aiRolesKey, queryFn: chatApi.aiRoles });
+}
+
+/** Roles decide the chat's default model too, so a change refreshes everything under ["chat"]. */
+export function useAiRoleMutation<V>(run: (variables: V) => Promise<unknown>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: run,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: chatKey }),
+  });
+}
+
 export function useActionPolicies() {
   return useQuery({ queryKey: policiesKey, queryFn: chatApi.policies });
 }

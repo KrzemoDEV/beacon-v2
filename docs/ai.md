@@ -280,3 +280,18 @@ injectable delays or 503s, deterministic 1024-d embeddings). It runs in-process 
 standalone with `python -m tests.fakes.openai_server --port 9999` for clicking through the chat by
 hand: it answers "what is going on?" with `list_sessions`, "create a task: X and give it to a free
 session" with `create_task` + `assign_task`, and "stop <session>" with `stop_session`.
+
+## Roles: a model per job
+
+**Settings → AI** lists the jobs the AI does as roles and lets you pick the model of each:
+`orchestrator` (the chat), `summarizer` (alert one-liners, chat summaries), `spec_generator`
+(specs requested through MCP) and `reviewer` (PR reviews). "Default" keeps the environment's
+model (`BEACON_AI_MODEL`, `BEACON_AI_FAST_MODEL`, `BEACON_REVIEW_AI_MODEL`). A chosen model must be one of the
+offered models (`BEACON_AI_MODELS`, `BEACON_OPENROUTER_MODELS`), except the reviewer's, whose endpoint
+Beacon cannot list. If a model is later taken off the offered list, the role falls back to its default.
+
+You can add custom roles and make any role the **orchestrator**: its model answers in the chat by
+default (a conversation can still switch model for itself). A role without a model inherits the
+orchestrator's. Built-in roles cannot be deleted or renamed, and one role is always the orchestrator.
+Changes are human-only and audited (`ai_role.created`, `ai_role.changed`, `ai_role.deleted`).
+Endpoints: `GET/POST /api/settings/ai-roles`, `PATCH/DELETE /api/settings/ai-roles/{role_id}`.

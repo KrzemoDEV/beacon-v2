@@ -27,7 +27,7 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.ai import budget, client, fence, prompts, store
+from beacon.ai import budget, client, fence, prompts, roles, store
 from beacon.ai.client import AiClient
 from beacon.ai.runner import LOCK_CLASS
 from beacon.clock import utcnow
@@ -192,10 +192,10 @@ async def summarize(
     the call, then a short one that locks, re-checks and writes.
     """
     plan = await _plan(db, settings, conversation_id)
+    model = await roles.model_for_role(db, settings, roles.SUMMARIZER)  # inside the read
     await db.rollback()  # end the read transaction: no snapshot or connection held
     if plan is None:
         return False
-    model = settings.ai_fast
     assert model is not None  # ai_on: a base URL needs a model (config validation)
     summary = await ai.complete_text(model=model, messages=plan.prompt)
     stored = await _store_summary(db, settings, conversation_id, plan, summary)

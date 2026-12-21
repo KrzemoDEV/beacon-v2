@@ -29,7 +29,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import desc, select
 
-from beacon.ai import fence, prompts
+from beacon.ai import fence, prompts, roles
 from beacon.ai.client import AiClient, AiFailed, AiUnavailable
 from beacon.ai.fence import SessionFacts
 from beacon.ai.tools.read import ToolContext, session_with_events
@@ -78,10 +78,11 @@ def _remember(key: tuple[str, str], value: AlertLine) -> None:
 
 
 async def one_line_summary(
-    ai: AiClient, facts: SessionFacts, last_event_id: str | None
+    ai: AiClient, facts: SessionFacts, last_event_id: str | None, model: str | None = None
 ) -> AlertLine | None:
-    """The verdict and line for this session, or None (never raises)."""
-    model = ai.settings.ai_fast
+    """The verdict and line for this session, or None (never raises).
+    ``model``: the summarizer role's; None: ``BEACON_AI_FAST_MODEL``."""
+    model = model or ai.settings.ai_fast
     if not ai.settings.ai_enabled or model is None:
         return None
     key = (facts.session_id, last_event_id or "")
@@ -129,9 +130,10 @@ async def summary_for(settings: Settings, session_id: str, ai: AiClient) -> Aler
                 .order_by(desc(Event.received_at))
                 .limit(1)
             )
+            model = await roles.model_for_role(db, settings, roles.SUMMARIZER)
     finally:
         await engine.dispose()
-    return await one_line_summary(ai, facts, last)
+    return await one_line_summary(ai, facts, last, model)
 
 
 async def _main(session_id: str) -> int:

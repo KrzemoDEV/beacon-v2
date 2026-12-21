@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from beacon.ai import store
+from beacon.ai import roles, store
 from beacon.ai.notices import ActionNotice
 from beacon.ai.runner import ChatRunner, TurnHandle, is_answering
 from beacon.ai.schemas import ProposalOut, cards
@@ -253,7 +253,7 @@ async def post_message(
             media_type="text/event-stream",
             headers=SSE_HEADERS,
         )
-    model = store.model_for(conversation, settings)
+    model = store.model_for(conversation, settings, await roles.orchestrator_model(db, settings))
     # End the read: the turn uses sessions of its own. (A rollback expires
     # the loaded rows, so everything needed from them is read before.)
     await db.rollback()

@@ -53,13 +53,14 @@ async def create_conversation(
     return conversation
 
 
-def model_for(conversation: Conversation, settings: Settings) -> str:
-    """The conversation's model if it is still offered, else the default."""
+def model_for(conversation: Conversation, settings: Settings, default: str | None) -> str:
+    """The conversation's model if it is still offered, else ``default`` (the
+    orchestrator role's model, see ``beacon.ai.roles``)."""
     if conversation.model is not None and conversation.model in settings.ai_model_list:
         return conversation.model
-    if settings.ai_model is None:
+    if default is None:
         raise ValueError("AI is not configured")
-    return settings.ai_model
+    return default
 
 
 class MessageFields(TypedDict, total=False):

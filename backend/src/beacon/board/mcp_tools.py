@@ -48,6 +48,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from beacon.ai import roles
 from beacon.board import directive_render, directives, leases
 from beacon.board import tasks as board_tasks
 from beacon.config import Settings
@@ -306,7 +307,7 @@ async def task_spec_generate(
     try:
         if task_id is None:
             task_id = (await leases.held_task(call.db, call.principal))[0].task_id
-        model = call.settings.ai_model
+        model = await roles.model_for_role(call.db, call.settings, roles.SPEC_GENERATOR)
         if model is None:  # `enabled` rules this out; it also narrows the type
             raise ToolRefused("AI is off")
         spec = await specs_service.request_generation(
