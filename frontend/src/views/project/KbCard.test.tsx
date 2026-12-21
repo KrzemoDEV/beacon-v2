@@ -611,6 +611,18 @@ describe("Re-read now", () => {
   const reads = (fetchMock: ReturnType<typeof routeFetch>, suffix = "/api/kb/status") =>
     fetchMock.mock.calls.filter(([url]) => String(url).endsWith(suffix)).length;
 
+  /**
+   * Click `button` (Re-read now, or Retry) and wait until the panel waits for the poll. "Reading the
+   * KB…" shows while the request is still on its way, before the poll and give-up timers start; the
+   * first status read goes out in the same commit that starts them. A fake clock advanced before
+   * then would start them late, and a timer the test counts on would not have run.
+   */
+  const askToReread = async (fetchMock: ReturnType<typeof routeFetch>, button: HTMLElement) => {
+    const before = reads(fetchMock);
+    await userEvent.click(button);
+    await waitFor(() => expect(reads(fetchMock)).toBeGreaterThan(before));
+  };
+
   afterEach(() => vi.useRealTimers());
 
   test("is an ordinary (secondary) button, not the card's yellow one", async () => {
@@ -644,7 +656,7 @@ describe("Re-read now", () => {
     });
     renderWithProviders("/projects/demo?tab=kb");
     const button = await screen.findByRole("button", { name: "Re-read now" });
-    await userEvent.click(button);
+    await askToReread(fetchMock, button);
 
     expect(fetchMock).toHaveBeenCalledWith("/api/projects/demo/kb/refresh", expect.objectContaining({ method: "POST" }));
     expect(await screen.findByText("Reading the KB…")).toBeInTheDocument();
@@ -652,23 +664,23 @@ describe("Re-read now", () => {
 
     // The status is read again while the poll has not run, and the wait goes on.
     const before = reads(fetchMock, "/api/kb/status");
-    await vi.advanceTimersByTimeAsync(4100);
+    await act(() => vi.advanceTimersByTimeAsync(4100));
     expect(reads(fetchMock, "/api/kb/status")).toBeGreaterThan(before);
     expect(screen.getByText("Reading the KB…")).toBeInTheDocument();
 
     // A poll that started before the request does not count: the wait goes on.
     lastPoll = new Date(Date.parse(requestedAt) - 1000).toISOString();
-    await vi.advanceTimersByTimeAsync(2100);
+    await act(() => vi.advanceTimersByTimeAsync(2100));
     expect(screen.getByText("Reading the KB…")).toBeInTheDocument();
 
     lastPoll = new Date(Date.parse(requestedAt) + 1000).toISOString();
-    await vi.advanceTimersByTimeAsync(2100);
+    await act(() => vi.advanceTimersByTimeAsync(2100));
     expect(await screen.findByText("Done: the KB was read again.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Re-read now" })).not.toHaveAttribute("aria-busy");
 
     // Done: the status is not read on a timer any more.
     const settled = reads(fetchMock);
-    await vi.advanceTimersByTimeAsync(10_000);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(reads(fetchMock)).toBe(settled);
   });
 
@@ -681,14 +693,16 @@ describe("Re-read now", () => {
       [REFRESH]: () => json(202, { queued: true, requested_at: new Date().toISOString() }),
     });
     renderWithProviders("/projects/demo?tab=kb");
-    await userEvent.click(await screen.findByRole("button", { name: "Re-read now" }));
-    expect(await screen.findByText("Reading the KB…")).toBeInTheDocument();
+    await askToReread(fetchMock, await screen.findByRole("button", { name: "Re-read now" }));
+    expect(screen.getByText("Reading the KB…")).toBeInTheDocument();
 
-    await vi.advanceTimersByTimeAsync(91_000);
+    // In act: React draws what the give-up timer changed before the check, instead of on its own
+    // schedule, which a busy machine may run after it.
+    await act(() => vi.advanceTimersByTimeAsync(91_000));
     expect(screen.getByText(/Still waiting: the read is queued/)).toBeInTheDocument();
     expect(screen.queryByText("Reading the KB…")).not.toBeInTheDocument();
     const settled = reads(fetchMock);
-    await vi.advanceTimersByTimeAsync(10_000);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(reads(fetchMock)).toBe(settled);
     // It can be asked for again.
     expect(screen.getByRole("button", { name: "Re-read now" })).not.toHaveAttribute("aria-busy");
@@ -708,8 +722,8 @@ describe("Re-read now", () => {
       },
     });
     renderWithProviders("/projects/demo?tab=kb");
-    await userEvent.click(await screen.findByRole("button", { name: "Re-read now" }));
-    expect(await screen.findByText("Reading the KB…")).toBeInTheDocument();
+    await askToReread(fetchMock, await screen.findByRole("button", { name: "Re-read now" }));
+    expect(screen.getByText("Reading the KB…")).toBeInTheDocument();
 
     // The poll ran after the request (last_poll_at moved) but the read failed (last_ok_at did not).
     status = kbStatus({
@@ -717,7 +731,7 @@ describe("Re-read now", () => {
       last_ok_at: "2026-11-21T12:00:00Z",
       last_error: "the KB answered 503 <b>down</b>",
     });
-    await vi.advanceTimersByTimeAsync(2100);
+    await act(() => vi.advanceTimersByTimeAsync(2100));
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("The read failed: the KB answered 503 <b>down</b>");
@@ -726,19 +740,19 @@ describe("Re-read now", () => {
     expect(screen.queryByText("Reading the KB…")).not.toBeInTheDocument();
     // The wait is over: the status is not read on a timer any more.
     const settled = reads(fetchMock);
-    await vi.advanceTimersByTimeAsync(10_000);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(reads(fetchMock)).toBe(settled);
 
     // Retry asks again, and a poll that reads the KB then says done.
-    await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Reading the KB…")).toBeInTheDocument();
+    await askToReread(fetchMock, within(alert).getByRole("button", { name: "Retry" }));
+    expect(screen.getByText("Reading the KB…")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     status = kbStatus({
       last_poll_at: new Date(Date.parse(requestedAt) + 1000).toISOString(),
       last_ok_at: new Date(Date.parse(requestedAt) + 1000).toISOString(),
       last_error: null,
     });
-    await vi.advanceTimersByTimeAsync(2100);
+    await act(() => vi.advanceTimersByTimeAsync(2100));
     expect(await screen.findByText("Done: the KB was read again.")).toBeInTheDocument();
   });
 

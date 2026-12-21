@@ -85,8 +85,9 @@ test("a chunk that failed to load is asked for again the next time, not remember
     );
   });
   expect(await screen.findByText("could not load")).toBeInTheDocument();
+  // React's own draws after the failure meet it: none of them asks again.
+  expect(attempts).toBe(1);
   first?.unmount();
-  await new Promise((resolve) => setTimeout(resolve, 20)); // the failure is forgotten a moment after it happened
 
   await act(async () => {
     render(
