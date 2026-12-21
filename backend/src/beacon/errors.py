@@ -31,6 +31,7 @@ ErrorCode = Literal[
     "run_open",  # a model review of this task is already queued or running
     "submit_in_flight",  # a review of this task is being submitted right now
     "pull_request_merged",  # the pull request is merged: nothing is left to review
+    "not_mergeable",  # the pull request cannot be merged from Beacon now
     # Ledger
     "already_decided",  # the proposal already has a verdict
     "entry_retracted",  # the entry was retracted

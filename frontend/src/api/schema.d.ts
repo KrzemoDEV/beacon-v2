@@ -1994,6 +1994,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/{task_id}/review/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge Pull
+         * @description Merge the pull request the operator approved in Beacon; the task goes
+         *     to done. 409 when the task is not in review, the pull request is not open,
+         *     or the newest review does not approve its current head; 502 when GitHub
+         *     refuses (a push since the page was read, a conflict, branch protection).
+         */
+        post: operations["merge_pull_api_tasks__task_id__review_merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/{task_id}/review/model-run": {
         parameters: {
             query?: never;
@@ -3815,6 +3838,16 @@ export interface components {
             /** Note */
             note: string | null;
         };
+        /**
+         * MergeOut
+         * @description Whether the pull request can be merged from Beacon now.
+         */
+        MergeOut: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+        };
         /** MessageIn */
         MessageIn: {
             /** Content */
@@ -4281,6 +4314,7 @@ export interface components {
             files: components["schemas"]["FileOut"][];
             /** Files Cut */
             files_cut: boolean;
+            merge: components["schemas"]["MergeOut"];
             model_review: components["schemas"]["ModelReviewOut"];
             pr: components["schemas"]["PullOut"];
             /** Repo */
@@ -8793,6 +8827,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ConsultOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_pull_api_tasks__task_id__review_merge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

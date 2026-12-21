@@ -163,6 +163,11 @@ class FakeGitHub:
                     methods=["POST"],
                 ),
                 Route(
+                    "/repos/{owner}/{repo}/pulls/{number:int}/merge",
+                    self._merge,
+                    methods=["PUT"],
+                ),
+                Route(
                     "/repos/{owner}/{repo}/git/ref/heads/{branch:path}",
                     self._branch,
                     methods=["GET"],
@@ -383,6 +388,24 @@ class FakeGitHub:
         owner, name = request.path_params["owner"], request.path_params["repo"]
         url = f"{HTML_HOST}/{owner}/{name}/pull/{number}#pullrequestreview-{review_id}"
         return JSONResponse({"id": review_id, "html_url": url, "state": "COMMENTED"})
+
+    async def _merge(self, request: Request) -> Response:
+        answer, repo = await self._guard(request)
+        if repo is None:
+            return answer or Response(status_code=500)
+        pull = self._find(repo, request.path_params["number"])
+        if pull is None:
+            return JSONResponse({"message": "Not Found"}, status_code=404)
+        if pull.merged or pull.state != "open":
+            return JSONResponse({"message": "Pull Request is not mergeable"}, status_code=405)
+        body = self.requests[-1].body or {}
+        if body.get("sha") not in (None, pull.head_sha):
+            return JSONResponse(
+                {"message": "Head branch was modified. Review and try the merge again."},
+                status_code=409,
+            )
+        pull.merged = True
+        return JSONResponse({"sha": "f" * 40, "merged": True, "message": "Merged"})
 
     async def _branch(self, request: Request) -> Response:
         answer, repo = await self._guard(request)

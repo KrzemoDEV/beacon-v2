@@ -370,3 +370,40 @@ def test_the_poll_is_scheduled_only_with_github_on(gh: Settings) -> None:
 
     assert item.when(gh)
     assert not item.when(gh.model_copy(update={"github_enabled": False}))
+
+
+@pytest.mark.parametrize("known", [False, True], ids=["newly_seen", "already_stored"])
+def test_a_task_in_review_whose_pull_is_merged_is_done(
+    gh: Settings, fake: FakeGitHub, known: bool
+) -> None:
+    pull = fake.add_pull(SLUG, head="beacon/t1", state="closed", merged=True)
+    add_task(
+        gh,
+        pr_number=pull.number,
+        pr_state=PrState.MERGED if known else PrState.OPEN,
+    )
+    if known:
+        # What the poll stored before: only the status is left to move.
+        async def store(db: AsyncSession) -> None:
+            task = await db.get(Task, "t1")
+            assert task is not None
+            task.pr_url = f"https://github.com/{SLUG}/pull/{pull.number}"
+            task.pr_head_sha = pull.head_sha
+
+        run_db(gh, store)
+
+    poll(gh)
+
+    assert get_task(gh).status is TaskStatus.DONE
+    assert ("task.status", "t1") in audit_actions(gh)
+
+
+def test_a_merged_pull_leaves_a_task_still_in_progress_alone(
+    gh: Settings, fake: FakeGitHub
+) -> None:
+    pull = fake.add_pull(SLUG, head="beacon/t1", state="closed", merged=True)
+    add_task(gh, status=TaskStatus.IN_PROGRESS, pr_number=pull.number, pr_state=PrState.OPEN)
+
+    poll(gh)
+
+    assert get_task(gh).status is TaskStatus.IN_PROGRESS

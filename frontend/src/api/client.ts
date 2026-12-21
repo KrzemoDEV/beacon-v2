@@ -365,6 +365,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  mergePull: (taskId: string) =>
+    request<void>(`/api/tasks/${encodeURIComponent(taskId)}/review/merge`, { method: "POST" }),
   consult: (taskId: string, body: ConsultIn) =>
     request<ConsultOut>(`/api/tasks/${encodeURIComponent(taskId)}/review/consult`, {
       method: "POST",
