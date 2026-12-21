@@ -88,6 +88,7 @@ function RoleRow({ role, models }: { role: AiRole; models: string[] }) {
   const error = change.error ?? remove.error;
   // The reviewer's model lives on the review endpoint, which Beacon cannot list: free text.
   const free = role.role_id === "reviewer";
+  const fixed = role.fixed;
   const shown =
     change.isPending && change.variables.model !== undefined
       ? (change.variables.model ?? DEFAULT)
@@ -110,7 +111,11 @@ function RoleRow({ role, models }: { role: AiRole; models: string[] }) {
         </span>
       </div>
       <div className="settings-role-control">
-        {free ? (
+        {fixed ? (
+          <code className="settings-row-meta">
+            {role.effective_model ?? "off"} · set in the environment
+          </code>
+        ) : free ? (
           <ReviewerModel
             role={role}
             busy={busy}
@@ -137,7 +142,7 @@ function RoleRow({ role, models }: { role: AiRole; models: string[] }) {
             ))}
           </select>
         )}
-        {!role.orchestrator && (
+        {!role.orchestrator && !fixed && (
           <Button
             size="sm"
             disabled={busy}

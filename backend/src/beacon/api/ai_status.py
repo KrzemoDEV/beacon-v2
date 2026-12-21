@@ -66,6 +66,8 @@ class AiStatus(BaseModel):
     checked_at: datetime | None = None
     default_model: str | None = None
     fast_model: str | None = None
+    # The spec_generator role's model: what the spec panel offers first.
+    spec_model: str | None = None
     embed_model: str | None = None
     # The per-conversation switch (BEACON_AI_MODELS), default first.
     models: list[str] = []
@@ -131,6 +133,7 @@ async def ai_status(
         model_endpoints=settings.ai_model_endpoints,
         default_model=await roles.orchestrator_model(db, settings),
         fast_model=settings.ai_fast,
+        spec_model=await roles.model_for_role(db, settings, roles.SPEC_GENERATOR),
         embed_model=settings.ai_embed_model,
         models=settings.ai_model_list,
         model_descriptions=settings.ai_model_descriptions,

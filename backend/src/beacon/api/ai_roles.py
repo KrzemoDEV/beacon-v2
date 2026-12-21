@@ -24,6 +24,8 @@ class AiRoleOut(BaseModel):
     label: str
     description: str
     builtin: bool
+    # The model is set by the environment: the panel shows it, never edits it.
+    fixed: bool
     orchestrator: bool
     # The operator's choice; None: the default.
     model: str | None
@@ -67,6 +69,7 @@ def _out(row: AiRole, settings: Settings, orchestrator: str | None) -> AiRoleOut
         label=row.label,
         description=row.description,
         builtin=row.builtin,
+        fixed=row.role_id in roles.FIXED_MODEL,
         orchestrator=row.orchestrator,
         model=row.model,
         effective_model=effective,

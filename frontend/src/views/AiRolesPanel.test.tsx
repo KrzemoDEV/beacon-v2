@@ -21,6 +21,7 @@ function role(overrides: Partial<AiRole>): AiRole {
     label: "Summarizer",
     description: "One-line alert texts.",
     builtin: true,
+    fixed: false,
     orchestrator: false,
     model: null,
     effective_model: "fast",

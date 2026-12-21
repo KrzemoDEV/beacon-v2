@@ -4,7 +4,8 @@ A role has an optional model; None means the role's default:
 
 * ``orchestrator`` (and a custom role): ``BEACON_AI_MODEL``, or, for any other
   role, the orchestrator's model;
-* ``summarizer``: ``BEACON_AI_FAST_MODEL`` (else ``BEACON_AI_MODEL``);
+* ``summarizer`` and ``alerter``: ``BEACON_AI_FAST_MODEL`` (else ``BEACON_AI_MODEL``);
+* ``embedder``: ``BEACON_AI_EMBED_MODEL``, read only;
 * ``spec_generator``: the orchestrator's model;
 * ``reviewer``: ``BEACON_REVIEW_AI_MODEL``.
 
@@ -31,6 +32,12 @@ ORCHESTRATOR = "orchestrator"
 SUMMARIZER = "summarizer"
 SPEC_GENERATOR = "spec_generator"
 REVIEWER = "reviewer"
+ALERTER = "alerter"
+EMBEDDER = "embedder"
+
+# Roles whose model the operator cannot change here: the embedder's output size is
+# fixed by the database (changing it means a migration and re-embedding).
+FIXED_MODEL = frozenset({EMBEDDER})
 
 ROLE_ID = re.compile(r"[a-z][a-z0-9_]{1,39}")
 
@@ -43,9 +50,15 @@ def _require_human(actor: Principal) -> None:
 # (role_id, label, description): the roles the code itself uses.
 BUILTINS = [
     (ORCHESTRATOR, "Orchestrator", "Answers in the chat and proposes actions."),
-    (SUMMARIZER, "Summarizer", "One-line alert texts and chat summaries."),
+    (SUMMARIZER, "Summarizer", "Summaries of old chat messages."),
+    (ALERTER, "Alerter", "One-line alert texts for sessions that need you."),
     (SPEC_GENERATOR, "Spec generator", "Writes execution specs for tasks."),
     (REVIEWER, "Reviewer", "Reviews pull requests."),
+    (
+        EMBEDDER,
+        "Embedder",
+        "Vectors for search and the KB. Set by BEACON_AI_EMBED_MODEL.",
+    ),
 ]
 
 
@@ -78,8 +91,10 @@ async def list_roles(db: AsyncSession) -> Sequence[AiRole]:
 
 def default_model(settings: Settings, role_id: str, orchestrator: str | None) -> str | None:
     """The model of a role that has none chosen."""
-    if role_id == SUMMARIZER:
+    if role_id in (SUMMARIZER, ALERTER):
         return settings.ai_fast
+    if role_id == EMBEDDER:
+        return settings.ai_embed_model
     if role_id == REVIEWER:
         return settings.review_ai_model
     if role_id == ORCHESTRATOR:
@@ -89,7 +104,7 @@ def default_model(settings: Settings, role_id: str, orchestrator: str | None) ->
 
 def usable_choice(settings: Settings, row: AiRole) -> str | None:
     """The model the operator chose for ``row``, if it can still be used."""
-    if row.model is None:
+    if row.model is None or row.role_id in FIXED_MODEL:
         return None
     return row.model if row.role_id == REVIEWER else _offered(settings, row.model)
 
@@ -190,6 +205,8 @@ async def update_role(
     None (back to the default) from a model left out."""
     _require_human(actor)
     row = await _get(db, role_id)
+    if role_id in FIXED_MODEL and (set_model or orchestrator is not None):
+        raise Conflict(f"the {role_id} model is set by the environment, not here")
     if set_model and model is not None:
         _check_model(settings, role_id, model)
     if orchestrator is False and row.orchestrator:

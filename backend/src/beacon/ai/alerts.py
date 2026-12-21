@@ -130,7 +130,7 @@ async def summary_for(settings: Settings, session_id: str, ai: AiClient) -> Aler
                 .order_by(desc(Event.received_at))
                 .limit(1)
             )
-            model = await roles.model_for_role(db, settings, roles.SUMMARIZER)
+            model = await roles.model_for_role(db, settings, roles.ALERTER)
     finally:
         await engine.dispose()
     return await one_line_summary(ai, facts, last, model)

@@ -12,7 +12,14 @@ def _by_id(body: dict) -> dict:  # type: ignore[type-arg]
 def test_builtin_roles_are_seeded(ai_client_app: TestClient) -> None:
     body = ai_client_app.get(URL).json()
     found = _by_id(body)
-    assert set(found) == {"orchestrator", "summarizer", "spec_generator", "reviewer"}
+    assert set(found) == {
+        "orchestrator",
+        "summarizer",
+        "alerter",
+        "spec_generator",
+        "reviewer",
+        "embedder",
+    }
     assert found["orchestrator"]["orchestrator"] is True
     assert found["orchestrator"]["effective_model"] == "test-orchestrator"
     assert found["summarizer"]["effective_model"] == "test-fast"
@@ -67,3 +74,17 @@ def test_the_reviewer_may_name_a_model_of_the_review_endpoint(ai_client_app: Tes
 
 def test_needs_login(client: TestClient) -> None:
     assert client.get(URL).status_code == 401
+
+
+def test_embedder_is_shown_but_fixed_and_alerter_is_a_role(ai_client_app: TestClient) -> None:
+    found = _by_id(ai_client_app.get(URL).json())
+    assert found["embedder"]["fixed"] is True
+    assert found["embedder"]["effective_model"] == "test-embed"
+    assert found["alerter"]["effective_model"] == "test-fast"
+    assert ai_client_app.patch(f"{URL}/embedder", json={"model": "test-strong"}).status_code == 409
+    assert ai_client_app.patch(f"{URL}/embedder", json={"orchestrator": True}).status_code == 409
+
+
+def test_status_offers_the_spec_generator_model(ai_client_app: TestClient) -> None:
+    ai_client_app.patch(f"{URL}/spec_generator", json={"model": "test-strong"})
+    assert ai_client_app.get("/api/ai/status").json()["spec_model"] == "test-strong"

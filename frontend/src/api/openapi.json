@@ -606,6 +606,10 @@
             ],
             "title": "Effective Model"
           },
+          "fixed": {
+            "title": "Fixed",
+            "type": "boolean"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -640,6 +644,7 @@
           "label",
           "description",
           "builtin",
+          "fixed",
           "orchestrator",
           "model",
           "effective_model",
@@ -798,6 +803,17 @@
               }
             ],
             "title": "Reachable"
+          },
+          "spec_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Model"
           },
           "tier_models": {
             "$ref": "#/components/schemas/TierModels"

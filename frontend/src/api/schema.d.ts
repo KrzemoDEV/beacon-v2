@@ -2371,6 +2371,8 @@ export interface components {
             description: string;
             /** Effective Model */
             effective_model: string | null;
+            /** Fixed */
+            fixed: boolean;
             /** Label */
             label: string;
             /** Model */
@@ -2434,6 +2436,8 @@ export interface components {
             models: string[];
             /** Reachable */
             reachable?: boolean | null;
+            /** Spec Model */
+            spec_model?: string | null;
             tier_models?: components["schemas"]["TierModels"];
         };
         /** AppendOut */
