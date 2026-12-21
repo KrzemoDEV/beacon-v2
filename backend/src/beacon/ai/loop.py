@@ -327,7 +327,11 @@ async def run_turn(state: TurnState, user_text: str | None) -> AsyncIterator[Tur
                 return
             # Only a summary job may have been queued; reads otherwise.
             await db.commit()
-        estimated = sum(budget.message_tokens(m, state.model) for m in messages)
+        # The server's prompt_tokens counts the tool schemas too, so the
+        # estimate it calibrates against must count them as well.
+        estimated = sum(budget.message_tokens(m, state.model) for m in messages) + budget.estimate(
+            json.dumps(tool_schemas(state.settings)), state.model
+        )
         answer = await _append(state, "assistant", "", model=state.model, state="interrupted")
         state.message_id = answer.message_id
 

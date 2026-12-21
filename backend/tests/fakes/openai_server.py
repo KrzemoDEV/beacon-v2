@@ -262,7 +262,8 @@ async def _chunks(
 
 
 def _prompt_size(body: dict[str, Any]) -> int:
-    return len(json.dumps(body.get("messages", []))) // 4
+    # Like a real server: the tool schemas are part of the prompt.
+    return len(json.dumps([body.get("messages", []), body.get("tools", [])])) // 4
 
 
 # --- the rule-based responder ------------------------------------------------------

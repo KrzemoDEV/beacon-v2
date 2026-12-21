@@ -237,6 +237,22 @@ def test_budget_calibrates_from_usage() -> None:
     assert budget.estimate("x" * 300, "calibrated-model") <= before * 3 + 2
 
 
+def test_tool_schemas_do_not_inflate_the_calibration(
+    ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    """The server counts the tool schemas in prompt_tokens; a short first
+    message must not make every later estimate several times too large (a
+    tool round would then not fit: "the latest message alone is larger")."""
+    from beacon.ai import budget
+
+    budget._ratio.pop("test-orchestrator", None)
+    cid = new_conversation(ai_settings)
+    fake_ai.script.append(Reply(text="Hi."))
+    turn(ai_settings, cid, "hi")
+    # The fake counts 4 characters a token, the estimate 3: about 0.75.
+    assert budget._ratio["test-orchestrator"] < 1.0
+
+
 # --- the HTTP route ------------------------------------------------------------------------
 
 
