@@ -874,3 +874,63 @@ def test_every_write_is_audited(client: TestClient, gh: Settings) -> None:
         "review.submit",
         "review.consult",
     ]
+
+
+# --- merging ---------------------------------------------------------------------------
+
+
+def test_an_approved_pull_request_is_merged_and_the_task_is_done(
+    client: TestClient, gh: Settings, fake: FakeGitHub, pull: FakePull
+) -> None:
+    assert client.get(URL).json()["merge"]["available"] is False
+    assert client.post(f"{URL}/submit", json={"event": "APPROVE"}).status_code == 200
+    assert client.get(URL).json()["merge"] == {"available": True, "reason": None}
+
+    response = client.post(f"{URL}/merge")
+
+    assert response.status_code == 204, response.text
+    assert pull.merged is True
+    merges = [r for r in fake.api_requests() if r.method == "PUT"]
+    assert [r.body for r in merges] == [{"sha": HEAD}]
+    task = get_task(gh)
+    assert (task.status, task.pr_state) == ("done", "merged")
+    assert "review.merge" in audit_actions(gh)
+
+
+@pytest.mark.parametrize("event", ["COMMENT", "REQUEST_CHANGES"])
+def test_a_pull_request_without_an_approval_is_not_merged(
+    client: TestClient, gh: Settings, fake: FakeGitHub, pull: FakePull, event: str
+) -> None:
+    client.post(f"{URL}/submit", json={"event": "APPROVE"})
+    client.post(f"{URL}/submit", json={"event": event, "body": "Wait."})
+
+    response = client.post(f"{URL}/merge")
+
+    assert (response.status_code, response.json()["code"]) == (409, "not_mergeable")
+    assert pull.merged is False
+    assert get_task(gh).status == "review"
+
+
+def test_an_approval_of_an_older_head_does_not_merge(
+    client: TestClient, gh: Settings, pull: FakePull
+) -> None:
+    client.post(f"{URL}/submit", json={"event": "APPROVE"})
+    pull.head_sha = NEW_HEAD
+
+    page = client.get(URL).json()["merge"]
+    response = client.post(f"{URL}/merge")
+
+    assert page["available"] is False
+    assert (response.status_code, response.json()["detail"]) == (409, page["reason"])
+    assert pull.merged is False
+
+
+def test_viewing_a_merged_pull_request_moves_the_task_to_done(
+    client: TestClient, gh: Settings, pull: FakePull
+) -> None:
+    pull.merged = True
+
+    page = client.get(URL).json()
+
+    assert page["merge"]["available"] is False
+    assert get_task(gh).status == "done"

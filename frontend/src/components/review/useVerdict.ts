@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError, api, type ReviewEvent, type ReviewPage } from "../../api/client";
 import { currentDrafts, openRun, useRefreshReview } from "../../reviews";
+import { useRefreshTasks } from "../../tasks";
 
 /** The verdict being written (what goes to GitHub with the drafts) and the way to send it. */
 export type VerdictForm = {
@@ -27,6 +28,33 @@ export const VERDICTS: { value: ReviewEvent; label: string; description: string 
   { value: "REQUEST_CHANGES", label: "Request changes", description: "Blocks the merge until the author pushes again." },
   { value: "APPROVE", label: "Approve", description: "Ready to merge. May go without text." },
 ];
+
+/** Merging the pull request from Beacon, offered once the newest review approves its head. */
+export type MergeForm = {
+  available: boolean;
+  merge: () => void;
+  pending: boolean;
+  error: string | null;
+};
+
+/**
+ * Merge the approved pull request; the task goes to done. A refusal (409: the page is old, 502:
+ * GitHub refused) re-reads the page, which then says why merging is not offered.
+ */
+export function useMerge(taskId: string, page: ReviewPage): MergeForm {
+  const refreshReview = useRefreshReview(taskId);
+  const refreshTasks = useRefreshTasks();
+  const send = useMutation({
+    mutationFn: () => api.mergePull(taskId),
+    onSettled: () => Promise.all([refreshReview(), refreshTasks()]),
+  });
+  return {
+    available: page.merge.available,
+    merge: () => send.mutate(),
+    pending: send.isPending,
+    error: send.error ? send.error.message : null,
+  };
+}
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 

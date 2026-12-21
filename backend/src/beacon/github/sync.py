@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import SYSTEM
-from beacon.board import branches
+from beacon.board import branches, leases
 from beacon.board import tasks as board_tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
@@ -202,10 +202,15 @@ async def _store(db: AsyncSession, task_id: str, found: _Found) -> None:
         return
     seen = (pull.number, pull.url, pull.state.value, pull.head_sha)
     if (task.pr_number, task.pr_url, task.pr_state, task.pr_head_sha) == seen:
+        # Still worth a look: a task that sat in review with its pull
+        # request already merged goes to done.
+        if await leases.finish_merged(db, task):
+            await board_tasks.announce(db, task)
         return
     newly_linked = task.pr_number != pull.number
     task.pr_number, task.pr_url, task.pr_state, task.pr_head_sha = seen
     await db.flush()
+    await leases.finish_merged(db, task)
     if found.opened or newly_linked:
         action = "task.pr_opened" if found.opened else "task.pr_linked"
         audit.record(

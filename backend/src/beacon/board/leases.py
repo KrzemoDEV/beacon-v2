@@ -21,6 +21,7 @@ from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain import criteria
 from beacon.domain.directives import DirectiveKind
+from beacon.domain.reviews import PrState
 from beacon.domain.status import SessionStatus, is_stale, quiet_deadline
 from beacon.domain.tasks import (
     HELD_TASK_STATUSES,
@@ -587,6 +588,28 @@ async def set_task_status(
         )
         await tasks.announce(db, task)
     return task
+
+
+async def finish_merged(db: AsyncSession, task: Task) -> bool:
+    """Move ``task`` (locked) from ``review`` to ``done`` when its pull
+    request is merged: the merge is the end of the review, whoever made it.
+    True when it moved (the caller announces the task and commits)."""
+    if task.status is not TaskStatus.REVIEW or task.pr_state != PrState.MERGED.value:
+        return False
+    task.status = TaskStatus.DONE
+    task.updated_at = utcnow()
+    await db.flush()
+    audit.record(
+        db,
+        SYSTEM,
+        "task.status",
+        target=task.task_id,
+        payload={"from": TaskStatus.REVIEW.value, "to": TaskStatus.DONE.value, "result": None},
+        detail=audit.detail(
+            "pull request merged", from_=TaskStatus.REVIEW.value, to=TaskStatus.DONE.value
+        ),
+    )
+    return True
 
 
 async def held_task(db: AsyncSession, session: Principal) -> tuple[Task, Assignment]:

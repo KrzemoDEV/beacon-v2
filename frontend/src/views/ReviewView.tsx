@@ -11,7 +11,7 @@ import { SummaryTab } from "../components/review/SummaryTab";
 import { MergedNote, PhoneVerdictBar, VerdictBar } from "../components/review/VerdictBar";
 import { useModelRun } from "../components/review/useModelRun";
 import { useReviewParams } from "../components/review/useReviewParams";
-import { useVerdict } from "../components/review/useVerdict";
+import { useMerge, useVerdict } from "../components/review/useVerdict";
 import { AlertIcon } from "../components/icons";
 import { PageError } from "../components/shell";
 import { BackLink, Callout, Card, EmptyState, LinkButton, Skeleton, UnderlineTabs, type UnderlineItem } from "../components/ui";
@@ -124,6 +124,7 @@ function Review({
   const params = useReviewParams(phone);
   const run = useModelRun(taskId, page);
   const form = useVerdict(taskId, page);
+  const mergeForm = useMerge(taskId, page);
   const merged = page.pr.state === "merged";
   const counts = filterCounts(page.comments);
   const criteria = task?.criteria ?? [];
@@ -206,7 +207,13 @@ function Review({
       {tab === "summary" && <SummaryTab page={page} run={run} onJump={jumpTo} />}
       {tab === "criteria" && criteria.length > 0 && <CriteriaCard taskId={taskId} criteria={criteria} merged={merged} phone />}
 
-      {merged ? <MergedNote page={page} /> : phone ? <PhoneVerdictBar form={form} /> : <VerdictBar form={form} />}
+      {merged ? (
+        <MergedNote page={page} />
+      ) : phone ? (
+        <PhoneVerdictBar form={form} merge={mergeForm} />
+      ) : (
+        <VerdictBar form={form} merge={mergeForm} />
+      )}
     </>
   );
 }

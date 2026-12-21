@@ -71,8 +71,9 @@ the task.
   branch that are in progress or in review, or whose pull request is still open, least recently
   checked first, 50 per run. One task's failure does not stop the others.
 
-Both are audited (`task.pr_linked`, `task.pr_opened`) and update the board live. Merging stays on
-GitHub.
+Both are audited (`task.pr_linked`, `task.pr_opened`) and update the board live. A task in `review`
+whose pull request is seen merged (by either job or a review page view) moves to `done`, audited as
+`task.status` by the system.
 
 ## The review page
 
@@ -113,6 +114,11 @@ merged pull request has no bar, only a note that it is merged.
   time: a second one while the first talks to GitHub gets 409. If GitHub refuses, the review is
   recorded as failed with its reason and the drafts stay drafts. Audited as `review.submit`. A
   merged pull request takes no review (409, code `pull_request_merged`; the panel hides Submit).
+- **Merge** (`POST .../review/merge`) is offered (`merge`: `available`, `reason`) while the task is
+  in `review`, the pull request is open and the newest submitted review approves its current head.
+  The head commit goes with the merge, so GitHub refuses (502) a pull request pushed to since; any
+  other state is a 409 (code `not_mergeable`). The task then moves to `done`. Audited as
+  `review.merge`.
 - **Ask the agent** sends a question as an operator reply to the session that last held the task
   ([Replying to a session](board.md#replying-to-a-session): an idle omp or Claude Code session is
   woken): about a file and line from a comment or the diff, or about the whole pull request from the

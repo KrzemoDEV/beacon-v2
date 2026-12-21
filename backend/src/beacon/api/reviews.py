@@ -31,7 +31,7 @@ from beacon.domain.reviews import (
 from beacon.errors import BadGateway
 from beacon.github.client import MAX_PR_FILES, PrFile, PullRequest
 from beacon.models import CodeReview, ReviewComment, ReviewRun
-from beacon.reviews import consult, drafts, jobs, service, submit
+from beacon.reviews import consult, drafts, jobs, merge, service, submit
 from beacon.reviews.consult import ConsultIn
 from beacon.reviews.drafts import DraftEdit, DraftIn, DraftView
 from beacon.reviews.run_rows import Plan, SkippedFile
@@ -254,6 +254,14 @@ class ModelReviewOut(BaseModel):
     reason: str | None
 
 
+class MergeOut(BaseModel):
+    """Whether the pull request can be merged from Beacon now."""
+
+    available: bool
+    # Why not: the words a merge would be refused with (409). None when available.
+    reason: str | None
+
+
 class ReviewPageOut(BaseModel):
     task_id: str
     repo: str | None
@@ -269,6 +277,8 @@ class ReviewPageOut(BaseModel):
     reviews: list[ReviewOut]
     runs: list[RunOut]
     model_review: ModelReviewOut
+    # Merge is offered once the newest review approves the current head.
+    merge: MergeOut
     # The session a question goes to (the last one that held the task).
     consult_session_id: str | None
 
@@ -305,6 +315,7 @@ async def get_review(
     await db.commit()
     head = page.pull.head_sha
     reason = jobs.refusal(settings, page.pull.state, page.runs)
+    not_mergeable = merge.refusal(page.task.status, page.pull, merge.newest_submitted(page.reviews))
     return ReviewPageOut(
         task_id=page.task.task_id,
         repo=page.task.repo,
@@ -317,6 +328,7 @@ async def get_review(
         reviews=[ReviewOut.model_validate(r) for r in page.reviews],
         runs=[RunOut.build(r, head) for r in page.runs],
         model_review=ModelReviewOut(available=reason is None, reason=reason),
+        merge=MergeOut(available=not_mergeable is None, reason=not_mergeable),
         consult_session_id=page.consult_session_id,
     )
 
@@ -389,6 +401,18 @@ async def submit_review(
     if review.state == ReviewState.FAILED.value:
         raise BadGateway(review.error or "GitHub refused the review")
     return ReviewOut.model_validate(review)
+
+
+@router.post("/{task_id}/review/merge", status_code=status.HTTP_204_NO_CONTENT)
+async def merge_pull(
+    task_id: UrlText, db: Db, settings: SettingsDep, github: GitHubDep, actor: HumanPrincipal
+) -> None:
+    """Merge the pull request the operator approved in Beacon; the task goes
+    to done. 409 when the task is not in review, the pull request is not open,
+    or the newest review does not approve its current head; 502 when GitHub
+    refuses (a push since the page was read, a conflict, branch protection)."""
+    await merge.merge(db, actor, github, task_id, settings=settings)
+    await db.commit()
 
 
 @router.post("/{task_id}/review/consult", status_code=status.HTTP_201_CREATED)

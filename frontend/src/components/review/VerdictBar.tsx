@@ -4,8 +4,8 @@ import { safeHttpUrl } from "../../reviews";
 import { ago } from "../../sessions";
 import { SendIcon } from "../sessions/icons";
 import { BottomSheet, Button, ChoiceGroup, ChoiceRow, Lamp, LinkButton, SegmentedTabs, TextArea, TextField, type SegmentedItem } from "../ui";
-import { ChevronUpIcon, LinkIcon } from "./icons";
-import { VERDICTS, type VerdictForm } from "./useVerdict";
+import { ChevronUpIcon, LinkIcon, PullRequestIcon } from "./icons";
+import { VERDICTS, type MergeForm, type VerdictForm } from "./useVerdict";
 
 const TONES = { COMMENT: "idle", REQUEST_CHANGES: "error", APPROVE: "done" } as const;
 
@@ -18,7 +18,7 @@ const EVENT_NOTE = { COMMENT: "You commented", REQUEST_CHANGES: "You requested c
  * choices), a line for the author, what goes with it and Submit review. Submit is `aria-disabled`
  * (not removed) while it cannot go, with the reason in the sentence beside it.
  */
-export function VerdictBar({ form }: { form: VerdictForm }) {
+export function VerdictBar({ form, merge }: { form: VerdictForm; merge: MergeForm }) {
   const hintId = useId();
   return (
     <form
@@ -53,9 +53,14 @@ export function VerdictBar({ form }: { form: VerdictForm }) {
       >
         Submit review
       </Button>
-      {form.error && (
+      {merge.available && (
+        <Button type="button" variant="primary" icon={<PullRequestIcon />} loading={merge.pending} onClick={merge.merge}>
+          Merge
+        </Button>
+      )}
+      {(form.error ?? merge.error) && (
         <p role="alert" className="rc-bar-error rc-error">
-          {form.error}
+          {form.error ?? merge.error}
         </p>
       )}
     </form>
@@ -67,7 +72,7 @@ export function VerdictBar({ form }: { form: VerdictForm }) {
  * Submit. Both open the sheet where the verdict is chosen and sent, so nothing goes to GitHub from a
  * stray tap on the bar.
  */
-export function PhoneVerdictBar({ form }: { form: VerdictForm }) {
+export function PhoneVerdictBar({ form, merge }: { form: VerdictForm; merge: MergeForm }) {
   const [open, setOpen] = useState(false);
   const chosen = VERDICTS.find((v) => v.value === form.event) ?? VERDICTS[0];
   return (
@@ -84,10 +89,16 @@ export function PhoneVerdictBar({ form }: { form: VerdictForm }) {
           <span>{chosen.label}</span>
           <ChevronUpIcon />
         </button>
-        <Button variant="primary" size="lg" icon={<SendIcon />} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-          Submit
-        </Button>
-        <p className="rc-bar-hint">{form.shortSummary}</p>
+        {merge.available ? (
+          <Button variant="primary" size="lg" icon={<PullRequestIcon />} loading={merge.pending} onClick={merge.merge}>
+            Merge
+          </Button>
+        ) : (
+          <Button variant="primary" size="lg" icon={<SendIcon />} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+            Submit
+          </Button>
+        )}
+        <p className="rc-bar-hint">{merge.error ?? form.shortSummary}</p>
       </div>
       <BottomSheet
         open={open}

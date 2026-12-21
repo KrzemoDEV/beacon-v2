@@ -360,6 +360,13 @@ class GitHubClient:
         review = _parse(_Review, await self._api("POST", path, body=payload))
         return SubmittedReview(review_id=review.id, url=self._html_url(review.html_url))
 
+    async def merge_pull(self, repo: str, number: int, *, head_sha: str) -> None:
+        """Merge the pull request, only while its head is still ``head_sha``
+        (GitHub refuses with 409 when it moved, 405 when it cannot merge)."""
+        owner, name = repo_slug(repo, self.settings)
+        path = f"/repos/{owner}/{name}/pulls/{_number(number)}/merge"
+        await self._api("PUT", path, body={"sha": head_sha})
+
     async def tarball(self, repo: str, sha: str) -> bytes:
         """The gzip'd tar of ``repo`` at commit ``sha``, at most ``MAX_TARBALL_BYTES``.
 

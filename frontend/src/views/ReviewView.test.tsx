@@ -113,6 +113,7 @@ function page(overrides: Partial<ReviewPage> = {}): ReviewPage {
     runs: [],
     consult_session_id: "s9",
     model_review: { available: true, reason: null },
+    merge: { available: false, reason: "approve the pull request in Beacon first" },
     ...overrides,
   };
 }
@@ -733,6 +734,35 @@ describe("the verdict", () => {
     expect(await screen.findByRole("group", { name: "Merged" })).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Your verdict" })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("an approved pull request offers Merge, which merges it and shows the merged note", async () => {
+    let merged = false;
+    const { fetchMock } = open({
+      "GET /api/tasks/t1/review": () =>
+        json(
+          200,
+          page({
+            reviews: [reviewRecord({ event: "APPROVE" })],
+            merge: merged ? { available: false, reason: "merged" } : { available: true, reason: null },
+            pr: { number: 7, url: "https://github.com/example/demo/pull/7", state: merged ? "merged" : "open", head_sha: HEAD, merged_at: merged ? "2026-11-21T12:00:00Z" : null },
+          }),
+        ),
+      "POST /api/tasks/t1/review/merge": () => {
+        merged = true;
+        return new Response(null, { status: 204 });
+      },
+    });
+    await screen.findByRole("form", { name: "Your verdict" });
+    await userEvent.click(form().getByRole("button", { name: "Merge" }));
+    expect(await screen.findByRole("group", { name: "Merged" })).toBeInTheDocument();
+    expect(sent(fetchMock, "POST", "/api/tasks/t1/review/merge")).toBe(true);
+  });
+
+  test("without an approval there is no Merge", async () => {
+    open();
+    await screen.findByRole("form", { name: "Your verdict" });
+    expect(screen.queryByRole("button", { name: "Merge" })).not.toBeInTheDocument();
   });
 
   test("a merged pull request has no Submit, only a note that says what the last review was", async () => {
