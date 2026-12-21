@@ -315,6 +315,7 @@ async def get_review(
     await db.commit()
     head = page.pull.head_sha
     reason = jobs.refusal(settings, page.pull.state, page.runs)
+    not_mergeable = merge.refusal(page.task.status, page.pull, merge.newest_submitted(page.reviews))
     return ReviewPageOut(
         task_id=page.task.task_id,
         repo=page.task.repo,
