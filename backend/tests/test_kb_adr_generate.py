@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
 from beacon.kb import adr_generate, adr_prompts
-from beacon.kb.adr_content import AdrDraftError, AdrSource
+from beacon.kb.adr_content import AdrSource
 from beacon.kb.adr_generate import DraftInputs, Generated
 from beacon.models import ProjectRepo
 from tests.board_helpers import now, run_db
