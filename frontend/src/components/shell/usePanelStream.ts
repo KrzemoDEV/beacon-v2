@@ -4,7 +4,7 @@ import { api, type SessionSummary } from "../../api/client";
 import type { SessionStats } from "../../api/sessions";
 import { chatKey } from "../../chat";
 import { kbKey } from "../../kb";
-import { ledgerKey } from "../../ledger";
+import { ledgerHealthKey, ledgerKey } from "../../ledger";
 import { machinesKey, projectSessionsRootKey } from "../../queries";
 import { sessionMessagesKey } from "../../sessionMessages";
 import { archivedSessionsKey, sessionKey, writeSessionStats, writeSessionUpdate } from "../../sessionQueries";
@@ -88,7 +88,12 @@ export function usePanelStream(
       source.addEventListener("ledger", invalidate(ledgerKey));
       // The KB link's state changed (a poll, a write, a conflict, an ADR page).
       // The frame holds no page content: re-read every KB query.
-      source.addEventListener("kb", invalidate(kbKey));
+      // An `adr_draft` frame (a draft generated, failed, edited or published) also moves the
+      // Review badge's ADR count: re-read the ledger health too.
+      source.addEventListener("kb", (event) => {
+        void queryClient.invalidateQueries({ queryKey: kbKey });
+        if (dataOf(event).event === "adr_draft") void queryClient.invalidateQueries({ queryKey: ledgerHealthKey });
+      });
       // A conversation changed (in another tab, or a continuation after an
       // Approve click). A proposal was made, decided, run or expired: its card
       // changes. Ids only: re-read the chat queries.

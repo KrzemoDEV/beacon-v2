@@ -12,6 +12,7 @@ from beacon.api.deps import Db, HumanPrincipal
 from beacon.api.ledger.entries import TextQuery
 from beacon.api.params import UrlText
 from beacon.clock import utcnow
+from beacon.kb import adr_drafts
 from beacon.ledger import counts, digest, partitions, queries
 from beacon.ledger.schema import EntryType
 
@@ -141,6 +142,9 @@ class LedgerHealth(BaseModel):
     # Status rows that landed in ephemeral_default: the ledger.partitions job
     # has not run for a while. Should be 0.
     default_partition_rows: int
+    # ADR requests waiting for the operator: no draft yet, or a draft to
+    # review (not in archived projects).
+    adrs_awaiting: int
 
 
 @router.get("/ledger/health", response_model=LedgerHealth)
@@ -148,4 +152,5 @@ async def ledger_health(db: Db, actor: HumanPrincipal) -> LedgerHealth:
     return LedgerHealth(
         pending_reviews=await queries.pending_review_count(db),
         default_partition_rows=await partitions.default_partition_rows(db),
+        adrs_awaiting=await adr_drafts.awaiting_count(db),
     )

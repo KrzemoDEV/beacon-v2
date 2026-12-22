@@ -8,6 +8,20 @@ export const kbKey = ["kb"] as const;
 export const kbStatusKey = ["kb", "status"] as const;
 export const projectKbKey = (slug: string) => ["kb", "project", slug] as const;
 
+// The draft of one ADR request; under ["kb"], so the `adr_draft` frame (a `kb` frame) re-reads it.
+export const adrDraftKey = (requestId: number) => ["kb", "adr-draft", requestId] as const;
+
+export function useAdrDraft(requestId: number) {
+  return useQuery({ queryKey: adrDraftKey(requestId), queryFn: () => kbApi.adrDraft(requestId) });
+}
+
+/** The ADR requests the operator still has to draft or publish, across projects. */
+export const ADRS_TO_WRITE = ["awaiting_draft", "generating", "drafted"] as const;
+
+export function useAdrsToWrite() {
+  return useQuery({ queryKey: ["kb", "adr-requests", ...ADRS_TO_WRITE], queryFn: () => kbApi.adrRequests(ADRS_TO_WRITE) });
+}
+
 export function useKbStatus() {
   return useQuery({ queryKey: kbStatusKey, queryFn: kbApi.status });
 }

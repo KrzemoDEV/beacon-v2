@@ -49,7 +49,7 @@ def test_run_once_with_a_chosen_date(settings: Settings) -> None:
 
 def test_the_health_endpoint_reports_stranded_rows(user_client: TestClient) -> None:
     health = user_client.get("/api/ledger/health").json()
-    assert health == {"pending_reviews": 0, "default_partition_rows": 0}
+    assert health == {"pending_reviews": 0, "default_partition_rows": 0, "adrs_awaiting": 0}
 
 
 def _checkpoint(settings: Settings, pid: str, now: datetime, every: int = 200) -> str | None:

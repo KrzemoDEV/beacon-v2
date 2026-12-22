@@ -172,10 +172,10 @@ test("the badges count what needs you: sessions, open tasks, proposals waiting f
   const nav = screen.getByRole("navigation", { name: "Main" });
   expect(await within(nav).findByRole("link", { name: "Sessions 2 need you" })).toBeInTheDocument();
   expect(await within(nav).findByRole("link", { name: "Tasks 9 open" })).toBeInTheDocument();
-  expect(await within(nav).findByRole("link", { name: "Review 3 waiting for review" })).toBeInTheDocument();
+  expect(await within(nav).findByRole("link", { name: "Review 3 proposals and ADRs waiting for you" })).toBeInTheDocument();
   // What needs you is in the signal colour; the count of open tasks is neutral.
   expect(within(nav).getByRole("link", { name: "Sessions 2 need you" })).toHaveAttribute("data-badge", "accent");
-  expect(within(nav).getByRole("link", { name: "Review 3 waiting for review" })).toHaveAttribute(
+  expect(within(nav).getByRole("link", { name: "Review 3 proposals and ADRs waiting for you" })).toHaveAttribute(
     "data-badge",
     "accent",
   );

@@ -8,6 +8,10 @@
 * ``GET /projects/{slug}/decisions/{seq}/adr-preview``: the ADR page that
   accepting a decision would create (the accept dialog shows it).
 * ``POST /kb/adr-requests/{id}/retry``: try a failed ADR page again.
+* ``POST /kb/adr-requests/{id}/draft`` (202): a model drafts the ADR;
+  ``GET`` reads the draft, ``PUT`` saves the operator's edit;
+  ``POST /kb/adr-requests/{id}/publish``: create the page from the draft or
+  from the template (decision #47, ``kb.adr_drafts``).
 * ``GET /projects/{slug}/kb``: the project's KB card (ADRs, canonical
   pages, Beacon's own pages and their state, ADR requests).
 * ``POST /kb/writes/{id}/resolve``: Overwrite / Detach / Resume a page
@@ -15,10 +19,10 @@
 """
 
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,12 +30,25 @@ from beacon import projects
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
 from beacon.clock import utcnow
-from beacon.errors import BadGateway, Conflict, NotFound
-from beacon.kb import adr, jobs, knowledge, link, panel_url, resolve, writes
+from beacon.errors import BadGateway, Conflict, NotFound, Unprocessable
+from beacon.kb import adr, adr_drafts, jobs, knowledge, link, panel_url, resolve, writes
+from beacon.kb.adr_content import AdrDraftContent, AdrSource
 from beacon.kb.base import KbError, KnowledgeBase, modified_at
 from beacon.kb.mcp_setup import KbMcpSetup, kb_mcp_setup
 from beacon.ledger import queries
-from beacon.models import KbAdrRequest, KbPage, KbSyncState, KbWrite
+from beacon.models import (
+    KbAdrDraft,
+    KbAdrRequest,
+    KbPage,
+    KbSyncState,
+    KbWrite,
+    LedgerEntry,
+    Project,
+)
+
+# The states of ``KB_ADR_STATES``, for the list filter.
+AdrState = Literal["awaiting_draft", "generating", "drafted", "pending", "created", "failed"]
+ADR_LIST_LIMIT = 200
 
 router = APIRouter(tags=["kb"], dependencies=[CurrentUser])
 
@@ -173,7 +190,12 @@ class AdrRequestOut(BaseModel):
     ledger_seq: int
     entry_id: str
     subject: str
+    # awaiting_draft, generating, drafted (the operator reviews), pending,
+    # created, failed.
     state: str
+    # What renders the page once pending: "model" (the reviewed draft) or
+    # "template"; None while no choice was made.
+    generator: str | None
     attempts: int
     adr_number: int | None
     kb_ref: str | None
@@ -189,6 +211,7 @@ def adr_request_out(row: KbAdrRequest) -> AdrRequestOut:
         entry_id=row.entry_id,
         subject=row.subject,
         state=row.state,
+        generator=row.generator,
         attempts=row.attempts,
         adr_number=row.adr_number,
         kb_ref=row.kb_ref,
@@ -201,6 +224,179 @@ def adr_request_out(row: KbAdrRequest) -> AdrRequestOut:
 @router.post("/kb/adr-requests/{request_id}/retry", response_model=AdrRequestOut)
 async def retry_adr_request(request_id: int, db: Db, actor: HumanPrincipal) -> AdrRequestOut:
     row = await adr.retry(db, request_id, actor, now=utcnow())
+    await db.commit()
+    return adr_request_out(row)
+
+
+class AdrRequestListItem(BaseModel):
+    request: AdrRequestOut
+    project_slug: str
+    project_name: str
+    # The accepted decision's summary (agent text: show it as text).
+    summary: str
+
+
+@router.get("/kb/adr-requests", response_model=list[AdrRequestListItem])
+async def list_adr_requests(
+    db: Db,
+    state: Annotated[list[AdrState] | None, Query()] = None,
+) -> list[AdrRequestListItem]:
+    """ADR requests of active projects, newest first, optionally only in
+    the given ``state``s (repeat the parameter)."""
+    statement = (
+        select(KbAdrRequest, Project.slug, Project.name, LedgerEntry.summary)
+        .join(Project, Project.project_id == KbAdrRequest.project_id)
+        .join(
+            LedgerEntry,
+            (LedgerEntry.project_id == KbAdrRequest.project_id)
+            & (LedgerEntry.seq == KbAdrRequest.ledger_seq),
+        )
+        .where(Project.archived_at.is_(None))
+        .order_by(KbAdrRequest.id.desc())
+        .limit(ADR_LIST_LIMIT)
+    )
+    if state:
+        statement = statement.where(KbAdrRequest.state.in_(state))
+    rows = (await db.execute(statement)).all()
+    return [
+        AdrRequestListItem(
+            request=adr_request_out(row), project_slug=slug, project_name=name, summary=summary
+        )
+        for row, slug, name, summary in rows
+    ]
+
+
+class AdrGenerateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(min_length=1, max_length=200)
+    # The pull request the decision was implemented in, when Beacon cannot
+    # find it; or a commit range "base...head". At most one.
+    pull: int | None = Field(default=None, ge=1)
+    compare: str | None = Field(default=None, max_length=200, pattern=r"^[\w./-]+\.\.\.[\w./-]+$")
+    # Confirm that the new draft replaces the operator's edits.
+    replace_edits: bool = False
+
+
+class AdrDraftOut(BaseModel):
+    id: int
+    # generating, done, failed.
+    status: str
+    model: str
+    content: AdrDraftContent | None
+    edited: bool
+    sources: list[AdrSource]
+    repo: str | None
+    pull_number: int | None
+    head_sha: str | None
+    error: str | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class AdrDraftView(BaseModel):
+    request: AdrRequestOut
+    # The draft Publish uses (done); None before the first one.
+    current: AdrDraftOut | None
+    # The newest generation when it is not the current one: open, or failed
+    # (its error says why).
+    latest: AdrDraftOut | None
+    # The pull request moved on since the current draft was written.
+    stale: bool
+
+
+class AdrPublishIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    from_template: bool = False
+
+
+def _draft_out(row: KbAdrDraft) -> AdrDraftOut:
+    return AdrDraftOut(
+        id=row.id,
+        status=row.status,
+        model=row.model,
+        content=None if row.content is None else AdrDraftContent.model_validate(row.content),
+        edited=row.edited,
+        sources=[AdrSource.model_validate(source) for source in row.sources],
+        repo=row.repo,
+        pull_number=row.pull_number,
+        head_sha=row.head_sha,
+        error=row.error,
+        created_at=row.created_at,
+        finished_at=row.finished_at,
+    )
+
+
+async def _draft_view(db: AsyncSession, request: KbAdrRequest) -> AdrDraftView:
+    current = await adr_drafts.current(db, request.id)
+    latest = await adr_drafts.latest(db, request.id)
+    return AdrDraftView(
+        request=adr_request_out(request),
+        current=None if current is None else _draft_out(current),
+        latest=None if latest is None or latest is current else _draft_out(latest),
+        stale=current is not None and await adr_drafts.is_stale(db, current),
+    )
+
+
+async def _request(db: AsyncSession, request_id: int) -> KbAdrRequest:
+    row = await db.get(KbAdrRequest, request_id, populate_existing=True)
+    if row is None:
+        raise NotFound(f"no ADR request {request_id}")
+    return row
+
+
+@router.post(
+    "/kb/adr-requests/{request_id}/draft",
+    response_model=AdrDraftView,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def generate_adr_draft(
+    request_id: int, body: AdrGenerateIn, db: Db, actor: HumanPrincipal, settings: SettingsDep
+) -> AdrDraftView:
+    """Queue a model's draft (409 `ai_off`, `adr_generating`, `adr_edited`,
+    `adr_not_draftable`; 422 `unknown_model`; 429 `adr_rate_limited`)."""
+    if body.pull is not None and body.compare is not None:
+        raise Unprocessable("name a pull request or a commit range, not both")
+    await adr_drafts.request_generation(
+        db,
+        actor,
+        request_id,
+        model=body.model,
+        pull=body.pull,
+        compare=body.compare,
+        replace_edits=body.replace_edits,
+        settings=settings,
+    )
+    await db.commit()
+    return await _draft_view(db, await _request(db, request_id))
+
+
+@router.get("/kb/adr-requests/{request_id}/draft", response_model=AdrDraftView)
+async def get_adr_draft(request_id: int, db: Db) -> AdrDraftView:
+    return await _draft_view(db, await _request(db, request_id))
+
+
+@router.put("/kb/adr-requests/{request_id}/draft", response_model=AdrDraftView)
+async def edit_adr_draft(
+    request_id: int, body: AdrDraftContent, db: Db, actor: HumanPrincipal
+) -> AdrDraftView:
+    """Save the operator's edit of the current draft (409 `adr_generating`,
+    `adr_not_editable`; 422 over the caps)."""
+    await adr_drafts.edit(db, actor, request_id, body)
+    await db.commit()
+    return await _draft_view(db, await _request(db, request_id))
+
+
+@router.post("/kb/adr-requests/{request_id}/publish", response_model=AdrRequestOut)
+async def publish_adr(
+    request_id: int, body: AdrPublishIn, db: Db, actor: HumanPrincipal
+) -> AdrRequestOut:
+    """Create the page from the current draft or, with `from_template`, from
+    the template alone (409 `adr_generating`, `adr_not_publishable`)."""
+    row = await adr_drafts.publish(
+        db, actor, request_id, from_template=body.from_template, now=utcnow()
+    )
     await db.commit()
     return adr_request_out(row)
 

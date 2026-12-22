@@ -28,12 +28,15 @@ CALLER_SUMMARY: Final = "beacon.summary"
 CALLER_SEARCH: Final = "beacon.search"
 CALLER_KB_INDEX: Final = "beacon.kb-index"
 CALLER_SPEC: Final = "beacon.spec"
+CALLER_ADR: Final = "beacon.adr"
 
 # The purposes OpenRouter may be allowed for (BEACON_OPENROUTER_PURPOSES).
 # Embeddings (beacon.search, beacon.kb-index) are not among them: they read the
 # whole history, and the vectors of two models cannot share one index. The
 # review model has an endpoint of its own (BEACON_REVIEW_AI_BASE_URL).
-REMOTE_PURPOSES: Final = frozenset({CALLER_CHAT, CALLER_ALERT, CALLER_SUMMARY, CALLER_SPEC})
+REMOTE_PURPOSES: Final = frozenset(
+    {CALLER_CHAT, CALLER_ALERT, CALLER_SUMMARY, CALLER_SPEC, CALLER_ADR}
+)
 
 
 def parse_purposes(text: str) -> frozenset[str]:

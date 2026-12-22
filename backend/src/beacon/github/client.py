@@ -55,6 +55,11 @@ MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 # 300, already more than anyone reviews line by line.
 MAX_PR_FILES: Final = 300
 FILES_PER_PAGE: Final = 100
+# GitHub lists up to 250 commits of a pull request; Beacon reads them all, in
+# pages of 100. A comparison answers in one page: up to 250 commits and,
+# GitHub's own cap, 300 files.
+MAX_PR_COMMITS: Final = 300
+COMMITS_PER_PAGE: Final = 100
 # A repository archive, for the code around a reviewed change: one deadline
 # for the redirect and the whole download, and a size cap. Not Final: tests
 # lower them.
@@ -108,6 +113,9 @@ class PullRequest:
     title: str
     # When it was merged; None unless the state is MERGED.
     merged_at: datetime | None
+    # The description as its author wrote it ("" when there is none):
+    # untrusted text.
+    body: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +129,19 @@ class PrFile:
     deletions: int
     # The unified diff of the file; None for a binary or a too large diff.
     patch: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Comparison:
+    """What lies between two revisions of a repository (GitHub's compare)."""
+
+    # The commit ``head`` names.
+    head_sha: str
+    # The messages of the commits on ``head`` that ``base`` lacks, oldest
+    # first: untrusted text.
+    commits: list[str]
+    # The changed files, at most ``MAX_PR_FILES``.
+    files: list[PrFile]
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,9 +187,19 @@ class _Pull(BaseModel):
     html_url: str
     state: Literal["open", "closed"]
     title: str
+    body: str | None = None
     merged_at: AwareDatetime | None = None
     head: _Ref
     base: _Ref
+
+
+class _CommitDetail(BaseModel):
+    message: str
+
+
+class _Commit(BaseModel):
+    sha: str
+    commit: _CommitDetail
 
 
 class _File(BaseModel):
@@ -178,6 +209,12 @@ class _File(BaseModel):
     additions: int
     deletions: int
     patch: str | None = None
+
+
+class _Compare(BaseModel):
+    merge_base_commit: _Commit
+    commits: list[_Commit]
+    files: list[_File] = []
 
 
 class _Review(BaseModel):
@@ -209,6 +246,13 @@ def _branch(name: str) -> str:
     if not valid_branch(name):
         raise GitHubError(f"{name!r} is not a branch name Beacon accepts")
     return name
+
+
+def _revision(value: str) -> str:
+    """A branch name or a commit id, for a compare."""
+    if _SHA.fullmatch(value) is None and not valid_branch(value):
+        raise GitHubError(f"{value!r} is not a branch or a commit Beacon accepts")
+    return value
 
 
 def _number(number: int) -> int:
@@ -334,6 +378,48 @@ class GitHubClient:
         )
         return files
 
+    async def pull_commits(self, repo: str, number: int) -> list[str]:
+        """The commit messages of a pull request, oldest first, at most
+        ``MAX_PR_COMMITS``."""
+        owner, name = repo_slug(repo, self.settings)
+        path = f"/repos/{owner}/{name}/pulls/{_number(number)}/commits"
+        messages: list[str] = []
+        for page in range(1, MAX_PR_COMMITS // COMMITS_PER_PAGE + 1):
+            params = {"per_page": str(COMMITS_PER_PAGE), "page": str(page)}
+            batch = _parse_list(_Commit, await self._api("GET", path, params=params))
+            messages.extend(item.commit.message for item in batch)
+            if len(batch) < COMMITS_PER_PAGE:
+                return messages
+        log.info(
+            "pull request %s of %s: only the first %s commits are read",
+            number,
+            repo,
+            len(messages),
+        )
+        return messages
+
+    async def compare(self, repo: str, base: str, head: str) -> Comparison:
+        """What ``head`` (a branch or a commit id) adds to ``base``: its
+        commit, the messages of the commits ``base`` lacks (oldest first) and
+        the changed files, as GitHub answers in one page (at most 250 commits
+        and ``MAX_PR_FILES`` files).
+
+        Raises:
+            GitHubError: a revision Beacon does not accept, or GitHub refused
+                (404 when either revision is unknown).
+            GitHubUnavailable: GitHub is off, unreachable or too slow.
+        """
+        owner, name = repo_slug(repo, self.settings)
+        span = f"{quote(_revision(base), safe='/')}...{quote(_revision(head), safe='/')}"
+        answer = _parse(_Compare, await self._api("GET", f"/repos/{owner}/{name}/compare/{span}"))
+        # No commit ahead: head is an ancestor of base, so it is the merge base.
+        head_sha = answer.commits[-1].sha if answer.commits else answer.merge_base_commit.sha
+        return Comparison(
+            head_sha=head_sha,
+            commits=[item.commit.message for item in answer.commits],
+            files=[_file(item) for item in answer.files[:MAX_PR_FILES]],
+        )
+
     async def submit_review(
         self,
         repo: str,
@@ -411,6 +497,7 @@ class GitHubClient:
             base_ref=pull.base.ref,
             title=pull.title,
             merged_at=pull.merged_at,
+            body=pull.body or "",
         )
 
     def _html_url(self, url: str) -> str:

@@ -10,6 +10,13 @@ export type KbPage = components["schemas"]["KbPageOut"];
 export type KbWrite = components["schemas"]["KbWriteOut"];
 export type AdrRequest = components["schemas"]["AdrRequestOut"];
 export type AdrPreview = components["schemas"]["AdrPreview"];
+export type AdrRequestListItem = components["schemas"]["AdrRequestListItem"];
+export type AdrDraftView = components["schemas"]["AdrDraftView"];
+export type AdrDraft = components["schemas"]["AdrDraftOut"];
+export type AdrDraftContent = components["schemas"]["AdrDraftContent"];
+export type AdrOption = components["schemas"]["AdrOption"];
+export type AdrSource = components["schemas"]["AdrSource"];
+export type AdrGenerate = components["schemas"]["AdrGenerateIn"];
 export type KnowledgeOverview = components["schemas"]["KnowledgeOverview"];
 export type SharedPage = components["schemas"]["SharedPageOut"];
 export type SharedPageText = components["schemas"]["PageOut"];
@@ -91,6 +98,29 @@ export const kbApi = {
   retry: (requestId: number) =>
     request<AdrRequest>(`/api/kb/adr-requests/${requestId}/retry`, {
       method: "POST",
+    }),
+  // Newest first, active projects only; `states` repeats `?state=`.
+  adrRequests: (states: readonly string[]) => {
+    const query = new URLSearchParams();
+    for (const state of states) query.append("state", state);
+    return request<AdrRequestListItem[]>(`/api/kb/adr-requests?${query}`);
+  },
+  adrDraft: (requestId: number) => request<AdrDraftView>(`/api/kb/adr-requests/${requestId}/draft`),
+  // 202: the job is queued; the `adr_draft` frame says when it is done.
+  generateAdr: (requestId: number, body: AdrGenerate) =>
+    request<AdrDraftView>(`/api/kb/adr-requests/${requestId}/draft`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  saveAdrDraft: (requestId: number, content: AdrDraftContent) =>
+    request<AdrDraftView>(`/api/kb/adr-requests/${requestId}/draft`, {
+      method: "PUT",
+      body: JSON.stringify(content),
+    }),
+  publishAdr: (requestId: number, fromTemplate: boolean) =>
+    request<AdrRequest>(`/api/kb/adr-requests/${requestId}/publish`, {
+      method: "POST",
+      body: JSON.stringify(fromTemplate ? { from_template: true } : {}),
     }),
   // Pulls the next KB poll forward to now (it reads every linked project's pages).
   refresh: (slug: string) =>

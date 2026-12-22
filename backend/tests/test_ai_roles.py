@@ -26,12 +26,14 @@ def test_builtin_roles_are_seeded(ai_client_app: TestClient) -> None:
         "summarizer",
         "alerter",
         "spec_generator",
+        "adr_writer",
         "reviewer",
         "embedder",
     }
     assert found["orchestrator"]["orchestrator"] is True
     assert found["orchestrator"]["effective_model"] == "test-orchestrator"
     assert found["summarizer"]["effective_model"] == "test-fast"
+    assert found["adr_writer"]["effective_model"] == "test-orchestrator"
     assert body["models"] == ["test-orchestrator", "test-strong"]
 
 
@@ -129,3 +131,13 @@ def test_a_remote_chat_model_is_not_inherited_or_offered_for_specs(
     assert status["spec_model"] == "test-orchestrator"
     assert REMOTE in status["models"]
     assert REMOTE not in status["spec_models"]
+
+
+def test_a_remote_chat_model_is_not_offered_for_adrs(chat_only_remote: TestClient) -> None:
+    client = chat_only_remote
+    made = _by_id(client.patch(f"{URL}/orchestrator", json={"model": REMOTE}).json())
+    assert made["adr_writer"]["effective_model"] == "test-orchestrator"
+    assert REMOTE not in made["adr_writer"]["models"]
+    refused = client.patch(f"{URL}/adr_writer", json={"model": REMOTE})
+    assert refused.status_code == 422
+    assert REMOTE in refused.json()["detail"]

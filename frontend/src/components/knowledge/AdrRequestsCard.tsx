@@ -16,7 +16,15 @@ const PILL = {
   created: { tone: "done", label: "written" },
   failed: { tone: "error", label: "failed" },
   pending: { tone: "idle", label: "pending" },
+  awaiting_draft: { tone: "review", label: "awaiting draft" },
+  generating: { tone: "working", label: "generating" },
+  drafted: { tone: "review", label: "drafted" },
 } as const;
+
+/** The state's pill; an unknown state shows its own word. */
+export function adrPill(state: string): { tone: "done" | "error" | "idle" | "review" | "working"; label: string } {
+  return PILL[state as keyof typeof PILL] ?? { tone: "idle", label: state };
+}
 
 function attempts(count: number): string {
   return `${count} ${count === 1 ? "attempt" : "attempts"}`;
@@ -28,6 +36,10 @@ function detail(request: AdrRequest, now: number): string {
   const parts = [attempts(request.attempts)];
   if (request.state === "created" && request.done_at) parts.push(`done ${ago(request.done_at, now)} ago`);
   if (request.state === "pending") parts.push("waiting for the worker");
+  if (request.state === "awaiting_draft") parts.push("waiting for you to generate or publish it on the Review page");
+  if (request.state === "generating") parts.push("a model is writing the draft");
+  if (request.state === "drafted") parts.push("draft ready for your review");
+  if (request.generator) parts.push(request.generator === "model" ? "written by a model" : "from the template");
   return parts.join(" · ");
 }
 
@@ -75,7 +87,7 @@ function RequestRow({ request, browseUrl, stack, now }: { request: AdrRequest; b
     setFocusRow(false);
   }, [focusRow]);
 
-  const pill = PILL[request.state as keyof typeof PILL] ?? { tone: "idle", label: request.state };
+  const pill = adrPill(request.state);
   const failedNow = request.state === "failed";
   const number = request.adr_number === null ? null : `ADR-${String(request.adr_number).padStart(3, "0")}`;
   const href = request.kb_ref ? safeKbHref(browseUrl, request.kb_ref) : null;

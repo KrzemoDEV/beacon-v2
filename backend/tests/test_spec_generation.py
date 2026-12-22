@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.ai import client as ai_client
 from beacon.ai.client import AiClient
 from beacon.ai.endpoints import CALLER_SPEC
+from beacon.ai.material import Piece
 from beacon.auth.principals import OWNER
 from beacon.config import Settings
 from beacon.errors import TooManyRequests
@@ -345,15 +346,15 @@ def test_without_the_repository_the_spec_has_no_code_sources(
 # --- the budget ---------------------------------------------------------------------------
 
 
-def _piece(size: int, ref: str) -> context.Piece:
-    return context.Piece("x" * size, Source(kind="ledger", ref=ref, title=ref))
+def _piece(size: int, ref: str) -> Piece:
+    return Piece("x" * size, Source(kind="ledger", ref=ref, title=ref))
 
 
 def test_the_budget_cuts_the_sections_in_the_documented_order() -> None:
-    task = (context.Piece("=== brief ===\n| b", Source(kind="brief", ref="", title="the brief")),)
+    task = (Piece("=== brief ===\n| b", Source(kind="brief", ref="", title="the brief")),)
     # Every section one piece of 1000 characters; a path names no source.
     sections = {title: [_piece(1000, title)] for title in context.ORDER}
-    sections[context.TREE] = [context.Piece("x" * 1000)]
+    sections[context.TREE] = [Piece("x" * 1000)]
     gathered = context.Gathered(task=task, sections=sections)
     # Room for the task, three sections and Beacon's note, not four sections.
     room = 3 * 1100 + 300
@@ -366,7 +367,7 @@ def test_the_budget_cuts_the_sections_in_the_documented_order() -> None:
 
 
 def test_a_smaller_piece_further_down_still_fits() -> None:
-    task = (context.Piece("=== brief ===\n| b"),)
+    task = (Piece("=== brief ===\n| b"),)
     sections = {
         context.ORDER[0]: [_piece(5000, "big")],
         context.RELATED_FILES: [_piece(10, "small")],
@@ -378,7 +379,7 @@ def test_a_smaller_piece_further_down_still_fits() -> None:
 
 
 def test_each_section_sends_at_most_its_share_of_the_sources() -> None:
-    task = (context.Piece("=== brief ===\n| b", Source(kind="brief", ref="", title="the brief")),)
+    task = (Piece("=== brief ===\n| b", Source(kind="brief", ref="", title="the brief")),)
     many = [_piece(10, f"#{n}") for n in range(80)]
     share = context.SOURCES_PER_SECTION[context.ORDER[0]]
 
@@ -395,7 +396,7 @@ def test_the_section_shares_and_the_task_fit_what_a_spec_can_list() -> None:
 
 
 def test_a_task_too_large_for_the_context_fails_the_spec() -> None:
-    task = (context.Piece("x" * 2000),)
+    task = (Piece("x" * 2000),)
 
     with pytest.raises(SpecGenerationError, match="do not fit the model's context"):
         context.fit(context.Gathered(task=task, sections={}), 1000)

@@ -10,7 +10,8 @@ import type { NavBadge } from "./NavItem";
  *  - Sessions: sessions that need you (waiting, error, or finished and not acknowledged), in the
  *    signal colour;
  *  - Tasks: tasks that are open (not done, cancelled or failed), neutral;
- *  - Review: ledger proposals waiting for a decision, in the signal colour.
+ *  - Review: ledger proposals waiting for a decision plus ADR requests waiting for a draft or a
+ *    publish, in the signal colour.
  * A page with nothing to count has no badge. These read the same queries as the pages, so there
  * is no second request.
  */
@@ -22,11 +23,12 @@ export function useNavBadges(): { badges: Partial<Record<string, NavBadge>>; ale
   const alerting = useSessionStats().data?.alerting ?? listed;
   const counts = useTaskCounts().data;
   const open = counts ? openTaskCount(counts.by_status) : 0;
-  const pending = useLedgerHealth().data?.pending_reviews ?? 0;
+  const health = useLedgerHealth().data;
+  const pending = (health?.pending_reviews ?? 0) + (health?.adrs_awaiting ?? 0);
 
   const badges: Partial<Record<string, NavBadge>> = {};
   if (alerting > 0) badges["/sessions"] = { count: alerting, label: "need you", accent: true };
   if (open > 0) badges["/tasks"] = { count: open, label: "open", accent: false };
-  if (pending > 0) badges["/review"] = { count: pending, label: "waiting for review", accent: true };
+  if (pending > 0) badges["/review"] = { count: pending, label: "proposals and ADRs waiting for you", accent: true };
   return { badges, alerting };
 }

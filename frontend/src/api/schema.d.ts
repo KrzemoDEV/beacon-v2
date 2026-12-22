@@ -289,6 +289,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kb/adr-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Adr Requests
+         * @description ADR requests of active projects, newest first, optionally only in
+         *     the given ``state``s (repeat the parameter).
+         */
+        get: operations["list_adr_requests_api_kb_adr_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/adr-requests/{request_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Adr Draft */
+        get: operations["get_adr_draft_api_kb_adr_requests__request_id__draft_get"];
+        /**
+         * Edit Adr Draft
+         * @description Save the operator's edit of the current draft (409 `adr_generating`,
+         *     `adr_not_editable`; 422 over the caps).
+         */
+        put: operations["edit_adr_draft_api_kb_adr_requests__request_id__draft_put"];
+        /**
+         * Generate Adr Draft
+         * @description Queue a model's draft (409 `ai_off`, `adr_generating`, `adr_edited`,
+         *     `adr_not_draftable`; 422 `unknown_model`; 429 `adr_rate_limited`).
+         */
+        post: operations["generate_adr_draft_api_kb_adr_requests__request_id__draft_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/adr-requests/{request_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish Adr
+         * @description Create the page from the current draft or, with `from_template`, from
+         *     the template alone (409 `adr_generating`, `adr_not_publishable`).
+         */
+        post: operations["publish_adr_api_kb_adr_requests__request_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/kb/adr-requests/{request_id}/retry": {
         parameters: {
             query?: never;
@@ -2305,6 +2374,136 @@ export interface components {
             /** Runs */
             runs: components["schemas"]["RunOut"][];
         };
+        /** AdrConsequences */
+        AdrConsequences: {
+            /**
+             * Negative
+             * @default []
+             */
+            negative: string[];
+            /**
+             * Positive
+             * @default []
+             */
+            positive: string[];
+        };
+        /**
+         * AdrDraftContent
+         * @description The draft's fields, as stored (``kb_adr_drafts.content``) and edited.
+         *
+         *     ``cited_seqs`` are the ledger entries the text rests on and ``paths``
+         *     the changed files it names; both were checked against what the model
+         *     was sent when it answered (``adr_prompts.parse``).
+         */
+        AdrDraftContent: {
+            /**
+             * Cited Seqs
+             * @default []
+             */
+            cited_seqs: number[];
+            /**
+             * @default {
+             *       "negative": [],
+             *       "positive": []
+             *     }
+             */
+            consequences: components["schemas"]["AdrConsequences"];
+            /** Context */
+            context: string;
+            /** Decision */
+            decision: string;
+            /**
+             * Open Questions
+             * @default []
+             */
+            open_questions: string[];
+            /**
+             * Options
+             * @default []
+             */
+            options: components["schemas"]["AdrOption"][];
+            /**
+             * Paths
+             * @default []
+             */
+            paths: string[];
+            /** Title */
+            title: string;
+        };
+        /** AdrDraftOut */
+        AdrDraftOut: {
+            content: components["schemas"]["AdrDraftContent"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Edited */
+            edited: boolean;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Head Sha */
+            head_sha: string | null;
+            /** Id */
+            id: number;
+            /** Model */
+            model: string;
+            /** Pull Number */
+            pull_number: number | null;
+            /** Repo */
+            repo: string | null;
+            /** Sources */
+            sources: components["schemas"]["AdrSource"][];
+            /** Status */
+            status: string;
+        };
+        /** AdrDraftView */
+        AdrDraftView: {
+            current: components["schemas"]["AdrDraftOut"] | null;
+            latest: components["schemas"]["AdrDraftOut"] | null;
+            request: components["schemas"]["AdrRequestOut"];
+            /** Stale */
+            stale: boolean;
+        };
+        /** AdrGenerateIn */
+        AdrGenerateIn: {
+            /** Compare */
+            compare?: string | null;
+            /** Model */
+            model: string;
+            /** Pull */
+            pull?: number | null;
+            /**
+             * Replace Edits
+             * @default false
+             */
+            replace_edits: boolean;
+        };
+        /**
+         * AdrOption
+         * @description One option the decision weighed.
+         */
+        AdrOption: {
+            /**
+             * Chosen
+             * @default false
+             */
+            chosen: boolean;
+            /**
+             * Cons
+             * @default []
+             */
+            cons: string[];
+            /** Name */
+            name: string;
+            /**
+             * Pros
+             * @default []
+             */
+            pros: string[];
+        };
         /** AdrPreview */
         AdrPreview: {
             /** Markdown */
@@ -2317,6 +2516,24 @@ export interface components {
             supersedes_kb_ref: string | null;
             /** Template Path */
             template_path: string | null;
+        };
+        /** AdrPublishIn */
+        AdrPublishIn: {
+            /**
+             * From Template
+             * @default false
+             */
+            from_template: boolean;
+        };
+        /** AdrRequestListItem */
+        AdrRequestListItem: {
+            /** Project Name */
+            project_name: string;
+            /** Project Slug */
+            project_slug: string;
+            request: components["schemas"]["AdrRequestOut"];
+            /** Summary */
+            summary: string;
         };
         /** AdrRequestOut */
         AdrRequestOut: {
@@ -2335,6 +2552,8 @@ export interface components {
             entry_id: string;
             /** Error */
             error: string | null;
+            /** Generator */
+            generator: string | null;
             /** Id */
             id: number;
             /** Kb Ref */
@@ -2345,6 +2564,21 @@ export interface components {
             state: string;
             /** Subject */
             subject: string;
+        };
+        /**
+         * AdrSource
+         * @description One thing the draft was written from, as the panel lists it.
+         */
+        AdrSource: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ledger" | "task" | "pull" | "compare" | "kb";
+            /** Ref */
+            ref: string;
+            /** Title */
+            title: string;
         };
         /**
          * AgentActionOut
@@ -2466,6 +2700,13 @@ export interface components {
         };
         /** AiStatus */
         AiStatus: {
+            /** Adr Model */
+            adr_model?: string | null;
+            /**
+             * Adr Models
+             * @default []
+             */
+            adr_models: string[];
             /** Checked At */
             checked_at?: string | null;
             /** Configured */
@@ -3619,6 +3860,8 @@ export interface components {
         };
         /** LedgerHealth */
         LedgerHealth: {
+            /** Adrs Awaiting */
+            adrs_awaiting: number;
             /** Default Partition Rows */
             default_partition_rows: number;
             /** Pending Reviews */
@@ -5866,6 +6109,173 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    list_adr_requests_api_kb_adr_requests_get: {
+        parameters: {
+            query?: {
+                state?: ("awaiting_draft" | "generating" | "drafted" | "pending" | "created" | "failed")[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdrRequestListItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_adr_draft_api_kb_adr_requests__request_id__draft_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdrDraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_adr_draft_api_kb_adr_requests__request_id__draft_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdrDraftContent"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdrDraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_adr_draft_api_kb_adr_requests__request_id__draft_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdrGenerateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdrDraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_adr_api_kb_adr_requests__request_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdrPublishIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdrRequestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
