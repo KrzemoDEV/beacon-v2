@@ -68,6 +68,26 @@ from beacon.models import EMBED_DIMENSIONS
 
 log = logging.getLogger(__name__)
 
+
+def _no_text(response: Any, endpoint: EndpointName) -> str:
+    """Why an answer has no text, as far as the response tells: OpenRouter
+    names the provider it routed to (one of many for a model, and the one
+    that misbehaved), its finish reason and any error it passed on."""
+    message = "the model returned no text"
+    if endpoint != OPENROUTER:
+        return message
+    extra = response.model_extra or {}
+    choice = response.choices[0] if response.choices else None
+    facts = [
+        f"provider {extra.get('provider') or 'unknown'}",
+        f"finish_reason {choice.finish_reason if choice else 'none'}",
+    ]
+    error = (choice.model_extra or {}).get("error") if choice else extra.get("error")
+    if isinstance(error, dict) and error.get("message"):
+        facts.append(f"error {str(error['message'])[:200]}")
+    log.warning("OpenRouter answer without text: %s", ", ".join(facts))
+    return f"{message} (OpenRouter: {', '.join(facts)})"
+
 # A model may take this long to produce its first token (a local model being
 # loaded can take a while) before the chat calls it offline.
 REQUEST_TIMEOUT_SECONDS = 120.0
@@ -460,7 +480,7 @@ class AiClient:
         if response.choices and response.choices[0].finish_reason == "length":
             raise AiFailed(CUT_OFF.format(max_tokens))
         if not response.choices or not response.choices[0].message.content:
-            raise AiFailed("the model returned no text")
+            raise AiFailed(_no_text(response, endpoint))
         return str(response.choices[0].message.content)
 
     async def complete_text(

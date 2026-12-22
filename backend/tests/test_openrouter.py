@@ -360,6 +360,28 @@ def test_a_reasoning_effort_goes_to_openrouter_only(
     assert "reasoning" not in fake_ai.chat_requests[0]
 
 
+def test_an_openrouter_answer_without_text_says_how_it_ended(
+    or_settings: Settings, fake_openrouter: FakeOpenAI
+) -> None:
+    settings = or_settings.model_copy(update={"openrouter_purposes": "beacon.chat,beacon.spec"})
+    fake_openrouter.script.append(Reply(content=""))
+
+    async def spec(c: ai_client.AiClient) -> str:
+        return await c.complete_json(
+            model=REMOTE,
+            messages=[{"role": "user", "content": "hi"}],
+            schema={"type": "object"},
+            timeout_seconds=5,
+            caller="beacon.spec",
+        )
+
+    with pytest.raises(ai_client.AiFailed) as info:
+        run(settings, spec)
+    assert info.value.message == (
+        "the model returned no text (OpenRouter: provider unknown, finish_reason stop)"
+    )
+
+
 def test_embeddings_are_always_local(
     or_settings: Settings, fake_ai: FakeOpenAI, fake_openrouter: FakeOpenAI
 ) -> None:
