@@ -298,8 +298,8 @@ def test_a_run_on_an_openrouter_model_sends_the_review_there_and_nowhere_else(
     run_chain(settings)
 
     assert fake_model.chat_requests == []
-    sent = [(r["model"], r["user"]) for r in fake_openrouter.chat_requests]
-    assert sent == [(REMOTE, "beacon.review"), (REMOTE, "beacon.review")]
+    sent = [(r["model"], r["user"], r["reasoning"]) for r in fake_openrouter.chat_requests]
+    assert sent == [(REMOTE, "beacon.review", {"effort": "low"})] * 2
     (row,) = run_rows(settings)
     assert (row.status, row.model, row.comment_count) == ("done", REMOTE, 1)
 

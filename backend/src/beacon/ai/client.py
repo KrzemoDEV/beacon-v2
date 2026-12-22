@@ -493,13 +493,18 @@ class AiClient:
         caller: str = CALLER_SUMMARY,
         timeout_seconds: float | None = None,
         whole: bool = False,
+        reasoning_effort: str | None = None,
     ) -> str:
         """One non-streamed plain-text completion (the chat summariser; an
         OpenRouter model review with ``caller=CALLER_REVIEW``).
 
         ``whole``: an answer cut off at ``max_tokens`` is ``AiFailed``, not
-        returned (a review's JSON would be unfinished)."""
+        returned (a review's JSON would be unfinished). ``reasoning_effort``:
+        as in ``complete_json``, sent to OpenRouter only."""
         endpoint = self.route(model, caller)
+        extra: dict[str, Any] = {}
+        if reasoning_effort is not None and endpoint == OPENROUTER:
+            extra["extra_body"] = {"reasoning": {"effort": reasoning_effort}}
         sdk = self.sdk(endpoint)
         if timeout_seconds is not None:
             sdk = sdk.with_options(timeout=timeout_seconds)
@@ -508,7 +513,7 @@ class AiClient:
             model=model,
             caller=caller,
             messages=messages,
-            invocation={"max_tokens": max_tokens},
+            invocation={"max_tokens": max_tokens, "reasoning_effort": reasoning_effort},
         )
         try:
             response = await sdk.chat.completions.create(
@@ -516,6 +521,7 @@ class AiClient:
                 messages=messages,  # type: ignore[arg-type]
                 max_tokens=max_tokens,
                 user=caller,
+                **extra,
             )
         except Exception as exc:
             raise self._failed_call(recording, exc, endpoint) from exc

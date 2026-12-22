@@ -40,6 +40,9 @@ NOT_CONFIGURED = (
     "the review model is not configured (BEACON_REVIEW_AI_BASE_URL is not set, and "
     "BEACON_OPENROUTER_PURPOSES does not allow beacon.review)"
 )
+# OpenRouter models think from max_tokens; a long think leaves no room for the
+# review's JSON (the same reason as the spec's).
+REMOTE_REASONING_EFFORT = "low"
 # What the endpoint reports when the answer stopped at ``max_tokens``.
 FINISHED_AT_TOKEN_LIMIT = "length"
 
@@ -135,6 +138,7 @@ class ReviewModelClient:
                     caller=CALLER_REVIEW,
                     timeout_seconds=REQUEST_TIMEOUT_SECONDS,
                     whole=True,
+                    reasoning_effort=REMOTE_REASONING_EFFORT,
                 )
             except ai_client.AiUnavailable as exc:
                 raise ReviewModelUnavailable(str(exc)) from exc
