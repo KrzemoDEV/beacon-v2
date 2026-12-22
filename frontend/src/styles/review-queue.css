@@ -293,9 +293,10 @@
 .rq-adrw-seq {
   font: 400 12px / 1.4 var(--font-mono);
 }
-.rq-adrw-project::before {
+/* The separator trails the project: a wrapped line never starts with it. */
+.rq-adrw-project::after {
   content: "·";
-  margin-right: 8px;
+  margin-left: 8px;
 }
 .rq-adrw-end {
   grid-area: end;

@@ -13,7 +13,7 @@ import { AdrDraftEditor } from "./AdrDraftEditor";
  * Nothing shows when there is nothing to write.
  *
  * A row leads with the decision itself (its summary, two lines until the row is opened), then
- * the subject key, the ledger number and the project in one quiet line, and the state with the
+ * the project, the subject key and the ledger number in one quiet line, and the state with the
  * Draft button at the end (under the words on a phone). The editor opens inside the row.
  */
 export function AdrsToWrite({ project }: { project: string | null }) {
@@ -50,9 +50,9 @@ export function AdrsToWrite({ project }: { project: string | null }) {
                 <div className="rq-adrw-text">
                   <p className="rq-adrw-summary">{summary}</p>
                   <p className="rq-adrw-meta">
+                    <span className="rq-adrw-project">{project_name || project_slug}</span>
                     <code className="rq-adrw-subject">{request.subject}</code>
                     <span className="rq-adrw-seq">#{request.ledger_seq}</span>
-                    <span className="rq-adrw-project">{project_name || project_slug}</span>
                   </p>
                   {request.error && (
                     <span role="alert" className="pk-error">
