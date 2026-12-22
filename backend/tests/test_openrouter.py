@@ -336,6 +336,30 @@ def test_an_allowed_purpose_goes_to_openrouter_with_its_own_caller_name(
     assert fake_ai.chat_requests == []
 
 
+def test_a_reasoning_effort_goes_to_openrouter_only(
+    or_settings: Settings, fake_ai: FakeOpenAI, fake_openrouter: FakeOpenAI
+) -> None:
+    settings = or_settings.model_copy(update={"openrouter_purposes": "beacon.chat,beacon.spec"})
+    fake_openrouter.script.append(Reply(content="{}"))
+    fake_ai.script.append(Reply(content="{}"))
+    messages = [{"role": "user", "content": "hi"}]
+
+    async def both(c: ai_client.AiClient) -> None:
+        for model in (REMOTE, "test-orchestrator"):
+            await c.complete_json(
+                model=model,
+                messages=messages,
+                schema={"type": "object"},
+                timeout_seconds=5,
+                caller="beacon.spec",
+                reasoning_effort="low",
+            )
+
+    run(settings, both)
+    assert fake_openrouter.chat_requests[0]["reasoning"] == {"effort": "low"}
+    assert "reasoning" not in fake_ai.chat_requests[0]
+
+
 def test_embeddings_are_always_local(
     or_settings: Settings, fake_ai: FakeOpenAI, fake_openrouter: FakeOpenAI
 ) -> None:

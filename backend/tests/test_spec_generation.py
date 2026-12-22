@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.ai import client as ai_client
 from beacon.ai.client import AiClient
 from beacon.ai.endpoints import CALLER_SPEC
 from beacon.auth.principals import OWNER
@@ -448,6 +449,23 @@ def test_an_answer_that_is_no_spec_fails_it(
 
     row = spec_row(on, spec_id)
     assert (row.status, row.error, row.sources) == ("failed", error, [])
+
+
+def test_an_answer_cut_off_at_max_tokens_says_so(
+    on: Settings, project: str, panel: TestClient, fake_ai: FakeOpenAI
+) -> None:
+    spec_id = draft_for(panel, project)
+    fake_ai.script.append(Reply(content=json.dumps(ANSWER)[:40], finish_reason="length"))
+
+    run_job(on, spec_id)
+
+    row = spec_row(on, spec_id)
+    max_tokens = sent(fake_ai)["max_tokens"]
+    assert max_tokens == prompts.Budget.of(on, MODEL).answer_tokens
+    assert (row.status, row.error) == (
+        "failed",
+        prompts.MODEL_FAILED.format(ai_client.CUT_OFF.format(max_tokens)),
+    )
 
 
 def test_a_wrapped_answer_is_read_and_long_items_are_clipped(

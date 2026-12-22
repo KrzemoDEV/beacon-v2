@@ -77,6 +77,9 @@ STATUS_CACHE_SECONDS = 15.0
 # younger than this: a button pressed in a loop cannot hammer the proxy.
 FRESH_FLOOR_SECONDS = 2.0
 OFFLINE_STATUSES = frozenset({502, 503, 504})
+# An answer that stopped at max_tokens ({} is the limit); a model that thinks
+# first spends part of it before it writes.
+CUT_OFF = "the answer was cut off at {} tokens (max_tokens; thinking counts against it)"
 
 # Tests point these at the in-process fake servers; None means real HTTP.
 transport: httpx2.AsyncBaseTransport | None = None
@@ -405,10 +408,20 @@ class AiClient:
         timeout_seconds: float,
         max_tokens: int = 300,
         caller: str = CALLER_ALERT,
+        reasoning_effort: str | None = None,
     ) -> str:
         """One non-streamed completion constrained to a JSON schema; its text
-        (the alert one-liners; an execution spec with ``caller=CALLER_SPEC``)."""
+        (the alert one-liners; an execution spec with ``caller=CALLER_SPEC``).
+
+        ``reasoning_effort`` ("low", "medium", "high") is sent to OpenRouter
+        only (its ``reasoning`` field): a model that thinks first spends its
+        thinking from ``max_tokens``, and a long think leaves no room for the
+        answer. The local endpoint gets nothing it might reject.
+        """
         endpoint = self.route(model, caller)
+        extra: dict[str, Any] = {}
+        if reasoning_effort is not None and endpoint == OPENROUTER:
+            extra["extra_body"] = {"reasoning": {"effort": reasoning_effort}}
         # The SDK's own per-request timeout, not asyncio's: it closes the
         # HTTP request cleanly.
         sdk = self.sdk(endpoint).with_options(timeout=timeout_seconds)
@@ -417,7 +430,11 @@ class AiClient:
             model=model,
             caller=caller,
             messages=messages,
-            invocation={"max_tokens": max_tokens, "response_format": "json_schema"},
+            invocation={
+                "max_tokens": max_tokens,
+                "response_format": "json_schema",
+                "reasoning_effort": reasoning_effort,
+            },
         )
         try:
             response = await sdk.chat.completions.create(  # type: ignore[call-overload]
@@ -429,6 +446,7 @@ class AiClient:
                     "json_schema": {"name": "answer", "schema": schema, "strict": True},
                 },
                 user=caller,
+                **extra,
             )
         except Exception as exc:
             raise self._failed_call(recording, exc, endpoint) from exc
@@ -436,6 +454,11 @@ class AiClient:
             self._export(recording, cancelled=True)
             raise
         self._completed(recording, response)
+        # Cut off at max_tokens, the JSON is unfinished (or not begun, when
+        # the thinking took it all): say so rather than leave the caller to
+        # find it broken.
+        if response.choices and response.choices[0].finish_reason == "length":
+            raise AiFailed(CUT_OFF.format(max_tokens))
         if not response.choices or not response.choices[0].message.content:
             raise AiFailed("the model returned no text")
         return str(response.choices[0].message.content)

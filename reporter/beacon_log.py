@@ -290,6 +290,10 @@ def cmd_append(args: argparse.Namespace, client: Client) -> int:
     summary = one_line(args.summary)
     if not summary or len(summary) > MAX_SUMMARY:
         raise CliError(f"the summary must be one line of 1-{MAX_SUMMARY} characters")
+    if args.type in DECIDABLE and not args.subject:
+        raise CliError(
+            f"a {args.type} needs --subject, the key it decides (e.g. --subject db/pool)"
+        )
     entry: dict[str, Any] = {"type": args.type, "summary": summary, "visibility": args.visibility}
     for name in ("subject", "status", "confidence", "answers"):
         value = getattr(args, name)

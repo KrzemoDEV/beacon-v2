@@ -65,6 +65,8 @@ class Reply:
     token_delay: float | None = None
     # For a non-streamed request (response_format): the message content.
     content: str | None = None
+    # For a non-streamed request: "length" is an answer cut off at max_tokens.
+    finish_reason: str = "stop"
 
 
 @dataclass
@@ -206,7 +208,7 @@ def _completion(body: dict[str, Any], reply: Reply) -> dict[str, Any]:
         "object": "chat.completion",
         "created": int(time.time()),
         "model": body.get("model"),
-        "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+        "choices": [{"index": 0, "message": message, "finish_reason": reply.finish_reason}],
         "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
     }
 
