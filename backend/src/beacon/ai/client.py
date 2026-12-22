@@ -88,6 +88,7 @@ def _no_text(response: Any, endpoint: EndpointName) -> str:
     log.warning("OpenRouter answer without text: %s", ", ".join(facts))
     return f"{message} (OpenRouter: {', '.join(facts)})"
 
+
 # A model may take this long to produce its first token (a local model being
 # loaded can take a while) before the chat calls it offline.
 REQUEST_TIMEOUT_SECONDS = 120.0
