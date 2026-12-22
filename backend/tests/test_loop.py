@@ -1,19 +1,23 @@
 """The tool loop and the streaming chat route, against the fake model server."""
 
-import asyncio
 import json
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
 
 from beacon.ai import loop
 from beacon.ai.loop import TurnEvent
-from beacon.ai.runner import LOCK_CLASS
 from beacon.config import Settings
-from beacon.db import create_engine
-from tests.ai_helpers import execute, injected_session, kinds, new_conversation, turn
+from tests.ai_helpers import (
+    ChatWorker,
+    execute,
+    hold_turn,
+    injected_session,
+    kinds,
+    new_conversation,
+    turn,
+)
 from tests.board_helpers import add_project, add_session, fetch
 from tests.fakes.openai_server import FakeOpenAI, Reply, ToolCall
 
@@ -157,15 +161,15 @@ def test_no_first_token_at_all_is_offline(
     ai_settings: Settings, fake_ai: FakeOpenAI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(loop, "LOADING_AFTER_SECONDS", 0.1)
-    monkeypatch.setattr(loop, "FIRST_TOKEN_TIMEOUT_SECONDS", 0.3)
     monkeypatch.setattr(loop, "TICK_SECONDS", 0.05)
+    impatient = ai_settings.model_copy(update={"ai_first_token_timeout_seconds": 0.3})
     cid = new_conversation(ai_settings)
     fake_ai.script.append(Reply(text="Too late.", first_token_delay=5))
-    events = turn(ai_settings, cid)
+    events = turn(impatient, cid)
     assert events[-1].kind == "status" and events[-1].data["state"] == "offline"
 
 
-def test_client_disconnect_marks_the_answer_interrupted(
+def test_a_cancelled_turn_leaves_the_answer_interrupted(
     ai_settings: Settings, fake_ai: FakeOpenAI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(loop, "TICK_SECONDS", 0.02)
@@ -179,6 +183,16 @@ def test_client_disconnect_marks_the_answer_interrupted(
     assert rows[-1].content.startswith("one")
 
 
+def test_a_nul_from_the_model_is_dropped_not_fatal(
+    ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    cid = new_conversation(ai_settings)
+    fake_ai.script.append(Reply(text="one\x00 two"))
+    events = turn(ai_settings, cid)
+    assert events[-1].kind == "done"
+    assert stored(ai_settings, cid)[-1].content == "one two"
+
+
 def test_interrupted_answers_are_sent_back_as_text_only(
     ai_settings: Settings, fake_ai: FakeOpenAI
 ) -> None:
@@ -190,6 +204,29 @@ def test_interrupted_answers_are_sent_back_as_text_only(
     turn(ai_settings, cid, "continue")
     sent = fake_ai.chat_requests[-1]["messages"]
     assert {"role": "assistant", "content": "partial answer"} in sent
+
+
+def test_a_call_cut_off_before_its_result_is_not_hidden_from_the_model(
+    ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    """It may have run: left out of the history, the model would repeat it."""
+    cid = new_conversation(ai_settings)
+    fake_ai.script.extend(
+        [
+            Reply(tool_calls=[ToolCall("list_machines", {}), ToolCall("list_sessions", {})]),
+            Reply(text="ok"),
+        ]
+    )
+    turn(ai_settings, cid)
+    execute(ai_settings, "DELETE FROM messages WHERE tool_name = 'list_sessions'")
+    fake_ai.script.append(Reply(text="again"))
+    turn(ai_settings, cid, "continue")
+    sent = fake_ai.chat_requests[-1]["messages"]
+    [asked] = [m for m in sent if m.get("tool_calls")]
+    answers = {m["tool_call_id"]: m["content"] for m in sent if m["role"] == "tool"}
+    first, second = (call["id"] for call in asked["tool_calls"])
+    assert "may or may not have run" in answers[second]
+    assert "may or may not have run" not in answers[first]
 
 
 def test_injected_session_text_reaches_the_model_fenced(
@@ -274,14 +311,17 @@ def post(c: TestClient, cid: str, content: str = "hello") -> Any:
     return c.post(f"/api/chat/conversations/{cid}/messages", json={"content": content})
 
 
-def test_route_streams_a_turn(ai_client_app: TestClient, fake_ai: FakeOpenAI) -> None:
+def test_route_streams_a_turn(
+    ai_client_app: TestClient, ai_worker: ChatWorker, fake_ai: FakeOpenAI
+) -> None:
     cid = ai_client_app.post("/api/chat/conversations", json={}).json()["conversation_id"]
     fake_ai.script.append(Reply(text="Hi there."))
     response = post(ai_client_app, cid)
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     frames = sse(response.text)
-    assert frames[0][0] == "status"
+    states = [data["state"] for event, data in frames if event == "status"]
+    assert states == ["queued", "thinking"]
     assert "".join(d["text"] for e, d in frames if e == "delta") == "Hi there."
     assert frames[-1][0] == "done"
     detail = ai_client_app.get(f"/api/chat/conversations/{cid}").json()
@@ -300,34 +340,23 @@ def test_route_refuses_a_second_turn_with_409(
     ai_client_app: TestClient, ai_settings: Settings
 ) -> None:
     cid = ai_client_app.post("/api/chat/conversations", json={}).json()["conversation_id"]
-
-    async def hold_lock_and_post() -> int:
-        engine = create_engine(ai_settings.database_url)
-        try:
-            async with engine.connect() as conn:
-                await conn.execute(
-                    text("SELECT pg_advisory_lock(:c, hashtext(:k))"), {"c": LOCK_CLASS, "k": cid}
-                )
-                await conn.commit()
-                # The TestClient blocks; run it in a thread while we hold the lock.
-                response = await asyncio.to_thread(post, ai_client_app, cid)
-                return int(response.status_code)
-        finally:
-            await engine.dispose()
-
-    assert asyncio.run(hold_lock_and_post()) == 409
+    hold_turn(ai_settings, cid)
+    assert post(ai_client_app, cid).status_code == 409
+    # The refused message was not stored.
+    assert stored(ai_settings, cid) == []
 
 
 def test_route_refuses_bad_input(ai_client_app: TestClient) -> None:
     cid = ai_client_app.post("/api/chat/conversations", json={}).json()["conversation_id"]
     assert post(ai_client_app, cid, "").status_code == 422
+    assert post(ai_client_app, cid, "a\x00b").status_code == 422
     assert post(ai_client_app, "nope").status_code == 404
     ai_client_app.delete(f"/api/chat/conversations/{cid}")
     assert post(ai_client_app, cid).status_code == 409
 
 
 def test_a_reload_shows_the_tool_lines_the_stream_sent(
-    ai_client_app: TestClient, ai_settings: Settings, fake_ai: FakeOpenAI
+    ai_client_app: TestClient, ai_worker: ChatWorker, ai_settings: Settings, fake_ai: FakeOpenAI
 ) -> None:
     add_session(ai_settings, "s1")
     cid = ai_client_app.post("/api/chat/conversations", json={}).json()["conversation_id"]

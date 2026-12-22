@@ -83,6 +83,10 @@ class FakeOpenAI:
     # Every endpoint answers 503 while True.
     down: bool = False
     embed_down: bool = False
+    # Streamed answers the client closed before their end. Only seen over a
+    # real socket (``tests/agent_helpers.serve``): the in-process transport
+    # reads an answer to its end first.
+    aborted_streams: int = 0
     dimensions: int = DIMENSIONS
     # A text containing a key embeds as that key's vector.
     seeded: dict[str, list[float]] = field(default_factory=dict)
@@ -143,8 +147,18 @@ class FakeOpenAI:
             await asyncio.sleep(first)
             return JSONResponse(_completion(body, reply))
         return StreamingResponse(
-            _chunks(body, reply, first, per_token), media_type="text/event-stream"
+            self._watched(_chunks(body, reply, first, per_token)), media_type="text/event-stream"
         )
+
+    async def _watched(self, chunks: AsyncIterator[str]) -> AsyncIterator[str]:
+        finished = False
+        try:
+            async for chunk in chunks:
+                yield chunk
+            finished = True
+        finally:
+            if not finished:
+                self.aborted_streams += 1
 
     async def _embeddings(self, request: Request) -> Response:
         body = await request.json()

@@ -1,24 +1,21 @@
 """Hybrid search_history and chat summaries, against the fake embedder."""
 
-import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai import loop, store, summaries
 from beacon.ai.client import AiClient
 from beacon.ai.loop import TurnState
-from beacon.ai.runner import LOCK_CLASS
 from beacon.ai.tools import read
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.retrieval import embed_job, enqueue, search
-from tests.ai_helpers import INJECTION, add_event, execute, new_conversation
+from tests.ai_helpers import INJECTION, add_event, execute, hold_turn, new_conversation
 from tests.board_helpers import add_session, fetch, run_db
 from tests.fakes.openai_server import FakeOpenAI, Reply, concept
 from tests.ledger_helpers import add, agent, make_project
@@ -237,7 +234,8 @@ def test_summary_keeps_the_last_messages_verbatim(ai: Settings, fake_ai: FakeOpe
     async def built(db: AsyncSession) -> list[dict[str, Any]]:
         engine = create_engine(ai.database_url)
         client = AiClient(ai)
-        state = TurnState(cid, "test-orchestrator", ai, create_session_factory(engine), client)
+        sessions = create_session_factory(engine)
+        state = TurnState("no-turn", cid, "test-orchestrator", ai, sessions, client)
         try:
             return await loop.build_messages(db, state)
         finally:
@@ -284,24 +282,8 @@ def test_short_conversations_are_left_alone(ai: Settings, fake_ai: FakeOpenAI) -
 
 def test_a_busy_conversation_is_skipped(ai: Settings, fake_ai: FakeOpenAI) -> None:
     cid = chat(ai, 15)
-
-    async def go() -> bool:
-        engine = create_engine(ai.database_url)
-        try:
-            async with engine.connect() as holder:
-                await holder.execute(
-                    text("SELECT pg_advisory_lock(:c, hashtext(:id))"), {"c": LOCK_CLASS, "id": cid}
-                )
-                async with create_session_factory(engine)() as db:
-                    client = AiClient(ai)
-                    try:
-                        return await summaries.summarize(db, client, ai, cid)
-                    finally:
-                        await client.close()
-        finally:
-            await engine.dispose()
-
-    assert asyncio.run(go()) is False
+    hold_turn(ai, cid)
+    assert summarize(ai, cid) is False
     assert fake_ai.chat_requests == []
 
 

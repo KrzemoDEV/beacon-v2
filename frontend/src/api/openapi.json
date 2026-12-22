@@ -2514,6 +2514,16 @@
             "title": "Title",
             "type": "string"
           },
+          "turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -2529,6 +2539,7 @@
           "archived_at",
           "pending_proposals",
           "answering",
+          "turn",
           "messages",
           "proposals"
         ],
@@ -10675,6 +10686,113 @@
         "title": "TranscriptTurn",
         "type": "object"
       },
+      "TurnOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Position"
+          },
+          "start_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Seq"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TurnStatus"
+          },
+          "stopping": {
+            "title": "Stopping",
+            "type": "boolean"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "status",
+          "model",
+          "queue_position",
+          "start_seq",
+          "error",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "stopping"
+        ],
+        "title": "TurnOut",
+        "type": "object"
+      },
+      "TurnStatus": {
+        "enum": [
+          "queued",
+          "running",
+          "done",
+          "error",
+          "interrupted",
+          "cancelled"
+        ],
+        "title": "TurnStatus",
+        "type": "string"
+      },
       "TypeCountsOut": {
         "properties": {
           "accepted": {
@@ -11345,6 +11463,7 @@
     },
     "/api/chat/conversations/{conversation_id}": {
       "delete": {
+        "description": "Also stops its queued or running turn: nobody would see the answer.",
         "operationId": "archive_conversation_api_chat_conversations__conversation_id__delete",
         "parameters": [
           {
@@ -11471,7 +11590,7 @@
     },
     "/api/chat/conversations/{conversation_id}/messages": {
       "post": {
-        "description": "Send a message; the answer streams back as Server-Sent Events:\n``status``, ``delta``, ``tool_call``, ``tool_result``, ``proposal``,\n``done``, ``error``. Read it with ``fetch`` (EventSource cannot POST).",
+        "description": "Send a message; the answer streams back as Server-Sent Events:\n``status``, ``delta``, ``tool_call``, ``tool_result``, ``proposal``,\n``done``, ``error``. Read it with ``fetch`` (EventSource cannot POST).\n\nThe worker runs the turn; this response only follows it. Closing it ends\nnothing: ``GET .../turns/{turn_id}/stream`` attaches again.",
         "operationId": "post_message_api_chat_conversations__conversation_id__messages_post",
         "parameters": [
           {
@@ -11502,7 +11621,7 @@
             "description": "The turn, as SSE."
           },
           "409": {
-            "description": "A turn is already running in this conversation."
+            "description": "A turn is already queued or running in this conversation."
           },
           "422": {
             "content": {
@@ -11516,6 +11635,139 @@
           }
         },
         "summary": "Post Message",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/conversations/{conversation_id}/turns/{turn_id}/stop": {
+      "post": {
+        "description": "Stop a turn. A queued one is cancelled at once; a running one says\n``stopping`` until the worker has closed the request to the model, within\nabout a second. A finished turn is returned as it is.",
+        "operationId": "stop_turn_api_chat_conversations__conversation_id__turns__turn_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Turn",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/conversations/{conversation_id}/turns/{turn_id}/stream": {
+      "get": {
+        "description": "Attach to a turn: its events after ``after`` (or after the\n``Last-Event-ID`` header, which a reconnecting ``EventSource`` sends and\nwhich wins), then the live ones. 204 tells an ``EventSource`` to stop\nreconnecting. Events are kept for a day after the turn ends; its messages\nstay in the conversation.",
+        "operationId": "follow_turn_api_chat_conversations__conversation_id__turns__turn_id__stream_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {}
+            },
+            "description": "The turn, as SSE."
+          },
+          "204": {
+            "description": "The turn has ended and there is nothing after that position."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Follow Turn",
         "tags": [
           "chat"
         ]

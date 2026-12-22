@@ -37,6 +37,8 @@ from beacon.models.chat import (
     ActionPolicy,
     AiRole,
     ChatMessage,
+    ChatTurn,
+    ChatTurnEvent,
     Conversation,
     Proposal,
 )
@@ -116,6 +118,8 @@ __all__ = [
     "AuditEntry",
     "AuditOutcome",
     "ChatMessage",
+    "ChatTurn",
+    "ChatTurnEvent",
     "CodeReview",
     "Conversation",
     "Directive",

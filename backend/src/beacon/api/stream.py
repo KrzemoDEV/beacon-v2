@@ -25,8 +25,11 @@ router = APIRouter(tags=["stream"], dependencies=[CurrentUser])
 HEARTBEAT_SECONDS = 15.0
 
 
-def sse_frame(event: str, data: dict[str, Any]) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
+def sse_frame(event: str, data: dict[str, Any], *, event_id: int | None = None) -> str:
+    """One SSE block. A browser that reconnects sends the last ``event_id``
+    it saw back as the ``Last-Event-ID`` header."""
+    position = "" if event_id is None else f"id: {event_id}\n"
+    return f"{position}event: {event}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
 
 
 async def event_stream(

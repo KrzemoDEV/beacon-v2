@@ -3,6 +3,9 @@ running a read tool against the test database."""
 
 import asyncio
 import secrets
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -17,6 +20,7 @@ import beacon.ai.tools.knowledge  # noqa: F401
 from beacon.ai import store
 from beacon.ai.client import AiClient
 from beacon.ai.loop import TurnEvent, TurnState, run_turn
+from beacon.ai.runner import TurnLane
 from beacon.ai.tools import read
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
@@ -114,22 +118,29 @@ def turn(
     model: str | None = None,
 ) -> list[TurnEvent]:
     """Run one turn to the end; ``cancel_on``: set the cancel flag when the
-    first event of that kind arrives (a closed tab); ``model``: the
+    first event of that kind arrives (a Stop); ``model``: the
     conversation's model (default: the settings' default model)."""
+    turn_id = hold_turn(settings, cid)
 
     async def go() -> list[TurnEvent]:
         engine = create_engine(settings.database_url)
         ai = AiClient(settings)
+        sessions = create_session_factory(engine)
         state = TurnState(
+            turn_id=turn_id,
             conversation_id=cid,
             model=model or settings.ai_model or "",
             settings=settings,
-            session_factory=create_session_factory(engine),
+            session_factory=sessions,
             ai=ai,
         )
         events: list[TurnEvent] = []
         try:
-            async for event in run_turn(state, message):
+            if message is not None:
+                async with sessions() as db:
+                    await store.append_message(db, cid, "user", message)
+                    await db.commit()
+            async for event in run_turn(state):
                 events.append(event)
                 if cancel_on == event.kind:
                     state.cancel.set()
@@ -138,8 +149,91 @@ def turn(
             await engine.dispose()
         return events
 
-    return asyncio.run(go())
+    try:
+        return asyncio.run(go())
+    finally:
+        execute(settings, "UPDATE chat_turns SET status = 'done' WHERE turn_id = :t", t=turn_id)
 
 
 def kinds(events: list[TurnEvent]) -> list[str]:
     return [e.kind for e in events]
+
+
+class ChatWorker:
+    """The worker's chat lane, in a thread with an event loop and database
+    connections of its own, as the worker process has."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._thread = threading.Thread(target=self._main, daemon=True)
+        self._ready = threading.Event()
+
+    def _main(self) -> None:
+        with asyncio.Runner() as runner:
+            self._loop = runner.get_loop()
+            with suppress(asyncio.CancelledError):  # kill()
+                runner.run(self._serve())
+
+    async def _serve(self) -> None:
+        self._stopping = asyncio.Event()
+        task = asyncio.current_task()
+        assert task is not None
+        self._task = task
+        engine = create_engine(self._settings.database_url)
+        ai = AiClient(self._settings)
+        try:
+            lane = TurnLane(create_session_factory(engine), ai, self._settings, self._stopping)
+            self._ready.set()
+            await lane.run()
+        except asyncio.CancelledError:
+            # A dead process ends every turn at once, and none of them cleanly.
+            turns = asyncio.all_tasks() - {task}
+            for other in turns:
+                other.cancel()
+            await asyncio.gather(*turns, return_exceptions=True)
+            raise
+        finally:
+            await ai.close()
+            await engine.dispose()
+
+    def start(self) -> None:
+        self._thread.start()
+        assert self._ready.wait(10), "the chat lane never started"
+
+    def _end(self, how: Any) -> None:
+        if self._thread.is_alive():
+            self._loop.call_soon_threadsafe(how)
+            self._thread.join(20)
+            assert not self._thread.is_alive(), "the chat lane did not end"
+
+    def stop(self) -> None:
+        """What SIGTERM does."""
+        self._end(self._stopping.set)
+
+    def kill(self) -> None:
+        """What a crash does: nothing is marked, only the lease is left."""
+        self._end(self._task.cancel)
+
+
+@contextmanager
+def chat_worker(settings: Settings) -> Iterator[ChatWorker]:
+    worker = ChatWorker(settings)
+    worker.start()
+    try:
+        yield worker
+    finally:
+        worker.stop()
+
+
+def hold_turn(settings: Settings, cid: str) -> str:
+    """A turn of this conversation, running in some other worker; its id."""
+    turn_id = secrets.token_hex(8)
+    execute(
+        settings,
+        "INSERT INTO chat_turns (turn_id, conversation_id, model, status, created_at, "
+        "started_at, lease_until) VALUES (:t, :c, 'test-orchestrator', 'running', now(), now(), "
+        "now() + interval '1 hour')",
+        t=turn_id,
+        c=cid,
+    )
+    return turn_id

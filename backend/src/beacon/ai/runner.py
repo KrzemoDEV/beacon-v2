@@ -1,170 +1,262 @@
-"""Running chat turns inside the app process.
+"""The worker's chat lane: it runs the queued turns.
 
-A turn runs in its own asyncio task, not in the HTTP response: the response
-only reads the turn's events from a queue. So a closed browser tab does not
-kill the turn mid-write; it sets ``cancel``, and the turn stops at the next
-safe point and marks its answer ``interrupted``.
+The lane works beside the worker's job loop, not inside it: that loop runs one
+job at a time, and a turn may take half an hour. No browser is involved. A
+turn's events go to the database (``ai/turns.py``), where any number of tabs
+read them, so closing one ends nothing.
 
-One turn per conversation at a time, across processes: a Postgres
-*advisory lock* (``pg_try_advisory_lock``), held on a connection of its own
-for the whole turn. If the process dies, the connection closes and Postgres
-releases the lock by itself.
+Each turn is two asyncio tasks. The *producer* runs the tool loop
+(``ai/loop.run_turn``) and puts its events in a queue. The *pump*
+(``_execute``) empties that queue into the database several times a second,
+renews the turn's lease, and watches for the reasons to stop: the operator's
+Stop, the wall-clock limit, the worker shutting down, a lost lease. To stop,
+it sets the loop's ``cancel`` event, which closes the request to the model.
 """
 
 import asyncio
+import contextlib
 import logging
+import time
 from dataclasses import dataclass, field
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from beacon.ai import turns
 from beacon.ai.client import AiClient
-from beacon.ai.loop import TurnEvent, TurnState, run_turn
+from beacon.ai.loop import TurnCancelled, TurnEvent, TurnState, run_turn
 from beacon.config import Settings
-from beacon.errors import Conflict
+from beacon.domain.chat_turns import TurnStatus
 
 log = logging.getLogger(__name__)
 
-# The advisory-lock namespace for chat turns (the two-key form), so these
-# locks never collide with any other use of advisory locks.
-LOCK_CLASS = 8008
-# The second key: the conversation id hashed to an int4. The one formula for
-# taking, releasing and probing the lock, so the three can never disagree.
-LOCK_KEY_SQL = "hashtext(:key)"
-_TRY_LOCK = text(f"SELECT pg_try_advisory_lock(:cls, {LOCK_KEY_SQL})")
-_UNLOCK = text(f"SELECT pg_advisory_unlock(:cls, {LOCK_KEY_SQL})")
-# pg_locks shows a two-key advisory lock as classid = key 1, objid = key 2
-# (the int4 seen as an unsigned oid, hence the cast) and objsubid = 2. Locks
-# are per database, and the test databases share one server.
-_HELD = text(
-    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'"
-    " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
-    f" AND classid = :cls AND objid = ({LOCK_KEY_SQL})::oid AND objsubid = 2 AND granted)"
-)
-# How long a continuation (after an Approve click) waits for a running turn.
-CONTINUE_WAIT_SECONDS = 120.0
+# How often the lane looks for a queued turn.
+POLL_SECONDS = 0.5
+# How often a turn's new events are stored. Text deltas that arrive between
+# two writes become one event, so an answer is not a row per token.
+FLUSH_SECONDS = 0.25
+# The longest a silent turn goes without renewing its lease and looking for a Stop.
+REPORT_SECONDS = 1.0
+# A turn told to stop gets this long to end by itself (a tool call may be
+# running) before it is cancelled. Under the worker's stop_grace_period.
+STOP_GRACE_SECONDS = 10.0
+FINISH_ATTEMPTS = 3
+# Status events that end a turn: the model could not be asked.
+_FAILED_STATES = frozenset({"offline", "unconfigured"})
+
+
+@dataclass(frozen=True, slots=True)
+class _Stop:
+    """Why a turn is ended before the model finished, and how it is recorded."""
+
+    status: TurnStatus
+    kind: str
+    detail: str
+
+
+_BY_OPERATOR = _Stop(TurnStatus.CANCELLED, "cancelled", turns.STOPPED)
+_BY_SHUTDOWN = _Stop(TurnStatus.INTERRUPTED, "interrupted", turns.LOST)
+_CRASHED = _Stop(TurnStatus.ERROR, "ai_failed", "Beacon failed; see its log")
 
 
 @dataclass
-class TurnHandle:
-    """What the HTTP response holds: the events, and the off switch."""
+class _Outbox:
+    """The events not stored yet, numbered in the order they happened."""
 
-    queue: asyncio.Queue[TurnEvent | None] = field(default_factory=asyncio.Queue)
-    cancel: asyncio.Event = field(default_factory=asyncio.Event)
+    queue: asyncio.Queue[TurnEvent] = field(default_factory=asyncio.Queue)
+    waiting: list[turns.NumberedEvent] = field(default_factory=list)
+    last: TurnEvent | None = None
+    next_seq: int = turns.QUEUED_EVENT_SEQ + 1
+
+    def collect(self) -> None:
+        """Number what the producer has queued, joining neighbouring deltas."""
+        text: list[str] = []
+        while not self.queue.empty():
+            event = self.last = self.queue.get_nowait()
+            if event.kind == "delta":
+                text.append(event.data["text"])
+                continue
+            self._add_text(text)
+            self.add(event)
+        self._add_text(text)
+
+    def _add_text(self, text: list[str]) -> None:
+        if text:
+            self.add(TurnEvent("delta", {"text": "".join(text)}))
+            text.clear()
+
+    def add(self, event: TurnEvent) -> None:
+        self.waiting.append(turns.NumberedEvent(self.next_seq, event.kind, event.data))
+        self.next_seq += 1
 
 
-async def is_answering(db: AsyncSession, conversation_id: str) -> bool:
-    """True while a turn of this conversation holds its lock, in any process."""
-    held = await db.scalar(_HELD, {"cls": LOCK_CLASS, "key": conversation_id})
-    return bool(held)
+class TurnLane:
+    """One per worker process. Several may share a database: the limits on
+    running turns are counted there."""
 
-
-class ChatRunner:
     def __init__(
         self,
-        engine: AsyncEngine,
-        session_factory: async_sessionmaker[AsyncSession],
+        sessions: async_sessionmaker[AsyncSession],
         ai: AiClient,
         settings: Settings,
+        stopping: asyncio.Event,
     ) -> None:
-        self.engine = engine
-        self.session_factory = session_factory
+        self.sessions = sessions
         self.ai = ai
         self.settings = settings
-        # Running turns. asyncio keeps only weak references to tasks, so a
-        # task nobody holds can be garbage-collected mid-run.
-        self.tasks: set[asyncio.Task[None]] = set()
+        # The worker's own stop event: no new turn, and the running ones end.
+        self.stopping = stopping
+        # asyncio keeps only weak references to tasks, so a task nobody holds
+        # can be garbage-collected mid-run.
+        self._tasks: set[asyncio.Task[None]] = set()
 
-    async def _lock(self, conversation_id: str) -> AsyncConnection | None:
-        conn = await self.engine.connect()
-        try:
-            got = await conn.scalar(_TRY_LOCK, {"cls": LOCK_CLASS, "key": conversation_id})
-            # The lock is per connection, not per transaction: end the
-            # transaction so the connection does not sit "idle in transaction".
-            await conn.commit()
-        except BaseException:
-            await conn.close()
-            raise
-        if not got:
-            await conn.close()
-            return None
-        return conn
-
-    async def start(self, conversation_id: str, model: str, user_text: str | None) -> TurnHandle:
-        """Start a turn now, or Conflict (409) if one is already running."""
-        conn = await self._lock(conversation_id)
-        if conn is None:
-            raise Conflict("this conversation is already answering; wait for it to finish")
-        handle = TurnHandle()
-        self._spawn(conversation_id, model, user_text, handle, conn)
-        return handle
-
-    def continue_later(self, conversation_id: str, model: str) -> None:
-        """Let the model react to a decided proposal: a turn with no new
-        message and nobody listening, run when the conversation is free."""
-
-        async def wait_and_run() -> None:
-            deadline = asyncio.get_running_loop().time() + CONTINUE_WAIT_SECONDS
-            while True:
-                conn = await self._lock(conversation_id)
-                if conn is not None:
-                    break
-                if asyncio.get_running_loop().time() > deadline:
-                    log.warning("no continuation for %s: still busy", conversation_id)
-                    return
-                await asyncio.sleep(0.5)
-            handle = TurnHandle()
-            await self._run(conversation_id, model, None, handle, conn)
-
-        self._track(asyncio.create_task(wait_and_run()))
-
-    def _spawn(
-        self,
-        conversation_id: str,
-        model: str,
-        user_text: str | None,
-        handle: TurnHandle,
-        conn: AsyncConnection,
-    ) -> None:
-        self._track(asyncio.create_task(self._run(conversation_id, model, user_text, handle, conn)))
-
-    def _track(self, task: asyncio.Task[None]) -> None:
-        self.tasks.add(task)
-        task.add_done_callback(self.tasks.discard)
-
-    async def _run(
-        self,
-        conversation_id: str,
-        model: str,
-        user_text: str | None,
-        handle: TurnHandle,
-        conn: AsyncConnection,
-    ) -> None:
-        state = TurnState(
-            conversation_id=conversation_id,
-            model=model,
-            settings=self.settings,
-            session_factory=self.session_factory,
-            ai=self.ai,
-            cancel=handle.cancel,
-        )
-        try:
-            async for event in run_turn(state, user_text):
-                handle.queue.put_nowait(event)
-        except Exception:
-            log.exception("chat turn in %s failed", conversation_id)
-            handle.queue.put_nowait(
-                TurnEvent("error", {"kind": "ai_failed", "detail": "Beacon failed; see its log"})
-            )
-        finally:
-            handle.queue.put_nowait(None)
+    async def run(self) -> None:
+        """Run turns until the worker stops, then end those still running."""
+        while not self.stopping.is_set():
             try:
-                await conn.execute(_UNLOCK, {"cls": LOCK_CLASS, "key": conversation_id})
-                await conn.commit()
-            finally:
-                await conn.close()
+                while not self.stopping.is_set() and await self._start_next():
+                    pass
+            except Exception:
+                # A database blip must not end the lane; try again soon.
+                log.exception("cannot take the next chat turn")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.stopping.wait(), timeout=POLL_SECONDS)
+        await asyncio.gather(*self._tasks)
 
-    async def shutdown(self) -> None:
-        for task in list(self.tasks):
-            task.cancel()
-        await asyncio.gather(*self.tasks, return_exceptions=True)
+    async def _start_next(self) -> bool:
+        async with self.sessions() as db:
+            claimed = await turns.claim(db, self.settings)
+            if self.stopping.is_set():
+                return False  # not committed: still queued, for the next worker
+            await db.commit()
+        if claimed is None:
+            return False
+        task = asyncio.create_task(self._run(claimed))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return True
+
+    async def _run(self, turn: turns.ClaimedTurn) -> None:
+        try:
+            await self._execute(turn)
+        except Exception:
+            # Its lease runs out and the turn is marked interrupted.
+            log.exception("chat turn %s was given up", turn.turn_id)
+
+    async def _execute(self, turn: turns.ClaimedTurn) -> None:
+        state = TurnState(
+            turn_id=turn.turn_id,
+            conversation_id=turn.conversation_id,
+            model=turn.model,
+            settings=self.settings,
+            session_factory=self.sessions,
+            ai=self.ai,
+        )
+        outbox = _Outbox()
+        producer = asyncio.create_task(_produce(state, outbox.queue))
+        try:
+            stop = await self._pump(turn, state, outbox, producer)
+        finally:
+            producer.cancel()
+            await asyncio.wait({producer})
+        outbox.collect()
+        await self._finish(turn, outbox, stop)
+
+    async def _pump(
+        self,
+        turn: turns.ClaimedTurn,
+        state: TurnState,
+        outbox: _Outbox,
+        producer: asyncio.Task[None],
+    ) -> _Stop | None:
+        """Store events until the producer ends; why it was stopped, if it was."""
+        started = reported = time.monotonic()
+        stop: _Stop | None = None
+        stopped_at = 0.0
+        while True:
+            await asyncio.wait({producer}, timeout=FLUSH_SECONDS)
+            if producer.done():
+                return stop
+            outbox.collect()
+            now = time.monotonic()
+            told: turns.Report | None = None
+            if outbox.waiting or now - reported >= REPORT_SECONDS:
+                told = await self._report(turn, outbox)
+                reported = now
+            if stop is None:
+                stop = self._why_stop(told, now - started)
+                if stop is not None:
+                    state.cancel.set()
+                    stopped_at = now
+            elif now - stopped_at > STOP_GRACE_SECONDS:
+                return stop
+
+    def _why_stop(self, told: turns.Report | None, running_seconds: float) -> _Stop | None:
+        if told is not None and not told.held:
+            return _BY_SHUTDOWN  # ended as lost already: ``finish`` will change nothing
+        if told is not None and told.stop_requested:
+            return _BY_OPERATOR
+        if self.stopping.is_set():
+            return _BY_SHUTDOWN
+        limit = self.settings.ai_turn_timeout_seconds
+        if running_seconds > limit:
+            detail = f"stopped after {limit} s, the longest a turn may run"
+            return _Stop(TurnStatus.ERROR, "turn_timeout", detail)
+        return None
+
+    async def _report(self, turn: turns.ClaimedTurn, outbox: _Outbox) -> turns.Report | None:
+        """None when the database did not take it: the events keep their
+        numbers and go with the next report."""
+        try:
+            async with self.sessions() as db:
+                told = await turns.report(db, turn.turn_id, outbox.waiting)
+                await db.commit()
+        except Exception:
+            log.warning("cannot store the events of chat turn %s", turn.turn_id, exc_info=True)
+            return None
+        outbox.waiting.clear()
+        return told
+
+    async def _finish(self, turn: turns.ClaimedTurn, outbox: _Outbox, stop: _Stop | None) -> None:
+        status, error = _ending(outbox.last)
+        if status is None:
+            # The loop ended without saying how: it was stopped (or cancelled).
+            stop = stop or _CRASHED
+            status, error = stop.status, stop.detail
+            outbox.add(TurnEvent("error", {"kind": stop.kind, "detail": stop.detail}))
+        for attempt in range(1, FINISH_ATTEMPTS + 1):
+            try:
+                async with self.sessions() as db:
+                    ended = await turns.finish(db, turn.turn_id, status, outbox.waiting, error)
+                    await db.commit()
+            except Exception:
+                if attempt == FINISH_ATTEMPTS:
+                    raise
+                log.warning("cannot end chat turn %s yet", turn.turn_id, exc_info=True)
+                await asyncio.sleep(REPORT_SECONDS)
+                continue
+            if not ended:
+                log.warning("chat turn %s had already been ended as lost", turn.turn_id)
+            return
+
+
+async def _produce(state: TurnState, queue: asyncio.Queue[TurnEvent]) -> None:
+    try:
+        async for event in run_turn(state):
+            queue.put_nowait(event)
+    except TurnCancelled:
+        log.warning("chat turn %s was ended while it ran", state.turn_id)
+    except Exception:
+        log.exception("chat turn in %s failed", state.conversation_id)
+        queue.put_nowait(TurnEvent("error", {"kind": _CRASHED.kind, "detail": _CRASHED.detail}))
+
+
+def _ending(last: TurnEvent | None) -> tuple[TurnStatus | None, str | None]:
+    """How the loop's last event says the turn ended, with the reason of a
+    failure; (None, None) when it is not an ending."""
+    if last is None:
+        return None, None
+    if last.kind == "done":
+        return TurnStatus.DONE, None
+    if last.kind == "error" or last.data.get("state") in _FAILED_STATES:
+        return TurnStatus.ERROR, last.data["detail"]
+    return None, None

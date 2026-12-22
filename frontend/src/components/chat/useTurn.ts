@@ -47,7 +47,8 @@ export function useTurn({
   // The conversation the running turn belongs to.
   const streamingFor = useRef<string | null>(null);
 
-  // A closed page stops reading the stream; the server then stops the turn.
+  // A closed page only stops reading: the worker finishes the turn, and the conversation says
+  // `answering` until it has.
   useEffect(() => () => abort.current?.abort(), []);
   // Moving to another conversation leaves the running turn behind. (Not on the first message of
   // a new one: that navigation is the turn's own.)
@@ -106,6 +107,8 @@ export function useTurn({
             .catch(() => undefined);
         } else if (event.data.state === "unconfigured") {
           setError("AI is not configured");
+        } else if (event.data.state === "queued") {
+          // Every turn starts queued, most for an instant: it shows as "thinking", as set by send().
         } else {
           const state = event.data.state;
           setLive((l) => ({ ...l, status: state }));

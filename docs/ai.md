@@ -6,9 +6,10 @@ and ledger through read tools, proposes changes from a closed list of actions, a
 by meaning and by exact words. Without one, nothing changes: every other feature works and the chat
 page says AI is off.
 
-Code: `backend/src/beacon/ai/` (client, fence, tools, loop, actions, policy, executor, handlers,
-alerts, summaries), `backend/src/beacon/retrieval/` (chunking, embedding backlog, hybrid search),
-`api/chat.py`, `api/proposals.py`, `api/action_policies.py`, `api/ai_status.py`; the panel's
+Code: `backend/src/beacon/ai/` (client, fence, tools, loop, turns, runner, actions, policy, executor,
+handlers, alerts, summaries), `backend/src/beacon/retrieval/` (chunking, embedding backlog, hybrid
+search), `api/chat.py`, `api/chat_turns.py`, `api/proposals.py`, `api/action_policies.py`,
+`api/ai_status.py`; the panel's
 `views/ChatView.tsx`, `components/chat/`, `components/ProposalCard.tsx` and
 `views/ActionPoliciesPanel.tsx`.
 
@@ -180,21 +181,72 @@ tool the model wants to allow.
 
 ## The chat loop
 
-`POST /api/chat/conversations/{id}/messages` streams server-sent events (`status`, `delta`,
-`tool_call`, `tool_result`, `proposal`, `done`, `error`). One turn per conversation at a time (a
-Postgres advisory lock; a second request gets 409). At most 8 model rounds and 3 proposals per turn.
-After 3 s without a first token the panel shows "loading model…"; after 120 s the model is offline.
-Every message is stored as it is written; an answer cut short (closed tab, restart) is kept as
-`interrupted`. A tool message keeps the one-line `preview` its `tool_result` event sent and
+`POST /api/chat/conversations/{id}/messages` stores the message, queues a turn and streams its
+server-sent events (`status`, `delta`, `tool_call`, `tool_result`, `proposal`, `done`, `error`). **The
+worker runs the turn, not the request**: see [Turns outlive the tab](#turns-outlive-the-tab). One turn
+per conversation at a time (a second message gets 409). At most 8 model rounds and 3 proposals per turn.
+After 3 s without a first token the panel shows "loading model…"; after
+`BEACON_AI_FIRST_TOKEN_TIMEOUT_SECONDS` the model is offline.
+Every message is stored as it is written; an answer cut short (Stop, a time limit, a worker restart) is
+kept as `interrupted`. A tool message keeps the one-line `preview` its `tool_result` event sent and
 `tool_ok`, so a reloaded conversation shows the same summary. A tool call's name is the model's
 output: one longer than 128 characters (the limit of tool names, as in a task's tool grants) is
 cut, with `…`, before it is stored, streamed or echoed; the cut name matches no tool, so the call is
 refused.
 
-`GET /api/chat/conversations/{id}` says `answering: true` while a turn holds that lock, in any
-tab or process (also the follow-up turn after an Approve click); the panel then shows the answer as
-streaming and reads the conversation every 2 s until it is done. Every conversation carries
-`pending_proposals`: its proposals still `pending` and not yet past `expires_at`.
+`GET /api/chat/conversations/{id}` says `answering: true` while a turn is queued or running, whichever
+tab started it (also the follow-up turn after an Approve click); the panel then shows the answer as
+streaming and reads the conversation every 2 s until it is done. `turn` describes that turn, or the last
+one that ended. Every conversation carries `pending_proposals`: its proposals still `pending` and not yet
+past `expires_at`.
+
+### Turns outlive the tab
+
+Every turn runs in `beacon-worker`, in a lane beside its job queue, so a long turn delays no job. Closing
+or reloading the tab ends only that view of it. **The chat therefore needs the worker running**; without
+it a turn stays `queued`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `BEACON_AI_MAX_RUNNING_TURNS` | `1` | Turns on local models running at once, in all workers together (a local model is often one GPU). |
+| `BEACON_OPENROUTER_MAX_RUNNING_TURNS` | `6` | The same for OpenRouter's models, counted apart. |
+| `BEACON_AI_FIRST_TOKEN_TIMEOUT_SECONDS` | `120` | How long a model may be silent before its first token, in each round. Raise it for a large reasoning model. |
+| `BEACON_AI_TURN_TIMEOUT_SECONDS` | `1800` | The longest a turn may run, every round and tool call included; waiting in the queue does not count. The first-token limit must not exceed it (checked at start). |
+
+* **The queue.** A turn over the limit is `queued` and says so in its first event; `turn.queue_position`
+  is 1 for the next to start on its endpoint. Turns start oldest first. The limits count chat turns
+  only: summaries, alert one-liners, specs and embeddings still call the models beside them.
+* **Watching.** Each event is stored with a number, sent as the SSE `id`. Text that arrives within a
+  quarter of a second is one event. `GET /api/chat/conversations/{id}/turns/{turn_id}/stream` sends the
+  events after `?after=` (or the `Last-Event-ID` header, which wins), then the live ones, with no gap
+  and no duplicate; 204 when the turn has ended and nothing is left. `turn.start_seq` is the
+  conversation's last message when the turn started: the messages after it tell the same story as the
+  events, so show one or the other. Events are removed a day after the turn ends; the messages stay.
+  Logging out ends the login's open streams, not the turns.
+* **Stop.** `POST .../turns/{turn_id}/stop` cancels a queued turn at once. A running one ends within
+  about a second: the request to the model is closed, the text so far is kept as `interrupted`, and
+  tool calls not made yet are stored as refused. A tool call already running gets 10 s to finish.
+  Archiving a conversation stops its turn.
+* **How a turn ends.** `done`, `error` (the model or Beacon failed, or the turn hit a limit),
+  `cancelled` (Stop) or `interrupted` (its worker went away). The last event is `done`, `error` (with a
+  `kind`: `ai_failed`, `budget`, `loop_limit`, `turn_timeout`, `cancelled`, `interrupted`) or a `status`
+  of `offline` or `unconfigured`.
+* **A worker restart interrupts its turns and never repeats them.** Tool calls may already have had
+  effects, so there is no resume: ask again. The next turn shows the model a call that was cut off
+  with a note that it may or may not have run. A worker that is told to stop marks its turns itself; after
+  a crash the turn's 30 s lease runs out and the `chat_turn_sweep` job (every 30 s) marks it. Its
+  proposals stay as they were: pending ones still wait for Approve or Reject. Turns that were only
+  queued have done nothing yet, so they start when a worker is back.
+* **After Approve or Reject** the model's reaction is a turn like any other. It waits for the
+  conversation's running turn; several decisions while it waits share one reaction, on the model the
+  conversation uses at the last of them. A queued turn whose model was taken out of the settings ends
+  as `error`; its history is sent nowhere.
+* **The live stream** (`GET /api/stream`) carries a `chat_turn` message (`conversation_id`, `turn_id`,
+  `status`; never text) at each change of status, so a panel can tell that an answer is ready.
+
+What does not change: nothing falls back to another model or endpoint, OpenRouter's purposes, the fences
+and size caps, and proposals that wait for a click. Providers' own asynchronous or batch APIs are not
+used: Beacon keeps the ordinary streamed request open.
 
 History is trimmed to the model's context (`BEACON_AI_CONTEXT_TOKENS`, estimated at 3 characters per
 token and calibrated from the endpoint's reported usage). When older messages no longer fit, or a

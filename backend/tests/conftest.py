@@ -30,6 +30,7 @@ from beacon.config import Settings
 from beacon.db import Base, create_engine
 from beacon.ingest.hmac_tokens import mint_token
 from beacon.main import create_app
+from tests.ai_helpers import ChatWorker, chat_worker
 from tests.fakes.openai_server import FakeOpenAI
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -142,6 +143,14 @@ def ai_client_app(ai_settings: Settings) -> Iterator[TestClient]:
         response = c.post("/api/auth/login", json={"password": PASSWORD})
         assert response.status_code == 204
         yield c
+
+
+@pytest.fixture
+def ai_worker(ai_settings: Settings) -> Iterator[ChatWorker]:
+    """The worker's chat lane, running beside the app: without it a turn stays
+    queued and a stream of it never ends."""
+    with chat_worker(ai_settings) as worker:
+        yield worker
 
 
 @pytest.fixture

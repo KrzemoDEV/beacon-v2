@@ -22,7 +22,7 @@ export type TurnEvent =
   | {
       event: "status";
       data: {
-        state: "thinking" | "loading_model" | "offline" | "unconfigured";
+        state: "queued" | "thinking" | "loading_model" | "offline" | "unconfigured";
         detail: string | null;
       };
     }
@@ -34,7 +34,13 @@ export type TurnEvent =
       event: "done";
       data: { message_id: string; model: string; usage: Record<string, number | null> };
     }
-  | { event: "error"; data: { kind: "ai_failed" | "budget" | "loop_limit"; detail: string } };
+  | {
+      event: "error";
+      data: {
+        kind: "ai_failed" | "budget" | "loop_limit" | "turn_timeout" | "cancelled" | "interrupted";
+        detail: string;
+      };
+    };
 
 const base = "/api/chat/conversations";
 const one = (id: string) => `${base}/${encodeURIComponent(id)}`;

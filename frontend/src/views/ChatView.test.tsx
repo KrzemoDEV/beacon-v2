@@ -49,6 +49,7 @@ function detail(overrides: Partial<ConversationDetail> = {}): ConversationDetail
     archived_at: null,
     messages: [],
     answering: false,
+    turn: null,
     pending_proposals: 0,
     proposals: [],
     ...overrides,

@@ -1,10 +1,10 @@
 """The chat summariser holds no lock while the model works (audit LOG-5).
 
 The summary is written from a snapshot read before the model call. While
-the model thinks (up to two minutes) the chat must still be able to answer
-(the advisory lock is free), an Approve click must be able to append a
-message (the conversation row is not locked), and a conversation that
-changed meanwhile must not get a stale summary.
+the model thinks (up to two minutes) the operator must be able to start a
+turn and an Approve click to append a message (the conversation row is not
+locked), and a conversation that changed meanwhile must not get a stale
+summary.
 """
 
 import asyncio
@@ -15,13 +15,12 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.ai import store, summaries
+from beacon.ai import store, summaries, turns
 from beacon.ai.client import AiClient
-from beacon.ai.runner import LOCK_CLASS
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.worker.registry import job_context
-from tests.ai_helpers import new_conversation
+from tests.ai_helpers import hold_turn, new_conversation
 from tests.board_helpers import fetch, run_db
 from tests.fakes.openai_server import FakeOpenAI
 
@@ -89,30 +88,6 @@ def summarize_while(
     return asyncio.run(go())
 
 
-def test_the_chat_can_answer_while_the_model_summarises(
-    ai_settings: Settings, fake_ai: FakeOpenAI
-) -> None:
-    cid = chat(ai_settings)
-    seen: list[bool] = []
-
-    async def during(other: AsyncSession) -> None:
-        got = await other.scalar(
-            text("SELECT pg_try_advisory_lock(:cls, hashtext(:cid))"),
-            {"cls": LOCK_CLASS, "cid": cid},
-        )
-        seen.append(bool(got))
-        if got:  # the chat runner's session lock, released at once
-            await other.execute(
-                text("SELECT pg_advisory_unlock(:cls, hashtext(:cid))"),
-                {"cls": LOCK_CLASS, "cid": cid},
-            )
-
-    done, _ = summarize_while(ai_settings, cid, during)
-
-    assert seen == [True]
-    assert done is True
-
-
 def test_a_message_can_be_appended_while_the_model_summarises(
     ai_settings: Settings, fake_ai: FakeOpenAI
 ) -> None:
@@ -170,29 +145,14 @@ def test_a_turn_that_started_meanwhile_defers_the_write(
 ) -> None:
     cid = chat(ai_settings)
 
-    async def go() -> bool:
-        engine = create_engine(ai_settings.database_url)
-        holder = await engine.connect()  # the chat runner's long-lived connection
+    async def during(other: AsyncSession) -> None:
+        # Both must succeed while the model works: neither waits for a lock.
+        await turns.start(other, cid, "test-orchestrator", "a new question")
+        assert await turns.claim(other, ai_settings) is not None
 
-        async def turn_starts() -> None:
-            got = await holder.scalar(
-                text("SELECT pg_try_advisory_lock(:cls, hashtext(:cid))"),
-                {"cls": LOCK_CLASS, "cid": cid},
-            )
-            assert got, "the chat must be able to start a turn while the model works"
+    done, _ = summarize_while(ai_settings, cid, during)
 
-        model = BusyModel(ai_settings, turn_starts)
-        try:
-            async with create_session_factory(engine)() as db:
-                done = await summaries.summarize(db, model, ai_settings, cid)
-                await db.commit()
-                return done
-        finally:
-            await holder.close()
-            await model.close()
-            await engine.dispose()
-
-    assert asyncio.run(go()) is False
+    assert done is False
     [row] = fetch(ai_settings, "SELECT summary, summary_upto_seq FROM conversations")
     assert row.summary is None and row.summary_upto_seq is None
 
@@ -247,7 +207,7 @@ def test_a_failing_model_leaves_no_transaction_or_lock_and_writes_nothing(
 ) -> None:
     cid = chat(ai_settings)
 
-    async def go() -> tuple[bool | None, bool]:
+    async def go() -> int:
         engine = create_engine(ai_settings.database_url)
         sessions = create_session_factory(engine)
         model = FailingModel(ai_settings)
@@ -259,28 +219,17 @@ def test_a_failing_model_leaves_no_transaction_or_lock_and_writes_nothing(
             async with sessions() as other:
                 # Fail fast rather than wait if the row were still locked.
                 await other.execute(text("SET LOCAL lock_timeout = '500ms'"))
-                got = await other.scalar(
-                    text("SELECT pg_try_advisory_lock(:cls, hashtext(:cid))"),
-                    {"cls": LOCK_CLASS, "cid": cid},
-                )
                 await other.execute(
                     text("SELECT 1 FROM conversations WHERE conversation_id = :cid FOR UPDATE"),
                     {"cid": cid},
                 )
-                await other.execute(
-                    text("SELECT pg_advisory_unlock(:cls, hashtext(:cid))"),
-                    {"cls": LOCK_CLASS, "cid": cid},
-                )
                 await other.commit()
-            return got, model.calls == 1
+            return model.calls
         finally:
             await model.close()
             await engine.dispose()
 
-    got, called = asyncio.run(go())
-
-    assert got is True
-    assert called is True
+    assert asyncio.run(go()) == 1
     [row] = fetch(ai_settings, "SELECT summary, summary_upto_seq FROM conversations")
     assert row.summary is None and row.summary_upto_seq is None
     assert fetch(ai_settings, "SELECT 1 FROM embeddings WHERE source_kind = 'chat_summary'") == []
@@ -290,23 +239,17 @@ def test_a_conversation_with_a_running_turn_never_calls_the_model(
     ai_settings: Settings, fake_ai: FakeOpenAI
 ) -> None:
     cid = chat(ai_settings)
+    hold_turn(ai_settings, cid)
 
     async def go() -> tuple[bool, int]:
         engine = create_engine(ai_settings.database_url)
-        holder = await engine.connect()  # a turn's long-lived connection
         model = ScriptedModel(ai_settings)
         try:
-            got = await holder.scalar(
-                text("SELECT pg_try_advisory_lock(:cls, hashtext(:cid))"),
-                {"cls": LOCK_CLASS, "cid": cid},
-            )
-            assert got
             async with create_session_factory(engine)() as db:
                 done = await summaries.summarize(db, model, ai_settings, cid)
                 await db.commit()
             return done, model.calls
         finally:
-            await holder.close()
             await model.close()
             await engine.dispose()
 

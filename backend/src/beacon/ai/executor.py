@@ -725,6 +725,7 @@ async def dispatch_action(
         # Before the claim, whose row lock lasts until the commit.
         prepared = await prepare(state.session_factory, row, state.settings)
         async with state.session_factory() as db:
+            await loop.require_held(db, state)
             row = await claim(db, row.proposal_id, ProposalStatus.APPROVED, POLICY)
             row = await execute(db, row, POLICY, state.settings, prepared=prepared)
             await db.commit()
