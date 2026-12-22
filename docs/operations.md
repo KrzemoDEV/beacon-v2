@@ -15,6 +15,23 @@ docker compose pull                   # skip if you build the image yourself
 docker compose up -d --wait
 ```
 
+With a published image, `docker/deploy.sh [REF]` runs these steps for one commit of `main`
+(default: the newest), and it works the same over SSH from another machine
+(`ssh <host> /path/to/checkout/docker/deploy.sh`):
+
+1. It waits until the registry has `sha-<commit>`. CI and the publish workflow take a while after
+   a merge. It gives up after `BEACON_DEPLOY_WAIT` seconds (default 3600).
+2. It backs up the database (`docker/backup.sh`); a failed backup stops it.
+3. It fast-forwards the checkout to the commit, runs `docker/upgrade-env.sh`, and sets
+   `BEACON_IMAGE` in `.env` to `ghcr.io/<owner>/<name>:sha-<commit>`. The owner and name are
+   those GitHub gives `origin` now, so a transferred repository is followed; override them with
+   `BEACON_DEPLOY_IMAGE`.
+4. It pulls the image, runs `docker compose up -d --wait`, and fails unless the app container's
+   image was built from that commit.
+
+It only moves forward. To go back, restore the dump from before the upgrade and start the older
+image.
+
 Only the app runs migrations, when it starts; the worker waits until the app is healthy and
 refuses to run on a schema that is not at the head the image expects. A migration can delete or
 reshape data (migration 0022, for one, deleted the sessions that belonged to no project), and the dump from
