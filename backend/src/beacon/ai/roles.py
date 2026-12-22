@@ -257,6 +257,10 @@ async def update_role(
         raise Conflict(f"the {role_id} model is set by the environment, not here")
     if set_model and model is not None:
         _check_model(settings, role_id, model)
+    if orchestrator and role_id == REVIEWER:
+        raise Conflict(
+            "the reviewer's models are on the review endpoint, which the chat never uses"
+        )
     if orchestrator is False and row.orchestrator:
         raise Conflict("one role must be the orchestrator: make another role the orchestrator")
     if (label is not None or description is not None) and row.builtin:

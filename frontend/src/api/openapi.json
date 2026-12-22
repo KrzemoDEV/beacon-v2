@@ -1018,6 +1018,10 @@
             "title": "Builtin",
             "type": "boolean"
           },
+          "can_orchestrate": {
+            "title": "Can Orchestrate",
+            "type": "boolean"
+          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -1080,6 +1084,7 @@
           "builtin",
           "fixed",
           "orchestrator",
+          "can_orchestrate",
           "model",
           "effective_model",
           "models",
@@ -6422,6 +6427,24 @@
             "title": "Available",
             "type": "boolean"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
           "reason": {
             "anyOf": [
               {
@@ -6436,9 +6459,31 @@
         },
         "required": [
           "available",
-          "reason"
+          "reason",
+          "model",
+          "models"
         ],
         "title": "ModelReviewOut",
+        "type": "object"
+      },
+      "ModelRunIn": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "title": "ModelRunIn",
         "type": "object"
       },
       "NoticeOutcome": {
@@ -17884,7 +17929,7 @@
     },
     "/api/tasks/{task_id}/review/model-run": {
       "post": {
-        "description": "Queue a model review of the pull request: the review model drafts\ncomments, the operator decides what to submit. 409 when the review model\nor GitHub is off, there is no pull request, or a run is already open.",
+        "description": "Queue a model review of the pull request: the review model drafts\ncomments, the operator decides what to submit. 409 when the review model\nor GitHub is off, there is no pull request, or a run is already open;\n422 for a model the review endpoint does not offer.",
         "operationId": "start_model_run_api_tasks__task_id__review_model_run_post",
         "parameters": [
           {
@@ -17897,6 +17942,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ModelRunIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "content": {
