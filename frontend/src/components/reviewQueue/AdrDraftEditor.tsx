@@ -1,14 +1,15 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError } from "../../api/client";
-import { kbApi, type AdrDraftContent, type AdrOption, type AdrRequest } from "../../api/kb";
+import { kbApi, type AdrDraftContent, type AdrRequest } from "../../api/kb";
 import { useAiStatus } from "../../chat";
 import { useAdrDraft, useRefreshKb } from "../../kb";
 import { useIsMobile } from "../../useIsMobile";
 import { AlertIcon, RefreshIcon } from "../icons";
 import { kbRefusal } from "../knowledge/useKbActions";
 import { modelOptions, remoteModels } from "../modelOptions";
-import { Button, Callout, Select, Skeleton, Switch, TextArea, TextField } from "../ui";
+import { Button, Callout, MarkdownEditor, Select, Skeleton, TextField } from "../ui";
+import { fromMarkdown, toMarkdown } from "./adrMarkdown";
 
 /** What a refused draft action tells the operator, by the server's code; anything else is the KB's own wording. */
 export function adrRefusal(error: unknown): string {
@@ -33,26 +34,6 @@ export function adrRefusal(error: unknown): string {
   return kbRefusal(error);
 }
 
-/** One entry per line, kept as typed while editing (a new line starts empty). */
-function lines(text: string): string[] {
-  return text.split("\n");
-}
-
-/** The entries as saved: trimmed, empty ones dropped. */
-function clean(entries: string[]): string[] {
-  return entries.map((entry) => entry.trim()).filter(Boolean);
-}
-
-/** The edited draft as the server takes it: every list without its blank lines. */
-function cleaned(content: AdrDraftContent): AdrDraftContent {
-  return {
-    ...content,
-    options: content.options.map((option) => ({ ...option, pros: clean(option.pros), cons: clean(option.cons) })),
-    consequences: { positive: clean(content.consequences.positive), negative: clean(content.consequences.negative) },
-    open_questions: clean(content.open_questions),
-  };
-}
-
 /** The optional "PR number or base...head" field as the generate body wants it; null when it is neither. */
 export function parseSource(text: string): { pull?: number; compare?: string } | null {
   const value = text.trim();
@@ -66,8 +47,9 @@ export function parseSource(text: string): { pull?: number; compare?: string } |
 
 /**
  * The draft of one ADR request: Generate (or Regenerate) with a model and an optional PR or
- * compare range, the draft's fields to edit and Save, its sources, and Publish (the draft) or
- * Publish from template. Everything here is model text the operator reviews before it is published.
+ * compare range, the draft as one Markdown text to edit (with its preview, `adrMarkdown.ts` says
+ * the layout) and Save, its sources, and Publish (the draft) or Publish from template. Everything
+ * here is model text the operator reviews before it is published.
  */
 export function AdrDraftEditor({ request }: { request: AdrRequest }) {
   const phone = useIsMobile();
@@ -78,8 +60,8 @@ export function AdrDraftEditor({ request }: { request: AdrRequest }) {
 
   const [chosen, setChosen] = useState<string | null>(null);
   const [source, setSource] = useState("");
-  // The edited content, from the draft it was opened on; null: nothing edited yet.
-  const [edit, setEdit] = useState<{ draftId: number; content: AdrDraftContent } | null>(null);
+  // The edited Markdown, from the draft it was opened on; null: nothing edited yet.
+  const [edit, setEdit] = useState<{ draftId: number; text: string } | null>(null);
 
   const generate = useMutation({
     mutationFn: (replace: boolean) =>
@@ -119,12 +101,10 @@ export function AdrDraftEditor({ request }: { request: AdrRequest }) {
   const current = view.current;
   const latest = view.latest;
   const generating = state === "generating" || latest?.status === "generating";
-  const content = edit && current && edit.draftId === current.id ? edit.content : (current?.content ?? null);
-  const change = (next: Partial<AdrDraftContent>) => {
-    if (current && content) setEdit({ draftId: current.id, content: { ...content, ...next } });
-  };
-  const changeOption = (index: number, next: Partial<AdrOption>) =>
-    content && change({ options: content.options.map((option, i) => (i === index ? { ...option, ...next } : option)) });
+  const edited = edit && current && edit.draftId === current.id ? edit.text : null;
+  const text = edited ?? (current?.content ? toMarkdown(current.content) : null);
+  // Only an edit is read back: the stored draft is valid as it is.
+  const parsed = edited === null ? null : fromMarkdown(edited);
   const wantsReplace = generate.error instanceof ApiError && generate.error.code === "adr_edited";
   const cannot =
     ai && !ai.configured ? "AI is off, so no draft can be written." : ai && models.length === 0 ? "No model is offered for ADRs." : null;
@@ -144,7 +124,7 @@ export function AdrDraftEditor({ request }: { request: AdrRequest }) {
       {generating && <p role="status">A model is writing the draft; this takes a minute or two.</p>}
 
       {(state === "awaiting_draft" || state === "drafted") && (
-        <div className="rq-toolbar">
+        <div className="rq-adr-gen">
           {models.length > 0 && (
             <Select
               label="Model"
@@ -156,6 +136,8 @@ export function AdrDraftEditor({ request }: { request: AdrRequest }) {
           )}
           <TextField
             label="PR number or base...head"
+            hideLabel
+            placeholder="PR number or base...head"
             value={source}
             onChange={setSource}
             hint="Optional: where the change is, when Beacon cannot find it."
@@ -198,11 +180,15 @@ export function AdrDraftEditor({ request }: { request: AdrRequest }) {
         </Callout>
       )}
 
-      {current && content && (
+      {current?.content && text !== null && (
         <form
+          className="rq-adr-form"
           onSubmit={(event) => {
             event.preventDefault();
-            save.mutate(cleaned(content));
+            if (parsed?.ok && current.content) {
+              const { cited_seqs, paths } = current.content;
+              save.mutate({ ...parsed.content, cited_seqs, paths } satisfies AdrDraftContent);
+            }
           }}
         >
           <p className="tk-spec-meta">
@@ -210,54 +196,31 @@ export function AdrDraftEditor({ request }: { request: AdrRequest }) {
             {current.edited && " · edited"}
             {current.pull_number !== null && current.repo && ` · ${current.repo}#${current.pull_number}`}
           </p>
-          <TextField label="Title" value={content.title} onChange={(title) => change({ title })} />
-          <TextArea label="Context" rows={5} value={content.context} onChange={(context) => change({ context })} />
-          <fieldset>
-            <legend>Options</legend>
-            {content.options.map((option, index) => (
-              <fieldset key={index}>
-                <TextField
-                  label={`Option ${index + 1}`}
-                  value={option.name}
-                  onChange={(name) => changeOption(index, { name })}
-                />
-                <TextArea
-                  label={`Pros of option ${index + 1}`}
-                  hint="One per line."
-                  value={option.pros.join("\n")}
-                  onChange={(text) => changeOption(index, { pros: lines(text) })}
-                />
-                <TextArea
-                  label={`Cons of option ${index + 1}`}
-                  hint="One per line."
-                  value={option.cons.join("\n")}
-                  onChange={(text) => changeOption(index, { cons: lines(text) })}
-                />
-                <Switch checked={option.chosen} onChange={(chosenNow) => changeOption(index, { chosen: chosenNow })}>
-                  Chosen
-                </Switch>
-              </fieldset>
-            ))}
-          </fieldset>
-          <TextArea label="Decision" rows={4} value={content.decision} onChange={(decision) => change({ decision })} />
-          <TextArea
-            label="Positive consequences"
-            hint="One per line."
-            value={content.consequences.positive.join("\n")}
-            onChange={(text) => change({ consequences: { ...content.consequences, positive: lines(text) } })}
+          <MarkdownEditor
+            label="ADR draft"
+            hint="Markdown"
+            value={text}
+            onChange={(next) => setEdit({ draftId: current.id, text: next })}
+            rows={phone ? 14 : 24}
+            foot='Keep the sections: "# Title", "## Context", "## Options" ("### Option", "(chosen)" after the one taken, "- Pro:" / "- Con:"), "## Decision", "## Consequences" ("- Positive:" / "- Negative:"), "## Open questions".'
           />
-          <TextArea
-            label="Negative consequences"
-            hint="One per line."
-            value={content.consequences.negative.join("\n")}
-            onChange={(text) => change({ consequences: { ...content.consequences, negative: lines(text) } })}
-          />
-          <TextArea
-            label="Open questions"
-            hint="One per line."
-            value={content.open_questions.join("\n")}
-            onChange={(text) => change({ open_questions: lines(text) })}
-          />
+          {parsed && !parsed.ok && (
+            <Callout tone="error" icon={<AlertIcon />} title="The draft cannot be saved like this" alert={false}>
+              <ul className="rq-adr-problems">
+                {parsed.problems.map((problem) => (
+                  <li key={problem}>{problem}</li>
+                ))}
+              </ul>
+            </Callout>
+          )}
+          {(current.content.cited_seqs.length > 0 || current.content.paths.length > 0) && (
+            <p className="tk-spec-meta">
+              {current.content.cited_seqs.length > 0 &&
+                `Rests on ledger entries ${current.content.cited_seqs.map((seq) => `#${seq}`).join(", ")}`}
+              {current.content.cited_seqs.length > 0 && current.content.paths.length > 0 && " · "}
+              {current.content.paths.length > 0 && `Changed files: ${current.content.paths.join(", ")}`}
+            </p>
+          )}
           {current.sources.length > 0 && (
             <>
               <h4>Sources</h4>
@@ -280,9 +243,9 @@ export function AdrDraftEditor({ request }: { request: AdrRequest }) {
               type="submit"
               size={size}
               loading={save.isPending}
-              aria-disabled={edit === null || state !== "drafted" || undefined}
+              aria-disabled={!parsed?.ok || state !== "drafted" || undefined}
               onClick={(event) => {
-                if (edit === null || state !== "drafted") event.preventDefault();
+                if (!parsed?.ok || state !== "drafted") event.preventDefault();
               }}
             >
               Save

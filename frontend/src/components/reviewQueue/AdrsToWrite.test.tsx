@@ -152,17 +152,36 @@ test("the model picker marks an OpenRouter model, and Generate sends the one pic
 test("Save sends the edited draft with PUT", async () => {
   const fetchMock = setup({ [`PUT ${DRAFT}`]: () => json(200, view()) });
   const user = await openDraft();
-  const title = await screen.findByLabelText("Title");
-  await user.clear(title);
-  await user.type(title, "Adopt Postgres");
-  await user.clear(screen.getByLabelText("Negative consequences"));
-  await user.type(screen.getByLabelText("Negative consequences"), "a migration{enter}new backups");
+  const editor = await screen.findByRole("textbox", { name: /ADR draft/ });
+  expect((editor as HTMLTextAreaElement).value).toContain("### Postgres (chosen)\n- Pro: mature\n- Con: ops");
+  const text = (editor as HTMLTextAreaElement).value
+    .replace("# Use Postgres", "# Adopt Postgres")
+    .replace("- Negative: migration", "- Negative: a migration\n- Negative: new backups")
+    .replace("### Postgres (chosen)", "### Postgres");
+  await user.clear(editor);
+  await user.click(editor);
+  await user.paste(text);
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(bodyOf(fetchMock, `PUT ${DRAFT}`)).toBeDefined());
   const sent = bodyOf(fetchMock, `PUT ${DRAFT}`);
   expect(sent.title).toBe("Adopt Postgres");
   expect(sent.consequences).toEqual({ positive: ["one engine"], negative: ["a migration", "new backups"] });
-  expect(sent.options[0].chosen).toBe(true);
+  expect(sent.options).toEqual([{ name: "Postgres", pros: ["mature"], cons: ["ops"], chosen: false }]);
+  // What Beacon checked stays as it was.
+  expect(sent.cited_seqs).toEqual([4]);
+});
+
+test("a draft that lost its structure is not saved, and says which line", async () => {
+  const fetchMock = setup({ [`PUT ${DRAFT}`]: () => json(200, view()) });
+  const user = await openDraft();
+  const editor = await screen.findByRole("textbox", { name: /ADR draft/ });
+  const text = (editor as HTMLTextAreaElement).value.replace("- Pro: mature", "- mature");
+  await user.clear(editor);
+  await user.click(editor);
+  await user.paste(text);
+  expect(await screen.findByText(/start the item with "Pro:" or "Con:"/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(bodyOf(fetchMock, `PUT ${DRAFT}`)).toBeUndefined();
 });
 
 test("Publish publishes the draft; Publish from template asks for the template", async () => {
