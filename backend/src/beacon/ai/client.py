@@ -29,6 +29,10 @@ Two failure kinds, as in v1:
   the endpoint could not be reached or answered 502/503/504 (the host or the
   model behind the proxy is down), False for anything else (a bad key, a
   model name the proxy does not know, a malformed answer).
+
+**Traces.** A chat call to OpenRouter passes no model proxy; with
+``BEACON_PHOENIX_EXPORT_OPENROUTER`` on it is recorded here and sent to Phoenix
+by ``beacon.llm.export`` (masked, in the background, never failing the call).
 """
 
 import asyncio
@@ -43,7 +47,7 @@ from typing import Any
 import httpx2
 import openai
 from openai import AsyncOpenAI
-from openai.types.chat import ChatCompletionChunk
+from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from pydantic import SecretStr
 
 from beacon.ai.endpoints import (
@@ -59,6 +63,7 @@ from beacon.ai.endpoints import (
 )
 from beacon.clock import utcnow
 from beacon.config import Settings
+from beacon.llm.export import Outcome, Recording, SpanExporter
 from beacon.models import EMBED_DIMENSIONS
 
 log = logging.getLogger(__name__)
@@ -180,6 +185,8 @@ class AiClient:
         # One check per endpoint at a time: requests that arrive meanwhile
         # take its answer. A slow OpenRouter never holds up the local check.
         self._status_locks = {endpoint: asyncio.Lock() for endpoint in ENDPOINTS}
+        # Beacon's OpenRouter calls as Phoenix spans; None when that is off.
+        self._exporter = SpanExporter(settings) if settings.phoenix_export_enabled else None
 
     @property
     def configured(self) -> bool:
@@ -242,6 +249,30 @@ class AiClient:
         clients, self._clients = list(self._clients.values()), {}
         for sdk in clients:
             await sdk.close()
+        if self._exporter is not None:
+            await self._exporter.close()
+
+    # --- traces -------------------------------------------------------------------
+
+    def _record(
+        self,
+        endpoint: EndpointName,
+        *,
+        model: str,
+        caller: str,
+        messages: list[dict[str, Any]],
+        invocation: dict[str, Any],
+    ) -> Recording | None:
+        """A recording of the call when it goes to OpenRouter and export is on."""
+        if endpoint != OPENROUTER or self._exporter is None:
+            return None
+        return Recording(model, caller, list(messages), invocation)
+
+    def _export(
+        self, recording: Recording | None, *, error: str | None = None, cancelled: bool = False
+    ) -> None:
+        if recording is not None and self._exporter is not None:
+            self._exporter.send(recording, Outcome(utcnow(), error=error, cancelled=cancelled))
 
     # --- routing ----------------------------------------------------------------
 
@@ -263,6 +294,18 @@ class AiClient:
             # The one trace of what left the machine (no text, no key).
             log.info("sending a %s request to OpenRouter (model %s)", purpose, model)
         return endpoint
+
+    def _failed_call(
+        self, recording: Recording | None, exc: Exception, endpoint: EndpointName
+    ) -> AiFailed:
+        failed = self._failed(exc, endpoint)
+        self._export(recording, error=failed.message)
+        return failed
+
+    def _completed(self, recording: Recording | None, response: ChatCompletion) -> None:
+        if recording is not None:
+            recording.add_completion(response)
+            self._export(recording)
 
     def _failed(self, exc: Exception, endpoint: EndpointName) -> AiFailed:
         failed = failure(exc, endpoint=endpoint, key=self._key(endpoint))
@@ -318,6 +361,17 @@ class AiClient:
         """
         endpoint = self.route(model, CALLER_CHAT)
         sdk = self.sdk(endpoint)
+        recording = self._record(
+            endpoint,
+            model=model,
+            caller=CALLER_CHAT,
+            messages=messages,
+            invocation={
+                "max_tokens": max_tokens,
+                "stream": True,
+                "tools": [t.get("function", {}).get("name") for t in tools or []],
+            },
+        )
         try:
             # The SDK's overloads want its own TypedDicts for messages and
             # tools; plain dicts are what they are at runtime.
@@ -334,9 +388,16 @@ class AiClient:
             )
             async with stream:
                 async for chunk in stream:
+                    if recording is not None:
+                        recording.add_chunk(chunk)
                     yield chunk
         except Exception as exc:  # CancelledError is not an Exception: it passes through
-            raise self._failed(exc, endpoint) from exc
+            raise self._failed_call(recording, exc, endpoint) from exc
+        except BaseException:
+            # Cancelled, or the reader stopped iterating (GeneratorExit).
+            self._export(recording, cancelled=True)
+            raise
+        self._export(recording)
 
     async def complete_json(
         self,
@@ -364,6 +425,17 @@ class AiClient:
         # The SDK's own per-request timeout, not asyncio's: it closes the
         # HTTP request cleanly.
         sdk = self.sdk(endpoint).with_options(timeout=timeout_seconds)
+        recording = self._record(
+            endpoint,
+            model=model,
+            caller=caller,
+            messages=messages,
+            invocation={
+                "max_tokens": max_tokens,
+                "response_format": "json_schema",
+                "reasoning_effort": reasoning_effort,
+            },
+        )
         try:
             response = await sdk.chat.completions.create(  # type: ignore[call-overload]
                 model=model,
@@ -377,7 +449,11 @@ class AiClient:
                 **extra,
             )
         except Exception as exc:
-            raise self._failed(exc, endpoint) from exc
+            raise self._failed_call(recording, exc, endpoint) from exc
+        except BaseException:
+            self._export(recording, cancelled=True)
+            raise
+        self._completed(recording, response)
         # Cut off at max_tokens, the JSON is unfinished (or not begun, when
         # the thinking took it all): say so rather than leave the caller to
         # find it broken.
@@ -392,6 +468,13 @@ class AiClient:
     ) -> str:
         """One non-streamed plain-text completion (the chat summariser)."""
         endpoint = self.route(model, CALLER_SUMMARY)
+        recording = self._record(
+            endpoint,
+            model=model,
+            caller=CALLER_SUMMARY,
+            messages=messages,
+            invocation={"max_tokens": max_tokens},
+        )
         try:
             response = await self.sdk(endpoint).chat.completions.create(
                 model=model,
@@ -400,7 +483,11 @@ class AiClient:
                 user=CALLER_SUMMARY,
             )
         except Exception as exc:
-            raise self._failed(exc, endpoint) from exc
+            raise self._failed_call(recording, exc, endpoint) from exc
+        except BaseException:
+            self._export(recording, cancelled=True)
+            raise
+        self._completed(recording, response)
         if not response.choices or not response.choices[0].message.content:
             raise AiFailed("the model returned no text")
         return str(response.choices[0].message.content)
@@ -462,3 +549,12 @@ def shared(settings: Settings) -> AiClient:
     if client is None or client.settings is not settings:
         client = _shared[id(settings)] = AiClient(settings)
     return client
+
+
+async def close_shared() -> None:
+    """Close the process-wide clients (the worker's shutdown): the SDK
+    connections, and the trace exports still in flight."""
+    clients = list(_shared.values())
+    _shared.clear()
+    for client in clients:
+        await client.close()

@@ -33,6 +33,7 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from beacon import logs, plugins
+from beacon.ai import client as ai_client
 from beacon.clock import utcnow
 from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
@@ -270,6 +271,7 @@ async def _run(settings: Settings) -> int:
         log.error("%s; start the app (it migrates) and retry", exc)
         return 1
     finally:
+        await ai_client.close_shared()
         await engine.dispose()
 
 

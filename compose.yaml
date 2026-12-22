@@ -79,6 +79,9 @@ x-beacon-env: &beacon-env
   BEACON_PHOENIX_API_KEY: ${BEACON_PHOENIX_API_KEY:-}
   BEACON_PHOENIX_PROJECT: ${BEACON_PHOENIX_PROJECT:-default}
   BEACON_PHOENIX_BROWSE_URL: ${BEACON_PHOENIX_BROWSE_URL:-}
+  # Beacon's own OpenRouter calls sent to that Phoenix as spans, masked; off by default.
+  BEACON_PHOENIX_EXPORT_OPENROUTER: ${BEACON_PHOENIX_EXPORT_OPENROUTER:-false}
+  BEACON_PHOENIX_EXPORT_API_KEY: ${BEACON_PHOENIX_EXPORT_API_KEY:-}
   # Day boundaries of the KB's daily log pages follow this time zone.
   TZ: ${TZ:-UTC}
   # Addresses of reverse proxies whose X-Forwarded-For uvicorn trusts.

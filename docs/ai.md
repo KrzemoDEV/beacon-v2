@@ -98,10 +98,12 @@ what may go there.
   error text happened to contain is replaced before it is shown or logged.
 * **Seeing the calls.** Each request that goes to OpenRouter writes one log line (purpose and
   model, no text, no key). Beacon's own requests to OpenRouter do not pass through your LiteLLM, so
-  the **Audit → LLM calls** tab lists them only when `BEACON_OPENROUTER_BASE_URL` points at a proxy
-  that exports traces ([`observability.md`](observability.md)); OpenRouter's own activity page lists
-  all of them. In the tab a call has an `endpoint` (`local`, `openrouter` or none for a model
-  Beacon does not know), taken from the model's name; the `user` field still holds only the purpose.
+  the **Audit → LLM calls** tab lists them only when Beacon sends them to Phoenix itself
+  (`BEACON_PHOENIX_EXPORT_OPENROUTER`, masked first) or `BEACON_OPENROUTER_BASE_URL` points at a
+  proxy that exports traces ([`observability.md`](observability.md#beacons-own-openrouter-calls));
+  OpenRouter's own activity page lists all of them. In the tab a call has an `endpoint` (`local`,
+  `openrouter` or none for a model Beacon does not know), taken from the model's name; the `user`
+  field still holds only the purpose.
 * **Cost.** Prompt budgets are per model: the estimate is calibrated from each model's reported
   usage, and `BEACON_OPENROUTER_CONTEXT_TOKENS` sets the window for its models. Beacon does not
   count money; set a spending limit on the OpenRouter key.
