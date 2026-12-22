@@ -8,7 +8,9 @@ name: Publish image
 #     frontend/package.json, and then a GitHub release for that tag.
 # A pull request never publishes anything.
 on:
-  workflow_run:
+  # The publish job runs only for a green CI of a push to this repository (see its `if`), never for a
+  # pull request, so the usual workflow_run hazard (privileged run on untrusted code) does not apply.
+  workflow_run:  # zizmor: ignore[dangerous-triggers]
     workflows: [CI]
     types: [completed]
     branches: [main]
@@ -67,8 +69,10 @@ jobs:
           echo "no finished CI run for ${GITHUB_SHA} after 30 minutes: tag a commit that CI has run on" >&2
           exit 1
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      # head_sha is a commit CI tested on a push to this repository's main (the job's `if`), never fork code.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0  # nosemgrep: yaml.github-actions.security.workflow-run-target-code-checkout.workflow-run-target-code-checkout
         with:
+          persist-credentials: false
           # After a workflow_run the default checkout is the tip of main, which can be newer than
           # the commit CI tested. Build the tested one.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
