@@ -125,7 +125,7 @@ async def kb_adr_draft(ctx: JobContext) -> None:
     await adr_drafts.complete(db, draft_id, generated)
 
 
-@periodic("kb.adr_housekeeping", every=ADR_HOUSEKEEPING_EVERY_SECONDS)
+@periodic("kb.adr_housekeeping", every=ADR_HOUSEKEEPING_EVERY_SECONDS, when=kb_on)
 async def kb_adr_housekeeping(ctx: JobContext) -> None:
     """Fail the ADR draft generations the worker lost."""
     failed = await adr_drafts.fail_stale(ctx.db)
