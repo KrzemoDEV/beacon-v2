@@ -13,10 +13,12 @@ schema, the model the operator chose, the caller ``beacon.adr`` (which
 OpenRouter serves only when the operator allowed it). No retry: a failed
 draft says why and the operator asks again.
 
-**The answer is untrusted too.** It is read into ``AdrDraftContent``; an
-answer that cites a ledger entry it was not sent, or names a path that is
-not in the changed files it was sent, is refused (it made them up). Every
-string is cut to what a draft stores (cut, not refused).
+**The answer is untrusted too.** It is read into ``AdrDraftContent``. A
+cited ledger entry it was not sent, or a path that is not among the changed
+files it was sent (a KB page, a URL route, a number from an entry's text),
+is dropped, and the first open question says what was dropped: the operator
+reviews the draft before it is published (decision #48). Every string is cut
+to what a draft stores (cut, not refused).
 
 **Room.** As for a spec (``specs.prompts.context_tokens``): the model's
 context less the answer's share and the fixed framing, at
@@ -75,8 +77,9 @@ NOT_JSON: Final = "the model's answer is not JSON"
 NOT_AN_OBJECT: Final = "the model's answer is not a JSON object"
 WRONG_SHAPE: Final = "the model's answer does not have the fields of an ADR draft"
 NO_TITLE: Final = "the model's answer has no title"
-UNKNOWN_SEQ: Final = "the model's answer cites ledger entry #{} it was not given"
-UNKNOWN_PATH: Final = "the model's answer names a file that is not among the changed files"
+# The open questions that say what Beacon dropped from the answer.
+DROPPED_SEQS: Final = "Beacon dropped citations of ledger entries the model was not given: {}"
+DROPPED_PATHS: Final = "Beacon dropped paths that are not among the changed files: {}"
 MODEL_FAILED: Final = "the model call failed: {}"
 TIMED_OUT: Final = "the model endpoint did not answer in time"
 
@@ -165,8 +168,11 @@ characters.
 - consequences: what becomes easier (positive) and harder or riskier (negative).
 - open_questions: what the operator should check or decide before publishing.
 - cited_seqs: the numbers of the ledger entries the record rests on (only numbers of entries \
-in the material). paths: the changed files or directories the record names, written exactly \
-as listed (only paths in the list of changed files).
+in the material; a number mentioned inside an entry's text is not an entry in the material). \
+paths: the changed files or directories the record names, written exactly as listed (only \
+paths from the "| file" and "| directory" lines). A KB page, a URL, a route or a path quoted \
+in someone's text is not a changed file. With no "| file" or "| directory" lines in the \
+material, paths is [].
 - At most {MAX_ITEMS} entries a list, each at most {MAX_ITEM_CHARS} characters of plain text \
 or Markdown, without links.
 - Write only what the material shows. Where something the record needs (an option, a reason, \
@@ -272,20 +278,26 @@ def parse(text: str, sent_seqs: Set[int], sent_paths: Set[str]) -> AdrDraftConte
     """The draft in the model's ``text``, which was sent the ledger entries
     ``sent_seqs`` and the changed paths ``sent_paths``.
 
+    A cited entry or a path it was not sent is dropped, and named in the
+    first open question.
+
     Raises:
         AdrDraftError: not JSON, not an object, not a draft's fields, no
-            title, a cited entry or a path it was not sent.
+            title.
     """
     try:
         answer = _Answer.model_validate(_json_object(text))
     except ValidationError:
         raise AdrDraftError(WRONG_SHAPE) from None
-    for seq in answer.cited_seqs:
-        if seq not in sent_seqs:
-            raise AdrDraftError(UNKNOWN_SEQ.format(seq))
-    named = [path.strip() for path in answer.paths if path.strip()]
-    if any(path not in sent_paths for path in named):
-        raise AdrDraftError(UNKNOWN_PATH)
+    cited = list(dict.fromkeys(answer.cited_seqs))
+    unknown_seqs = [seq for seq in cited if seq not in sent_seqs]
+    named = list(dict.fromkeys(path.strip() for path in answer.paths if path.strip()))
+    unknown_paths = [path for path in named if path not in sent_paths]
+    dropped = []
+    if unknown_seqs:
+        dropped.append(DROPPED_SEQS.format(", ".join(f"#{seq}" for seq in unknown_seqs)))
+    if unknown_paths:
+        dropped.append(DROPPED_PATHS.format(", ".join(unknown_paths)))
     title = cut(" ".join(answer.title.split()), MAX_TITLE_CHARS)
     if not title:
         raise AdrDraftError(NO_TITLE)
@@ -308,9 +320,10 @@ def parse(text: str, sent_seqs: Set[int], sent_paths: Set[str]) -> AdrDraftConte
             positive=_items(answer.consequences.positive),
             negative=_items(answer.consequences.negative),
         ),
-        open_questions=_items(answer.open_questions),
-        cited_seqs=list(dict.fromkeys(answer.cited_seqs))[:MAX_CITED],
-        paths=[cut(path, MAX_PATH_CHARS) for path in dict.fromkeys(named)][:MAX_PATHS],
+        # Beacon's notes first: the list is cut at MAX_ITEMS.
+        open_questions=_items([*dropped, *answer.open_questions]),
+        cited_seqs=[seq for seq in cited if seq in sent_seqs][:MAX_CITED],
+        paths=[cut(path, MAX_PATH_CHARS) for path in named if path in sent_paths][:MAX_PATHS],
     )
 
 

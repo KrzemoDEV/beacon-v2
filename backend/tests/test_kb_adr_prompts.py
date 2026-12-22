@@ -47,15 +47,29 @@ def test_a_wrapped_answer_is_forgiven() -> None:
     assert adr_prompts.parse(f"```json\n{answer()}\n```", SEQS, PATHS).title
 
 
-def test_a_cited_entry_it_was_not_sent_is_refused() -> None:
-    with pytest.raises(AdrDraftError, match="#99"):
-        adr_prompts.parse(answer(cited_seqs=[12, 99]), SEQS, PATHS)
+def test_what_it_was_not_sent_is_dropped_and_named_first_in_open_questions() -> None:
+    content = adr_prompts.parse(
+        answer(
+            cited_seqs=[12, 99],
+            paths=["docs/adr.md", "projects/x/90-Logs/audit"],
+            open_questions=["Is five retries enough?"],
+        ),
+        SEQS,
+        PATHS,
+    )
+    assert content.cited_seqs == [12]
+    assert content.paths == ["docs/adr.md"]
+    assert content.open_questions == [
+        adr_prompts.DROPPED_SEQS.format("#99"),
+        adr_prompts.DROPPED_PATHS.format("projects/x/90-Logs/audit"),
+        "Is five retries enough?",
+    ]
 
 
-def test_a_path_not_among_the_changed_files_is_refused() -> None:
-    with pytest.raises(AdrDraftError) as raised:
-        adr_prompts.parse(answer(paths=["src/secret.py"]), SEQS, PATHS)
-    assert str(raised.value) == adr_prompts.UNKNOWN_PATH
+def test_with_no_change_sent_every_path_is_dropped_and_the_draft_kept() -> None:
+    content = adr_prompts.parse(answer(paths=["/pl/*"]), SEQS, frozenset())
+    assert content.paths == []
+    assert content.open_questions == [adr_prompts.DROPPED_PATHS.format("/pl/*")]
 
 
 @pytest.mark.parametrize(

@@ -11,7 +11,7 @@ commits, and calls ``generate``, which:
 3. gathers the material (``adr_context.gather``) and fits it to the
    model's context (``adr_context.fit``);
 4. asks the model (``adr_prompts.ask``) and reads its answer
-   (``adr_prompts.parse``), refusing one that cites what it was not sent.
+   (``adr_prompts.parse``), dropping what it cites but was not sent.
 
 No transaction is open while GitHub or the model answers: each read ends
 its own transaction first. The model gets what is left of the job's time

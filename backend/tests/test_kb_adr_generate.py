@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
-from beacon.kb import adr_generate
+from beacon.kb import adr_generate, adr_prompts
 from beacon.kb.adr_content import AdrDraftError, AdrSource
 from beacon.kb.adr_generate import DraftInputs, Generated
 from beacon.models import ProjectRepo
@@ -113,9 +113,10 @@ def test_a_draft_is_written_from_the_ledger_and_the_pull_request(
     assert "Why: drops" in user and "| file docs/x.md · added +3 -0" in user
 
 
-def test_an_answer_naming_an_unsent_path_fails_the_draft(
+def test_an_answer_naming_an_unsent_path_keeps_the_draft_without_it(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ai = FakeAi(ANSWER.replace("docs/x.md", "src/other.py"))
-    with pytest.raises(AdrDraftError):
-        draft(settings, ai, monkeypatch)
+    content = draft(settings, ai, monkeypatch).content
+    assert content.paths == []
+    assert content.open_questions[0] == adr_prompts.DROPPED_PATHS.format("src/other.py")

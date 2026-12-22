@@ -213,8 +213,9 @@ gave; the task the proposing session held when it proposed (its pull request); t
 the entry's branch; the entry's commit compared with the base branch; else the draft is written
 without code and the model is told so. GitHub being off or failing never fails a draft.
 
-A model answer that cites a ledger entry it was not sent, or names a file that is not in the
-change, is refused. Private decisions get no request and no draft.
+A ledger entry the model cites but was not sent, or a path it names that is not among the changed
+files (a KB page, a URL route), is dropped from the draft, and the draft's first open question
+lists what was dropped. Private decisions get no request and no draft.
 
 ## What agents get
 
