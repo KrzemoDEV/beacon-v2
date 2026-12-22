@@ -267,6 +267,15 @@ class Settings(BaseSettings):
     # How long a proposal waits for a click before it expires
     # (answer_permission uses permission_answer_ttl_seconds instead).
     ai_proposal_ttl_seconds: int = Field(default=86_400, ge=60)
+    # Chat turns run in the worker (docs/ai.md#the-chat-loop). How many of the
+    # local endpoint's may run at once (a local model is often one GPU); more
+    # wait as "queued". OpenRouter's have a limit of their own, below.
+    ai_max_running_turns: int = Field(default=1, ge=1, le=64)
+    # How long a chat model may stay silent before its first token. A large
+    # reasoning model may need more.
+    ai_first_token_timeout_seconds: int = Field(default=120, ge=10, le=21_600)
+    # The longest one turn may run, every round and tool call included.
+    ai_turn_timeout_seconds: int = Field(default=1800, ge=60, le=21_600)
 
     # --- OpenRouter: a second model endpoint (docs/ai.md#openrouter) ----------
     # OpenAI-compatible, hosted by a third party, used *next to* the endpoint
@@ -292,6 +301,8 @@ class Settings(BaseSettings):
     openrouter_title: str | None = None
     # The prompt budget in tokens of an OpenRouter model (docs/ai.md).
     openrouter_context_tokens: int = Field(default=32768, ge=2048)
+    # How many chat turns on OpenRouter models may run at once; more wait.
+    openrouter_max_running_turns: int = Field(default=6, ge=1, le=64)
 
     # --- machine agent (docs/agent.md) -----------------------------------------
     # The master switch for beacon-agent connections. Off: /api/agent/ws
@@ -492,6 +503,15 @@ class Settings(BaseSettings):
     def ai_needs_a_model(self) -> Self:
         if self.ai_base_url is not None and not (self.ai_model or "").strip():
             raise ValueError("BEACON_AI_BASE_URL is set but BEACON_AI_MODEL is not")
+        return self
+
+    @model_validator(mode="after")
+    def first_token_fits_in_a_turn(self) -> Self:
+        if self.ai_first_token_timeout_seconds > self.ai_turn_timeout_seconds:
+            raise ValueError(
+                "BEACON_AI_FIRST_TOKEN_TIMEOUT_SECONDS must not exceed "
+                "BEACON_AI_TURN_TIMEOUT_SECONDS: the turn would end first"
+            )
         return self
 
     @model_validator(mode="after")

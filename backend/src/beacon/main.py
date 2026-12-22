@@ -19,7 +19,6 @@ from beacon.agents import gateway as agent_gateway
 from beacon.agents.gateway import AgentGateway
 from beacon.agents.listener import DispatchListener
 from beacon.ai.client import AiClient
-from beacon.ai.runner import ChatRunner
 from beacon.api import (
     action_policies,
     agents,
@@ -28,6 +27,7 @@ from beacon.api import (
     audit,
     auth,
     chat,
+    chat_turns,
     events,
     health,
     install,
@@ -164,8 +164,6 @@ def _open_clients(app: FastAPI, settings: Settings) -> None:
     # The GitHub App's client; reads no key and sends nothing until the
     # first call, and every call refuses while GitHub is off.
     app.state.github = GitHubClient(settings)
-    # Runs chat turns in background tasks (see ai/runner.py).
-    app.state.chat = ChatRunner(app.state.engine, app.state.session_factory, app.state.ai, settings)
 
 
 def _start_listeners(app: FastAPI, settings: Settings) -> tuple[asyncio.Task[None], ...]:
@@ -199,7 +197,6 @@ async def _shut_down(app: FastAPI, listening: tuple[asyncio.Task[None], ...]) ->
         with contextlib.suppress(asyncio.CancelledError):
             await task
     await app.state.agents.shutdown()
-    await app.state.chat.shutdown()
     await app.state.ai.close()
     await app.state.github.close()
     await app.state.engine.dispose()
@@ -256,6 +253,7 @@ def _include_routes(app: FastAPI, mcp: McpFacade | None) -> None:
         llm.router,
         ai_status.router,
         chat.router,
+        chat_turns.router,
         proposals.router,
         action_policies.router,
         ai_roles.router,

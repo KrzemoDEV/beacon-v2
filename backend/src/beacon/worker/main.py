@@ -9,6 +9,9 @@
                                       `now` from their payload, e.g. the
                                       ledger's partition job)
 
+Beside the jobs it runs the chat's turns (``beacon/ai/runner.py``), when AI is
+configured.
+
 The worker is the same image and code as the app, started with a different
 command. It never migrates the database (only the app does, at start); it
 refuses to run against a schema that is not at the latest migration, since
@@ -34,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from beacon import logs, plugins
 from beacon.ai import client as ai_client
+from beacon.ai.runner import TurnLane
 from beacon.clock import utcnow
 from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
@@ -263,9 +267,14 @@ async def _run(settings: Settings) -> int:
         worker = Worker(sessions, settings)
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
-            # Stop claiming new jobs; the one running finishes first.
+            # Stop claiming new jobs; the one running finishes first. Chat
+            # turns are ended (interrupted): they may have half an hour to go.
             loop.add_signal_handler(sig, worker.stopping.set)
-        await worker.run()
+        async with asyncio.TaskGroup() as group:
+            if settings.ai_enabled:
+                ai = ai_client.shared(settings)
+                group.create_task(TurnLane(sessions, ai, settings, worker.stopping).run())
+            await worker.run()
         return 0
     except SchemaNotAtHead as exc:
         log.error("%s; start the app (it migrates) and retry", exc)

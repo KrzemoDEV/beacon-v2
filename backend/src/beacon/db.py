@@ -31,7 +31,9 @@ class Base(DeclarativeBase):
 def create_engine(database_url: str) -> AsyncEngine:
     # pool_pre_ping: test a pooled connection before handing it out, so a
     # database restart shows up as one reconnect instead of a failed request.
-    return create_async_engine(database_url, pool_pre_ping=True)
+    # hide_parameters: a failed statement's error, which is logged, does not
+    # quote its values (chat and session text among them).
+    return create_async_engine(database_url, pool_pre_ping=True, hide_parameters=True)
 
 
 async def ping(engine: AsyncEngine) -> bool:

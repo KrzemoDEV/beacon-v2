@@ -8,12 +8,10 @@ the summary (fenced: it was written from messages that quote session data)
 followed by the messages after ``summary_upto_seq``, word for word.
 
 The model call runs with no lock and no open transaction. A short
-transaction then takes the conversation's advisory lock (the same key the
-chat runner holds during a turn) with ``pg_try_advisory_xact_lock`` and its
-row lock, checks that nobody summarised it meanwhile and writes. A
-conversation answering right now is skipped and summarised next time. Each
-conversation is its own transaction; the lock is released by its end,
-whatever happens.
+transaction then locks the conversation's row, checks that no turn is running
+in it and that nobody summarised it meanwhile, and writes. A conversation
+answering right now is skipped and summarised next time. Each conversation is
+its own transaction.
 
 The summary is queued for embedding at once, so ``search_history`` finds
 earlier conversations too.
@@ -24,12 +22,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.ai import budget, client, fence, prompts, roles, store
+from beacon.ai import budget, client, fence, prompts, roles, store, turns
 from beacon.ai.client import AiClient
-from beacon.ai.runner import LOCK_CLASS
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.errors import NotFound
@@ -87,24 +84,10 @@ class FoldPlan:
     prompt: list[dict[str, Any]]
 
 
-async def _try_lock(db: AsyncSession, conversation_id: str) -> bool:
-    """Take the conversation's advisory lock if no chat turn holds it.
-
-    False means a turn is running (nothing was taken). True means the lock is
-    now held until the end of the current transaction (``pg_try_advisory_xact_lock``),
-    so it can never leak.
-    """
-    locked = await db.scalar(
-        text("SELECT pg_try_advisory_xact_lock(:cls, hashtext(:cid))"),
-        {"cls": LOCK_CLASS, "cid": conversation_id},
-    )
-    return bool(locked)
-
-
 async def _plan(db: AsyncSession, settings: Settings, conversation_id: str) -> FoldPlan | None:
     """Read what to fold, without locking anything. None: nothing to do, or
     a turn is running right now (checked early only to save a model call)."""
-    if not await _try_lock(db, conversation_id):
+    if await turns.is_running(db, conversation_id):
         return None
     conversation = await store.get_conversation(db, conversation_id)
     upto = conversation.summary_upto_seq or 0
@@ -148,11 +131,11 @@ async def _store_summary(
     Another summary, or a deleted conversation, does: False, and the next
     run starts again from what is there.
     """
-    if not await _try_lock(db, conversation_id):
-        return False
     try:
         conversation = await store.get_conversation(db, conversation_id, for_update=True)
     except NotFound:
+        return False
+    if await turns.is_running(db, conversation_id):
         return False
     unchanged = (
         conversation.summary_upto_seq or 0
@@ -186,10 +169,10 @@ async def summarize(
 
     Unlike most services this one ends its transactions itself (a rollback
     after planning, a commit after writing), because it must not hold a
-    transaction open across the model call (up to 120 s, during which the
-    chat would answer "already answering" and an Approve click would wait on
-    the row lock): a read-only transaction to plan, no transaction during
-    the call, then a short one that locks, re-checks and writes.
+    transaction open across the model call (up to 120 s, during which a new
+    message and an Approve click would wait on the row lock): a read-only
+    transaction to plan, no transaction during the call, then a short one that
+    locks, re-checks and writes.
     """
     plan = await _plan(db, settings, conversation_id)
     model = await roles.model_for_role(db, settings, roles.SUMMARIZER)  # inside the read
@@ -199,7 +182,7 @@ async def summarize(
     assert model is not None  # ai_on: a base URL needs a model (config validation)
     summary = await ai.complete_text(model=model, messages=plan.prompt)
     stored = await _store_summary(db, settings, conversation_id, plan, summary)
-    await db.commit()  # also releases the advisory lock
+    await db.commit()
     return stored
 
 

@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from sqlalchemy import exists, select
 
-from beacon.ai import executor
+from beacon.ai import executor, turns
 from beacon.config import Settings
 from beacon.domain.actions import ProposalStatus
 from beacon.domain.agents import OPEN_STATES
@@ -25,6 +25,21 @@ _AGENT_STILL_ON_IT = exists().where(
     AgentAction.proposal_id == Proposal.proposal_id,
     AgentAction.state.in_([state.value for state in OPEN_STATES]),
 )
+
+
+@periodic("chat_turn_sweep", every=30, timeout=60)
+async def chat_turn_sweep(ctx: JobContext) -> None:
+    """Turns whose worker died become ``interrupted`` and are never run again.
+    Runs with AI off too, when nothing takes the queued ones: they end."""
+    await turns.end_lost(ctx.db)
+    if not ctx.settings.ai_enabled:
+        await turns.end_unrunnable(ctx.db)
+
+
+@periodic("chat_turn_events_prune", every=3600, timeout=120)
+async def chat_turn_events_prune(ctx: JobContext) -> None:
+    """The events of turns that ended over a day ago; their messages stay."""
+    await turns.prune_events(ctx.db, ctx.now)
 
 
 @periodic("proposal_expiry", every=60, timeout=60)

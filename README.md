@@ -992,8 +992,8 @@ ledger; they wait at most 3 s for them (without making other requests queue behi
 otherwise answer 409 `project_busy`, so try again a moment later. So does the first ledger append
 to a project that has no partitions yet (one Beacon did not create itself), which creates them.
 
-**Check the worker.** The second service, `worker`, runs background jobs from the same image
-(`beacon-worker`). It waits for the app and refuses to run against an older schema.
+**Check the worker.** The second service, `worker`, runs background jobs and the chat's turns from the
+same image (`beacon-worker`). It waits for the app and refuses to run against an older schema.
 `/api/health` shows when it was last seen (`worker_seen_at`), and
 `docker compose exec worker beacon-worker enqueue noop` checks it end to end.
 
@@ -1204,12 +1204,16 @@ the chat page says AI is off.
 | `BEACON_AI_CONTEXT_TOKENS` | `32768` | The chat model's context; history is trimmed and summarised to fit. |
 | `BEACON_AI_FAST_CONTEXT_TOKENS` | `16384` | The fast model's context. |
 | `BEACON_AI_PROPOSAL_TTL_SECONDS` | `86400` | How long a proposal waits for Approve / Reject. |
+| `BEACON_AI_MAX_RUNNING_TURNS` | `1` | Chat turns on local models running at once; more wait as queued ([docs/ai.md](docs/ai.md#turns-outlive-the-tab)). |
+| `BEACON_AI_FIRST_TOKEN_TIMEOUT_SECONDS` | `120` | How long a chat model may be silent before its first token. |
+| `BEACON_AI_TURN_TIMEOUT_SECONDS` | `1800` | The longest one chat turn may run. |
 | `BEACON_OPENROUTER_API_KEY` | unset (off) | A second, **third-party** endpoint next to the one above, never instead of it or its fallback. The key, `BEACON_OPENROUTER_MODELS` and `BEACON_OPENROUTER_PURPOSES` are needed together, and `BEACON_AI_BASE_URL` as well; a partial setup stops the server at start. Never shown in the panel, an error or a log. [`docs/ai.md`](docs/ai.md#openrouter) |
 | `BEACON_OPENROUTER_MODELS` | unset | OpenRouter's model ids (comma-separated), offered in the model picker and marked remote. A name that is also a local model, or an "abliterated" one, stops the server at start. |
 | `BEACON_OPENROUTER_PURPOSES` | unset | What may be sent to OpenRouter: `beacon.chat` (required), `beacon.alert`, `beacon.summary`, `beacon.spec`, `beacon.adr`, `beacon.review` (pull request code for model reviews). Embeddings are always local. |
 | `BEACON_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | A proxy in front of OpenRouter, for example your LiteLLM, if you want its traces (or let Beacon send them itself: `BEACON_PHOENIX_EXPORT_OPENROUTER`, [`docs/observability.md`](docs/observability.md#beacons-own-openrouter-calls)). |
 | `BEACON_OPENROUTER_REFERER`, `BEACON_OPENROUTER_TITLE` | unset | OpenRouter's optional attribution headers (`HTTP-Referer`, `X-Title`), sent only when set. |
 | `BEACON_OPENROUTER_CONTEXT_TOKENS` | `32768` | The prompt budget of an OpenRouter model. |
+| `BEACON_OPENROUTER_MAX_RUNNING_TURNS` | `6` | Chat turns on OpenRouter models running at once; more wait as queued. |
 
 **The chat reads `shared` ledger entries only**, like every agent: a `private` entry never reaches
 the chat model or the embedding model. There is no setting for it (a leftover

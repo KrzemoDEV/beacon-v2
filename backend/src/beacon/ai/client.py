@@ -89,9 +89,12 @@ def _no_text(response: Any, endpoint: EndpointName) -> str:
     return f"{message} (OpenRouter: {', '.join(facts)})"
 
 
-# A model may take this long to produce its first token (a local model being
-# loaded can take a while) before the chat calls it offline.
+# How long any request may wait for the endpoint's next bytes. The chat may
+# wait longer for its first token: see ``stream_chat``.
 REQUEST_TIMEOUT_SECONDS = 120.0
+# The chat's own clock (BEACON_AI_FIRST_TOKEN_TIMEOUT_SECONDS, ``ai/loop.py``)
+# ends a silent call; the HTTP timeout behind it is this much longer.
+READ_MARGIN_SECONDS = 30.0
 STATUS_TIMEOUT_SECONDS = 2.0
 STATUS_CACHE_SECONDS = 15.0
 # A check the panel asks for explicitly (``?fresh=true``) still reuses one
@@ -381,7 +384,13 @@ class AiClient:
         The request is only sent when the caller starts iterating.
         """
         endpoint = self.route(model, CALLER_CHAT)
-        sdk = self.sdk(endpoint)
+        # The read timeout is per wait for bytes, so it also bounds the silence
+        # before the first token: it must not end the call before the chat does.
+        silence = self.settings.ai_first_token_timeout_seconds + READ_MARGIN_SECONDS
+        read_timeout = max(REQUEST_TIMEOUT_SECONDS, silence)
+        sdk = self.sdk(endpoint).with_options(
+            timeout=httpx2.Timeout(REQUEST_TIMEOUT_SECONDS, read=read_timeout)
+        )
         recording = self._record(
             endpoint,
             model=model,

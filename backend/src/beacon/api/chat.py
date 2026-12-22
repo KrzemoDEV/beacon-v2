@@ -14,16 +14,16 @@ from fastapi.responses import StreamingResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from beacon.ai import roles, store
+from beacon.ai import roles, store, turns
 from beacon.ai.notices import ActionNotice
-from beacon.ai.runner import ChatRunner, TurnHandle, is_answering
 from beacon.ai.schemas import ProposalOut, cards
-from beacon.api.deps import CurrentUser, Db, SettingsDep
+from beacon.api.chat_turns import SSE_HEADERS, TurnOut, stream_turn, turn_out
+from beacon.api.deps import CurrentLogin, CurrentUser, Db, HubDep, SettingsDep
 from beacon.api.params import UrlText
 from beacon.api.stream import sse_frame
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.errors import Conflict, Unprocessable
+from beacon.errors import Unprocessable
 from beacon.models import ChatMessage, Conversation
 
 router = APIRouter(prefix="/chat", tags=["chat"], dependencies=[CurrentUser])
@@ -104,9 +104,11 @@ class MessageOut(BaseModel):
 
 
 class ConversationDetail(ConversationOut):
-    # A turn is running right now (in any tab or process, or the follow-up
-    # after an Approve click): its answer is still being written.
+    # A turn is queued or running (started in any tab, or the follow-up after
+    # an Approve click): its answer is still to come.
     answering: bool
+    # That turn, else the last one that ended. None before the first.
+    turn: TurnOut | None
     messages: list[MessageOut]
     proposals: list[ProposalOut]
 
@@ -160,21 +162,26 @@ async def _pending(db: Db, conversation_id: str) -> int:
     return counts.get(conversation_id, 0)
 
 
-async def detail(db: Db, conversation_id: str) -> ConversationDetail:
+async def detail(db: Db, settings: Settings, conversation_id: str) -> ConversationDetail:
     row = await store.get_conversation(db, conversation_id)
+    # Before the messages: a turn read as ended has stored all of its own.
+    turn = await turns.current(db, conversation_id)
     messages = await store.messages(db, conversation_id)
     proposals = await store.proposals(db, conversation_id)
     return ConversationDetail(
         **ConversationOut.build(row, await _pending(db, conversation_id)).model_dump(),
-        answering=await is_answering(db, conversation_id),
+        answering=turn is not None and turns.is_open(turn),
+        turn=None if turn is None else await turn_out(db, settings, turn),
         messages=[MessageOut.build(m) for m in messages],
         proposals=await cards(db, proposals),
     )
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationDetail)
-async def get_conversation(conversation_id: UrlText, db: Db) -> ConversationDetail:
-    return await detail(db, conversation_id)
+async def get_conversation(
+    conversation_id: UrlText, db: Db, settings: SettingsDep
+) -> ConversationDetail:
+    return await detail(db, settings, conversation_id)
 
 
 @router.patch("/conversations/{conversation_id}", response_model=ConversationOut)
@@ -200,33 +207,11 @@ async def update_conversation(
 class MessageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    content: Annotated[str, Field(min_length=1, max_length=MAX_MESSAGE)]
-
-
-async def _frames(handle: TurnHandle) -> AsyncIterator[str]:
-    """The response body: the turn's events as SSE frames, until it ends.
-
-    If the client goes away, Starlette cancels this generator; ``finally``
-    then tells the turn to stop (it keeps running in its own task until it
-    has saved what it has)."""
-    finished = False
-    try:
-        while True:
-            event = await handle.queue.get()
-            if event is None:
-                finished = True
-                return
-            yield sse_frame(event.kind, event.data)
-    finally:
-        if not finished:
-            handle.cancel.set()
+    content: Annotated[UrlText, Field(min_length=1, max_length=MAX_MESSAGE)]
 
 
 async def _single(event: str, data: dict[str, Any]) -> AsyncIterator[str]:
     yield sse_frame(event, data)
-
-
-SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
 @router.post(
@@ -234,18 +219,25 @@ SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
     response_class=StreamingResponse,
     responses={
         200: {"content": {"text/event-stream": {}}, "description": "The turn, as SSE."},
-        409: {"description": "A turn is already running in this conversation."},
+        409: {"description": "A turn is already queued or running in this conversation."},
     },
 )
 async def post_message(
-    conversation_id: UrlText, body: MessageIn, request: Request, db: Db, settings: SettingsDep
+    conversation_id: UrlText,
+    body: MessageIn,
+    request: Request,
+    db: Db,
+    settings: SettingsDep,
+    hub: HubDep,
+    login: CurrentLogin,
 ) -> StreamingResponse:
     """Send a message; the answer streams back as Server-Sent Events:
     ``status``, ``delta``, ``tool_call``, ``tool_result``, ``proposal``,
-    ``done``, ``error``. Read it with ``fetch`` (EventSource cannot POST)."""
+    ``done``, ``error``. Read it with ``fetch`` (EventSource cannot POST).
+
+    The worker runs the turn; this response only follows it. Closing it ends
+    nothing: ``GET .../turns/{turn_id}/stream`` attaches again."""
     conversation = await store.get_conversation(db, conversation_id)
-    if conversation.archived_at is not None:
-        raise Conflict("this conversation is archived")
     if not settings.ai_enabled:
         detail = "AI is not configured (BEACON_AI_BASE_URL is not set)"
         return StreamingResponse(
@@ -254,12 +246,9 @@ async def post_message(
             headers=SSE_HEADERS,
         )
     model = store.model_for(conversation, settings, await roles.orchestrator_model(db, settings))
-    # End the read: the turn uses sessions of its own. (A rollback expires
-    # the loaded rows, so everything needed from them is read before.)
-    await db.rollback()
-    runner: ChatRunner = request.app.state.chat
-    handle = await runner.start(conversation_id, model, body.content)
-    return StreamingResponse(_frames(handle), media_type="text/event-stream", headers=SSE_HEADERS)
+    turn = await turns.start(db, conversation_id, model, body.content)
+    await db.commit()
+    return stream_turn(request, hub, login, conversation_id, turn.turn_id)
 
 
 @router.delete(
@@ -268,8 +257,10 @@ async def post_message(
     response_class=Response,
 )
 async def archive_conversation(conversation_id: UrlText, db: Db) -> None:
+    """Also stops its queued or running turn: nobody would see the answer."""
     row = await store.get_conversation(db, conversation_id, for_update=True)
     if row.archived_at is None:
         row.archived_at = utcnow()
+        await turns.stop_all(db, conversation_id)
         await store.announce(db, conversation_id)
     await db.commit()

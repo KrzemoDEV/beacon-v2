@@ -157,7 +157,10 @@ export interface paths {
         get: operations["get_conversation_api_chat_conversations__conversation_id__get"];
         put?: never;
         post?: never;
-        /** Archive Conversation */
+        /**
+         * Archive Conversation
+         * @description Also stops its queued or running turn: nobody would see the answer.
+         */
         delete: operations["archive_conversation_api_chat_conversations__conversation_id__delete"];
         options?: never;
         head?: never;
@@ -183,8 +186,57 @@ export interface paths {
          * @description Send a message; the answer streams back as Server-Sent Events:
          *     ``status``, ``delta``, ``tool_call``, ``tool_result``, ``proposal``,
          *     ``done``, ``error``. Read it with ``fetch`` (EventSource cannot POST).
+         *
+         *     The worker runs the turn; this response only follows it. Closing it ends
+         *     nothing: ``GET .../turns/{turn_id}/stream`` attaches again.
          */
         post: operations["post_message_api_chat_conversations__conversation_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/conversations/{conversation_id}/turns/{turn_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Turn
+         * @description Stop a turn. A queued one is cancelled at once; a running one says
+         *     ``stopping`` until the worker has closed the request to the model, within
+         *     about a second. A finished turn is returned as it is.
+         */
+        post: operations["stop_turn_api_chat_conversations__conversation_id__turns__turn_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/conversations/{conversation_id}/turns/{turn_id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Follow Turn
+         * @description Attach to a turn: its events after ``after`` (or after the
+         *     ``Last-Event-ID`` header, which a reconnecting ``EventSource`` sends and
+         *     which wins), then the live ones. 204 tells an ``EventSource`` to stop
+         *     reconnecting. Events are kept for a day after the turn ends; its messages
+         *     stay in the conversation.
+         */
+        get: operations["follow_turn_api_chat_conversations__conversation_id__turns__turn_id__stream_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3123,6 +3175,7 @@ export interface components {
             proposals: components["schemas"]["ProposalOut"][];
             /** Title */
             title: string;
+            turn: components["schemas"]["TurnOut"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -5499,6 +5552,36 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** TurnOut */
+        TurnOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Model */
+            model: string;
+            /** Queue Position */
+            queue_position: number | null;
+            /** Start Seq */
+            start_seq: number | null;
+            /** Started At */
+            started_at: string | null;
+            status: components["schemas"]["TurnStatus"];
+            /** Stopping */
+            stopping: boolean;
+            /** Turn Id */
+            turn_id: string;
+        };
+        /**
+         * TurnStatus
+         * @enum {string}
+         */
+        TurnStatus: "queued" | "running" | "done" | "error" | "interrupted" | "cancelled";
         /** TypeCountsOut */
         TypeCountsOut: {
             /** Accepted */
@@ -5949,8 +6032,83 @@ export interface operations {
                     "text/event-stream": unknown;
                 };
             };
-            /** @description A turn is already running in this conversation. */
+            /** @description A turn is already queued or running in this conversation. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_turn_api_chat_conversations__conversation_id__turns__turn_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    follow_turn_api_chat_conversations__conversation_id__turns__turn_id__stream_get: {
+        parameters: {
+            query?: {
+                after?: number;
+            };
+            header?: {
+                "Last-Event-ID"?: number | null;
+            };
+            path: {
+                conversation_id: string;
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The turn, as SSE. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description The turn has ended and there is nothing after that position. */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };

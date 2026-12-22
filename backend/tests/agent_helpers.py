@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -52,12 +52,11 @@ def hello_data(**overrides: Any) -> dict[str, Any]:
 
 
 class LiveServer:
-    def __init__(self, settings: Settings) -> None:
-        self.settings = settings
+    def __init__(self, app: Any) -> None:
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
-        self.app = create_app(settings)
+        self.app = app
         config = uvicorn.Config(
             self.app, host="127.0.0.1", port=self.port, log_level="warning", ws_max_size=65536
         )
@@ -93,13 +92,18 @@ class LiveServer:
 
 
 @contextmanager
-def live_server(settings: Settings) -> Iterator[LiveServer]:
-    server = LiveServer(settings)
+def serve(app: Any) -> Iterator[LiveServer]:
+    """Any ASGI app on a real socket of this host."""
+    server = LiveServer(app)
     server.start()
     try:
         yield server
     finally:
         server.stop()
+
+
+def live_server(settings: Settings) -> AbstractContextManager[LiveServer]:
+    return serve(create_app(settings))
 
 
 def enroll(client: httpx.Client, name: str = "studio", *, enable: bool = True) -> tuple[str, str]:
