@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Krzemooo/beacon-v2/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Krzemooo/beacon-v2/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/Krzemooo/beacon-v2"></a>
+  <a href="https://github.com/KrzemoDEV/beacon-v2/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/KrzemoDEV/beacon-v2/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/KrzemoDEV/beacon-v2"></a>
   <img alt="Status: pre-release" src="https://img.shields.io/badge/status-pre--release-orange">
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
@@ -948,9 +948,9 @@ panel report with their own token. The port is published on this host only
 ([`docs/operations.md`](docs/operations.md), "Reaching Beacon from other machines").
 
 **Pull the image instead of building it.** After CI is green, every merge to `main` publishes an
-amd64 and arm64 image to `ghcr.io/krzemooo/beacon-v2` as `latest` and `sha-<short commit>`, and
+amd64 and arm64 image to `ghcr.io/krzemodev/beacon-v2` as `latest` and `sha-<short commit>`, and
 a version tag `vX.Y.Z` publishes that tag. Skip `docker compose build`, set
-`BEACON_IMAGE=ghcr.io/krzemooo/beacon-v2:latest` in `.env`, and update by hand with
+`BEACON_IMAGE=ghcr.io/krzemodev/beacon-v2:latest` in `.env`, and update by hand with
 `docker compose pull app worker && docker compose up -d --no-build`. Nothing pulls on its own.
 `latest` moves with `main` and the app migrates the database when it starts, so back up first
 (`docker/backup.sh`) or pin a `sha-…` tag when the data matters. Backups, the restore test, log
