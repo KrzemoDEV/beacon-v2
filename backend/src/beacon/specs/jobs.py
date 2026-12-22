@@ -16,9 +16,10 @@ runs one generation:
    ``running`` is written: one failed as stale or deleted meanwhile stays
    as it is.
 
-A generation the worker lost (killed, timed out) stays open until
-``service.STALE_AFTER`` has passed since it started; then the task's next
-request or the hourly ``task_spec_housekeeping`` fails it. The same job
+A generation the worker lost stays open until the task's next request or
+``task_spec_housekeeping`` (every few minutes) fails it: once the worker
+has given up on its job (killed or restarted mid-call, on the last
+attempt), or ``service.STALE_AFTER`` after it started. The same job
 deletes drafts nobody attached within ``store.DRAFT_TTL``.
 """
 
@@ -48,7 +49,7 @@ from beacon.worker.registry import JobContext, handler, periodic
 
 log = logging.getLogger(__name__)
 
-HOUSEKEEPING_EVERY_SECONDS: Final = 3600
+HOUSEKEEPING_EVERY_SECONDS: Final = 300
 # The model gets what is left of the job's time after the context was read,
 # but never more than this, and never less than MIN_MODEL_SECONDS (then the
 # spec fails rather than ask for an answer that cannot come in time).

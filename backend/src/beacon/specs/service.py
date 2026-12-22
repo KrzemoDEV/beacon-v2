@@ -21,7 +21,7 @@ from datetime import timedelta
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import ColumnElement, delete, func, select, text, update
+from sqlalchemy import ColumnElement, delete, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
@@ -34,7 +34,7 @@ from beacon.config import Settings
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import Conflict, Forbidden, NotFound, TooManyRequests, Unprocessable
 from beacon.ids import new_id
-from beacon.models import Assignment, AuditEntry, ExecutionSpec, Task
+from beacon.models import Assignment, AuditEntry, ExecutionSpec, Job, Task
 from beacon.realtime.bus import notify
 from beacon.specs import store
 from beacon.specs.content import OPEN_STATUSES, SpecEdit, SpecStatus, inputs_sha
@@ -284,12 +284,22 @@ def _is_open() -> ColumnElement[bool]:
 
 
 async def fail_stale(db: AsyncSession, *, task_id: str | None = None) -> int:
-    """Fail the generations without progress for ``STALE_AFTER`` (of one
-    task, or all); returns how many. Their last progress is ``started_at``,
-    else ``created_at``."""
+    """Fail the lost generations (of one task, or all); returns how many.
+
+    Lost: the worker gave up on its job (it died or was restarted on the
+    last attempt), or no progress for ``STALE_AFTER`` (the last progress is
+    ``started_at``, else ``created_at``), which also covers a job row that
+    is gone."""
     now = utcnow()
     last_progress = func.coalesce(ExecutionSpec.started_at, ExecutionSpec.created_at)
-    statement = update(ExecutionSpec).where(_is_open(), last_progress < now - STALE_AFTER)
+    given_up = exists().where(
+        Job.kind == GENERATE_JOB,
+        Job.payload["spec_id"].astext == ExecutionSpec.spec_id,
+        Job.failed_at.is_not(None),
+    )
+    statement = update(ExecutionSpec).where(
+        _is_open(), or_(last_progress < now - STALE_AFTER, given_up)
+    )
     if task_id is not None:
         statement = statement.where(ExecutionSpec.task_id == task_id)
     failed = (

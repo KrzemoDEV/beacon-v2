@@ -191,6 +191,30 @@ def test_a_generation_lost_by_the_worker_does_not_block_the_next(
     )
 
 
+def test_a_generation_whose_job_the_worker_gave_up_on_fails_at_once(
+    panel: TestClient, on: Settings
+) -> None:
+    # A worker restarted mid-call: the job's lease ran out on its last attempt.
+    task_id = create_task(panel)["task_id"]
+    lost = generate(panel, task_id)["spec_id"]
+    waiting = generate(panel, create_task(panel)["task_id"])["spec_id"]
+    fetch(
+        on,
+        "UPDATE jobs SET failed_at = now() WHERE kind = :kind AND payload->>'spec_id' = :id "
+        "RETURNING 1",
+        kind=service.GENERATE_JOB,
+        id=lost,
+    )
+
+    run_db(on, lambda db: handlers[HOUSEKEEPING](job_context(db, {}, on)))
+
+    assert (spec_row(on, lost).status, spec_row(on, lost).error) == (
+        "failed",
+        service.STALE_ERROR,
+    )
+    assert spec_row(on, waiting).status == "queued"
+
+
 def test_a_generation_still_in_time_is_not_given_up(panel: TestClient, on: Settings) -> None:
     task_id = create_task(panel)["task_id"]
     spec_id = generate(panel, task_id)["spec_id"]
