@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     ForeignKey,
@@ -28,7 +29,12 @@ KB_WRITE_KINDS = ["digest", "daily_log"]
 KB_WRITE_STATES = ["ok", "conflict", "detached", "frozen", "error"]
 # Why a Beacon page is in conflict: someone else edited it, or deleted it.
 KB_CONFLICT_REASONS = ["edited", "deleted"]
-KB_ADR_STATES = ["pending", "created", "failed"]
+# awaiting_draft -> generating -> drafted (the operator reviews) -> pending
+# (kb.create_adr) -> created | failed. With AI off a request starts pending.
+KB_ADR_STATES = ["awaiting_draft", "generating", "drafted", "pending", "created", "failed"]
+# What rendered the page: the operator's reviewed draft or the template alone.
+KB_ADR_GENERATORS = ["model", "template"]
+KB_ADR_DRAFT_STATUSES = ["generating", "done", "failed"]
 
 
 class KbPage(Base):
@@ -152,10 +158,68 @@ class KbAdrRequest(Base):
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(Timestamp)
     done_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # The draft the operator published (``kb_adr_drafts.id``; no foreign key:
+    # the drafts go with the request). NULL: not published from a draft.
+    draft_id: Mapped[int | None] = mapped_column(BigInteger)
+    # Set when the request goes ``pending``: how the page is rendered.
+    generator: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         UniqueConstraint("project_id", "ledger_seq"),
         CheckConstraint(f"state IN {sql_in(KB_ADR_STATES)}", name="state"),
+        CheckConstraint(f"generator IN {sql_in(KB_ADR_GENERATORS)}", name="generator"),
+    )
+
+
+class KbAdrDraft(Base):
+    """One generation of an ADR draft (decision #47): what a model wrote for
+    a request, then the operator's edits. Earlier generations are kept;
+    ``is_current`` marks the one the panel shows and Publish uses."""
+
+    __tablename__ = "kb_adr_drafts"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    request_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("kb_adr_requests.id", ondelete="CASCADE")
+    )
+    status: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    # ``AdrDraftContent`` as JSON; NULL until the generation is done.
+    content: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # The operator changed the content (a new generation asks to confirm).
+    edited: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # ``AdrSource`` list: what the model was sent.
+    sources: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    # The pull request's head when the trail was read (the stale check).
+    head_sha: Mapped[str | None] = mapped_column(Text)
+    task_id: Mapped[str | None] = mapped_column(Text)
+    repo: Mapped[str | None] = mapped_column(Text)
+    pull_number: Mapped[int | None] = mapped_column(Integer)
+    # What the operator named in the Generate dialog, if anything.
+    pull_hint: Mapped[int | None] = mapped_column(Integer)
+    compare_hint: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    is_current: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+
+    __table_args__ = (
+        Index("ix_kb_adr_drafts_request", "request_id"),
+        Index(
+            "uq_kb_adr_drafts_generating",
+            "request_id",
+            unique=True,
+            postgresql_where=text("status = 'generating'"),
+        ),
+        Index(
+            "uq_kb_adr_drafts_current",
+            "request_id",
+            unique=True,
+            postgresql_where=text("is_current"),
+        ),
+        CheckConstraint(f"status IN {sql_in(KB_ADR_DRAFT_STATUSES)}", name="status"),
     )
 
 

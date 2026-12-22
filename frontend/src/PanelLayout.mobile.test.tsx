@@ -63,7 +63,7 @@ test("a phone gets a tab bar with the pages used from a pocket, and no sidebar",
     "page",
   );
   expect(
-    await tabs.findByRole("link", { name: "Review 2 waiting for review" }),
+    await tabs.findByRole("link", { name: "Review 2 proposals and ADRs waiting for you" }),
   ).toBeInTheDocument();
   expect(await tabs.findByRole("link", { name: "Tasks 3 open" })).toBeInTheDocument();
   expect(tabs.getByRole("link", { name: "Chat" })).toBeInTheDocument();

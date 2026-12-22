@@ -48,7 +48,8 @@ local endpoint's, as before; `model_endpoints` says where each offered model run
 Every request names its purpose in the OpenAI `user` field: `beacon.chat` (the chat),
 `beacon.alert` (alert one-liners), `beacon.summary` (chat summaries), `beacon.kb-index` (embedding
 the backlog), `beacon.search` (embedding a search query), `beacon.spec` (an execution spec, see
-[`specs.md`](specs.md)) and, on the review model's endpoint, `beacon.review`. They are fixed words,
+[`specs.md`](specs.md)), `beacon.adr` (an ADR draft, see [`kb.md`](kb.md#drafts-written-by-a-model))
+and, on the review model's endpoint, `beacon.review`. They are fixed words,
 never a person or session text; the LLM calls tab shows them as the caller (see
 [`observability.md`](observability.md)).
 
@@ -68,7 +69,7 @@ what may go there.
 |---|---|
 | `BEACON_OPENROUTER_API_KEY` | The key (a secret: never logged, shown or put in an error). |
 | `BEACON_OPENROUTER_MODELS` | OpenRouter's model ids, comma-separated (`anthropic/claude-sonnet-4.5`). |
-| `BEACON_OPENROUTER_PURPOSES` | What may be sent: `beacon.chat` (always needed), `beacon.alert`, `beacon.summary`, `beacon.spec`. |
+| `BEACON_OPENROUTER_PURPOSES` | What may be sent: `beacon.chat` (always needed), `beacon.alert`, `beacon.summary`, `beacon.spec`, `beacon.adr`. |
 | `BEACON_OPENROUTER_BASE_URL` | Default `https://openrouter.ai/api/v1`; a proxy in front of it works. |
 | `BEACON_OPENROUTER_REFERER`, `BEACON_OPENROUTER_TITLE` | OpenRouter's optional attribution headers; sent only when set. |
 | `BEACON_OPENROUTER_CONTEXT_TOKENS` | The prompt budget of an OpenRouter model (default 32768); history is trimmed to it, with the usage-calibrated estimate of every model (`ai/budget.py`). |
@@ -287,11 +288,12 @@ session" with `create_task` + `assign_task`, and "stop <session>" with `stop_ses
 
 **Settings → AI** lists the jobs the AI does as roles and lets you pick the model of each:
 `orchestrator` (the chat), `summarizer` (alert one-liners, chat summaries), `spec_generator`
-(specs requested through MCP) and `reviewer` (PR reviews). "Default" keeps the environment's
+(specs requested through MCP), `adr_writer` (the default model of ADR drafts) and `reviewer`
+(PR reviews). "Default" keeps the environment's
 model (`BEACON_AI_MODEL`, `BEACON_AI_FAST_MODEL`, `BEACON_REVIEW_AI_MODEL`). A chosen model must be one of the
 offered models (`BEACON_AI_MODELS`, `BEACON_OPENROUTER_MODELS`), except the reviewer's, whose endpoint
 Beacon cannot list. An OpenRouter model is offered to a role only if `BEACON_OPENROUTER_PURPOSES`
-allows that role's purpose (`beacon.summary`, `beacon.alert`, `beacon.spec`; the orchestrator and
+allows that role's purpose (`beacon.summary`, `beacon.alert`, `beacon.spec`, `beacon.adr`; the orchestrator and
 custom roles are `beacon.chat`); the spec panel's model list follows the same rule. If a model is later
 taken off the offered list, or its purpose is no longer allowed, the role falls back to its default.
 

@@ -108,6 +108,11 @@ class FakeRepo:
     branches: set[str] = field(default_factory=set)
     pulls: list[FakePull] = field(default_factory=list)
     files: dict[int, list[FakeFile]] = field(default_factory=dict)
+    # pull number -> its commit messages, oldest first.
+    commits: dict[int, list[str]] = field(default_factory=dict)
+    # "base...head" -> (commit (sha, message) pairs oldest first, files); an
+    # unknown span is a 404.
+    compares: dict[str, tuple[list[tuple[str, str]], list[FakeFile]]] = field(default_factory=dict)
     reviews: list[dict[str, Any]] = field(default_factory=list)
     # commit sha -> the gzip'd tar served for it.
     tarballs: dict[str, bytes] = field(default_factory=dict)
@@ -157,6 +162,12 @@ class FakeGitHub:
                 Route(
                     "/repos/{owner}/{repo}/pulls/{number:int}/files", self._files, methods=["GET"]
                 ),
+                Route(
+                    "/repos/{owner}/{repo}/pulls/{number:int}/commits",
+                    self._commits,
+                    methods=["GET"],
+                ),
+                Route("/repos/{owner}/{repo}/compare/{span:path}", self._compare, methods=["GET"]),
                 Route(
                     "/repos/{owner}/{repo}/pulls/{number:int}/reviews",
                     self._review,
@@ -356,23 +367,38 @@ class FakeGitHub:
         per_page = min(int(request.query_params.get("per_page", "30")), 100)
         page = int(request.query_params.get("page", "1"))
         chunk = files[(page - 1) * per_page : page * per_page]
+        return JSONResponse([_file_json(f) for f in chunk])
+
+    async def _commits(self, request: Request) -> Response:
+        answer, repo = await self._guard(request)
+        if repo is None:
+            return answer or Response(status_code=500)
+        messages = repo.commits.get(request.path_params["number"], [])
+        per_page = min(int(request.query_params.get("per_page", "30")), 100)
+        page = int(request.query_params.get("page", "1"))
+        start = (page - 1) * per_page
+        chunk = messages[start : page * per_page]
         return JSONResponse(
             [
-                {
-                    "filename": f.filename,
-                    "status": f.status,
-                    "additions": f.additions,
-                    "deletions": f.deletions,
-                    "changes": f.additions + f.deletions,
-                    **({"patch": f.patch} if f.patch is not None else {}),
-                    **(
-                        {"previous_filename": f.previous_filename}
-                        if f.previous_filename is not None
-                        else {}
-                    ),
-                }
-                for f in chunk
+                {"sha": f"{start + i + 1:040x}", "commit": {"message": m}}
+                for i, m in enumerate(chunk)
             ]
+        )
+
+    async def _compare(self, request: Request) -> Response:
+        answer, repo = await self._guard(request)
+        if repo is None:
+            return answer or Response(status_code=500)
+        found = repo.compares.get(request.path_params["span"])
+        if found is None:
+            return JSONResponse({"message": "Not Found"}, status_code=404)
+        commits, files = found
+        return JSONResponse(
+            {
+                "merge_base_commit": {"sha": "0" * 40, "commit": {"message": "base"}},
+                "commits": [{"sha": s, "commit": {"message": m}} for s, m in commits],
+                "files": [_file_json(f) for f in files],
+            }
         )
 
     async def _review(self, request: Request) -> Response:
@@ -445,3 +471,15 @@ class FakeGitHub:
         if archive is None:
             return Response(status_code=404)
         return Response(archive, media_type="application/x-gzip")
+
+
+def _file_json(f: FakeFile) -> dict[str, Any]:
+    return {
+        "filename": f.filename,
+        "status": f.status,
+        "additions": f.additions,
+        "deletions": f.deletions,
+        "changes": f.additions + f.deletions,
+        **({"patch": f.patch} if f.patch is not None else {}),
+        **({"previous_filename": f.previous_filename} if f.previous_filename is not None else {}),
+    }

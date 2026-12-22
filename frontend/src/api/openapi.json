@@ -171,6 +171,348 @@
         "title": "ActivityOut",
         "type": "object"
       },
+      "AdrConsequences": {
+        "additionalProperties": false,
+        "properties": {
+          "negative": {
+            "default": [],
+            "items": {
+              "maxLength": 400,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Negative",
+            "type": "array"
+          },
+          "positive": {
+            "default": [],
+            "items": {
+              "maxLength": 400,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Positive",
+            "type": "array"
+          }
+        },
+        "title": "AdrConsequences",
+        "type": "object"
+      },
+      "AdrDraftContent": {
+        "additionalProperties": false,
+        "description": "The draft's fields, as stored (``kb_adr_drafts.content``) and edited.\n\n``cited_seqs`` are the ledger entries the text rests on and ``paths``\nthe changed files it names; both were checked against what the model\nwas sent when it answered (``adr_prompts.parse``).",
+        "properties": {
+          "cited_seqs": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 30,
+            "title": "Cited Seqs",
+            "type": "array"
+          },
+          "consequences": {
+            "$ref": "#/components/schemas/AdrConsequences",
+            "default": {
+              "negative": [],
+              "positive": []
+            }
+          },
+          "context": {
+            "maxLength": 4000,
+            "title": "Context",
+            "type": "string"
+          },
+          "decision": {
+            "maxLength": 4000,
+            "title": "Decision",
+            "type": "string"
+          },
+          "open_questions": {
+            "default": [],
+            "items": {
+              "maxLength": 400,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Open Questions",
+            "type": "array"
+          },
+          "options": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AdrOption"
+            },
+            "maxItems": 6,
+            "title": "Options",
+            "type": "array"
+          },
+          "paths": {
+            "default": [],
+            "items": {
+              "maxLength": 400,
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Paths",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "context",
+          "decision"
+        ],
+        "title": "AdrDraftContent",
+        "type": "object"
+      },
+      "AdrDraftOut": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdrDraftContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "edited": {
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "head_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Sha"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "pull_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull Number"
+          },
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/AdrSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "model",
+          "content",
+          "edited",
+          "sources",
+          "repo",
+          "pull_number",
+          "head_sha",
+          "error",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "AdrDraftOut",
+        "type": "object"
+      },
+      "AdrDraftView": {
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdrDraftOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdrDraftOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request": {
+            "$ref": "#/components/schemas/AdrRequestOut"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "request",
+          "current",
+          "latest",
+          "stale"
+        ],
+        "title": "AdrDraftView",
+        "type": "object"
+      },
+      "AdrGenerateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "compare": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "pattern": "^[\\w./-]+\\.\\.\\.[\\w./-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compare"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "pull": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull"
+          },
+          "replace_edits": {
+            "default": false,
+            "title": "Replace Edits",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "AdrGenerateIn",
+        "type": "object"
+      },
+      "AdrOption": {
+        "additionalProperties": false,
+        "description": "One option the decision weighed.",
+        "properties": {
+          "chosen": {
+            "default": false,
+            "title": "Chosen",
+            "type": "boolean"
+          },
+          "cons": {
+            "default": [],
+            "items": {
+              "maxLength": 400,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Cons",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "pros": {
+            "default": [],
+            "items": {
+              "maxLength": 400,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Pros",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "AdrOption",
+        "type": "object"
+      },
       "AdrPreview": {
         "properties": {
           "markdown": {
@@ -216,6 +558,45 @@
           "supersedes_kb_ref"
         ],
         "title": "AdrPreview",
+        "type": "object"
+      },
+      "AdrPublishIn": {
+        "additionalProperties": false,
+        "properties": {
+          "from_template": {
+            "default": false,
+            "title": "From Template",
+            "type": "boolean"
+          }
+        },
+        "title": "AdrPublishIn",
+        "type": "object"
+      },
+      "AdrRequestListItem": {
+        "properties": {
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          },
+          "project_slug": {
+            "title": "Project Slug",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/components/schemas/AdrRequestOut"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request",
+          "project_slug",
+          "project_name",
+          "summary"
+        ],
+        "title": "AdrRequestListItem",
         "type": "object"
       },
       "AdrRequestOut": {
@@ -267,6 +648,17 @@
             ],
             "title": "Error"
           },
+          "generator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generator"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -301,6 +693,7 @@
           "entry_id",
           "subject",
           "state",
+          "generator",
           "attempts",
           "adr_number",
           "kb_ref",
@@ -309,6 +702,40 @@
           "done_at"
         ],
         "title": "AdrRequestOut",
+        "type": "object"
+      },
+      "AdrSource": {
+        "additionalProperties": false,
+        "description": "One thing the draft was written from, as the panel lists it.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "ledger",
+              "task",
+              "pull",
+              "compare",
+              "kb"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ref": {
+            "maxLength": 300,
+            "title": "Ref",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref",
+          "title"
+        ],
+        "title": "AdrSource",
         "type": "object"
       },
       "AgentActionOut": {
@@ -687,6 +1114,25 @@
       },
       "AiStatus": {
         "properties": {
+          "adr_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adr Model"
+          },
+          "adr_models": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Adr Models",
+            "type": "array"
+          },
           "checked_at": {
             "anyOf": [
               {
@@ -4544,6 +4990,10 @@
       },
       "LedgerHealth": {
         "properties": {
+          "adrs_awaiting": {
+            "title": "Adrs Awaiting",
+            "type": "integer"
+          },
           "default_partition_rows": {
             "title": "Default Partition Rows",
             "type": "integer"
@@ -4555,7 +5005,8 @@
         },
         "required": [
           "pending_reviews",
-          "default_partition_rows"
+          "default_partition_rows",
+          "adrs_awaiting"
         ],
         "title": "LedgerHealth",
         "type": "object"
@@ -11245,6 +11696,268 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/api/kb/adr-requests": {
+      "get": {
+        "description": "ADR requests of active projects, newest first, optionally only in\nthe given ``state``s (repeat the parameter).",
+        "operationId": "list_adr_requests_api_kb_adr_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "awaiting_draft",
+                      "generating",
+                      "drafted",
+                      "pending",
+                      "created",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AdrRequestListItem"
+                  },
+                  "title": "Response List Adr Requests Api Kb Adr Requests Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Adr Requests",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
+    "/api/kb/adr-requests/{request_id}/draft": {
+      "get": {
+        "operationId": "get_adr_draft_api_kb_adr_requests__request_id__draft_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdrDraftView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Adr Draft",
+        "tags": [
+          "kb"
+        ]
+      },
+      "post": {
+        "description": "Queue a model's draft (409 `ai_off`, `adr_generating`, `adr_edited`,\n`adr_not_draftable`; 422 `unknown_model`; 429 `adr_rate_limited`).",
+        "operationId": "generate_adr_draft_api_kb_adr_requests__request_id__draft_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdrGenerateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdrDraftView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Adr Draft",
+        "tags": [
+          "kb"
+        ]
+      },
+      "put": {
+        "description": "Save the operator's edit of the current draft (409 `adr_generating`,\n`adr_not_editable`; 422 over the caps).",
+        "operationId": "edit_adr_draft_api_kb_adr_requests__request_id__draft_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdrDraftContent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdrDraftView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Adr Draft",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
+    "/api/kb/adr-requests/{request_id}/publish": {
+      "post": {
+        "description": "Create the page from the current draft or, with `from_template`, from\nthe template alone (409 `adr_generating`, `adr_not_publishable`).",
+        "operationId": "publish_adr_api_kb_adr_requests__request_id__publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdrPublishIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdrRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Adr",
+        "tags": [
+          "kb"
+        ]
       }
     },
     "/api/kb/adr-requests/{request_id}/retry": {

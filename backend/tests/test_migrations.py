@@ -1226,3 +1226,37 @@ def test_the_kb_link_gets_its_own_actor_kind_and_gives_it_back(settings: Setting
             )
     finally:
         run_migrations(settings.database_url, "head")
+
+
+# --- 0045: ADR drafts ------------------------------------------------------------------
+
+
+def test_downgrading_past_adr_drafts_fails_the_requests_waiting_for_one(
+    settings: Settings,
+) -> None:
+    project_id = make_project(settings, "adr-down")
+    for seq, state in ((1, "awaiting_draft"), (2, "drafted"), (3, "pending")):
+        execute(
+            settings,
+            "INSERT INTO kb_adr_requests (project_id, ledger_seq, entry_id, subject, state, "
+            "attempts, created_at) VALUES (:p, :seq, :e, 's', :state, 0, now())",
+            p=project_id,
+            seq=seq,
+            e=f"e{seq}",
+            state=state,
+        )
+    try:
+        run_migrations(settings.database_url, "0044", downgrade=True)
+        rows = fetch(
+            settings,
+            "SELECT ledger_seq, state, error, done_at FROM kb_adr_requests ORDER BY ledger_seq",
+        )
+        assert [(r.ledger_seq, r.state) for r in rows] == [
+            (1, "failed"),
+            (2, "failed"),
+            (3, "pending"),
+        ]
+        assert rows[0].error.startswith("ADR draft support was removed")
+        assert rows[0].done_at is not None and rows[2].done_at is None
+    finally:
+        run_migrations(settings.database_url, "head")

@@ -38,6 +38,14 @@ second page: the request is unique per decision, and a page left by an
 attempt that crashed after writing is found by its ``beacon-entry`` marker.
 
 ``private`` decisions never get a page.
+
+**Drafts (decision #47).** With AI on (``BEACON_AI_BASE_URL`` set) the
+acceptance records the request as ``awaiting_draft`` and queues nothing: the
+operator generates a draft (``adr_drafts``), reviews it, and publishes it or
+publishes from the template. Publishing makes the request ``pending`` with a
+``generator``; for ``model`` the job renders from the stored draft, so a
+retry never asks the model again. With AI off the request starts
+``pending`` from the template, as before.
 """
 
 import logging
@@ -48,16 +56,24 @@ from sqlalchemy import ColumnElement, SQLColumnExpression, exists, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import audit
+from beacon import audit, config
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.errors import Conflict, NotFound
 from beacon.kb import adr_render, events, frontmatter, guard, paths, writes
+from beacon.kb.adr_content import AdrDraftContent
 from beacon.kb.base import KbConflict, KbError, KnowledgeBase
 from beacon.ledger import append, queries, review
 from beacon.ledger.queries import Entry
 from beacon.ledger.schema import DECIDABLE
-from beacon.models import KbAdrRequest, LedgerCurrent, LedgerEntry, LedgerRetracted, Project
+from beacon.models import (
+    KbAdrDraft,
+    KbAdrRequest,
+    LedgerCurrent,
+    LedgerEntry,
+    LedgerRetracted,
+    Project,
+)
 from beacon.worker import jobs
 
 log = logging.getLogger(__name__)
@@ -78,10 +94,13 @@ _ANY_SEQ = 2**63 - 1
 @review.on_accepted
 async def request_adr(db: AsyncSession, project: Project, accepted: Entry) -> None:
     """Record the ADR to create (database only: this runs inside the
-    acceptance). Nothing for an unlinked project or a private decision."""
+    acceptance). Nothing for an unlinked project or a private decision.
+    With AI on the request waits for the operator's draft; with AI off
+    the page is queued from the template."""
     if project.kb_path is None or accepted.visibility == "private" or accepted.subject is None:
         return
     supersedes_entry_id = await _in_force_before(db, project.project_id, accepted)
+    drafts = config.get_settings().ai_enabled
     request_id = await db.scalar(
         insert(KbAdrRequest)
         .values(
@@ -90,7 +109,8 @@ async def request_adr(db: AsyncSession, project: Project, accepted: Entry) -> No
             entry_id=accepted.id,
             supersedes_entry_id=supersedes_entry_id,
             subject=accepted.subject,
-            state="pending",
+            state="awaiting_draft" if drafts else "pending",
+            generator=None if drafts else "template",
             attempts=0,
             created_at=accepted.recorded_at,
         )
@@ -99,7 +119,7 @@ async def request_adr(db: AsyncSession, project: Project, accepted: Entry) -> No
         .on_conflict_do_nothing(index_elements=["project_id", "ledger_seq"])
         .returning(KbAdrRequest.id)
     )
-    if request_id is not None:
+    if request_id is not None and not drafts:
         await enqueue(db, request_id, "first")
 
 
@@ -198,6 +218,14 @@ class Draft:
     template_path: str | None
 
 
+@dataclass(frozen=True)
+class Reviewed:
+    """The operator's reviewed draft a page is rendered from."""
+
+    content: AdrDraftContent
+    model: str
+
+
 async def _entries(db: AsyncSession, request: KbAdrRequest) -> tuple[Entry, Entry | None]:
     accepted = (
         await queries.entries_by_seq(
@@ -229,8 +257,10 @@ async def draft(
     panel_url: str | None,
     supersedes_ref: str | None = None,
     page_paths: set[str] | None = None,
+    reviewed: Reviewed | None = None,
 ) -> Draft:
-    """The page that would be created now (also the panel's preview)."""
+    """The page that would be created now (also the panel's preview), from
+    the reviewed draft when there is one, else from the ledger alone."""
     assert project.kb_path is not None
     if page_paths is None:
         page_paths = {meta.path for meta in await kb.list_pages()}
@@ -240,11 +270,23 @@ async def draft(
         page = await kb.read(template_path)
         template = page.text if page is not None else None
     number = adr_render.next_number(page_paths, project.kb_path)
-    content = adr_render.content_of(
-        accepted, proposal, today, panel_url, project.slug, supersedes_ref
-    )
+    if reviewed is None:
+        content = adr_render.content_of(
+            accepted, proposal, today, panel_url, project.slug, supersedes_ref
+        )
+    else:
+        content = adr_render.content_from_draft(
+            accepted,
+            proposal,
+            reviewed.content,
+            reviewed.model,
+            today,
+            panel_url,
+            project.slug,
+            supersedes_ref,
+        )
     path = adr_render.page_path(
-        project.kb_path, number, accepted.summary, adr_render.style_of(page_paths, project.kb_path)
+        project.kb_path, number, content.title, adr_render.style_of(page_paths, project.kb_path)
     )
     text = adr_render.render(template, number=number, today=today, content=content)
     return Draft(path=path, number=number, text=text, template_path=template_path)
@@ -278,6 +320,7 @@ async def create(
     supersedes_ref: str | None,
     today: date,
     panel_url: str | None,
+    reviewed: Reviewed | None = None,
 ) -> tuple[str, int, str | None]:
     """Create the page (KB calls only); returns (path, number, sha256 of
     what was written, or None when an earlier attempt's page was adopted)."""
@@ -297,6 +340,7 @@ async def create(
             panel_url=panel_url,
             supersedes_ref=supersedes_ref,
             page_paths=page_paths,
+            reviewed=reviewed,
         )
         try:
             await kb.create(planned.path, planned.text)
@@ -336,6 +380,13 @@ async def run_request(
         accepted, proposal = await _entries(db, request)
     except NotFound as exc:
         return await _fail(db, request, exc.message, now)
+    reviewed = None
+    if request.generator == "model":
+        # The stored draft, never a new model call: a retry renders the same.
+        stored = await db.get(KbAdrDraft, request.draft_id) if request.draft_id else None
+        if stored is None or stored.content is None:
+            return await _fail(db, request, "the published draft is gone", now)
+        reviewed = Reviewed(AdrDraftContent.model_validate(stored.content), stored.model)
     # Looked up now, not at acceptance: the replaced decision's own page may
     # have been created since (two acceptances close together).
     supersedes_ref = await adr_page_of(db, request.project_id, request.supersedes_entry_id)
@@ -354,6 +405,7 @@ async def run_request(
             supersedes_ref=supersedes_ref,
             today=now.date(),
             panel_url=panel_url,
+            reviewed=reviewed,
         )
     except KbError as exc:
         failure = exc

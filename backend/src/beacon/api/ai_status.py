@@ -71,6 +71,10 @@ class AiStatus(BaseModel):
     # The models of ``models`` the spec panel offers: OpenRouter ones only
     # when BEACON_OPENROUTER_PURPOSES allows beacon.spec.
     spec_models: list[str] = []
+    # The adr_writer role's model and the models the ADR draft dialog
+    # offers (OpenRouter ones only when beacon.adr is allowed).
+    adr_model: str | None = None
+    adr_models: list[str] = []
     embed_model: str | None = None
     # The per-conversation switch (BEACON_AI_MODELS), default first.
     models: list[str] = []
@@ -140,6 +144,8 @@ async def ai_status(
         embed_model=settings.ai_embed_model,
         models=settings.ai_model_list,
         spec_models=roles.models_for_role(settings, roles.SPEC_GENERATOR),
+        adr_model=await roles.model_for_role(db, settings, roles.ADR_WRITER),
+        adr_models=roles.models_for_role(settings, roles.ADR_WRITER),
         model_descriptions=settings.ai_model_descriptions,
         tier_models=TierModels(**settings.ai_tiers),
         embed_backlog=await embed_job.backlog(db) if settings.ai_embed_model else None,

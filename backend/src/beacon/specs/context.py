@@ -62,8 +62,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import secret_scan
-from beacon.ai import fence
+from beacon.ai import fence, material
 from beacon.ai.client import AiClient
+from beacon.ai.material import Piece
 from beacon.board.branches import DEFAULT_BASE_BRANCH
 from beacon.config import Settings
 from beacon.domain import criteria
@@ -122,9 +123,6 @@ SOURCES_PER_SECTION: Final[Mapping[str, int]] = {
     # Paths name no source.
     TREE: 0,
 }
-# The prefix of a line someone else wrote (Beacon's own lines start "| " and a word).
-TEXT_PREFIX: Final = "|   "
-
 # One ledger entry, its text parts included.
 MAX_ENTRY_CHARS: Final = 1_500
 MAX_OPEN_ITEMS: Final = 50
@@ -180,23 +178,13 @@ class SpecInputs:
 
 
 @dataclass(frozen=True, slots=True)
-class Piece:
-    """One unit of context, sent whole or not at all. ``text`` is ready to
-    send; ``source`` is what the spec lists when it is sent (None: a piece
-    that names no source, such as one path of the repository's list)."""
-
-    text: str
-    source: Source | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class Gathered:
     """Everything a generation could send."""
 
     # Always sent.
-    task: tuple[Piece, ...]
+    task: tuple[Piece[Source], ...]
     # Section title (one of ORDER) -> its pieces, the most telling first.
-    sections: Mapping[str, Sequence[Piece]]
+    sections: Mapping[str, Sequence[Piece[Source]]]
     # Beacon's own words about what could not be read: never untrusted text.
     notes: tuple[str, ...] = ()
 
@@ -225,7 +213,7 @@ async def gather(
     """The context of one generation. Call it with no transaction open; it
     leaves none open."""
     query = pack.task_query(inputs.title, inputs.brief)
-    sections: dict[str, Sequence[Piece]] = {}
+    sections: dict[str, Sequence[Piece[Source]]] = {}
     # The database's share, in one short read transaction (begin() commits
     # it at the end of the block; nothing is written).
     async with db.begin():
@@ -248,11 +236,11 @@ async def gather(
     return Gathered(task=_task(inputs), sections=sections, notes=tuple(notes))
 
 
-def _task(inputs: SpecInputs) -> tuple[Piece, ...]:
+def _task(inputs: SpecInputs) -> tuple[Piece[Source], ...]:
     pieces = [
-        Piece(f"=== title ===\n{_quoted(_outbound(inputs.title))}"),
+        Piece(f"=== title ===\n{material.quoted(material.outbound(inputs.title))}"),
         Piece(
-            f"=== brief ===\n{_quoted(_outbound(inputs.brief))}",
+            f"=== brief ===\n{material.quoted(material.outbound(inputs.brief))}",
             Source(kind="brief", ref="", title="the brief"),
         ),
     ]
@@ -263,7 +251,7 @@ def _task(inputs: SpecInputs) -> tuple[Piece, ...]:
         text = criteria.numbered(acceptance) if count else acceptance
         pieces.append(
             Piece(
-                f"=== acceptance criteria ===\n{_quoted(_outbound(text))}",
+                f"=== acceptance criteria ===\n{material.quoted(material.outbound(text))}",
                 Source(kind="criteria", ref=str(count), title="acceptance criteria"),
             )
         )
@@ -273,7 +261,7 @@ def _task(inputs: SpecInputs) -> tuple[Piece, ...]:
 # --- the ledger and the KB ----------------------------------------------------------------
 
 
-async def _ledger(db: AsyncSession, project_id: str, query: str) -> dict[str, list[Piece]]:
+async def _ledger(db: AsyncSession, project_id: str, query: str) -> dict[str, list[Piece[Source]]]:
     """The entries of the agents' view, each in one section only."""
     view = await queries.current(db, project_id, include_private=False)
     accepted = sorted((i.accepted for i in view if i.accepted is not None), key=_newest_first)
@@ -299,7 +287,7 @@ async def _ledger(db: AsyncSession, project_id: str, query: str) -> dict[str, li
     )
     seen: set[int] = set()
 
-    def pieces(entries: Iterable[Entry]) -> list[Piece]:
+    def pieces(entries: Iterable[Entry]) -> list[Piece[Source]]:
         out = []
         for entry in entries:
             if entry.seq not in seen:
@@ -318,25 +306,18 @@ def _newest_first(entry: Entry) -> int:
     return -entry.seq
 
 
-def _entry_piece(entry: Entry) -> Piece:
-    """The entry's header on a line of Beacon's own (``| [#12 ...]``); its
-    text parts below it, indented like everything else someone wrote, so a
-    body line shaped like a header stays part of this entry."""
-    kind = f"{entry.type}/{entry.status}" if entry.status else entry.type
-    subject = f" {_line(entry.subject, 120)}:" if entry.subject else ""
-    header = f"| [#{entry.seq} {kind} · trust={entry.trust}]{subject} {_line(entry.summary)}"
-    body = "\n".join(str(p.get("text", "")) for p in entry.body if p.get("kind") == "text")
-    text = header
-    if body.strip():
-        text += "\n" + _quoted(_outbound(body, max(MAX_ENTRY_CHARS - len(header), 1)))
-    return Piece(text, Source(kind="ledger", ref=f"#{entry.seq}", title=_title(entry.summary)))
+def _entry_piece(entry: Entry) -> Piece[Source]:
+    return Piece(
+        material.entry_text(entry, MAX_ENTRY_CHARS),
+        Source(kind="ledger", ref=f"#{entry.seq}", title=_title(entry.summary)),
+    )
 
 
-async def _kb_pages(db: AsyncSession, project_id: str) -> list[Piece]:
+async def _kb_pages(db: AsyncSession, project_id: str) -> list[Piece[Source]]:
     adrs, canonical = await kb_knowledge.pages(db, project_id)
     return [
         Piece(
-            f"| page {_line(page.path)} — {_line(page.title or '')}",
+            f"| page {material.line(page.path)} — {material.line(page.title or '')}",
             _kb_source(page.path, page.title),
         )
         for page in [*adrs, *canonical]
@@ -345,7 +326,7 @@ async def _kb_pages(db: AsyncSession, project_id: str) -> list[Piece]:
 
 async def _passages(
     db: AsyncSession, ai: AiClient, settings: Settings, project_id: str, query: str
-) -> list[Piece]:
+) -> list[Piece[Source]]:
     # The query is embedded first, with no transaction open; the search
     # then reads in a transaction of its own, ended below.
     found = await pack.passages_for(db, ai, settings, project_id, query)
@@ -360,7 +341,8 @@ async def _passages(
     await db.commit()
     return [
         Piece(
-            f"| from {_line(passage.path)}:\n{_quoted(_outbound(passage.text))}",
+            f"| from {material.line(passage.path)}:\n"
+            + material.quoted(material.outbound(passage.text)),
             _kb_source(passage.path, titles.get(passage.path)),
         )
         for passage in found
@@ -391,7 +373,7 @@ class Code:
     """What a generation sends of the repository."""
 
     # NAMED_FILES, RELATED_FILES and TREE.
-    sections: dict[str, list[Piece]] = field(default_factory=dict)
+    sections: dict[str, list[Piece[Source]]] = field(default_factory=dict)
     # Files that would have been sent but hold what looks like a secret.
     withheld: int = 0
 
@@ -458,7 +440,7 @@ def pick_code(files: Mapping[str, str], wording: str) -> Code:
     named = _named_paths(files, wording)
     withheld = 0
 
-    def sendable(paths: Iterable[str]) -> list[Piece]:
+    def sendable(paths: Iterable[str]) -> list[Piece[Source]]:
         nonlocal withheld
         out = []
         for path in paths:
@@ -470,10 +452,13 @@ def pick_code(files: Mapping[str, str], wording: str) -> Code:
             out.append(_file_piece(path, files[path]))
         return out
 
-    sections = {
+    sections: dict[str, list[Piece[Source]]] = {
         NAMED_FILES: sendable(named),
         RELATED_FILES: sendable(_related_paths(files, named, wording)),
-        TREE: [Piece(f"{TEXT_PREFIX}{_line(path, MAX_PATH_LINE_CHARS)}") for path in sorted(files)],
+        TREE: [
+            Piece(f"{material.TEXT_PREFIX}{material.line(path, MAX_PATH_LINE_CHARS)}")
+            for path in sorted(files)
+        ],
     }
     return Code(sections=sections, withheld=withheld)
 
@@ -536,10 +521,10 @@ def _path_hits(files: Mapping[str, str], wording: str) -> list[str]:
     return [path for _, path in ranked[:MAX_PATH_HITS]]
 
 
-def _file_piece(path: str, text: str) -> Piece:
+def _file_piece(path: str, text: str) -> Piece[Source]:
     numbered = "\n".join(f"{n}| {line}" for n, line in enumerate(text.splitlines(), start=1))
     return Piece(
-        f"| file: {_line(path, MAX_PATH_LINE_CHARS)}\n{fence.escape(numbered)}",
+        f"| file: {material.line(path, MAX_PATH_LINE_CHARS)}\n{fence.escape(numbered)}",
         Source(
             kind="code",
             ref=cut(path, MAX_SOURCE_REF_CHARS),
@@ -560,43 +545,14 @@ def fit(gathered: Gathered, room: int) -> Fitted:
     """
     notes = list(gathered.notes)
     left = room - CUT_NOTES_CHARS - sum(len(note) + NOTE_FRAMING_CHARS for note in notes)
-    lines: list[str] = []
-    sources: dict[Source, None] = {}
-    for piece in gathered.task:
-        left -= len(piece.text) + 1
-        lines.append(piece.text)
-        if piece.source is not None:
-            sources.setdefault(piece.source)
-    if left < 0:
+    packed = material.pack(gathered.task, gathered.sections, ORDER, left, SOURCES_PER_SECTION)
+    if packed is None:
         raise SpecGenerationError(TOO_SMALL)
-    no_room = 0
-    over_share = 0
-    for title in ORDER:
-        header: str | None = f"=== {title} ==="
-        share = SOURCES_PER_SECTION[title]
-        for piece in gathered.sections.get(title, ()):
-            # A source sent already (a KB page that was a passage too) is no new one.
-            new_source = piece.source is not None and piece.source not in sources
-            if new_source and share == 0:
-                over_share += 1
-                continue
-            cost = len(piece.text) + 1 + (len(header) + 1 if header else 0)
-            if cost > left:
-                no_room += 1
-                continue
-            if header:
-                lines.append(header)
-                header = None
-            lines.append(piece.text)
-            left -= cost
-            if piece.source is not None and new_source:
-                sources.setdefault(piece.source)
-                share -= 1
-    if no_room:
-        notes.append(cut_note(no_room))
-    if over_share:
-        notes.append(cap_note(over_share))
-    return Fitted(material="\n".join(lines), notes=tuple(notes), sources=tuple(sources))
+    if packed.no_room:
+        notes.append(cut_note(packed.no_room))
+    if packed.over_share:
+        notes.append(cap_note(packed.over_share))
+    return Fitted(material="\n".join(packed.lines), notes=tuple(notes), sources=packed.sources)
 
 
 def cut_note(left_out: int) -> str:
@@ -611,28 +567,6 @@ def cap_note(left_out: int) -> str:
 
 
 # --- text helpers -------------------------------------------------------------------------
-
-
-def _outbound(text: str, limit: int | None = None) -> str:
-    """``text`` as it may leave Beacon: what looks like a credential
-    withheld (before any cut, so a secret cannot slip past it), at most
-    ``limit`` characters, no fence marker in it."""
-    text = secret_scan.redact(text).strip()
-    if limit is not None:
-        text = cut(text, limit)
-    return fence.escape(text)
-
-
-def _quoted(text: str) -> str:
-    """Every line of ``text`` indented behind "|": no line of it can pass for
-    a line of Beacon's own (an entry's header, a file's, a section's)."""
-    return "\n".join(f"{TEXT_PREFIX}{line}" for line in text.splitlines()) or TEXT_PREFIX
-
-
-def _line(text: str, limit: int = 240) -> str:
-    """Untrusted ``text`` for one of Beacon's own lines: one line, no
-    control characters, no secret, no fence marker, at most ``limit``."""
-    return fence.escape(clean(secret_scan.redact(text), limit))
 
 
 def _title(text: str) -> str:

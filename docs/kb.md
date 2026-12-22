@@ -90,7 +90,7 @@ Only inside `<kb_path>/80-Agents/` (enforced by the guard), plus new ADR pages:
 |---|---|---|
 | `80-Agents/digest` | every 5 min if changed | accepted decisions (with ADR links), decisions waiting for review, open questions, findings of the last 7 days, active sessions |
 | `80-Agents/log/YYYY-MM-DD` | once the day has an entry | the day's findings, decisions, conventions, questions, answers, handoffs |
-| `30-Decisions/ADR-NNN-slug` | when a decision is accepted | rendered from the project's ADR template |
+| `30-Decisions/ADR-NNN-slug` | when a decision is accepted (AI off) or its draft is published (AI on) | rendered from the project's ADR template |
 
 Pages carry `generated-by: beacon` front matter, a banner and tags: `beacon` plus `beacon-digest`, `beacon-log` or `beacon-adr` (an ADR template's own tags are kept). Bodies have **no timestamps**, so an
 idle project renders identical bytes and nothing is written (no KB traffic beyond one read). After
@@ -152,7 +152,10 @@ the database that reads no private row: the panel shows "N private entries left 
 ## ADR pages
 
 Accepting a decision in a linked project records a `kb_adr_requests` row (unique per decision, so
-accepting is idempotent) and queues `kb.create_adr`. The job takes the next free `ADR-NNN` in
+accepting is idempotent). With AI off (`BEACON_AI_BASE_URL` unset) it queues `kb.create_adr` at
+once, from the template. With AI on the request waits for you as `awaiting_draft` (see
+[Drafts written by a model](#drafts-written-by-a-model)) and nothing is created until you publish
+it. The job takes the next free `ADR-NNN` in
 `30-Decisions/` (copying the separator and slug style of the project's newest ADR), renders the
 first template found of `<kb_path>/_templates/decision`, `<kb_path>/30-Decisions/_TEMPLATE_Decision`
 or a built-in one, and **creates** the page; if the number was taken meanwhile it re-lists and
@@ -168,6 +171,50 @@ page when it writes the new one, so a page created in the meantime is found, and
 waiting for review shows the same (`supersedes_kb_ref`; none once the proposal is decided). The
 old page stays as it is: marking it superseded is your edit, which the poller then turns into a
 ledger entry.
+
+### Drafts written by a model
+
+With AI on, an accepted decision's page is written by a model and **always reviewed by you** before
+it exists. The requests waiting for you are counted in the **Review** badge (`adrs_awaiting` in
+`GET /api/ledger/health`, active projects only) and listed under **ADRs to write**:
+
+1. **Generate** (operator only) picks a model offered for `beacon.adr` (default: the `adr_writer`
+   role, see [`ai.md`](ai.md#roles-a-model-per-job)) and optionally a pull request number or a
+   `base...head` range. `kb.adr_draft` (one attempt, 300 s) reads the material, asks the model and
+   stores the draft: `awaiting_draft` → `generating` → `drafted`; a failure goes back with its error.
+   Generations count toward `BEACON_ADR_GENERATE_PER_HOUR` (default 30, 429 beyond); a lost one is
+   failed by `kb.adr_housekeeping` after 15 minutes.
+2. **Edit** the fields (title, context, options with pros and cons, decision, consequences, open
+   questions). Regenerating over your edits asks you to confirm first. The draft is marked
+   **stale** when the task's pull request got new commits since it was written.
+3. **Publish** moves the request to `pending` and `kb.create_adr` renders the page from the stored
+   draft: a retry never asks the model again. **Publish from template** renders the old way and
+   works with AI off. Either works whatever the AI setting is by then.
+
+The model fills fields of a strict JSON answer; it never writes the page. The renderer puts them
+under the template's sections by heading (`Context`; `Options considered`, `Considered options` or
+`Alternatives`; `Decision` or `Decision outcome`; `Consequences`; `Open questions`, added when the
+template has none), keeps every other heading, makes all of it inert like any other text Beacon
+writes, takes the page name and H1 from the draft's title, adds `drafted-by: <model>` to the front
+matter and appends the same `## Ledger entries` list as before.
+
+**What the model reads** (`kb/adr_context.py`, one fenced block of untrusted data, `shared`
+entries only, secrets withheld), cut from the end when its context runs short: the proposal and
+its acceptance; the ledger thread of the subject; the task the proposing session held (brief and
+result), the pull request's title, description and commit messages; the list of changed files with
+status and +/- (grouped per directory past 150 files); whole hunks of contract files only (`docs/`,
+`migrations/`, settings, `api/`, `.env.example`, `openapi.json`; each whole or left out, 12,000
+characters in all); the superseded ADR page if it is shared; related entries and the session's
+findings; full-text hits, KB passages, the template's headings and the accepted ADR titles. Never
+whole files or the repository: the material does not grow with the pull request.
+
+The change is found in this order, the first that answers wins: the pull request or range you
+gave; the task the proposing session held when it proposed (its pull request); the pull request of
+the entry's branch; the entry's commit compared with the base branch; else the draft is written
+without code and the model is told so. GitHub being off or failing never fails a draft.
+
+A model answer that cites a ledger entry it was not sent, or names a file that is not in the
+change, is refused. Private decisions get no request and no draft.
 
 ## What agents get
 
@@ -275,7 +322,7 @@ assignment does.
 ## Events and audit
 
 Changes publish a `kb` stream frame (`sync`, `conflict`, `written`, `adr_created`, `adr_failed`,
-`resolved`) with ids and paths only; the panel re-reads its KB queries. Writes are audited as
+`adr_draft`, `resolved`) with ids and paths only (never a draft's text); the panel re-reads its KB queries. Writes are audited as
 `kb.write` / `kb.create` with the SHA-256 of the page, conflicts and refusals with outcome
 `refused`, a human's choice as `kb.resolve`. The writer and the poller act as actor kind `kb`
 (`kb-writer`, `kb-poller`), not as the chat (`orchestrator`), and get none of the chat's rights;

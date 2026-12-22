@@ -93,6 +93,7 @@ function adrRequest(overrides: Partial<AdrRequest> = {}): AdrRequest {
     attempts: 5,
     adr_number: null,
     kb_ref: null,
+    generator: null,
     error: "the KB could not be reached",
     created_at: "2026-11-28T10:00:00Z",
     done_at: null,

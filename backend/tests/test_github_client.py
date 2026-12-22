@@ -12,7 +12,9 @@ from beacon.config import Settings
 from beacon.domain.reviews import CommentSide, PrState, ReviewEvent
 from beacon.github import client as github_client
 from beacon.github.client import (
+    MAX_PR_COMMITS,
     MAX_PR_FILES,
+    Comparison,
     GitHubClient,
     GitHubError,
     GitHubUnavailable,
@@ -170,6 +172,7 @@ def test_find_pull_asks_for_the_newest_pull_of_the_branch_in_any_state(
         base_ref="main",
         title="second go",
         merged_at=None,
+        body="",
     )
     (request,) = fake.api_requests()
     assert request.path == "/repos/acme/widgets/pulls"
@@ -200,6 +203,118 @@ def test_get_pull_maps_the_state(
     assert got.state is expected
     # Only a merged pull request has a merge time.
     assert got.merged_at == (datetime(2026, 1, 1, tzinfo=UTC) if merged else None)
+
+
+def test_get_pull_carries_the_description(gh_settings: Settings, fake: FakeGitHub) -> None:
+    pull = fake.add_pull(SLUG, head=BRANCH, body="Why:\nbecause")
+
+    got = run(gh_settings, fake, lambda c: c.get_pull(REPO, pull.number))
+    fake.scripted.append((200, {**_pull_answer(pull.number), "body": None}, {}))
+    blank = run(gh_settings, fake, lambda c: c.get_pull(REPO, pull.number))
+
+    assert got.body == "Why:\nbecause"
+    # GitHub sends null for a pull request without a description.
+    assert blank.body == ""
+
+
+def _pull_answer(number: int) -> dict[str, object]:
+    return {
+        "number": number,
+        "html_url": f"https://github.com/acme/widgets/pull/{number}",
+        "state": "open",
+        "title": "work",
+        "head": {"ref": BRANCH, "sha": "a" * 40},
+        "base": {"ref": "main", "sha": "0" * 40},
+    }
+
+
+def test_pull_commits_reads_every_page_oldest_first(
+    gh_settings: Settings, fake: FakeGitHub
+) -> None:
+    pull = fake.add_pull(SLUG, head=BRANCH)
+    fake.repo(SLUG).commits[pull.number] = [f"commit {i}" for i in range(130)]
+
+    messages = run(gh_settings, fake, lambda c: c.pull_commits(REPO, pull.number))
+
+    assert messages == [f"commit {i}" for i in range(130)]
+    assert [r.path for r in fake.api_requests()] == [
+        f"/repos/acme/widgets/pulls/{pull.number}/commits"
+    ] * 2
+    assert [r.query["page"] for r in fake.api_requests()] == ["1", "2"]
+
+
+def test_pull_commits_stops_at_the_cap(gh_settings: Settings, fake: FakeGitHub) -> None:
+    pull = fake.add_pull(SLUG, head=BRANCH)
+    fake.repo(SLUG).commits[pull.number] = [f"c{i}" for i in range(450)]
+
+    messages = run(gh_settings, fake, lambda c: c.pull_commits(REPO, pull.number))
+
+    assert len(messages) == MAX_PR_COMMITS == 300
+    assert len(fake.api_requests()) == 3
+
+
+def test_compare_gives_the_head_commits_and_files(gh_settings: Settings, fake: FakeGitHub) -> None:
+    head = "b" * 40
+    fake.repo(SLUG).compares[f"main...{head}"] = (
+        [("a" * 40, "first"), (head, "second")],
+        [FakeFile("docs/x.md", status="added", additions=3)],
+    )
+
+    got = run(gh_settings, fake, lambda c: c.compare(REPO, "main", head))
+
+    assert got == Comparison(
+        head_sha=head,
+        commits=["first", "second"],
+        files=[
+            PrFile(
+                path="docs/x.md",
+                previous_path=None,
+                status="added",
+                additions=3,
+                deletions=0,
+                patch="@@ -1 +1 @@\n-old\n+new",
+            )
+        ],
+    )
+    (request,) = fake.api_requests()
+    assert request.path == f"/repos/acme/widgets/compare/main...{head}"
+
+
+def test_compare_without_new_commits_is_at_the_merge_base(
+    gh_settings: Settings, fake: FakeGitHub
+) -> None:
+    fake.repo(SLUG).compares["main...beacon/t1"] = ([], [])
+
+    got = run(gh_settings, fake, lambda c: c.compare(REPO, "main", BRANCH))
+
+    assert (got.head_sha, got.commits, got.files) == ("0" * 40, [], [])
+
+
+def test_compare_keeps_at_most_the_file_cap(gh_settings: Settings, fake: FakeGitHub) -> None:
+    fake.repo(SLUG).compares["main...beacon/t1"] = (
+        [("a" * 40, "m")],
+        [FakeFile(f"f{i}") for i in range(310)],
+    )
+
+    got = run(gh_settings, fake, lambda c: c.compare(REPO, "main", BRANCH))
+
+    assert len(got.files) == MAX_PR_FILES
+
+
+def test_compare_of_unknown_revisions_is_a_404(gh_settings: Settings, fake: FakeGitHub) -> None:
+    with pytest.raises(GitHubError) as caught:
+        run(gh_settings, fake, lambda c: c.compare(REPO, "main", "nope"))
+
+    assert caught.value.status == 404
+
+
+def test_compare_refuses_a_bad_revision_before_any_request(
+    gh_settings: Settings, fake: FakeGitHub
+) -> None:
+    with pytest.raises(GitHubError, match="not a branch or a commit"):
+        run(gh_settings, fake, lambda c: c.compare(REPO, "main", "a..b"))
+
+    assert fake.api_requests() == []
 
 
 def test_branch_exists_asks_for_the_exact_ref(gh_settings: Settings, fake: FakeGitHub) -> None:

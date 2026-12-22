@@ -253,6 +253,9 @@ class Settings(BaseSettings):
     # Execution spec generations the operator may ask for in an hour (each is
     # one model call over the project's context); more are refused (429).
     spec_generate_per_hour: int = Field(default=30, ge=1)
+    # ADR draft generations the operator may ask for in an hour (each is one
+    # model call over the decision's change trail); more are refused (429).
+    adr_generate_per_hour: int = Field(default=30, ge=1)
     # Prompt budgets in tokens, per model class (local models differ).
     ai_context_tokens: int = Field(default=32768, ge=2048)
     ai_fast_context_tokens: int = Field(default=16384, ge=2048)

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { AcceptFold, ReviewAside } from "../../components/reviewQueue/Explainers";
 import { ReviewCard, type Decided } from "../../components/reviewQueue/ReviewCard";
+import { AdrsToWrite } from "../../components/reviewQueue/AdrsToWrite";
 import { CheckIcon, CheckSquareIcon, FolderIcon } from "../../components/icons";
 import { PageError } from "../../components/shell/PageError";
 import {
@@ -218,6 +219,7 @@ export function ReviewQueue({ project }: { project?: string }) {
         <div ref={phoneBody} tabIndex={-1} className="rq-phone-body">
           {body}
         </div>
+        <AdrsToWrite project={scope} />
         <AcceptFold />
         <p className="rq-foot">
           <CheckSquareIcon />
@@ -251,6 +253,7 @@ export function ReviewQueue({ project }: { project?: string }) {
             {body}
           </div>
         </Card>
+        <AdrsToWrite project={scope} />
         <ReviewAside />
       </div>
     </section>

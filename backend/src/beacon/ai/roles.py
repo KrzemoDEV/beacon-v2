@@ -6,7 +6,7 @@ A role has an optional model; None means the role's default:
   role, the orchestrator's model;
 * ``summarizer`` and ``alerter``: ``BEACON_AI_FAST_MODEL`` (else ``BEACON_AI_MODEL``);
 * ``embedder``: ``BEACON_AI_EMBED_MODEL``, read only;
-* ``spec_generator``: the orchestrator's model;
+* ``spec_generator`` and ``adr_writer``: the orchestrator's model;
 * ``reviewer``: ``BEACON_REVIEW_AI_MODEL``.
 
 A model chosen for a role must be one of the offered models, except the
@@ -25,7 +25,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
-from beacon.ai.endpoints import CALLER_ALERT, CALLER_CHAT, CALLER_SPEC, CALLER_SUMMARY
+from beacon.ai.endpoints import (
+    CALLER_ADR,
+    CALLER_ALERT,
+    CALLER_CHAT,
+    CALLER_SPEC,
+    CALLER_SUMMARY,
+)
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
@@ -35,6 +41,7 @@ from beacon.models import AiRole
 ORCHESTRATOR = "orchestrator"
 SUMMARIZER = "summarizer"
 SPEC_GENERATOR = "spec_generator"
+ADR_WRITER = "adr_writer"
 REVIEWER = "reviewer"
 ALERTER = "alerter"
 EMBEDDER = "embedder"
@@ -47,7 +54,12 @@ ROLE_ID = re.compile(r"[a-z][a-z0-9_]{1,39}")
 
 # What a role's calls are sent as (the OpenAI user field, and what
 # BEACON_OPENROUTER_PURPOSES allows); a custom role is a chat one.
-_PURPOSES = {SUMMARIZER: CALLER_SUMMARY, ALERTER: CALLER_ALERT, SPEC_GENERATOR: CALLER_SPEC}
+_PURPOSES = {
+    SUMMARIZER: CALLER_SUMMARY,
+    ALERTER: CALLER_ALERT,
+    SPEC_GENERATOR: CALLER_SPEC,
+    ADR_WRITER: CALLER_ADR,
+}
 
 
 def purpose_of(role_id: str) -> str:
@@ -70,6 +82,7 @@ BUILTINS = [
     (SUMMARIZER, "Summarizer", "Summaries of old chat messages."),
     (ALERTER, "Alerter", "One-line alert texts for sessions that need you."),
     (SPEC_GENERATOR, "Spec generator", "Writes execution specs for tasks."),
+    (ADR_WRITER, "ADR writer", "Drafts ADR pages for accepted decisions."),
     (REVIEWER, "Reviewer", "Reviews pull requests."),
     (
         EMBEDDER,

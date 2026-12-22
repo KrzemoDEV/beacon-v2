@@ -14,6 +14,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+const ADRS = "GET /api/kb/adr-requests?state=awaiting_draft&state=generating&state=drafted";
+
 const proposal = ledgerEntry({
   id: "01JBBBBBBBBBBBBBBBBBBBBBBB",
   seq: 9,
@@ -95,7 +97,7 @@ const cardOf = async (summary: string) => within((await screen.findByText(summar
 
 describe("states", () => {
   test("loading is a busy skeleton, not an empty queue", async () => {
-    routeFetch({ "GET /api/ledger/review": () => new Promise<Response>(() => {}) });
+    routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => new Promise<Response>(() => {}) });
     renderQueue();
     expect(await screen.findByText("Loading the review queue")).toBeInTheDocument();
     expect(screen.queryByText("Nothing waits for review")).toBeNull();
@@ -104,7 +106,7 @@ describe("states", () => {
   test("a failed list is an error with Retry, and Retry reads it again", async () => {
     let fail = true;
     routeFetch({
-      "GET /api/ledger/review": () => (fail ? json(500, { detail: "the ledger is down" }) : json(200, [billing])),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => (fail ? json(500, { detail: "the ledger is down" }) : json(200, [billing])),
     });
     renderQueue();
     const alert = await screen.findByRole("alert");
@@ -116,7 +118,7 @@ describe("states", () => {
   });
 
   test("an empty queue says what fills it and where to look", async () => {
-    routeFetch({ "GET /api/ledger/review": () => json(200, []) });
+    routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, []) });
     renderQueue();
     expect(await screen.findByText("Nothing waits for review")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open projects" })).toHaveAttribute("href", "/projects");
@@ -125,7 +127,7 @@ describe("states", () => {
 
 describe("a card", () => {
   test("carries the subject, title, reasons and facts, and nothing twice", async () => {
-    routeFetch({ "GET /api/ledger/review": () => json(200, [billing, infra]) });
+    routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [billing, infra]) });
     renderQueue();
     const card = await cardOf("Round tax once per invoice, not per line");
     expect(card.getByText("invoices/rounding")).toBeInTheDocument();
@@ -151,7 +153,7 @@ describe("a card", () => {
         body: [{ kind: "text", text: "Use **half-even** [click](https://evil.example)\n\n<img src=x onerror=alert(1)>" }],
       },
     };
-    routeFetch({ "GET /api/ledger/review": () => json(200, [hostile]) });
+    routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [hostile]) });
     const { container } = renderQueue();
     await screen.findByText("half-even");
     expect(screen.getByText("half-even").tagName).toBe("STRONG");
@@ -162,7 +164,7 @@ describe("a card", () => {
 
   test("a proposal from a quarantined source is marked and says what accepting means", async () => {
     const held: ReviewItem = { ...billing, proposal: { ...proposal, quarantined: true } };
-    routeFetch({ "GET /api/ledger/review": () => json(200, [held, retries]) });
+    routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [held, retries]) });
     renderQueue();
     const card = await cardOf("Round tax once per invoice, not per line");
     expect(card.getByText("Quarantined source")).toBeInTheDocument();
@@ -181,7 +183,7 @@ describe("a card", () => {
         quarantined_by: "human",
       },
     };
-    routeFetch({ "GET /api/ledger/review": () => json(200, [held]) });
+    routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [held]) });
     const { container } = renderQueue();
     const card = await cardOf("Round tax once per invoice, not per line");
     expect(card.getByText(/by you:/)).toHaveTextContent(
@@ -192,7 +194,7 @@ describe("a card", () => {
   });
 
   test("the count in the header is the number of cards", async () => {
-    routeFetch({ "GET /api/ledger/review": () => json(200, [billing, retries, infra]) });
+    routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [billing, retries, infra]) });
     renderQueue();
     // The big number beside the title (its header row is the title's grandparent).
     const header = (await screen.findByRole("heading", { name: "Waiting for you" })).parentElement!.parentElement!;
@@ -206,7 +208,7 @@ describe("counts that live elsewhere", () => {
     let queue = [billing];
     let projectReads = 0;
     routeFetch({
-      "GET /api/ledger/review": () => json(200, queue),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, queue),
       "GET /api/projects": () => {
         projectReads += 1;
         return json(200, [project({ slug: "billing-api", pending_proposals: queue.length })]);
@@ -228,7 +230,7 @@ describe("counts that live elsewhere", () => {
   test("a ledger frame on the stream re-reads the queue and the card another tab decided goes", async () => {
     let queue = [billing, retries];
     routeFetch({
-      "GET /api/ledger/review": () => json(200, queue),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, queue),
       "GET /api/projects": () => json(200, [project({ slug: "billing-api" })]),
     });
     renderWithProviders("/review");
@@ -243,7 +245,7 @@ describe("counts that live elsewhere", () => {
 describe("the project filter", () => {
   test("lives in the address and narrows the cards", async () => {
     routeFetch({
-      "GET /api/ledger/review": () => json(200, [billing, retries, infra]),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [billing, retries, infra]),
       "GET /api/projects": () => json(200, [project({ slug: "billing-api" }), project({ project_id: "p2", slug: "infra" })]),
     });
     const { router } = renderWithProviders("/review?project=infra");
@@ -263,7 +265,7 @@ describe("the project filter", () => {
 
   test("a project with nothing waiting says so and offers all projects", async () => {
     routeFetch({
-      "GET /api/ledger/review": () => json(200, [billing]),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [billing]),
       "GET /api/projects": () => json(200, [project({ slug: "billing-api" }), project({ project_id: "p2", slug: "infra" })]),
     });
     const { router } = renderWithProviders("/review?project=infra");
@@ -274,7 +276,7 @@ describe("the project filter", () => {
   });
 
   test("a project's review tab shows only its proposals, no filter and no Project fact", async () => {
-    routeFetch({ "GET /api/ledger/review": () => json(200, [billing, infra]) });
+    routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [billing, infra]) });
     renderQueue("infra");
     expect(await screen.findByText("Roll out new runner images to one runner first")).toBeInTheDocument();
     expect(screen.queryByText("Round tax once per invoice, not per line")).toBeNull();
@@ -287,7 +289,7 @@ describe("deciding", () => {
   test("accepting sends the trimmed reason, the list is read again and the focus goes to the next card", async () => {
     let queue = [billing, retries];
     const fetchMock = routeFetch({
-      "GET /api/ledger/review": () => json(200, queue),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, queue),
       [acceptUrl(billing)]: () => {
         queue = [retries];
         return json(200, { ...proposal, status: "accepted" });
@@ -308,7 +310,7 @@ describe("deciding", () => {
   });
 
   test("Reject asks first: nothing is sent until the confirm, and Cancel returns the focus to Reject", async () => {
-    const fetchMock = routeFetch({ "GET /api/ledger/review": () => json(200, [retries]) });
+    const fetchMock = routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [retries]) });
     renderQueue();
     const trigger = await screen.findByRole("button", { name: "Reject workers/retries" });
     await userEvent.click(trigger);
@@ -325,7 +327,7 @@ describe("deciding", () => {
   test("confirming rejects with the reason typed in the card, and the focus lands on the section after the last card", async () => {
     let queue = [retries];
     const fetchMock = routeFetch({
-      "GET /api/ledger/review": () => json(200, queue),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, queue),
       [acceptUrl(retries, "reject")]: () => {
         queue = [];
         return json(200, retries.proposal);
@@ -348,7 +350,7 @@ describe("deciding", () => {
   test("a confirmed reject moves the focus to the next card", async () => {
     let queue = [billing, retries];
     routeFetch({
-      "GET /api/ledger/review": () => json(200, queue),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, queue),
       [acceptUrl(billing, "reject")]: () => {
         queue = [retries];
         return json(200, proposal);
@@ -364,7 +366,7 @@ describe("deciding", () => {
   test("a reject someone else got to first (409 already_decided) leaves with the page notice and the confirm closes", async () => {
     let queue = [billing, retries];
     routeFetch({
-      "GET /api/ledger/review": () => json(200, queue),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, queue),
       [acceptUrl(billing, "reject")]: () => {
         queue = [retries];
         return json(409, { detail: "#9 was already decided", code: "already_decided" });
@@ -380,7 +382,7 @@ describe("deciding", () => {
 
   test("any other refusal of a reject is shown in the confirm and stays", async () => {
     routeFetch({
-      "GET /api/ledger/review": () => json(200, [billing]),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [billing]),
       [acceptUrl(billing, "reject")]: () => json(409, { detail: "project 'billing-api' is archived", code: "project_archived" }),
     });
     renderQueue();
@@ -393,7 +395,7 @@ describe("deciding", () => {
 
   test("while one verdict runs the other stays focusable but does nothing (aria-disabled, not disabled)", async () => {
     const fetchMock = routeFetch({
-      "GET /api/ledger/review": () => json(200, [billing]),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [billing]),
       [acceptUrl(billing)]: () => new Promise<Response>(() => {}),
     });
     renderQueue();
@@ -409,7 +411,7 @@ describe("deciding", () => {
 
   test("both decisions are unavailable while one is running", async () => {
     routeFetch({
-      "GET /api/ledger/review": () => json(200, [billing]),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [billing]),
       [acceptUrl(billing)]: () => new Promise<Response>(() => {}),
     });
     renderQueue();
@@ -422,7 +424,7 @@ describe("deciding", () => {
   test("a proposal someone decided first (409 already_decided) leaves with a notice, not an error on the card", async () => {
     let queue = [billing, retries];
     routeFetch({
-      "GET /api/ledger/review": () => json(200, queue),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, queue),
       [acceptUrl(billing)]: () => {
         queue = [retries];
         return json(409, { detail: "#9 was already decided", code: "already_decided" });
@@ -444,7 +446,7 @@ describe("deciding", () => {
 
   test("any other refusal stays on its card and the card stays", async () => {
     routeFetch({
-      "GET /api/ledger/review": () => json(200, [billing, retries]),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [billing, retries]),
       [acceptUrl(billing)]: () => json(409, { detail: "project 'billing-api' is archived", code: "project_archived" }),
     });
     renderQueue();
@@ -470,7 +472,7 @@ describe("the ADR preview", () => {
   test("shows the page Accepting would write, as text, and accepts from there", async () => {
     let queue = [previewable];
     const fetchMock = routeFetch({
-      "GET /api/ledger/review": () => json(200, queue),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, queue),
       "GET /api/projects/billing-api/decisions/9/adr-preview": () => json(200, preview),
       [acceptUrl(billing)]: () => {
         queue = [];
@@ -493,7 +495,7 @@ describe("the ADR preview", () => {
 
   test("a refusal from the preview (KB link off) is shown in it", async () => {
     routeFetch({
-      "GET /api/ledger/review": () => json(200, [previewable]),
+      [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [previewable]),
       "GET /api/projects/billing-api/decisions/9/adr-preview": () => json(409, { detail: "the KB link is off" }),
     });
     renderQueue();
@@ -503,7 +505,7 @@ describe("the ADR preview", () => {
   });
 
   test("a proposal the server marks as having no page to preview has no button", async () => {
-    routeFetch({ "GET /api/ledger/review": () => json(200, [{ ...billing, adr_preview_available: false }]) });
+    routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [{ ...billing, adr_preview_available: false }]) });
     renderQueue();
     await screen.findByText("Round tax once per invoice, not per line");
     await waitFor(() => expect(screen.queryByRole("button", { name: /Preview the ADR page/ })).toBeNull());
@@ -518,7 +520,7 @@ describe("a phone", () => {
     const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
       return this.textContent?.includes("Summing exact") ? 200 : 10;
     });
-    routeFetch({ "GET /api/ledger/review": () => json(200, [billing, retries]) });
+    routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [billing, retries]) });
     renderQueue();
     const long = await cardOf("Round tax once per invoice, not per line");
     const short = await cardOf("Back off webhook retries exponentially");
@@ -536,7 +538,7 @@ describe("a phone", () => {
   });
 
   test("the intro counts the proposals and the fold-out explains a verdict", async () => {
-    routeFetch({ "GET /api/ledger/review": () => json(200, [billing, retries]) });
+    routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [billing, retries]) });
     renderQueue();
     expect(await screen.findByText("2 proposals")).toBeInTheDocument();
     expect(screen.getByText(/wait for you/)).toBeInTheDocument();

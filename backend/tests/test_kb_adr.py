@@ -2,7 +2,8 @@
 
 import hashlib
 from datetime import UTC, date, datetime
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx2
 import pytest
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.auth.principals import OWNER
 from beacon.config import Settings
 from beacon.kb import adr, adr_render, frontmatter
+from beacon.kb.adr_content import AdrConsequences, AdrDraftContent, AdrOption
 from beacon.kb.base import KnowledgeBase, SplitKb
 from beacon.kb.silverbullet import SilverBulletKb
 from beacon.ledger import queries, review
@@ -145,6 +147,115 @@ def test_title_markup_never_reaches_the_page() -> None:
     assert "[[x]]" not in body.split("## Context")[0]
     assert "${os" not in text.split("## Decision")[0]
     assert body.startswith("# ADR-002: Use x os.exit() bnow/b\n")
+
+
+MADR_TEMPLATE = """---
+status: proposed
+---
+# |^|
+
+## Context and Problem Statement
+Kept as it is.
+
+## Considered Options
+* placeholder
+
+## Decision Outcome
+placeholder
+
+## Consequences
+placeholder
+"""
+
+
+def test_render_from_a_draft_maps_aliases_and_keeps_markup_inert() -> None:
+    accepted = cast(
+        queries.Entry,
+        SimpleNamespace(
+            id="01JBBBBBBBBBBBBBBBBBBBBBBB",
+            seq=3,
+            type="decision",
+            status="accepted",
+            subject="db/pool",
+            summary="Pool size 8",
+            body=[],
+            agent=None,
+            machine=None,
+            actor_kind="human",
+        ),
+    )
+    drafted = AdrDraftContent(
+        title="Eight [[connections]] #pool",
+        context="Measured. [[Secret page]] ${os.exit()} #tag",
+        options=[AdrOption(name="Eight", pros=["fast"], chosen=True)],
+        decision="Use 8.\n```space-lua\nprint(1)\n```",
+        consequences=AdrConsequences(negative=["more memory"]),
+        open_questions=["ARM?"],
+    )
+    content = adr_render.content_from_draft(
+        accepted, None, drafted, "test-model", TODAY, None, "demo"
+    )
+    assert adr_render.page_path("p", 5, content.title, adr_render.Style()).endswith(
+        "ADR-005-eight-connections-pool"
+    )
+    text = adr_render.render(MADR_TEMPLATE, number=5, today=TODAY, content=content)
+    meta, body = frontmatter.split(text)
+    assert meta["drafted-by"] == "test-model"
+    assert body.startswith("# Eight connections pool\n")
+    # An unknown heading keeps the template's text; aliases are filled.
+    assert "## Context and Problem Statement\nKept as it is." in body
+    assert "## Considered Options\n\n### Eight (chosen)\n- Pro: fast" in body
+    assert "## Decision Outcome\n\nUse 8." in body
+    assert "- Negative: more memory" in body
+    assert "## Open questions\n\n- ARM?" in body
+    for markup in ("[[Secret page]]", "${", " #tag", "```space-lua", "placeholder"):
+        assert markup not in body
+
+
+TWO_CONTEXTS = """---
+status: proposed
+---
+# ADR-XXX: |^|
+
+## Context
+first
+
+## Context
+second
+
+## Decision outcome
+Kept on a template render.
+"""
+
+
+def test_a_template_render_fills_every_context_and_no_alias() -> None:
+    text = adr_render.render(TWO_CONTEXTS, number=3, today=TODAY, content=content())
+    _, body = frontmatter.split(text)
+    assert body.count("## Context\n\nWe measured it.\n") == 2
+    assert "## Decision outcome\nKept on a template render." in body
+
+
+def test_draft_sections_the_template_lacks_are_appended() -> None:
+    template = "---\nstatus: proposed\n---\n# |^|\n\n## Context and Problem Statement\nKept.\n"
+    drafted = adr_render.AdrContent(
+        title="T",
+        context="ctx",
+        decision="dec",
+        ledger_lines=(),
+        entry_id="e",
+        options="opts",
+        consequences="cons",
+        drafted_by="m",
+    )
+    _, body = frontmatter.split(adr_render.render(template, number=1, today=TODAY, content=drafted))
+    for section in (
+        "## Context\n\nctx",
+        "## Options considered\n\nopts",
+        "## Decision\n\ndec",
+        "## Consequences\n\ncons",
+    ):
+        assert section in body
+    assert "## Context and Problem Statement\nKept." in body
 
 
 # --- the job against the fake KB ------------------------------------------------------
