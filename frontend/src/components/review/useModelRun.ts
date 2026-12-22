@@ -13,8 +13,10 @@ export type ModelRunControl = {
   error: string | null;
   /** The model the next run is started with: the one picked, else the reviewer role's. */
   model: string | null;
-  /** The review endpoint's models; a picker only when there are two or more. */
+  /** The models a run may use (the review endpoint's, then OpenRouter's); a picker only when there are two or more. */
   models: string[];
+  /** Of those, the ones on OpenRouter: the pull request's code goes to a third party. */
+  remote: string[];
   pick: (model: string) => void;
 };
 
@@ -51,6 +53,7 @@ export function useModelRun(taskId: string, page: ReviewPage): ModelRunControl {
     error: error && !refused && !(error instanceof ApiError && error.code === "run_open") ? error.message : null,
     model: chosen ?? page.model_review.model,
     models,
+    remote: page.model_review.remote_models,
     pick: setPicked,
   };
 }

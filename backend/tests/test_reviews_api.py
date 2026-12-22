@@ -401,7 +401,13 @@ def model_review(client: TestClient) -> dict[str, Any]:
     return out
 
 
-AVAILABLE = {"available": True, "reason": None, "model": REVIEW_MODEL, "models": [REVIEW_MODEL]}
+AVAILABLE = {
+    "available": True,
+    "reason": None,
+    "model": REVIEW_MODEL,
+    "models": [REVIEW_MODEL],
+    "remote_models": [],
+}
 
 
 def test_a_model_review_is_available_when_nothing_stands_in_the_way(modelled: TestClient) -> None:

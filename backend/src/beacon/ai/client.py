@@ -485,23 +485,37 @@ class AiClient:
         return str(response.choices[0].message.content)
 
     async def complete_text(
-        self, *, model: str, messages: list[dict[str, Any]], max_tokens: int = 800
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int = 800,
+        caller: str = CALLER_SUMMARY,
+        timeout_seconds: float | None = None,
+        whole: bool = False,
     ) -> str:
-        """One non-streamed plain-text completion (the chat summariser)."""
-        endpoint = self.route(model, CALLER_SUMMARY)
+        """One non-streamed plain-text completion (the chat summariser; an
+        OpenRouter model review with ``caller=CALLER_REVIEW``).
+
+        ``whole``: an answer cut off at ``max_tokens`` is ``AiFailed``, not
+        returned (a review's JSON would be unfinished)."""
+        endpoint = self.route(model, caller)
+        sdk = self.sdk(endpoint)
+        if timeout_seconds is not None:
+            sdk = sdk.with_options(timeout=timeout_seconds)
         recording = self._record(
             endpoint,
             model=model,
-            caller=CALLER_SUMMARY,
+            caller=caller,
             messages=messages,
             invocation={"max_tokens": max_tokens},
         )
         try:
-            response = await self.sdk(endpoint).chat.completions.create(
+            response = await sdk.chat.completions.create(
                 model=model,
                 messages=messages,  # type: ignore[arg-type]
                 max_tokens=max_tokens,
-                user=CALLER_SUMMARY,
+                user=caller,
             )
         except Exception as exc:
             raise self._failed_call(recording, exc, endpoint) from exc
@@ -509,8 +523,10 @@ class AiClient:
             self._export(recording, cancelled=True)
             raise
         self._completed(recording, response)
+        if whole and response.choices and response.choices[0].finish_reason == "length":
+            raise AiFailed(CUT_OFF.format(max_tokens))
         if not response.choices or not response.choices[0].message.content:
-            raise AiFailed("the model returned no text")
+            raise AiFailed(_no_text(response, endpoint))
         return str(response.choices[0].message.content)
 
     # --- embeddings ---------------------------------------------------------------

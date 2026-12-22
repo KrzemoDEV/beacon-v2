@@ -11,8 +11,10 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from beacon.ai import budget
+from beacon.ai import client as ai_client
 from beacon.config import Settings
 from beacon.github.client import GitHubClient
 from beacon.review_model import client as review_client
@@ -254,6 +256,68 @@ def test_a_model_the_review_endpoint_does_not_offer_is_422(
 
     assert (response.status_code, response.json()["code"]) == (422, "unknown_model")
     assert run_rows(settings) == []
+
+
+REMOTE = "vendor/review-remote"
+
+
+@pytest.fixture
+def fake_openrouter(monkeypatch: pytest.MonkeyPatch) -> FakeOpenAI:
+    fake = FakeOpenAI(models=[REMOTE])
+    monkeypatch.setattr(ai_client, "openrouter_transport", fake.transport())
+    return fake
+
+
+def with_openrouter(settings: Settings, purposes: str) -> Settings:
+    return settings.model_copy(
+        update={
+            "openrouter_api_key": SecretStr("sk-or-test"),
+            "openrouter_models": REMOTE,
+            "openrouter_purposes": purposes,
+            "openrouter_base_url": "http://openrouter.test/v1",
+        }
+    )
+
+
+def test_a_run_on_an_openrouter_model_sends_the_review_there_and_nowhere_else(
+    on: Settings,
+    fake: FakeGitHub,
+    pull: FakePull,
+    fake_model: FakeOpenAI,
+    fake_openrouter: FakeOpenAI,
+) -> None:
+    settings = with_openrouter(on, "beacon.chat,beacon.review")
+    add_task(settings, project_id=add_project(settings, GUIDELINES))
+    with panel(settings, fake) as client:
+        offered = client.get(f"/api/tasks/{TASK}/review").json()["model_review"]
+        response = client.post(URL, json={"model": REMOTE})
+    assert (offered["models"], offered["remote_models"]) == ([REVIEW_MODEL, REMOTE], [REMOTE])
+    assert response.status_code == 201, response.text
+    fake_openrouter.script.extend([answer("app.", [NAMING]), answer("Fine.", [])])
+
+    run_chain(settings)
+
+    assert fake_model.chat_requests == []
+    sent = [(r["model"], r["user"]) for r in fake_openrouter.chat_requests]
+    assert sent == [(REMOTE, "beacon.review"), (REMOTE, "beacon.review")]
+    (row,) = run_rows(settings)
+    assert (row.status, row.model, row.comment_count) == ("done", REMOTE, 1)
+
+
+def test_an_openrouter_model_is_refused_unless_beacon_review_is_allowed(
+    on: Settings, fake: FakeGitHub, pull: FakePull, fake_openrouter: FakeOpenAI
+) -> None:
+    settings = with_openrouter(on, "beacon.chat")
+    add_task(settings, project_id=add_project(settings, GUIDELINES))
+    with panel(settings, fake) as client:
+        assert client.get(f"/api/tasks/{TASK}/review").json()["model_review"]["models"] == [
+            REVIEW_MODEL
+        ]
+        response = client.post(URL, json={"model": REMOTE})
+
+    assert (response.status_code, response.json()["code"]) == (422, "unknown_model")
+    assert run_rows(settings) == []
+    assert fake_openrouter.chat_requests == []
 
 
 def test_a_second_run_while_one_is_open_is_409(client: TestClient, on: Settings) -> None:

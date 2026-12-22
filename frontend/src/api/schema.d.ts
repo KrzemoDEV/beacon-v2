@@ -4286,6 +4286,8 @@ export interface components {
             models: string[];
             /** Reason */
             reason: string | null;
+            /** Remote Models */
+            remote_models: string[];
         };
         /** ModelRunIn */
         ModelRunIn: {

@@ -112,7 +112,7 @@ function page(overrides: Partial<ReviewPage> = {}): ReviewPage {
     reviews: [],
     runs: [],
     consult_session_id: "s9",
-    model_review: { available: true, reason: null, model: "reviewer", models: ["reviewer"] },
+    model_review: { available: true, reason: null, model: "reviewer", models: ["reviewer"], remote_models: [] },
     merge: { available: false, reason: "approve the pull request in Beacon first" },
     ...overrides,
   };
@@ -347,7 +347,7 @@ describe("the model's run", () => {
   });
 
   test("a model that is not set up says why, before a click", async () => {
-    open({}, page({ model_review: { available: false, reason: "the review model is off", model: null, models: [] } }));
+    open({}, page({ model_review: { available: false, reason: "the review model is off", model: null, models: [], remote_models: [] } }));
     expect(await screen.findByText("Not available: the review model is off")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run model review" })).toHaveAttribute("aria-disabled", "true");
   });
@@ -362,13 +362,22 @@ describe("the model's run", () => {
   test("another model of the review endpoint can be picked before the start", async () => {
     const { fetchMock } = open(
       { "POST /api/tasks/t1/review/model-run": () => json(201, run({ status: "queued" })) },
-      page({ model_review: { available: true, reason: null, model: "reviewer", models: ["reviewer", "review-big"] } }),
+      page({
+        model_review: {
+          available: true,
+          reason: null,
+          model: "reviewer",
+          models: ["reviewer", "z-ai/glm-5.3"],
+          remote_models: ["z-ai/glm-5.3"],
+        },
+      }),
     );
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /^Model/ }));
-    await user.click(await screen.findByRole("option", { name: "review-big" }));
+    // An OpenRouter model says so: the pull request's code goes to a third party.
+    await user.click(await screen.findByRole("option", { name: "z-ai/glm-5.3 · OpenRouter" }));
     await user.click(screen.getByRole("button", { name: "Run model review" }));
-    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/model-run")).toEqual({ model: "review-big" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/model-run")).toEqual({ model: "z-ai/glm-5.3" }));
   });
 
   test("a refused start (409) says why and keeps the button unavailable", async () => {
@@ -1006,8 +1015,8 @@ describe("fixes of the wave B review", () => {
           200,
           page({
             model_review: refused
-              ? { available: false, reason: "Merged now.", model: "reviewer", models: ["reviewer"] }
-              : { available: true, reason: null, model: "reviewer", models: ["reviewer"] },
+              ? { available: false, reason: "Merged now.", model: "reviewer", models: ["reviewer"], remote_models: [] }
+              : { available: true, reason: null, model: "reviewer", models: ["reviewer"], remote_models: [] },
           }),
         ),
       "POST /api/tasks/t1/review/model-run": () => {

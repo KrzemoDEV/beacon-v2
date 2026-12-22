@@ -92,7 +92,10 @@ RUN_TIMEOUT_SECONDS: Final = 1200
 # A run without progress for this long was lost by the worker.
 STALE_AFTER: Final = timedelta(hours=1)
 
-MODEL_OFF: Final = "the review model is off (BEACON_REVIEW_AI_BASE_URL is not set)"
+MODEL_OFF: Final = (
+    "the review model is off (BEACON_REVIEW_AI_BASE_URL is not set, and "
+    "BEACON_OPENROUTER_PURPOSES does not allow beacon.review)"
+)
 RUN_OPEN: Final = "a model review of this task is already queued or running"
 HEAD_MOVED: Final = "the pull request changed during the review; run it again"
 GUIDELINES_CHANGED: Final = (
@@ -166,7 +169,7 @@ async def start_run(
     offered = settings.review_model_list
     if model is not None and model not in offered:
         raise Unprocessable(
-            f"{model!r} is not one of the review endpoint's models ({', '.join(offered)})",
+            f"{model!r} is not one of the review models ({', '.join(offered)})",
             code="unknown_model",
         )
     if model is None:

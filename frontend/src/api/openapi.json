@@ -6455,13 +6455,21 @@
               }
             ],
             "title": "Reason"
+          },
+          "remote_models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Remote Models",
+            "type": "array"
           }
         },
         "required": [
           "available",
           "reason",
           "model",
-          "models"
+          "models",
+          "remote_models"
         ],
         "title": "ModelReviewOut",
         "type": "object"

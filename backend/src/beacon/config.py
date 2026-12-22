@@ -17,6 +17,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from beacon.ai.endpoints import (
     CALLER_ALERT,
     CALLER_CHAT,
+    CALLER_REVIEW,
     CALLER_SPEC,
     CALLER_SUMMARY,
     LOCAL,
@@ -279,7 +280,8 @@ class Settings(BaseSettings):
     openrouter_models: str | None = None
     # The purposes a request may go to OpenRouter for, comma-separated: any of
     # beacon.chat (always needed: the models join the chat's picker),
-    # beacon.alert, beacon.summary, beacon.spec. A third party reads what is
+    # beacon.alert, beacon.summary, beacon.spec, beacon.adr, beacon.review (a
+    # pull request's code, for a model review). A third party reads what is
     # sent, so the operator names them; nothing else goes there.
     openrouter_purposes: str | None = None
     # Unset: https://openrouter.ai/api/v1 (a proxy in front of it may differ).
@@ -551,6 +553,12 @@ class Settings(BaseSettings):
                 f"BEACON_OPENROUTER_MODELS: {', '.join(both)} is also a local model; "
                 "a model name runs on exactly one endpoint"
             )
+        on_review = sorted(remote & set(self.review_local_model_list))
+        if on_review:
+            raise ValueError(
+                f"BEACON_OPENROUTER_MODELS: {', '.join(on_review)} is also a model of the "
+                "review endpoint; a model name runs on exactly one endpoint"
+            )
         # A model that is not allowed for what it is used for would fail on every
         # call (the alert one-liner silently): refused at start instead.
         if self.ai_fast_model in remote and not {CALLER_ALERT, CALLER_SUMMARY} <= purposes:
@@ -627,16 +635,39 @@ class Settings(BaseSettings):
 
     @property
     def review_ai_enabled(self) -> bool:
-        return self.review_ai_base_url is not None
+        """A model review can run: the review endpoint is set up, or
+        OpenRouter is allowed for beacon.review."""
+        return bool(self.review_model_list)
 
     @property
-    def review_model_list(self) -> list[str]:
-        """The models of the review endpoint, ``review_ai_model`` first;
-        empty while the review model is off."""
-        if not self.review_ai_enabled or self.review_ai_model is None:
+    def review_local_model_list(self) -> list[str]:
+        """The models of the review endpoint (BEACON_REVIEW_AI_BASE_URL),
+        ``review_ai_model`` first; empty when it is not set up."""
+        if self.review_ai_base_url is None or self.review_ai_model is None:
             return []
         extra = [m.strip() for m in (self.review_ai_models or "").split(",") if m.strip()]
         return list(dict.fromkeys([self.review_ai_model, *extra]))
+
+    @property
+    def review_remote_model_list(self) -> list[str]:
+        """The OpenRouter models a review may run on: all of them once
+        BEACON_OPENROUTER_PURPOSES allows beacon.review, else none."""
+        if CALLER_REVIEW not in self.openrouter_purpose_set:
+            return []
+        return self.openrouter_model_list
+
+    @property
+    def review_model_list(self) -> list[str]:
+        """The models a review may run on: the review endpoint's first, then
+        OpenRouter's (the two never share a name)."""
+        return [*self.review_local_model_list, *self.review_remote_model_list]
+
+    @property
+    def review_default_model(self) -> str | None:
+        """What a review runs on unless the reviewer role or the operator picks
+        another: ``review_ai_model``, else the first OpenRouter model."""
+        models = self.review_model_list
+        return models[0] if models else None
 
     @property
     def openrouter_enabled(self) -> bool:

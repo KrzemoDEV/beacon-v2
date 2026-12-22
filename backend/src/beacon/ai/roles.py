@@ -7,12 +7,13 @@ A role has an optional model; None means the role's default:
 * ``summarizer`` and ``alerter``: ``BEACON_AI_FAST_MODEL`` (else ``BEACON_AI_MODEL``);
 * ``embedder``: ``BEACON_AI_EMBED_MODEL``, read only;
 * ``spec_generator`` and ``adr_writer``: the orchestrator's model;
-* ``reviewer``: ``BEACON_REVIEW_AI_MODEL``.
+* ``reviewer``: ``BEACON_REVIEW_AI_MODEL`` (else the first OpenRouter model).
 
 A model chosen for a role must be one of the offered models; the reviewer's
 are those of the review endpoint (``BEACON_REVIEW_AI_MODEL``,
-``BEACON_REVIEW_AI_MODELS``), a separate one the chat never uses, so the
-reviewer cannot be the orchestrator. An OpenRouter model must also be allowed
+``BEACON_REVIEW_AI_MODELS``), a separate one the chat never uses, and the
+OpenRouter models once ``beacon.review`` is allowed, so the reviewer cannot be
+the orchestrator. An OpenRouter model must also be allowed
 for the role's purpose (``BEACON_OPENROUTER_PURPOSES``); a default that is
 not (the orchestrator's OpenRouter model for the spec generator) falls back
 to ``BEACON_AI_MODEL``.
@@ -130,7 +131,7 @@ def default_model(settings: Settings, role_id: str, orchestrator: str | None) ->
     if role_id == EMBEDDER:
         return settings.ai_embed_model
     if role_id == REVIEWER:
-        return settings.review_ai_model
+        return settings.review_default_model
     if role_id == ORCHESTRATOR:
         return settings.ai_model
     return _offered(settings, orchestrator, purpose_of(role_id)) or settings.ai_model
@@ -175,7 +176,7 @@ def _check_model(settings: Settings, role_id: str, model: str) -> None:
         on_endpoint = settings.review_model_list
         if model not in on_endpoint:
             listed = ", ".join(on_endpoint) or "none: the review model is off"
-            raise Unprocessable(f"{model!r} is not one of the review endpoint's models ({listed})")
+            raise Unprocessable(f"{model!r} is not one of the review models ({listed})")
         return
     if model not in settings.ai_model_list:
         offered = ", ".join(settings.ai_model_list) or "none: AI is not configured"

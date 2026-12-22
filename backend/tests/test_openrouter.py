@@ -94,6 +94,27 @@ FULL: dict[str, Any] = {
 }
 
 
+def test_a_review_goes_to_openrouter_only_when_beacon_review_is_named() -> None:
+    review = {"review_ai_base_url": "http://review.test/v1", "review_ai_model": "review"}
+    chat_only = Settings(**FULL, **review)
+    assert (chat_only.review_model_list, chat_only.review_remote_model_list) == (["review"], [])
+
+    named = {**FULL, "openrouter_purposes": "beacon.chat,beacon.review"}
+    both = Settings(**named, **review)
+    assert both.review_model_list == ["review", REMOTE]
+    assert both.review_default_model == "review"
+    # Without a review endpoint, OpenRouter alone makes reviews possible.
+    remote_only = Settings(**named)
+    assert remote_only.review_ai_enabled is True
+    assert remote_only.review_default_model == REMOTE
+    assert Settings(**FULL).review_ai_enabled is False
+
+
+def test_a_review_endpoint_model_cannot_share_a_name_with_an_openrouter_one() -> None:
+    with pytest.raises(ValidationError, match="review endpoint"):
+        Settings(**FULL, review_ai_base_url="http://review.test/v1", review_ai_model=REMOTE)
+
+
 def test_nothing_set_means_no_openrouter_anywhere() -> None:
     settings = Settings(**BASE, ai_models="local-b")
     assert settings.openrouter_enabled is False
@@ -129,7 +150,6 @@ def test_openrouter_needs_the_local_endpoint() -> None:
         ("beacon.alert", "needs beacon.chat"),
         ("beacon.chat,beacon.search", "'beacon.search' is not one of"),
         ("beacon.chat,beacon.kb-index", "'beacon.kb-index' is not one of"),
-        ("beacon.chat,beacon.review", "'beacon.review' is not one of"),
         ("beacon.chat,chat", "'chat' is not one of"),
     ],
 )

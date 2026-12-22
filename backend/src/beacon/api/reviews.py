@@ -256,8 +256,11 @@ class ModelReviewOut(BaseModel):
     # The model a run starts with unless another is picked: the reviewer
     # role's. None while the review model is off.
     model: str | None
-    # The review endpoint's models a run may be started with.
+    # The models a run may be started with: the review endpoint's, then
+    # OpenRouter's (once BEACON_OPENROUTER_PURPOSES allows beacon.review).
     models: list[str]
+    # Of those, the ones on OpenRouter: the code is sent to a third party.
+    remote_models: list[str]
 
 
 class ModelRunIn(BaseModel):
@@ -349,6 +352,7 @@ async def get_review(
                 else None
             ),
             models=settings.review_model_list,
+            remote_models=settings.review_remote_model_list,
         ),
         merge=MergeOut(available=not_mergeable is None, reason=not_mergeable),
         consult_session_id=page.consult_session_id,

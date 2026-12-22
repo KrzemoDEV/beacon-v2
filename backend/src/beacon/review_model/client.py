@@ -1,13 +1,15 @@
-"""Beacon's connection to the review model's endpoint.
+"""Beacon's connection to the review models.
 
-The same shape as the chat's client (``ai/client.py``), on its own settings
-(``BEACON_REVIEW_AI_*``): anything that speaks the OpenAI Chat Completions
-API, for example a model running on the operator's own machine.
+Two places a review may run: the review endpoint, on its own settings
+(``BEACON_REVIEW_AI_*``: anything that speaks the OpenAI Chat Completions API,
+for example a model running on the operator's own machine), and OpenRouter,
+once ``BEACON_OPENROUTER_PURPOSES`` names ``beacon.review``. An OpenRouter
+model goes through the chat's client (``ai/client.py``: its key, headers,
+failure messages and Phoenix spans), with the purpose ``beacon.review``.
 
-**Fail closed.** ``BEACON_REVIEW_AI_BASE_URL`` unset means
-``ReviewModelUnavailable`` from every call, and nothing is sent anywhere. The
-chat's endpoint is never used instead: a diff goes only where the operator
-said diffs may go.
+**Fail closed.** Neither set up means ``ReviewModelUnavailable`` from every
+call, and nothing is sent anywhere. The chat's local endpoint is never used:
+a diff goes only where the operator said diffs may go.
 
 **No retries, no fallback.** ``max_retries=0``: a review that failed says so,
 and the operator starts another when the model is back.
@@ -28,16 +30,18 @@ import httpx2
 from openai import AsyncOpenAI
 
 from beacon.ai import client as ai_client
+from beacon.ai.endpoints import CALLER_REVIEW
 from beacon.config import Settings
 
 # One answer, not streamed: the endpoint is silent until the whole review is
 # written, and a model on a home machine may need minutes for a large diff.
 REQUEST_TIMEOUT_SECONDS = 900.0
-NOT_CONFIGURED = "the review model is not configured (BEACON_REVIEW_AI_BASE_URL is not set)"
+NOT_CONFIGURED = (
+    "the review model is not configured (BEACON_REVIEW_AI_BASE_URL is not set, and "
+    "BEACON_OPENROUTER_PURPOSES does not allow beacon.review)"
+)
 # What the endpoint reports when the answer stopped at ``max_tokens``.
 FINISHED_AT_TOKEN_LIMIT = "length"
-# The caller name in the OpenAI ``user`` field (see ``ai/client.py``).
-CALLER_REVIEW = "beacon.review"
 
 # Tests point this at the in-process fake server; None means real HTTP.
 transport: httpx2.AsyncBaseTransport | None = None
@@ -65,13 +69,15 @@ class ReviewModelClient:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._client: AsyncOpenAI | None = None
-        # The model of the reviewer role, when the operator chose one.
+        # OpenRouter's models; builds nothing until a call.
+        self._remote = ai_client.AiClient(settings)
+        # The model a run was started with, when it is not the default.
         self._model: str | None = None
 
     def using(self, model: str | None) -> "ReviewModelClient":
-        """This client, asking ``model`` (the reviewer role's) instead of
-        ``BEACON_REVIEW_AI_MODEL``. Shares the HTTP client, which is closed once."""
-        if model is None or model == self.settings.review_ai_model:
+        """This client, asking ``model`` instead of the default review model.
+        Shares the HTTP clients, which are closed once."""
+        if model is None or model == self.settings.review_default_model:
             return self
         if self.settings.review_ai_base_url is not None:
             self.sdk()  # build it before the copy, so both share one
@@ -107,6 +113,7 @@ class ReviewModelClient:
         if self._client is not None:
             await self._client.close()
             self._client = None
+        await self._remote.close()
 
     async def complete(self, *, messages: list[dict[str, str]], max_tokens: int) -> str:
         """One non-streamed completion by the review model; its text.
@@ -116,10 +123,24 @@ class ReviewModelClient:
             ReviewModelFailed: the endpoint could not be reached, refused the
                 request, answered nothing, or ran out of ``max_tokens``.
         """
+        model = self._model or self.settings.review_default_model
+        if model is None:
+            raise ReviewModelUnavailable(NOT_CONFIGURED)
+        if model in self.settings.review_remote_model_list:
+            try:
+                return await self._remote.complete_text(
+                    model=model,
+                    messages=messages,
+                    max_tokens=max_tokens,
+                    caller=CALLER_REVIEW,
+                    timeout_seconds=REQUEST_TIMEOUT_SECONDS,
+                    whole=True,
+                )
+            except ai_client.AiUnavailable as exc:
+                raise ReviewModelUnavailable(str(exc)) from exc
+            except ai_client.AiFailed as exc:
+                raise ReviewModelFailed(exc.message) from exc
         sdk = self.sdk()
-        model = self._model or self.settings.review_ai_model
-        # The settings refuse a base URL without a model name.
-        assert model is not None
         try:
             response = await sdk.chat.completions.create(
                 model=model,

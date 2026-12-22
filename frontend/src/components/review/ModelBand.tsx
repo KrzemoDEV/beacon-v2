@@ -94,7 +94,7 @@ export function RunButton({
           label="Model"
           value={run.model ?? ""}
           onChange={run.pick}
-          options={run.models.map((m) => ({ value: m, label: m }))}
+          options={run.models.map((m) => ({ value: m, label: run.remote.includes(m) ? `${m} · OpenRouter` : m }))}
         />
       )}
       <Button

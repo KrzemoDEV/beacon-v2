@@ -136,8 +136,16 @@ hosted one): `BEACON_REVIEW_AI_BASE_URL`, `BEACON_REVIEW_AI_MODEL`, `BEACON_REVI
 task at a time (also refused, with the same 409, on a merged pull request). With more models on that
 endpoint (`BEACON_REVIEW_AI_MODELS`, comma-separated) the button comes with a model picker; the
 reviewer role's model (Settings → AI) is picked first, and a run asks the model it was started with
-on every step (`POST .../review/model-run` with `{"model": ...}`; 422 `unknown_model` for one the
-endpoint does not offer).
+on every step (`POST .../review/model-run` with `{"model": ...}`; 422 `unknown_model` for one that
+is not offered).
+
+**On OpenRouter.** With `beacon.review` in `BEACON_OPENROUTER_PURPOSES`, every model of
+`BEACON_OPENROUTER_MODELS` joins the list (marked "OpenRouter" in the picker), and a review can run
+without `BEACON_REVIEW_AI_BASE_URL` at all (then the first OpenRouter model is the default). Such a
+run sends the pull request's diffs, the code around them and the review guidelines to a third party,
+through the chat's OpenRouter client (its key and headers, traced to Phoenix when that export is on).
+`BEACON_REVIEW_AI_CONTEXT_TOKENS` and `BEACON_REVIEW_AI_ANSWER_TOKENS` apply to these models too. A
+review endpoint model may not share a name with an OpenRouter one.
 
 A thinking model needs its thinking capped on the server, below `BEACON_REVIEW_AI_ANSWER_TOKENS`.
 Unbounded, it can think through the whole answer budget and stop before writing the JSON, which
