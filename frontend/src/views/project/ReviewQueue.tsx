@@ -233,27 +233,30 @@ export function ReviewQueue({ project }: { project?: string }) {
     <section className="rq-page" aria-label="Review queue">
       {live}
       <div className="rq-layout">
-        <Card as="section" flush aria-labelledby="rq-title" tabIndex={-1} ref={section} className="rq-section">
-          <SectionHeader
-            tone="accent"
-            id="rq-title"
-            title="Waiting for you"
-            caption={caption}
-            icon={<CheckSquareIcon />}
-            end={all ? <SectionCount>{count}</SectionCount> : undefined}
-          />
-          {filterSelect && all && all.length > 0 && (
-            <div className="rq-toolbar">
-              {filterSelect}
-              <p className="rq-once">One card per subject</p>
+        {/* The main column: the proposals, then the ADRs they led to (their editor needs the width). */}
+        <div className="rq-main">
+          <Card as="section" flush aria-labelledby="rq-title" tabIndex={-1} ref={section} className="rq-section">
+            <SectionHeader
+              tone="accent"
+              id="rq-title"
+              title="Waiting for you"
+              caption={caption}
+              icon={<CheckSquareIcon />}
+              end={all ? <SectionCount>{count}</SectionCount> : undefined}
+            />
+            {filterSelect && all && all.length > 0 && (
+              <div className="rq-toolbar">
+                {filterSelect}
+                <p className="rq-once">One card per subject</p>
+              </div>
+            )}
+            <div className="rq-section-body">
+              {noticeCallout}
+              {body}
             </div>
-          )}
-          <div className="rq-section-body">
-            {noticeCallout}
-            {body}
-          </div>
-        </Card>
-        <AdrsToWrite project={scope} />
+          </Card>
+          <AdrsToWrite project={scope} />
+        </div>
         <ReviewAside />
       </div>
     </section>

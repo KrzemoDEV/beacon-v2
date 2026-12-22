@@ -14,6 +14,7 @@ import {
 } from "../../reviews";
 import { ago, span } from "../../sessions";
 import { AlertIcon, ChevronDownIcon, RefreshIcon, SparkleIcon } from "../icons";
+import { modelOptions } from "../modelOptions";
 import { Button, Callout, Select } from "../ui";
 import { FindingRow } from "./FindingRow";
 import { BodyText } from "./ReviewText";
@@ -94,7 +95,7 @@ export function RunButton({
           label="Model"
           value={run.model ?? ""}
           onChange={run.pick}
-          options={run.models.map((m) => ({ value: m, label: run.remote.includes(m) ? `${m} · OpenRouter` : m }))}
+          options={modelOptions(run.models, new Set(run.remote))}
         />
       )}
       <Button

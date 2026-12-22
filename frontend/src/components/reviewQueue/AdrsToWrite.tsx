@@ -1,9 +1,8 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { useAdrsToWrite } from "../../kb";
 import { useIsMobile } from "../../useIsMobile";
 import { FileIcon } from "../icons";
 import { adrPill } from "../knowledge/AdrRequestsCard";
-import { DocRow } from "../knowledge/DocRow";
 import { PageError } from "../shell/PageError";
 import { Button, Card, SectionCount, SectionHeader, StatusPill } from "../ui";
 import { AdrDraftEditor } from "./AdrDraftEditor";
@@ -12,6 +11,10 @@ import { AdrDraftEditor } from "./AdrDraftEditor";
  * "ADRs to write": accepted decisions waiting for a draft, being drafted, or drafted and waiting
  * for the operator to publish, across the projects (or in `project`). Each opens its draft editor.
  * Nothing shows when there is nothing to write.
+ *
+ * A row leads with the decision itself (its summary, two lines until the row is opened), then
+ * the subject key, the ledger number and the project in one quiet line, and the state with the
+ * Draft button at the end (under the words on a phone). The editor opens inside the row.
  */
 export function AdrsToWrite({ project }: { project: string | null }) {
   const phone = useIsMobile();
@@ -32,42 +35,49 @@ export function AdrsToWrite({ project }: { project: string | null }) {
         end={<SectionCount>{items.length}</SectionCount>}
       />
       <div className="rq-section-body">
-        <ul className="pk-list">
+        <ul className="rq-adrw-list">
           {items.map(({ request, project_slug, project_name, summary }) => {
             const pill = adrPill(request.state);
             const shown = open === request.id;
             return (
-              <Fragment key={request.id}>
-                <DocRow
-                  label={`ADR request for ${request.subject}, ${pill.label}`}
-                  icon={<FileIcon />}
-                  stack={phone}
-                  title={
-                    <>
-                      {request.subject} · #{request.ledger_seq}
-                    </>
-                  }
-                  detail={`${project_name || project_slug} · ${summary}`}
-                  error={request.error}
-                  status={<StatusPill size="sm" tone={pill.tone} label={pill.label} />}
-                  end={
-                    <Button
-                      variant="ghost"
-                      size={phone ? "lg" : "sm"}
-                      aria-expanded={shown}
-                      aria-label={`${shown ? "Close" : "Open"} the draft for ${request.subject}`}
-                      onClick={() => setOpen(shown ? null : request.id)}
-                    >
-                      {shown ? "Close" : "Draft"}
-                    </Button>
-                  }
-                />
+              <li
+                key={request.id}
+                className="rq-adrw"
+                data-layout={phone ? "stack" : "row"}
+                data-open={shown || undefined}
+                aria-label={`ADR request for ${request.subject}, ${pill.label}`}
+              >
+                <div className="rq-adrw-text">
+                  <p className="rq-adrw-summary">{summary}</p>
+                  <p className="rq-adrw-meta">
+                    <code className="rq-adrw-subject">{request.subject}</code>
+                    <span className="rq-adrw-seq">#{request.ledger_seq}</span>
+                    <span className="rq-adrw-project">{project_name || project_slug}</span>
+                  </p>
+                  {request.error && (
+                    <span role="alert" className="pk-error">
+                      {request.error}
+                    </span>
+                  )}
+                </div>
+                <div className="rq-adrw-end">
+                  <StatusPill size="sm" tone={pill.tone} label={pill.label} />
+                  <Button
+                    variant={shown ? "ghost" : "secondary"}
+                    size={phone ? "lg" : "sm"}
+                    aria-expanded={shown}
+                    aria-label={`${shown ? "Close" : "Open"} the draft for ${request.subject}`}
+                    onClick={() => setOpen(shown ? null : request.id)}
+                  >
+                    {shown ? "Close" : "Draft"}
+                  </Button>
+                </div>
                 {shown && (
-                  <li>
+                  <div className="rq-adrw-editor">
                     <AdrDraftEditor request={request} />
-                  </li>
+                  </div>
                 )}
-              </Fragment>
+              </li>
             );
           })}
         </ul>

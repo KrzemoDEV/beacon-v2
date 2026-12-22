@@ -119,11 +119,34 @@ test("ADRs to write lists the requests with their project, state and error", asy
   });
   render(<AdrsToWrite project={null} />, { wrapper });
   expect(await screen.findByRole("heading", { name: "ADRs to write" })).toBeInTheDocument();
-  expect(screen.getByLabelText("ADR request for db/engine, awaiting draft")).toHaveTextContent(
-    "Billing · Use Postgres for everything",
-  );
+  const first = screen.getByLabelText("ADR request for db/engine, awaiting draft");
+  expect(first).toHaveTextContent("Use Postgres for everything");
+  expect(first).toHaveTextContent("#4");
+  expect(first).toHaveTextContent("Billing");
   expect(screen.getByLabelText("ADR request for api/auth, generating")).toBeInTheDocument();
   expect(screen.getByLabelText("ADR request for ui/theme, drafted")).toHaveTextContent("The model timed out");
+});
+
+test("the model picker marks an OpenRouter model, and Generate sends the one picked", async () => {
+  const fetchMock = setup(
+    {
+      "GET /api/ai/status": () =>
+        json(
+          200,
+          aiStatus({
+            models: ["orchestrator", "z-ai/glm-5.3"],
+            model_endpoints: { orchestrator: "local", "z-ai/glm-5.3": "openrouter" },
+          }),
+        ),
+      [`POST ${DRAFT}`]: () => json(202, view()),
+    },
+    view({ request: adrRequest({ state: "awaiting_draft" }), current: null }),
+  );
+  const user = await openDraft();
+  await user.click(await screen.findByRole("button", { name: /^Model/ }));
+  await user.click(await screen.findByRole("option", { name: "z-ai/glm-5.3 · OpenRouter" }));
+  await user.click(screen.getByRole("button", { name: "Generate" }));
+  await waitFor(() => expect(bodyOf(fetchMock, `POST ${DRAFT}`)).toMatchObject({ model: "z-ai/glm-5.3" }));
 });
 
 test("Save sends the edited draft with PUT", async () => {

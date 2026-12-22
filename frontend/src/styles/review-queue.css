@@ -16,6 +16,11 @@
   align-items: start;
   gap: 20px;
 }
+.rq-main {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
 .rq-section:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
@@ -214,6 +219,98 @@
 }
 .rq-card > [role="alert"] {
   grid-area: error;
+}
+
+/* --- ADRs to write ------------------------------------------------------------------------ */
+.rq-adrw-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.rq-adrw {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "text end"
+    "editor editor";
+  align-items: center;
+  gap: 10px 16px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+}
+.rq-adrw[data-layout="stack"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "text"
+    "end"
+    "editor";
+}
+.rq-adrw-text {
+  grid-area: text;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+/* The decision, in words: what the ADR is about. Two lines until the row is opened. */
+.rq-adrw-summary {
+  margin: 0;
+  font: 600 var(--text-base) / 1.4 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.rq-adrw[data-open] .rq-adrw-summary {
+  display: block;
+}
+.rq-adrw-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0;
+  font: 400 var(--text-xs) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+  min-width: 0;
+}
+.rq-adrw-subject {
+  /* Plain mono text: the shared `code` rule would draw a box around it. */
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 500 12px / 1.4 var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.rq-adrw-seq {
+  font: 400 12px / 1.4 var(--font-mono);
+}
+.rq-adrw-project::before {
+  content: "·";
+  margin-right: 8px;
+}
+.rq-adrw-end {
+  grid-area: end;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rq-adrw[data-layout="stack"] .rq-adrw-end {
+  justify-content: space-between;
+}
+.rq-adrw-editor {
+  grid-area: editor;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-line);
 }
 
 /* --- ADR preview (the popover or sheet) --------------------------------------------------- */

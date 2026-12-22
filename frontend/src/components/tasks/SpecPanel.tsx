@@ -47,13 +47,15 @@ import {
   StepsIcon,
 } from "./icons";
 import { SpecEditForm } from "./SpecEditForm";
+import { modelOptions, remoteModels } from "../modelOptions";
 
 /** What the panel needs to know about the model that writes specs. */
 export type SpecAi =
-  | Pick<
+  | (Pick<
       AiStatus,
       "configured" | "reachable" | "spec_models" | "default_model" | "spec_model"
-    >
+    > &
+      Partial<Pick<AiStatus, "model_endpoints">>)
   | undefined;
 
 type Props = {
@@ -151,7 +153,7 @@ export function SpecPanel(props: Props) {
       label="Model"
       value={model}
       onChange={setChosen}
-      options={models.map((m) => ({ value: m, label: m }))}
+      options={modelOptions(models, remoteModels(ai?.model_endpoints))}
       block={phone}
     />
   );

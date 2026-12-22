@@ -1,5 +1,6 @@
 import type { AiStatus } from "../../api/chat";
 import { ChevronDownIcon } from "../icons";
+import { remoteModels } from "../modelOptions";
 import { ChoiceGroup, ChoiceRow, ResponsiveOverlay } from "../ui";
 import { ModelIcon } from "./chatIcons";
 
@@ -29,11 +30,7 @@ export function ModelPicker({
 }) {
   if (ai.models.length < 2) return null;
   const shown = value ?? ai.default_model ?? "";
-  const remote = new Set(
-    Object.entries(ai.model_endpoints)
-      .filter(([, endpoint]) => endpoint === "openrouter")
-      .map(([model]) => model),
-  );
+  const remote = remoteModels(ai.model_endpoints);
   const note = remote.has(shown)
     ? "remote"
     : value === null

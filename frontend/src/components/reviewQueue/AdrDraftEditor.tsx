@@ -7,6 +7,7 @@ import { useAdrDraft, useRefreshKb } from "../../kb";
 import { useIsMobile } from "../../useIsMobile";
 import { AlertIcon, RefreshIcon } from "../icons";
 import { kbRefusal } from "../knowledge/useKbActions";
+import { modelOptions, remoteModels } from "../modelOptions";
 import { Button, Callout, Select, Skeleton, Switch, TextArea, TextField } from "../ui";
 
 /** What a refused draft action tells the operator, by the server's code; anything else is the KB's own wording. */
@@ -149,7 +150,7 @@ export function AdrDraftEditor({ request }: { request: AdrRequest }) {
               label="Model"
               value={model}
               onChange={setChosen}
-              options={models.map((m) => ({ value: m, label: m }))}
+              options={modelOptions(models, remoteModels(ai?.model_endpoints))}
               block={phone}
             />
           )}
