@@ -309,6 +309,35 @@ describe("deciding", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Accepted #9 invoices/rounding.");
   });
 
+  test("an accepted decision shows up under ADRs to write without a reload", async () => {
+    let queue = [billing];
+    let adrs: unknown[] = [];
+    routeFetch({
+      [ADRS]: () => json(200, adrs),
+      "GET /api/ledger/review": () => json(200, queue),
+      [acceptUrl(billing)]: () => {
+        queue = [];
+        adrs = [
+          {
+            request: {
+              id: 7, ledger_seq: 9, entry_id: proposal.id, subject: "invoices/rounding", state: "awaiting_draft",
+              attempts: 0, adr_number: null, kb_ref: null, generator: null, error: null,
+              created_at: "2026-12-20T10:00:00Z", done_at: null,
+            },
+            project_slug: "billing-api",
+            project_name: "Billing API",
+            summary: proposal.summary,
+          },
+        ];
+        return json(200, { ...proposal, status: "accepted" });
+      },
+    });
+    renderQueue();
+    await userEvent.click(await screen.findByRole("button", { name: "Accept invoices/rounding" }));
+    expect(await screen.findByRole("heading", { name: "ADRs to write" })).toBeInTheDocument();
+    expect(screen.getByLabelText("ADR request for invoices/rounding, awaiting draft")).toBeInTheDocument();
+  });
+
   test("Reject asks first: nothing is sent until the confirm, and Cancel returns the focus to Reject", async () => {
     const fetchMock = routeFetch({ [ADRS]: () => json(200, []), "GET /api/ledger/review": () => json(200, [retries]) });
     renderQueue();

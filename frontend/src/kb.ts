@@ -18,8 +18,11 @@ export function useAdrDraft(requestId: number) {
 /** The ADR requests the operator still has to draft or publish, across projects. */
 export const ADRS_TO_WRITE = ["awaiting_draft", "generating", "drafted"] as const;
 
+// Every list of ADR requests: an acceptance adds one, so a verdict from the panel re-reads them.
+export const adrRequestsKey = ["kb", "adr-requests"] as const;
+
 export function useAdrsToWrite() {
-  return useQuery({ queryKey: ["kb", "adr-requests", ...ADRS_TO_WRITE], queryFn: () => kbApi.adrRequests(ADRS_TO_WRITE) });
+  return useQuery({ queryKey: [...adrRequestsKey, ...ADRS_TO_WRITE], queryFn: () => kbApi.adrRequests(ADRS_TO_WRITE) });
 }
 
 export function useKbStatus() {

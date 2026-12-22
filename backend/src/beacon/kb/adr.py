@@ -101,6 +101,7 @@ async def request_adr(db: AsyncSession, project: Project, accepted: Entry) -> No
         return
     supersedes_entry_id = await _in_force_before(db, project.project_id, accepted)
     drafts = config.get_settings().ai_enabled
+    state = "awaiting_draft" if drafts else "pending"
     request_id = await db.scalar(
         insert(KbAdrRequest)
         .values(
@@ -109,7 +110,7 @@ async def request_adr(db: AsyncSession, project: Project, accepted: Entry) -> No
             entry_id=accepted.id,
             supersedes_entry_id=supersedes_entry_id,
             subject=accepted.subject,
-            state="awaiting_draft" if drafts else "pending",
+            state=state,
             generator=None if drafts else "template",
             attempts=0,
             created_at=accepted.recorded_at,
@@ -119,7 +120,14 @@ async def request_adr(db: AsyncSession, project: Project, accepted: Entry) -> No
         .on_conflict_do_nothing(index_elements=["project_id", "ledger_seq"])
         .returning(KbAdrRequest.id)
     )
-    if request_id is not None and not drafts:
+    if request_id is None:
+        return
+    # Open panels list the new request ("ADRs to write", the project's KB card): the
+    # acceptance's own ``ledger`` frame does not reach the KB queries.
+    await events.announce_adr_draft(
+        db, project_id=project.project_id, request_id=request_id, state=state
+    )
+    if not drafts:
         await enqueue(db, request_id, "first")
 
 
