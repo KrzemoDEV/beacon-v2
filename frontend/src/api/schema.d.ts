@@ -2165,7 +2165,8 @@ export interface paths {
          * Start Model Run
          * @description Queue a model review of the pull request: the review model drafts
          *     comments, the operator decides what to submit. 409 when the review model
-         *     or GitHub is off, there is no pull request, or a run is already open.
+         *     or GitHub is off, there is no pull request, or a run is already open;
+         *     422 for a model the review endpoint does not offer.
          */
         post: operations["start_model_run_api_tasks__task_id__review_model_run_post"];
         delete?: never;
@@ -2669,6 +2670,8 @@ export interface components {
         AiRoleOut: {
             /** Builtin */
             builtin: boolean;
+            /** Can Orchestrate */
+            can_orchestrate: boolean;
             /** Description */
             description: string;
             /** Effective Model */
@@ -4277,8 +4280,17 @@ export interface components {
         ModelReviewOut: {
             /** Available */
             available: boolean;
+            /** Model */
+            model: string | null;
+            /** Models */
+            models: string[];
             /** Reason */
             reason: string | null;
+        };
+        /** ModelRunIn */
+        ModelRunIn: {
+            /** Model */
+            model?: string | null;
         };
         /**
          * NoticeOutcome
@@ -9581,7 +9593,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ModelRunIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {

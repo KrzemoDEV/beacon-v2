@@ -8,11 +8,12 @@ login cookie; a machine's token is refused like no credential at all.
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
+from beacon.ai import roles
 from beacon.api.deps import CurrentUser, Db, GitHubDep, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
 from beacon.domain.reviews import (
@@ -252,6 +253,18 @@ class ModelReviewOut(BaseModel):
     available: bool
     # Why not: the words a start would be refused with (409). None when available.
     reason: str | None
+    # The model a run starts with unless another is picked: the reviewer
+    # role's. None while the review model is off.
+    model: str | None
+    # The review endpoint's models a run may be started with.
+    models: list[str]
+
+
+class ModelRunIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # One of ``ModelReviewOut.models``; left out: the reviewer role's model.
+    model: Annotated[str, Field(min_length=1, max_length=200)] | None = None
 
 
 class MergeOut(BaseModel):
@@ -327,7 +340,16 @@ async def get_review(
         comments=[CommentOut.build(c, head) for c in page.comments],
         reviews=[ReviewOut.model_validate(r) for r in page.reviews],
         runs=[RunOut.build(r, head) for r in page.runs],
-        model_review=ModelReviewOut(available=reason is None, reason=reason),
+        model_review=ModelReviewOut(
+            available=reason is None,
+            reason=reason,
+            model=(
+                await roles.model_for_role(db, settings, roles.REVIEWER)
+                if settings.review_ai_enabled
+                else None
+            ),
+            models=settings.review_model_list,
+        ),
         merge=MergeOut(available=not_mergeable is None, reason=not_mergeable),
         consult_session_id=page.consult_session_id,
     )
@@ -430,12 +452,18 @@ async def ask_session(
 
 @router.post("/{task_id}/review/model-run", status_code=status.HTTP_201_CREATED)
 async def start_model_run(
-    task_id: UrlText, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    task_id: UrlText,
+    db: Db,
+    settings: SettingsDep,
+    actor: HumanPrincipal,
+    body: ModelRunIn | None = None,
 ) -> RunOut:
     """Queue a model review of the pull request: the review model drafts
     comments, the operator decides what to submit. 409 when the review model
-    or GitHub is off, there is no pull request, or a run is already open."""
-    run: ReviewRun = await jobs.start_run(db, actor, task_id, settings=settings)
+    or GitHub is off, there is no pull request, or a run is already open;
+    422 for a model the review endpoint does not offer."""
+    model = body.model if body is not None else None
+    run: ReviewRun = await jobs.start_run(db, actor, task_id, settings=settings, model=model)
     await db.commit()
     # Just queued: not done, so nothing to judge against the head.
     return RunOut.build(run, None)

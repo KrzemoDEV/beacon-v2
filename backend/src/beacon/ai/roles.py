@@ -9,11 +9,13 @@ A role has an optional model; None means the role's default:
 * ``spec_generator`` and ``adr_writer``: the orchestrator's model;
 * ``reviewer``: ``BEACON_REVIEW_AI_MODEL``.
 
-A model chosen for a role must be one of the offered models, except the
-reviewer's: the review endpoint is a separate one whose models Beacon does not
-list. An OpenRouter model must also be allowed for the role's purpose
-(``BEACON_OPENROUTER_PURPOSES``); a default that is not (the orchestrator's
-OpenRouter model for the spec generator) falls back to ``BEACON_AI_MODEL``.
+A model chosen for a role must be one of the offered models; the reviewer's
+are those of the review endpoint (``BEACON_REVIEW_AI_MODEL``,
+``BEACON_REVIEW_AI_MODELS``), a separate one the chat never uses, so the
+reviewer cannot be the orchestrator. An OpenRouter model must also be allowed
+for the role's purpose (``BEACON_OPENROUTER_PURPOSES``); a default that is
+not (the orchestrator's OpenRouter model for the spec generator) falls back
+to ``BEACON_AI_MODEL``.
 Exactly one role is the orchestrator.
 """
 
@@ -67,7 +69,9 @@ def purpose_of(role_id: str) -> str:
 
 
 def models_for_role(settings: Settings, role_id: str) -> list[str]:
-    """The offered models ``role_id`` may choose (not the reviewer's: free)."""
+    """The offered models ``role_id`` may choose."""
+    if role_id == REVIEWER:
+        return settings.review_model_list
     return settings.models_for(purpose_of(role_id))
 
 
@@ -137,7 +141,7 @@ def usable_choice(settings: Settings, row: AiRole) -> str | None:
     if row.model is None or row.role_id in FIXED_MODEL:
         return None
     if row.role_id == REVIEWER:
-        return row.model
+        return row.model if row.model in settings.review_model_list else None
     return _offered(settings, row.model, purpose_of(row.role_id))
 
 
@@ -168,6 +172,10 @@ async def model_for_role(db: AsyncSession, settings: Settings, role_id: str) -> 
 
 def _check_model(settings: Settings, role_id: str, model: str) -> None:
     if role_id == REVIEWER:
+        on_endpoint = settings.review_model_list
+        if model not in on_endpoint:
+            listed = ", ".join(on_endpoint) or "none: the review model is off"
+            raise Unprocessable(f"{model!r} is not one of the review endpoint's models ({listed})")
         return
     if model not in settings.ai_model_list:
         offered = ", ".join(settings.ai_model_list) or "none: AI is not configured"

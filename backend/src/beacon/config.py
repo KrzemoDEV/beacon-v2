@@ -329,6 +329,9 @@ class Settings(BaseSettings):
     review_ai_base_url: str | None = None
     review_ai_api_key: SecretStr | None = None
     review_ai_model: str | None = None
+    # More models of that endpoint the operator may pick (Settings -> AI, the
+    # review page), comma-separated. Unset: only review_ai_model.
+    review_ai_models: str | None = None
     # Its context window in tokens: one changed file, its diff and the code
     # around it (the whole file, its tests, its usages) must fit with the answer.
     review_ai_context_tokens: int = Field(default=65536, ge=4096)
@@ -625,6 +628,15 @@ class Settings(BaseSettings):
     @property
     def review_ai_enabled(self) -> bool:
         return self.review_ai_base_url is not None
+
+    @property
+    def review_model_list(self) -> list[str]:
+        """The models of the review endpoint, ``review_ai_model`` first;
+        empty while the review model is off."""
+        if not self.review_ai_enabled or self.review_ai_model is None:
+            return []
+        extra = [m.strip() for m in (self.review_ai_models or "").split(",") if m.strip()]
+        return list(dict.fromkeys([self.review_ai_model, *extra]))
 
     @property
     def openrouter_enabled(self) -> bool:

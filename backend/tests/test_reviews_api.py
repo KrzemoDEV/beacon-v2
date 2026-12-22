@@ -28,6 +28,7 @@ from tests.conftest import enroll_machine
 from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, make_key_pair
 from tests.review_helpers import (
     HEAD,
+    REVIEW_MODEL,
     SLUG,
     TASK,
     add_assignment,
@@ -400,8 +401,11 @@ def model_review(client: TestClient) -> dict[str, Any]:
     return out
 
 
+AVAILABLE = {"available": True, "reason": None, "model": REVIEW_MODEL, "models": [REVIEW_MODEL]}
+
+
 def test_a_model_review_is_available_when_nothing_stands_in_the_way(modelled: TestClient) -> None:
-    assert model_review(modelled) == {"available": True, "reason": None}
+    assert model_review(modelled) == AVAILABLE
 
 
 def test_without_a_review_model_the_page_says_so_with_the_words_of_the_refusal(
@@ -428,7 +432,7 @@ def test_an_open_run_makes_a_model_review_unavailable_unless_it_was_lost(
 
     # A run without progress for hours is given up by the next start: available.
     fetch(gh, "UPDATE review_runs SET started_at = now() - interval '3 hours' RETURNING 1")
-    assert model_review(modelled) == {"available": True, "reason": None}
+    assert model_review(modelled) == AVAILABLE
 
 
 def test_a_finished_run_does_not_stand_in_the_way(modelled: TestClient, gh: Settings) -> None:

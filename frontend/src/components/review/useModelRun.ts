@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { ApiError, api, type ReviewPage } from "../../api/client";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { openRun, useRefreshReview } from "../../reviews";
 
 /** What the page needs to start a model review and to say why it cannot. */
@@ -11,6 +11,11 @@ export type ModelRunControl = {
   unavailable: string | null;
   /** A start that failed for another reason: shown where the button is. */
   error: string | null;
+  /** The model the next run is started with: the one picked, else the reviewer role's. */
+  model: string | null;
+  /** The review endpoint's models; a picker only when there are two or more. */
+  models: string[];
+  pick: (model: string) => void;
 };
 
 /**
@@ -21,8 +26,12 @@ export type ModelRunControl = {
  */
 export function useModelRun(taskId: string, page: ReviewPage): ModelRunControl {
   const refresh = useRefreshReview(taskId);
+  const [picked, setPicked] = useState<string | null>(null);
+  const { available, reason, models } = page.model_review;
+  // A pick the endpoint no longer offers falls back to the reviewer role's model.
+  const chosen = picked !== null && models.includes(picked) ? picked : null;
   const start = useMutation({
-    mutationFn: () => api.runModelReview(taskId),
+    mutationFn: () => api.runModelReview(taskId, chosen),
     onSuccess: refresh,
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) void refresh();
@@ -31,7 +40,6 @@ export function useModelRun(taskId: string, page: ReviewPage): ModelRunControl {
   const { reset } = start;
   // A refusal answers the page as it was: once the page says something else about the model
   // (read again after the refusal, or by a later frame) the page is the truth.
-  const { available, reason } = page.model_review;
   useEffect(() => reset(), [available, reason, reset]);
   const error = start.error;
   const refused = error instanceof ApiError && error.status === 409 && error.code !== "run_open";
@@ -39,7 +47,10 @@ export function useModelRun(taskId: string, page: ReviewPage): ModelRunControl {
   return {
     start: () => start.mutate(),
     pending: start.isPending,
-    unavailable: running ? null : refused ? error.message : page.model_review.available ? null : page.model_review.reason,
+    unavailable: running ? null : refused ? error.message : available ? null : reason,
     error: error && !refused && !(error instanceof ApiError && error.code === "run_open") ? error.message : null,
+    model: chosen ?? page.model_review.model,
+    models,
+    pick: setPicked,
   };
 }

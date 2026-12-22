@@ -287,12 +287,14 @@ session" with `create_task` + `assign_task`, and "stop <session>" with `stop_ses
 ## Roles: a model per job
 
 **Settings → AI** lists the jobs the AI does as roles and lets you pick the model of each:
-`orchestrator` (the chat), `summarizer` (alert one-liners, chat summaries), `spec_generator`
-(specs requested through MCP), `adr_writer` (the default model of ADR drafts) and `reviewer`
-(PR reviews). "Default" keeps the environment's
+`orchestrator` (the chat), `summarizer` (chat summaries), `alerter` (alert one-liners),
+`spec_generator` (specs requested through MCP, and the model the spec panel offers first),
+`adr_writer` (the model the ADR draft dialog offers first) and `reviewer` (model reviews of pull
+requests, and the model **Run model review** offers first). "Default" keeps the environment's
 model (`BEACON_AI_MODEL`, `BEACON_AI_FAST_MODEL`, `BEACON_REVIEW_AI_MODEL`). A chosen model must be one of the
-offered models (`BEACON_AI_MODELS`, `BEACON_OPENROUTER_MODELS`), except the reviewer's, whose endpoint
-Beacon cannot list. An OpenRouter model is offered to a role only if `BEACON_OPENROUTER_PURPOSES`
+offered models (`BEACON_AI_MODELS`, `BEACON_OPENROUTER_MODELS`); the reviewer's are those of the review
+endpoint (`BEACON_REVIEW_AI_MODEL`, `BEACON_REVIEW_AI_MODELS`), which the chat never uses, so the
+reviewer cannot be the orchestrator. An OpenRouter model is offered to a role only if `BEACON_OPENROUTER_PURPOSES`
 allows that role's purpose (`beacon.summary`, `beacon.alert`, `beacon.spec`, `beacon.adr`; the orchestrator and
 custom roles are `beacon.chat`); the spec panel's model list follows the same rule. If a model is later
 taken off the offered list, or its purpose is no longer allowed, the role falls back to its default.

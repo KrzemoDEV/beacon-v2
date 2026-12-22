@@ -372,8 +372,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  runModelReview: (taskId: string) =>
+  // Without a model: the reviewer role's.
+  runModelReview: (taskId: string, model: string | null) =>
     request<ReviewRun>(`/api/tasks/${encodeURIComponent(taskId)}/review/model-run`, {
       method: "POST",
+      body: JSON.stringify(model === null ? {} : { model }),
     }),
 };

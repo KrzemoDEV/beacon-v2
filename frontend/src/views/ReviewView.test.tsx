@@ -112,7 +112,7 @@ function page(overrides: Partial<ReviewPage> = {}): ReviewPage {
     reviews: [],
     runs: [],
     consult_session_id: "s9",
-    model_review: { available: true, reason: null },
+    model_review: { available: true, reason: null, model: "reviewer", models: ["reviewer"] },
     merge: { available: false, reason: "approve the pull request in Beacon first" },
     ...overrides,
   };
@@ -347,9 +347,28 @@ describe("the model's run", () => {
   });
 
   test("a model that is not set up says why, before a click", async () => {
-    open({}, page({ model_review: { available: false, reason: "the review model is off" } }));
+    open({}, page({ model_review: { available: false, reason: "the review model is off", model: null, models: [] } }));
     expect(await screen.findByText("Not available: the review model is off")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run model review" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("with one model there is nothing to pick, and the start leaves the model to the server", async () => {
+    const { fetchMock } = open({ "POST /api/tasks/t1/review/model-run": () => json(201, run({ status: "queued" })) });
+    await userEvent.click(await screen.findByRole("button", { name: "Run model review" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/model-run")).toEqual({}));
+    expect(screen.queryByRole("button", { name: /^Model/ })).not.toBeInTheDocument();
+  });
+
+  test("another model of the review endpoint can be picked before the start", async () => {
+    const { fetchMock } = open(
+      { "POST /api/tasks/t1/review/model-run": () => json(201, run({ status: "queued" })) },
+      page({ model_review: { available: true, reason: null, model: "reviewer", models: ["reviewer", "review-big"] } }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^Model/ }));
+    await user.click(await screen.findByRole("option", { name: "review-big" }));
+    await user.click(screen.getByRole("button", { name: "Run model review" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/tasks/t1/review/model-run")).toEqual({ model: "review-big" }));
   });
 
   test("a refused start (409) says why and keeps the button unavailable", async () => {
@@ -983,7 +1002,14 @@ describe("fixes of the wave B review", () => {
     let refused = false;
     open({
       "GET /api/tasks/t1/review": () =>
-        json(200, page({ model_review: refused ? { available: false, reason: "Merged now." } : { available: true, reason: null } })),
+        json(
+          200,
+          page({
+            model_review: refused
+              ? { available: false, reason: "Merged now.", model: "reviewer", models: ["reviewer"] }
+              : { available: true, reason: null, model: "reviewer", models: ["reviewer"] },
+          }),
+        ),
       "POST /api/tasks/t1/review/model-run": () => {
         refused = true;
         return json(409, { detail: "refused for another reason", code: "review_model_off" });

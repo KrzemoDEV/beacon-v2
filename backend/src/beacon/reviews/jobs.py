@@ -61,7 +61,7 @@ from beacon.board import tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.reviews import PrState, RunStatus
-from beacon.errors import Conflict
+from beacon.errors import Conflict, Unprocessable
 from beacon.github.client import GitHubClient, GitHubError, PrFile
 from beacon.github.client import shared as shared_github
 from beacon.github.snapshot import RepoSnapshot, snapshot
@@ -121,6 +121,8 @@ class _Target:
     guidelines: str
     # The head the run reads; step 0 pins it.
     commit_sha: str
+    # The model start_run chose; every step asks this one.
+    model: str
     # The run's plan: stored by step 0, so None only before it (and for a
     # run queued before plans were stored).
     plan: run_rows.Plan | None
@@ -140,20 +142,35 @@ class _Pull:
 
 
 async def start_run(
-    db: AsyncSession, actor: Principal, task_id: str, *, settings: Settings
+    db: AsyncSession,
+    actor: Principal,
+    task_id: str,
+    *,
+    settings: Settings,
+    model: str | None = None,
 ) -> ReviewRun:
-    """Queue a model review of the task's pull request (the caller commits).
+    """Queue a model review of the task's pull request (the caller commits),
+    by ``model``, else by the reviewer role's model.
 
     Raises:
         Conflict: the review model or GitHub is off, the task has no pull
             request, or a run of it is already queued or running.
         NotFound: no such task.
+        Unprocessable: ``model`` is not one of the review endpoint's models.
     """
     check_human(actor)
     if not settings.review_ai_enabled:
         raise Conflict(MODEL_OFF, code="review_model_off")
     if not settings.github_enabled:
         raise Conflict(GITHUB_OFF, code="github_off")
+    offered = settings.review_model_list
+    if model is not None and model not in offered:
+        raise Unprocessable(
+            f"{model!r} is not one of the review endpoint's models ({', '.join(offered)})",
+            code="unknown_model",
+        )
+    if model is None:
+        model = await roles.model_for_role(db, settings, roles.REVIEWER)
     # The task's lock makes "is one open? then add one" a single step.
     task = await tasks.lock_task(db, task_id)
     if task.pr_number is None or task.pr_head_sha is None:
@@ -170,7 +187,7 @@ async def start_run(
         pr_number=task.pr_number,
         # The job reads the head again and anchors the drafts to what it read.
         commit_sha=task.pr_head_sha,
-        model=settings.review_ai_model or "",
+        model=model or "",
         status=RunStatus.QUEUED.value,
         comment_count=0,
         units_done=0,
@@ -283,6 +300,7 @@ async def _begin(db: AsyncSession, run_id: str, step: int) -> _Target | None:
         pr_number=run.pr_number,
         guidelines=(project.review_guidelines if project else None) or "",
         commit_sha=run.commit_sha,
+        model=run.model,
         plan=run_rows.Plan.of(run),
     )
     run.status = RunStatus.RUNNING.value
@@ -323,7 +341,7 @@ async def _step(db: AsyncSession, settings: Settings, target: _Target, step: int
     else:
         plan = target.plan
     read = _Pull(files, plan, room)
-    model = shared_model(settings).using(await roles.model_for_role(db, settings, roles.REVIEWER))
+    model = shared_model(settings).using(target.model or None)
     if step < len(plan.planned):
         reviewed = await _review_file(github, model, target, read, step, tokens)
         if reviewed is None:

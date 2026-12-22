@@ -133,7 +133,11 @@ hosted one): `BEACON_REVIEW_AI_BASE_URL`, `BEACON_REVIEW_AI_MODEL`, `BEACON_REVI
 (any OpenAI-compatible endpoint), `BEACON_REVIEW_AI_CONTEXT_TOKENS` (the model's context window,
 65536 by default) and `BEACON_REVIEW_AI_ANSWER_TOKENS` (room kept for the answer, thinking included;
 12288 by default, at most a quarter of the context). **Run model review** queues it; one run per
-task at a time (also refused, with the same 409, on a merged pull request).
+task at a time (also refused, with the same 409, on a merged pull request). With more models on that
+endpoint (`BEACON_REVIEW_AI_MODELS`, comma-separated) the button comes with a model picker; the
+reviewer role's model (Settings → AI) is picked first, and a run asks the model it was started with
+on every step (`POST .../review/model-run` with `{"model": ...}`; 422 `unknown_model` for one the
+endpoint does not offer).
 
 A thinking model needs its thinking capped on the server, below `BEACON_REVIEW_AI_ANSWER_TOKENS`.
 Unbounded, it can think through the whole answer budget and stop before writing the JSON, which

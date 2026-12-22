@@ -88,8 +88,6 @@ function RoleRow({ role }: { role: AiRole }) {
   const remove = useAiRoleMutation(() => chatApi.deleteAiRole(role.role_id));
   const busy = change.isPending || remove.isPending;
   const error = change.error ?? remove.error;
-  // The reviewer's model lives on the review endpoint, which Beacon cannot list: free text.
-  const free = role.role_id === "reviewer";
   const fixed = role.fixed;
   const shown =
     change.isPending && change.variables.model !== undefined
@@ -117,12 +115,6 @@ function RoleRow({ role }: { role: AiRole }) {
           <code className="settings-row-meta">
             {role.effective_model ?? "off"} · set in the environment
           </code>
-        ) : free ? (
-          <ReviewerModel
-            role={role}
-            busy={busy}
-            onSave={(model) => change.mutate({ model })}
-          />
         ) : (
           <select
             className="settings-role-select"
@@ -144,7 +136,7 @@ function RoleRow({ role }: { role: AiRole }) {
             ))}
           </select>
         )}
-        {!role.orchestrator && !fixed && (
+        {!role.orchestrator && role.can_orchestrate && (
           <Button
             size="sm"
             disabled={busy}
@@ -176,38 +168,6 @@ function RoleRow({ role }: { role: AiRole }) {
         </p>
       )}
     </li>
-  );
-}
-
-function ReviewerModel({
-  role,
-  busy,
-  onSave,
-}: {
-  role: AiRole;
-  busy: boolean;
-  onSave: (model: string | null) => void;
-}) {
-  const [text, setText] = useState(role.model ?? "");
-  const dirty = text.trim() !== (role.model ?? "");
-  return (
-    <>
-      <input
-        className="settings-role-input"
-        aria-label={`Model for ${role.role_id}`}
-        placeholder="Default"
-        value={text}
-        disabled={busy}
-        onChange={(event) => setText(event.target.value)}
-      />
-      <Button
-        size="sm"
-        disabled={busy || !dirty}
-        onClick={() => onSave(text.trim() || null)}
-      >
-        Save
-      </Button>
-    </>
   );
 }
 

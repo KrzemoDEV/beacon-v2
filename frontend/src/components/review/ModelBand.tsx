@@ -14,7 +14,7 @@ import {
 } from "../../reviews";
 import { ago, span } from "../../sessions";
 import { AlertIcon, ChevronDownIcon, RefreshIcon, SparkleIcon } from "../icons";
-import { Button, Callout } from "../ui";
+import { Button, Callout, Select } from "../ui";
 import { FindingRow } from "./FindingRow";
 import { BodyText } from "./ReviewText";
 import type { ModelRunControl } from "./useModelRun";
@@ -69,7 +69,11 @@ function RunProgress({ run }: { run: ReviewRun }) {
   );
 }
 
-/** "Run again" and what it does; Run model review for a pull request nobody has read. */
+/**
+ * "Run again" and what it does; Run model review for a pull request nobody has read. With two or
+ * more models on the review endpoint, the model to run it with comes first (the reviewer role's
+ * is preselected).
+ */
 export function RunButton({
   run,
   again,
@@ -85,6 +89,14 @@ export function RunButton({
   const blocked = running || run.unavailable !== null;
   return (
     <>
+      {run.models.length > 1 && !blocked && (
+        <Select
+          label="Model"
+          value={run.model ?? ""}
+          onChange={run.pick}
+          options={run.models.map((m) => ({ value: m, label: m }))}
+        />
+      )}
       <Button
         variant="secondary"
         size={size}

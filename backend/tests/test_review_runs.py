@@ -198,6 +198,64 @@ def test_a_model_run_is_queued_with_its_first_step(client: TestClient, on: Setti
     ]
 
 
+BIG = "review-big"
+
+
+@pytest.fixture
+def two_models(
+    on: Settings, fake: FakeGitHub, pull: FakePull, fake_model: FakeOpenAI
+) -> Iterator[tuple[TestClient, Settings]]:
+    """A review endpoint with a second model (BEACON_REVIEW_AI_MODELS)."""
+    settings = on.model_copy(update={"review_ai_models": BIG})
+    fake_model.models.append(BIG)
+    add_task(settings, project_id=add_project(settings, GUIDELINES))
+    with panel(settings, fake) as client:
+        yield client, settings
+
+
+def test_every_step_of_a_run_asks_the_model_picked_for_it(
+    two_models: tuple[TestClient, Settings], fake_model: FakeOpenAI
+) -> None:
+    client, settings = two_models
+    response = client.post(URL, json={"model": BIG})
+    assert response.status_code == 201, response.text
+    assert response.json()["model"] == BIG
+    fake_model.script.extend([answer("app.", []), answer("Fine.", [])])
+
+    run_chain(settings)
+
+    assert [r["model"] for r in fake_model.chat_requests] == [BIG, BIG]
+    assert [row.status for row in run_rows(settings)] == ["done"]
+
+
+def test_a_run_keeps_the_reviewer_role_model_it_started_with(
+    two_models: tuple[TestClient, Settings], fake_model: FakeOpenAI
+) -> None:
+    client, settings = two_models
+    assert client.patch("/api/settings/ai-roles/reviewer", json={"model": BIG}).status_code == 200
+    assert client.get(f"/api/tasks/{TASK}/review").json()["model_review"]["model"] == BIG
+    run = start(client)
+    # Changed back while the run is queued: the run still asks the model it started with.
+    client.patch("/api/settings/ai-roles/reviewer", json={"model": None})
+    fake_model.script.extend([answer("app.", []), answer("Fine.", [])])
+
+    run_chain(settings)
+
+    assert run["model"] == BIG
+    assert [r["model"] for r in fake_model.chat_requests] == [BIG, BIG]
+
+
+def test_a_model_the_review_endpoint_does_not_offer_is_422(
+    two_models: tuple[TestClient, Settings],
+) -> None:
+    client, settings = two_models
+
+    response = client.post(URL, json={"model": "test-orchestrator"})
+
+    assert (response.status_code, response.json()["code"]) == (422, "unknown_model")
+    assert run_rows(settings) == []
+
+
 def test_a_second_run_while_one_is_open_is_409(client: TestClient, on: Settings) -> None:
     start(client)
 

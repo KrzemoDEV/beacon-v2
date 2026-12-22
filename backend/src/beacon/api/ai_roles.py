@@ -27,12 +27,15 @@ class AiRoleOut(BaseModel):
     # The model is set by the environment: the panel shows it, never edits it.
     fixed: bool
     orchestrator: bool
+    # Whether "Make orchestrator" is offered: not for a fixed role, nor for the
+    # reviewer, whose models are on the review endpoint.
+    can_orchestrate: bool
     # The operator's choice; None: the default.
     model: str | None
     # What the role runs on now (the choice, else the default); None: AI is off.
     effective_model: str | None
     # The models this role may choose: the offered ones its purpose allows
-    # (BEACON_OPENROUTER_PURPOSES); the reviewer's model is free text.
+    # (BEACON_OPENROUTER_PURPOSES); the reviewer's are the review endpoint's.
     models: list[str]
     updated_at: datetime
 
@@ -74,6 +77,7 @@ def _out(row: AiRole, settings: Settings, orchestrator: str | None) -> AiRoleOut
         builtin=row.builtin,
         fixed=row.role_id in roles.FIXED_MODEL,
         orchestrator=row.orchestrator,
+        can_orchestrate=row.role_id not in roles.FIXED_MODEL and row.role_id != roles.REVIEWER,
         model=row.model,
         effective_model=effective,
         models=roles.models_for_role(settings, row.role_id),
