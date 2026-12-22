@@ -4,8 +4,9 @@ state changes (PLAN-004 §2.9, CCR 3 of PLAN-007).
 The payload is small and holds no page content:
 ``{"event", "project_id", "path"}``. A panel re-reads what it shows.
 
-``adr_draft`` (an ADR request's draft or state changed: generating, drafted,
-failed, published) adds ``request_id`` and ``state`` (the request's state),
+``adr_draft`` (an ADR request was made by an acceptance, or its draft or state
+changed: generating, drafted, failed, published) adds ``request_id`` and
+``state`` (the request's state),
 never the draft's text.
 """
 
