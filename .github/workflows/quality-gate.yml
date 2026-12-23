@@ -1,12 +1,11 @@
 name: quality-gate
 
-# The shared KrzemoDEV quality gate (KrzemoDEV/quality-gate gate.yml; KB quality-gate-runners-tailnet-plan-2026-12):
+# The shared KrzemoDEV quality gate (KrzemoDEV/quality-gate gate.yml):
 # gitleaks, Semgrep, zizmor and the new-dependency check on every pull request, the full scans plus a CVE
 # re-scan at night with a Telegram alert when they fail. The required check is "gate / quality-gate".
 #
-# This repository is public, so the gate runs on GitHub-hosted runners: a self-hosted runner would run code
-# from forks inside the homelab. For the same reason there is no SonarQube analysis (sonar.rudna is not
-# reachable from GitHub's runners).
+# This repository is public, so the gate runs on GitHub-hosted runners (a self-hosted runner would run code
+# from forks) and without the SonarQube analysis.
 
 on:
   pull_request:
@@ -25,7 +24,7 @@ concurrency:
 
 jobs:
   gate:
-    uses: KrzemoDEV/quality-gate/.github/workflows/gate.yml@c183c14650d7fe867fc0d142518f30cf579a5a68
+    uses: KrzemoDEV/quality-gate/.github/workflows/gate.yml@e0e8928db7e4841584f84800685975db86831b47
     with:
       runs-on: '["ubuntu-latest"]'
       sonar: false
