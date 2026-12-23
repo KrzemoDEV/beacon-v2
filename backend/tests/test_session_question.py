@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from beacon import secret_scan
 from beacon.config import Settings
-from beacon.domain.question import FORM_LIMIT
+from beacon.ingest.question import FORM_LIMIT
 from tests.board_helpers import fetch
 from tests.conftest import auth_for, make_event
 

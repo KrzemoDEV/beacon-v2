@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import SYSTEM
-from beacon.domain.question import redact_stored_form
+from beacon.ingest.question import redact_stored_form
 from beacon.ingest.redaction import (
     MESSAGE_LIMIT,
     redact_capture,

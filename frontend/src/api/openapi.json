@@ -6636,7 +6636,7 @@
         "type": "object"
       },
       "OpenQuestion": {
-        "description": "The form a waiting session asks (``domain.question``). Untrusted text.",
+        "description": "The form a waiting session asks (``ingest.question``). Untrusted text.",
         "properties": {
           "blocks": {
             "items": {

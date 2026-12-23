@@ -23,9 +23,9 @@ from pydantic import (
 )
 
 from beacon import machines
-from beacon.domain.question import QuestionForm, redact_form, whole_or_none
 from beacon.domain.remotes import MAX_LENGTH
 from beacon.domain.status import SessionStatus
+from beacon.ingest.question import QuestionForm, redact_form, whole_or_none
 from beacon.ingest.redaction import (
     CAPTURE_LIMIT,
     MESSAGE_LIMIT,

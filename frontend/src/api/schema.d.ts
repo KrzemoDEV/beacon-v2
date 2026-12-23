@@ -4408,7 +4408,7 @@ export interface components {
         };
         /**
          * OpenQuestion
-         * @description The form a waiting session asks (``domain.question``). Untrusted text.
+         * @description The form a waiting session asks (``ingest.question``). Untrusted text.
          */
         OpenQuestion: {
             /** Blocks */
