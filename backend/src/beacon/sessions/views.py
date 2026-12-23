@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from beacon.board.messages import ReplyBlocked
+from beacon.domain.question import QuestionForm
 from beacon.domain.status import SessionStatus, TurnKind, WaitingFor, is_alerting, is_stale
 from beacon.ingest.redaction import LIST_MESSAGE_LIMIT, cut
 from beacon.models import AgentSession, Event
@@ -164,7 +165,15 @@ class CloseResult(BaseModel):
     action_id: str | None
 
 
+class OpenQuestion(QuestionForm):
+    """The form a waiting session asks (``domain.question``). Untrusted text."""
+
+    # The event that asked: a new question has a new id.
+    event_id: str
+
+
 class SessionDetail(SessionSummary):
+    question: OpenQuestion | None
     recent_events: list[EventSummary]
     # True totals: ``recent_events`` is only the newest few.
     event_count: int

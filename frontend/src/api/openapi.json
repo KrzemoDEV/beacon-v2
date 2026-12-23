@@ -1891,6 +1891,55 @@
         "title": "AuthState",
         "type": "object"
       },
+      "ChoiceBlock": {
+        "properties": {
+          "answer": {
+            "enum": [
+              "one",
+              "many",
+              "flag",
+              "yesno"
+            ],
+            "title": "Answer",
+            "type": "string"
+          },
+          "kind": {
+            "const": "choice",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionOption"
+            },
+            "minItems": 1,
+            "title": "Options",
+            "type": "array"
+          },
+          "other": {
+            "title": "Other",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "label",
+          "answer",
+          "other",
+          "options"
+        ],
+        "title": "ChoiceBlock",
+        "type": "object"
+      },
       "ChunkDetail": {
         "properties": {
           "chunk_no": {
@@ -4428,6 +4477,16 @@
             ],
             "title": "Project"
           },
+          "question_form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionForm"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "result": {
             "anyOf": [
               {
@@ -4511,6 +4570,40 @@
           "timestamp"
         ],
         "title": "IngestEvent",
+        "type": "object"
+      },
+      "InputBlock": {
+        "properties": {
+          "input": {
+            "title": "Input",
+            "type": "string"
+          },
+          "kind": {
+            "const": "input",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "label",
+          "input",
+          "value"
+        ],
+        "title": "InputBlock",
         "type": "object"
       },
       "Inventory": {
@@ -6542,6 +6635,47 @@
         "title": "NoticeTarget",
         "type": "object"
       },
+      "OpenQuestion": {
+        "description": "The form a waiting session asks (``domain.question``). Untrusted text.",
+        "properties": {
+          "blocks": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "choice": "#/components/schemas/ChoiceBlock",
+                  "input": "#/components/schemas/InputBlock",
+                  "text": "#/components/schemas/TextBlock"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TextBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/ChoiceBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/InputBlock"
+                }
+              ]
+            },
+            "minItems": 1,
+            "title": "Blocks",
+            "type": "array"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "blocks",
+          "event_id"
+        ],
+        "title": "OpenQuestion",
+        "type": "object"
+      },
       "PageOut": {
         "properties": {
           "body": {
@@ -7548,6 +7682,64 @@
         "title": "QuarantineOut",
         "type": "object"
       },
+      "QuestionForm": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "choice": "#/components/schemas/ChoiceBlock",
+                  "input": "#/components/schemas/InputBlock",
+                  "text": "#/components/schemas/TextBlock"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TextBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/ChoiceBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/InputBlock"
+                }
+              ]
+            },
+            "minItems": 1,
+            "title": "Blocks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "blocks"
+        ],
+        "title": "QuestionForm",
+        "type": "object"
+      },
+      "QuestionOption": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "selected": {
+            "title": "Selected",
+            "type": "boolean"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label",
+          "selected"
+        ],
+        "title": "QuestionOption",
+        "type": "object"
+      },
       "Reason": {
         "properties": {
           "reason": {
@@ -8342,6 +8534,16 @@
             ],
             "title": "Project Id"
           },
+          "question": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenQuestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "recent_events": {
             "items": {
               "$ref": "#/components/schemas/EventSummary"
@@ -8441,6 +8643,7 @@
           "reply_blocked",
           "archived_at",
           "archived_by",
+          "question",
           "recent_events",
           "event_count",
           "turn_count",
@@ -10585,6 +10788,30 @@
           "by_status"
         ],
         "title": "TasksOut",
+        "type": "object"
+      },
+      "TextBlock": {
+        "properties": {
+          "kind": {
+            "const": "text",
+            "title": "Kind",
+            "type": "string"
+          },
+          "pre": {
+            "title": "Pre",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text",
+          "pre"
+        ],
+        "title": "TextBlock",
         "type": "object"
       },
       "TextPart": {

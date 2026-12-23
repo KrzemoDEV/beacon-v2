@@ -282,6 +282,7 @@ async def _insert_event(
             hook_event_name=event.hook_event_name,
             status=new_status,
             message=event.message,
+            question_form=event.question_form.model_dump() if event.question_form else None,
             permission_mode=event.permission_mode,
             event_at=event.timestamp,
             received_at=now,

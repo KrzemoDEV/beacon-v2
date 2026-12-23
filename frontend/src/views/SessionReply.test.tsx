@@ -86,6 +86,94 @@ function posts(fetchMock: FetchStub, path: string) {
 const box = () => screen.findByRole("textbox", { name: "Your reply" });
 const sendButton = () => screen.getByRole("button", { name: "Send reply" });
 
+const option = (value: string, label: string, selected = false) => ({ value, label, selected });
+const question: SessionDetail["question"] = {
+  event_id: "e-ask",
+  blocks: [
+    { kind: "text", text: "Two things before the ADR.", pre: false },
+    { kind: "choice", name: "openapi", label: "Keep the command?", answer: "one", other: true, options: [option("keep", "Keep it", true), option("drop", "Drop it")] },
+    { kind: "choice", name: "parts", label: "Parts", answer: "many", other: false, options: [option("ci", "CI"), option("tf", "Terraform")] },
+    { kind: "choice", name: "urgent", label: "urgent", answer: "flag", other: false, options: [option("on", "Urgent")] },
+    { kind: "choice", name: "fix", label: "Fix the badge?", answer: "yesno", other: false, options: [option("true", "Fix"), option("false", "Ignore")] },
+    { kind: "input", name: "days", label: "Days", input: "number", value: "30" },
+    { kind: "input", name: "why", label: "Why?", input: "textarea", value: "" },
+  ],
+};
+const asking = { tool: "omp", waiting_for: "input", question } as const;
+
+const sentAnswers = (fetchMock: FetchStub) =>
+  posts(fetchMock, "/api/sessions/s1/messages").map(([, init]) => {
+    const { text } = JSON.parse(String(init?.body)) as { text: string };
+    return JSON.parse(text.replace(/^User answers:\n/, "")) as unknown;
+  });
+
+test("a question is shown as its controls, preselected as omp had them, and the choices go as the reply", async () => {
+  const { fetchMock } = serve({ status: "waiting", detail: asking });
+  const user = userEvent.setup();
+  renderWithProviders("/sessions/s1");
+
+  const store = await screen.findByRole("group", { name: "Keep the command?" });
+  // The question is in the wide column, above the turns.
+  const turns = screen.getByRole("region", { name: "Activity" });
+  expect(store.compareDocumentPosition(turns) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(store.closest("section")?.parentElement).toBe(turns.parentElement);
+  expect(screen.getByText("Two things before the ADR.")).toBeInTheDocument();
+  expect(within(store).getByRole("radio", { name: "Keep it" })).toBeChecked();
+
+  await user.click(within(store).getByRole("radio", { name: "Drop it" }));
+  await user.click(screen.getByRole("checkbox", { name: "Terraform" }));
+  await user.click(screen.getByRole("checkbox", { name: "CI" }));
+  await user.click(screen.getByRole("radio", { name: "Ignore" }));
+  await user.type(screen.getByRole("textbox", { name: "Why?" }), "simpler");
+  await user.click(screen.getByRole("button", { name: "Send answer" }));
+
+  expect(await screen.findByText("Answer queued. The session gets it within seconds.")).toBeInTheDocument();
+  expect(sentAnswers(fetchMock)).toEqual([{ openapi: "drop", parts: ["ci", "tf"], fix: false, days: 30, why: "simpler" }]);
+  expect(screen.getByRole("button", { name: "Send answer" })).toBeDisabled();
+});
+
+test("typing an Other answer takes the place of the chosen option, and picking one drops the text", async () => {
+  const { fetchMock } = serve({ status: "waiting", detail: asking });
+  const user = userEvent.setup();
+  renderWithProviders("/sessions/s1");
+
+  const other = await screen.findByRole("textbox", { name: "Other: Keep the command?" });
+  await user.type(other, "move it to CI");
+  expect(screen.getByRole("radio", { name: "Keep it" })).not.toBeChecked();
+  await user.click(screen.getByRole("radio", { name: "Keep it" }));
+  expect(other).toHaveValue("");
+
+  await user.type(other, "move it to CI");
+  await user.click(screen.getByRole("button", { name: "Send answer" }));
+  expect(sentAnswers(fetchMock)).toEqual([{ openapi: "move it to CI", parts: [], days: 30 }]);
+});
+
+test("nothing chosen cannot be sent, and a session that takes no reply has its question switched off", async () => {
+  const blank: SessionDetail["question"] = { event_id: "e", blocks: [question!.blocks[2]] };
+  serve({ status: "waiting", detail: { ...asking, question: blank } });
+  const view = renderWithProviders("/sessions/s1");
+  expect(await screen.findByRole("button", { name: "Send answer" })).toBeDisabled();
+  view.unmount();
+
+  serve({ status: "waiting", detail: { ...asking, can_reply: false, reply_blocked: "directives_off" } });
+  renderWithProviders("/sessions/s1");
+  const radio = await screen.findByRole("radio", { name: "Keep it" });
+  expect(radio).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Send answer" })).toBeDisabled();
+  // The reason is where the answer would be given, not only by the reply field.
+  const card = radio.closest("section")!;
+  expect(card).toHaveTextContent("Replies to sessions are switched off in this Beacon.");
+  expect(card).toHaveTextContent("Answer in the terminal on");
+  expect(card).not.toHaveTextContent("Your answer closes the question");
+});
+
+test("a question stays answerable when the session has gone quiet on its form", async () => {
+  serve({ status: "waiting", detail: { ...asking, stale: true } });
+  renderWithProviders("/sessions/s1");
+
+  expect(await screen.findByRole("button", { name: "Send answer" })).toBeEnabled();
+});
+
 test("the card has a labelled box, a disabled Send while empty and says nothing was sent yet", async () => {
   serve();
   renderWithProviders("/sessions/s1");

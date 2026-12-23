@@ -107,6 +107,8 @@ class Event(Base):
     hook_event_name: Mapped[str | None] = mapped_column(Text)
     status: Mapped[SessionStatus] = mapped_column(session_status)
     message: Mapped[str | None] = mapped_column(Text)
+    # The `ask` form a Notification waits on, as data (``domain.question``), redacted.
+    question_form: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     permission_mode: Mapped[str | None] = mapped_column(Text)
     event_at: Mapped[datetime] = mapped_column(Timestamp)
     received_at: Mapped[datetime] = mapped_column(Timestamp)

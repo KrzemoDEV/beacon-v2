@@ -634,17 +634,27 @@
   gap: 20px;
   align-items: start;
 }
+.sess-detail-main,
 .sess-detail-side {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 20px;
   min-width: 0;
 }
+.sess-detail-main {
+  align-content: start;
+}
 @media (max-width: 1180px) {
   .sess-detail-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  /* What to do first goes above the history. */
+  /* What to do first goes above the history: a question, then the side column. */
+  .sess-detail-main {
+    display: contents;
+  }
+  .sess-detail-main > .ui-callout {
+    order: -2;
+  }
   .sess-detail-side {
     order: -1;
   }
@@ -663,6 +673,82 @@
   margin: 8px 0 0;
   color: var(--color-ink-muted);
   font: 400 var(--text-sm) / 1.45 var(--font-sans);
+}
+
+/* --- Question ------------------------------------------------------------------------------ */
+/* An `ask` form inside the callout: the machine's text in the body weight, options as rows. */
+.sess-question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 12px;
+  max-width: 80ch;
+  font-weight: 400;
+}
+.sess-question fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sess-question .sess-question-blocks {
+  justify-self: stretch;
+  gap: 12px;
+}
+.sess-question p,
+.sess-question pre {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.sess-question pre {
+  overflow-x: auto;
+  white-space: pre;
+  font: 400 var(--text-sm) / 1.45 var(--font-mono);
+}
+.sess-question legend,
+.sess-question-input > span {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--color-ink);
+  font: 600 var(--text-md) / 1.45 var(--font-sans);
+  white-space: pre-wrap;
+}
+.sess-question-input {
+  display: grid;
+}
+.sess-question-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-ground);
+  box-shadow: inset 0 0 0 1px var(--color-control);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.sess-question-option > input {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--color-accent);
+}
+.sess-question-option:has(input:checked) {
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+.sess-question-option:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.sess-question-sent {
+  color: var(--color-ink-muted);
+  font-size: var(--text-sm);
+}
+.sess-question-sent:empty {
+  position: absolute;
 }
 
 /* --- Task ---------------------------------------------------------------------------------- */
