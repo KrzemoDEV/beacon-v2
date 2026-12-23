@@ -376,6 +376,7 @@ export function llmCall(overrides: Partial<LlmCall> = {}): LlmCall {
     prompt_tokens: 1200,
     completion_tokens: 85,
     total_tokens: 1285,
+    cost_usd: null,
     caller: "beacon.chat",
     route: "/v1/chat/completions",
     content_captured: true,

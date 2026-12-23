@@ -424,6 +424,7 @@ function CallHead() {
       <span>Time</span>
       <span>Model · caller</span>
       <span>Tokens in → out</span>
+      <span>Cost</span>
       <span>Duration</span>
     </div>
   );

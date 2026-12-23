@@ -327,7 +327,7 @@ describe("the tiles", () => {
 
 test("a row shows status, model, caller and route, tokens, finish reason and duration", async () => {
   routeCalls([
-    llmCall({ span_id: spanId(1), model: "orchestrator", status: "ok" }),
+    llmCall({ span_id: spanId(1), model: "orchestrator", status: "ok", cost_usd: 0.0021 }),
     llmCall({
       span_id: spanId(2),
       model: "embedder",
@@ -352,6 +352,7 @@ test("a row shows status, model, caller and route, tokens, finish reason and dur
   expect(first).toHaveTextContent("orchestrator");
   expect(first).toHaveTextContent("beacon.chat · /v1/chat/completions");
   expect(first).toHaveTextContent("1,200 tokens in, 85 out");
+  expect(first).toHaveTextContent("$0.0021");
   expect(first).toHaveTextContent("stop");
   expect(first).toHaveTextContent("1.2 s");
   const time = first.querySelector("time")!;
@@ -385,7 +386,7 @@ test("what the server did not record is a dash, never 'null', and has no duratio
   const link = await screen.findByRole("link", { name: /unknown model/ });
 
   expect(link).not.toHaveTextContent("null");
-  expect(within(link).getAllByTitle("Not recorded")).toHaveLength(2);
+  expect(within(link).getAllByTitle("Not recorded")).toHaveLength(3);
   expect(link).toHaveTextContent("not recorded");
   expect(link.querySelector('[data-pace="none"]')).not.toBeNull();
 });

@@ -17,7 +17,15 @@ import {
   type StatusTone,
 } from "../../components/ui";
 import { useLlmCall } from "../../llm";
-import { formatCallTime, formatDuration, formatTokens, middleTruncate, tokensDetail, webHref } from "../../llmFormat";
+import {
+  formatCallTime,
+  formatCost,
+  formatDuration,
+  formatTokens,
+  middleTruncate,
+  tokensDetail,
+  webHref,
+} from "../../llmFormat";
 import { ago } from "../../sessions";
 import { useNow } from "../../tasks";
 import { useIsMobile } from "../../useIsMobile";
@@ -137,6 +145,7 @@ function CallBody({
           value={duration === null ? "—" : `${duration}${call.finish_reason ? ` · finish ${call.finish_reason}` : ""}`}
         />
         <FactRow label="Tokens" mono value={tokens ?? "—"} />
+        <FactRow label="Cost" mono value={formatCost(call.cost_usd) ?? "—"} />
         {call.endpoint && (
           <FactRow label="Endpoint" mono value={call.endpoint === "openrouter" ? "OpenRouter (remote)" : "local"} />
         )}

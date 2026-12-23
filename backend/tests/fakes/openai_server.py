@@ -67,6 +67,8 @@ class Reply:
     content: str | None = None
     # For a non-streamed request: "length" is an answer cut off at max_tokens.
     finish_reason: str = "stop"
+    # OpenRouter's ``usage.cost``; None: a server that sends none.
+    cost: float | None = None
 
 
 @dataclass
@@ -227,6 +229,10 @@ def _completion(body: dict[str, Any], reply: Reply) -> dict[str, Any]:
     }
 
 
+def _cost(reply: Reply) -> dict[str, float]:
+    return {} if reply.cost is None else {"cost": reply.cost}
+
+
 def _chunk(body: dict[str, Any], delta: dict[str, Any], finish: str | None = None) -> str:
     data = {
         "id": "chatcmpl-fake",
@@ -271,7 +277,7 @@ async def _chunks(
         "created": int(time.time()),
         "model": body.get("model"),
         "choices": [],
-        "usage": usage,
+        "usage": usage | _cost(reply),
     }
     yield f"data: {json.dumps(final)}\n\n"
     yield "data: [DONE]\n\n"

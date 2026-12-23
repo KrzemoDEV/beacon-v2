@@ -14,6 +14,7 @@ The functions are pure (no I/O) so they are tested with plain dicts.
 """
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -90,6 +91,8 @@ class Call:
     # The Phoenix page of the trace; filled in by the client, which knows the
     # browse address and the project id.
     url: str | None = None
+    # What the provider charged, in US dollars; None when the span says nothing.
+    cost_usd: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +146,7 @@ def parse_call(span: object) -> Call | None:
         caller=_text(attrs, *CALLER_KEYS),
         route=_text(attrs, "litellm.request.route"),
         content_captured=_has_content(attrs),
+        cost_usd=amount(attrs.get("llm.cost.total")),
     )
 
 
@@ -195,6 +199,18 @@ def _count(attrs: dict[str, Any], *keys: str) -> int | None:
         if isinstance(value, int) and value >= 0:
             return value
     return None
+
+
+def amount(value: object) -> float | None:
+    """``value`` as a sum of money: a finite number, not below zero."""
+    # bool is an int subclass: True is not a dollar.
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:  # an int too large for a float
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
 
 
 def _model_from_name(span: dict[str, Any]) -> str | None:
