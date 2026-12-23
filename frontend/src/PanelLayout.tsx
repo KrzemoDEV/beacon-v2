@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 import { Outlet, useLocation, useMatches } from "react-router";
 import { api } from "./api/client";
+import { AnswerReadyNotice } from "./components/shell/AnswerReadyNotice";
 import { AppSidebar } from "./components/shell/AppSidebar";
 import { MoreSheet } from "./components/shell/MoreSheet";
 import { PageHeader, PhoneHeader } from "./components/shell/PageHeader";
@@ -9,6 +10,7 @@ import { ReconnectingNotice } from "./components/shell/ReconnectingNotice";
 import { pageHeading, panelHandle } from "./components/shell/pageHeading";
 import { PageTitleContext } from "./components/shell/pageTitle";
 import { useHidingTabBar } from "./components/shell/tabBarVisibility";
+import { useAnswersReady } from "./components/shell/useAnswersReady";
 import { useNavBadges } from "./components/shell/useNavBadges";
 import { usePanelStream, type Connection } from "./components/shell/usePanelStream";
 import { TopbarSlotContext } from "./components/TopbarActions";
@@ -22,6 +24,8 @@ export type PanelContext = {
   connection: Connection;
   /** True while the pointer is over the board table: rows then update in place. */
   pointerOverTable: { current: boolean };
+  /** The conversations whose answer finished while they were not on screen. */
+  answersReady: readonly string[];
 };
 
 /**
@@ -33,7 +37,9 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
   // A ref, not state: the stream handler reads the current value without the
   // effect having to re-subscribe whenever the pointer moves.
   const pointerOverTable = useRef(false);
-  const { connection, reconnectingSince } = usePanelStream(onLoggedOut, pointerOverTable);
+  const { pathname } = useLocation();
+  const { ready: answersReady, onChatTurn } = useAnswersReady(pathname);
+  const { connection, reconnectingSince } = usePanelStream(onLoggedOut, pointerOverTable, onChatTurn);
 
   // The same queries as the pages read: one cache entry each, no second request. Here (not in a
   // page) so the counts and the tab title work on every page.
@@ -45,7 +51,6 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
 
   const mobile = useIsMobile();
-  const { pathname } = useLocation();
   // A page may rename itself for a state its route cannot see (usePageTitle).
   const [pageTitle, setPageTitle] = useState<string | null>(null);
   const routeHeading = pageHeading(pathname, useMatches().map((match) => panelHandle(match.handle)));
@@ -85,14 +90,15 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
     </a>
   );
 
-  const context: PanelContext = { connection, pointerOverTable };
+  const context: PanelContext = { connection, pointerOverTable, answersReady };
   const content = (
     <main className="content" id="main-content" ref={main} tabIndex={-1}>
-      {/* The live region is on the page from the start; the notice is written into it. */}
+      {/* The live region is on the page from the start; the notices are written into it. */}
       <div role="status" className="app-live">
         {connection === "reconnecting" && reconnectingSince !== null && (
           <ReconnectingNotice since={reconnectingSince} />
         )}
+        {answersReady.length > 0 && <AnswerReadyNotice ready={answersReady} />}
       </div>
       {health && health.default_partition_rows > 0 && (
         <p role="alert" className="banner">

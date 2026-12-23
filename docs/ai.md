@@ -195,10 +195,10 @@ cut, with `…`, before it is stored, streamed or echoed; the cut name matches n
 refused.
 
 `GET /api/chat/conversations/{id}` says `answering: true` while a turn is queued or running, whichever
-tab started it (also the follow-up turn after an Approve click); the panel then shows the answer as
-streaming and reads the conversation every 2 s until it is done. `turn` describes that turn, or the last
-one that ended. Every conversation carries `pending_proposals`: its proposals still `pending` and not yet
-past `expires_at`.
+tab started it (also the follow-up turn after an Approve click). `turn` describes that turn, or the last
+one that ended. Every conversation, also in the list, carries `pending_proposals` (its proposals still
+`pending` and not yet past `expires_at`) and `open_turn` (`status`, `queue_position`, `started_at` of its
+running or queued turn, else null).
 
 ### Turns outlive the tab
 
@@ -230,7 +230,8 @@ it a turn stays `queued`.
 * **How a turn ends.** `done`, `error` (the model or Beacon failed, or the turn hit a limit),
   `cancelled` (Stop) or `interrupted` (its worker went away). The last event is `done`, `error` (with a
   `kind`: `ai_failed`, `budget`, `loop_limit`, `turn_timeout`, `cancelled`, `interrupted`) or a `status`
-  of `offline` or `unconfigured`.
+  of `offline` or `unconfigured`. `turn.error_kind` repeats the `kind` of a turn that ended as `error`,
+  for as long as its events are kept (a day).
 * **A worker restart interrupts its turns and never repeats them.** Tool calls may already have had
   effects, so there is no resume: ask again. The next turn shows the model a call that was cut off
   with a note that it may or may not have run. A worker that is told to stop marks its turns itself; after
@@ -243,6 +244,13 @@ it a turn stays `queued`.
   as `error`; its history is sent nowhere.
 * **The live stream** (`GET /api/stream`) carries a `chat_turn` message (`conversation_id`, `turn_id`,
   `status`; never text) at each change of status, so a panel can tell that an answer is ready.
+* **In the panel** every turn is watched the same way, whoever started it: after a reload, or in another
+  tab, the answer is shown from its first event and goes on live. Stop (Cancel, while the turn is queued)
+  takes the place of Send; there is no confirmation. A queued turn shows its place in line, and says when
+  the worker was last seen if it is gone. A turn that was stopped, interrupted or out of time ends with a
+  quiet line in the conversation; a failure of the model is shown in red. When an answer finishes while
+  its conversation is not on screen, any page shows "Answer ready" with a link, and the list flags it
+  until it is opened. That flag lives in the tab: a reload forgets it.
 
 What does not change: nothing falls back to another model or endpoint, OpenRouter's purposes, the fences
 and size caps, and proposals that wait for a click. Providers' own asynchronous or batch APIs are not

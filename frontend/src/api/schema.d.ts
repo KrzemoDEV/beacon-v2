@@ -3169,6 +3169,7 @@ export interface components {
             messages: components["schemas"]["MessageOut"][];
             /** Model */
             model: string | null;
+            open_turn: components["schemas"]["OpenTurnOut"] | null;
             /** Pending Proposals */
             pending_proposals: number;
             /** Proposals */
@@ -3202,6 +3203,7 @@ export interface components {
             created_at: string;
             /** Model */
             model: string | null;
+            open_turn: components["schemas"]["OpenTurnOut"] | null;
             /** Pending Proposals */
             pending_proposals: number;
             /** Title */
@@ -4367,6 +4369,17 @@ export interface components {
              * @enum {string}
              */
             kind: "task" | "session" | "machine";
+        };
+        /**
+         * OpenTurnOut
+         * @description A queued or running turn as the conversation list shows it.
+         */
+        OpenTurnOut: {
+            /** Queue Position */
+            queue_position: number | null;
+            /** Started At */
+            started_at: string | null;
+            status: components["schemas"]["TurnStatus"];
         };
         /** PageOut */
         PageOut: {
@@ -5561,6 +5574,8 @@ export interface components {
             created_at: string;
             /** Error */
             error: string | null;
+            /** Error Kind */
+            error_kind: string | null;
             /** Finished At */
             finished_at: string | null;
             /** Model */

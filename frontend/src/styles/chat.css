@@ -23,6 +23,10 @@
   min-height: 32rem;
   overflow: hidden;
 }
+/* "Answer ready" above the page (about 140 px): the card gives way, so the composer stays in view. */
+.content:has(.app-answer-ready) .chat-shell {
+  height: calc(100dvh - 288px);
+}
 .chat-pane {
   display: flex;
   flex-direction: column;
@@ -349,8 +353,12 @@
 }
 /* Lines and cards line up with the text of the answers, after the avatar (28 px and its gap). */
 .chat-log > .chat-tool,
-.chat-log > .chat-card {
+.chat-log > .chat-card,
+.chat-log > .ui-callout {
   margin-left: 40px;
+}
+.chat-queued {
+  margin: 0;
 }
 .chat-earlier {
   align-self: center;
@@ -476,6 +484,15 @@
   font: 500 var(--text-sm) / 1.45 var(--font-sans);
   color: var(--color-ink-muted);
   text-align: center;
+}
+.chat-notice[data-tone="error"] {
+  --hue: var(--color-error);
+}
+.chat-notice[data-tone="working"] {
+  --hue: var(--color-working);
+}
+.chat-notice[data-tone="idle"] {
+  --hue: var(--color-idle);
 }
 .chat-notice-lamp {
   flex: none;
@@ -909,7 +926,8 @@ button.chat-tool-row:focus-visible {
 
 /* --- Phone: one screen at a time ----------------------------------------------------------- */
 @media (max-width: 860px) {
-  .chat-shell {
+  .chat-shell,
+  .content:has(.app-answer-ready) .chat-shell {
     display: block;
     height: auto;
     min-height: 0;
@@ -997,7 +1015,8 @@ button.chat-tool-row:focus-visible {
     margin: 12px 0;
   }
   .chat-log > .chat-tool,
-  .chat-log > .chat-card {
+  .chat-log > .chat-card,
+  .chat-log > .ui-callout {
     margin-left: 0;
   }
   .chat-bottom {

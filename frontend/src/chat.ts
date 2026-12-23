@@ -1,6 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "./api/client";
-import { chatApi, type ActionNotice } from "./api/chat";
+import { chatApi, type ActionNotice, type OpenTurn, type Turn } from "./api/chat";
+import { ago } from "./sessions";
 
 // Everything under ["chat"]: a `chat` or `proposal` frame from the global
 // stream ("this conversation changed") invalidates the lot.
@@ -49,16 +50,31 @@ export function useConversations() {
 }
 
 /**
- * One conversation. While the server says a turn is running (this tab's own, another tab's or
- * the follow-up after an Approve) it is read again every 2 s, as a safety net for a `chat` frame
- * that did not arrive: the answer then shows up without a reload.
+ * One conversation. A turn is watched through its own stream (`useTurn`), and a `chat` frame says
+ * when to read the conversation again. While a turn is open it is also read every 10 s, as a safety
+ * net for a frame that did not arrive.
  */
 export function useConversation(id: string | undefined) {
   return useQuery({
     queryKey: conversationKey(id ?? ""),
     queryFn: () => chatApi.conversation(id!),
     enabled: id !== undefined,
-    refetchInterval: (query) => (query.state.data?.answering ? 2000 : false),
+    refetchInterval: (query) => (query.state.data?.answering ? 10_000 : false),
+  });
+}
+
+/**
+ * Read a conversation again and wait for the answer: after a message was sent, a turn ended or was
+ * stopped. A read already on its way may be older than that, so it is dropped. Never throws: a
+ * failed read is shown by `useConversation`.
+ */
+export async function rereadConversation(queryClient: QueryClient, id: string): Promise<void> {
+  void queryClient.invalidateQueries({ queryKey: conversationsKey });
+  await queryClient.cancelQueries({ queryKey: conversationKey(id) });
+  await queryClient.prefetchQuery({
+    queryKey: conversationKey(id),
+    queryFn: () => chatApi.conversation(id),
+    staleTime: 0,
   });
 }
 
@@ -245,6 +261,48 @@ export function describeNotice(notice: ActionNotice | null): { tone: NoticeTone;
     case "expired":
       return { tone: "idle", text: `${action} expired before the machine's agent ran it.` };
   }
+}
+
+// --- Turns -------------------------------------------------------------------------------------
+
+/** "1st", "2nd", "3rd", "4th", "11th", "21st". */
+export function ordinal(n: number): string {
+  const teen = n % 100 >= 11 && n % 100 <= 13;
+  const suffix = teen ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
+  return `${n}${suffix}`;
+}
+
+/** "answering · 6 min": what happens and for how long, once that is a minute or more. */
+export function withDuration(word: string, startedAt: string | null, now: number): string {
+  if (startedAt === null || now - Date.parse(startedAt) < 60_000) return word;
+  return `${word} · ${ago(startedAt, now)}`;
+}
+
+/** The list's line for a conversation with an open turn: "running · 6 min", "queued · 1st in line". */
+export function openTurnLine(turn: OpenTurn, now: number): string {
+  if (turn.status !== "queued") return withDuration("running", turn.started_at, now);
+  return turn.queue_position === null ? "queued" : `queued · ${ordinal(turn.queue_position)} in line`;
+}
+
+/**
+ * How a turn that was cut short ended, as a quiet line under what it wrote. Null for one that
+ * finished, is open, or failed: a failure of the model is a callout, shown when it happens.
+ */
+export function turnEnding(turn: Turn): { tone: NoticeTone; text: string; at: string } | null {
+  const at = turn.finished_at ?? turn.created_at;
+  if (turn.status === "cancelled") return { tone: "idle", text: "You stopped this answer.", at };
+  if (turn.status === "interrupted") {
+    const text =
+      turn.started_at === null && turn.error
+        ? `${turn.error}.`
+        : "The worker restarted before the answer was finished. Nothing was repeated; ask again to continue.";
+    return { tone: "error", text, at };
+  }
+  if (turn.error_kind === "turn_timeout") {
+    const after = turn.started_at ? ` after ${ago(turn.started_at, Date.parse(at))}` : "";
+    return { tone: "error", text: `Stopped${after}, the longest a turn may run.`, at };
+  }
+  return null;
 }
 
 // --- Messages ----------------------------------------------------------------------------------
