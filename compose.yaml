@@ -104,7 +104,9 @@ x-logging: &default-logging
 
 services:
   db:
-    image: pgvector/pgvector:pg17
+    # The Debian release is part of the tag: the moving `pg17` changes glibc, and with it the
+    # collation version, under the data already on the volume (docs/operations.md, "Upgrade").
+    image: pgvector/pgvector:pg17-trixie
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -173,7 +175,7 @@ services:
   # Beacon's superuser; the scripts are in docker/phoenix-db-init/.
   phoenix-db-init:
     profiles: ["tracing"]
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg17-trixie
     restart: "no"
     depends_on:
       db:
