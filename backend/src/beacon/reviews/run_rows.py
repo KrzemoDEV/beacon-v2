@@ -198,6 +198,7 @@ async def complete(
             .values(state=CommentState.DISCARDED.value, updated_at=now)
             .returning(ReviewComment.comment_id)
         )
+        # nosemgrep: len-all-count -- counts RETURNING rows
         repeats = len(discarded.all())
     # An edit moves ``updated_at``, so an edited draft is the operator's now
     # and stays, as do their own drafts and anything already submitted.

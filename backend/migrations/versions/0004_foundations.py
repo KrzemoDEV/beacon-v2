@@ -31,6 +31,7 @@ def _ts() -> sa.DateTime:
 
 def _in(column: str, values: tuple[str, ...]) -> sa.TextClause:
     quoted = ", ".join(f"'{v}'" for v in values)
+    # nosemgrep: avoid-sqlalchemy-text -- constants, no input
     return sa.text(f"{column} IN ({quoted})")
 
 

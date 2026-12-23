@@ -118,6 +118,7 @@ def upgrade() -> None:
         "task_specs",
         ["task_id"],
         unique=True,
+        # nosemgrep: avoid-sqlalchemy-text -- constants, no input
         postgresql_where=sa.text("task_id IS NOT NULL AND " + _in("status", OPEN)),
     )
     op.create_index("ix_task_specs_task_created", "task_specs", ["task_id", "created_at"])

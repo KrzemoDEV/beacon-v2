@@ -126,6 +126,7 @@ test.each(["ledger", "current", "review", "digest", "kb", "knowledge"])("a link 
   renderWithProviders(`/projects/demo?tab=${tab}`);
   const nav = await screen.findByRole("navigation", { name: "Project sections" });
   const label = tab === "kb" ? "KB" : tab.charAt(0).toUpperCase() + tab.slice(1);
+  // nosemgrep: detect-non-literal-regexp -- pattern built from code constants or escaped input, no ReDoS surface
   expect(within(nav).getByRole("link", { name: new RegExp(`^${label}`) })).toHaveAttribute("aria-current", "page");
   expect(within(nav).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page")).toHaveLength(1);
 });

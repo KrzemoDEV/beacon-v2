@@ -69,6 +69,7 @@ def upgrade() -> None:
             "chat_turns",
             ["conversation_id"],
             unique=True,
+            # nosemgrep: avoid-sqlalchemy-text -- constants, no input
             postgresql_where=sa.text(f"status = '{status}'"),
         )
     op.create_table(

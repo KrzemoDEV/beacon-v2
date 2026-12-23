@@ -124,6 +124,7 @@ async def _bounded_lock_waits(db: AsyncSession) -> AsyncIterator[None]:
     """Every lock taken inside waits at most ``LOCK_WAIT_SECONDS``; one not
     granted by then is a 409 ``project_busy``, not a 500. Back to the
     default (wait as long as it takes) afterwards."""
+    # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
     await db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_WAIT_SECONDS}s'"))
     try:
         yield

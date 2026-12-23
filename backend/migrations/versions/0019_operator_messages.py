@@ -38,6 +38,7 @@ NEW_KINDS = (*OLD_KINDS, "operator_message")
 def _set_kinds(values: Sequence[str]) -> None:
     allowed = ", ".join(repr(v) for v in values)
     op.execute("ALTER TABLE directives DROP CONSTRAINT ck_directives_kind")
+    # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
     op.execute(
         f"ALTER TABLE directives ADD CONSTRAINT ck_directives_kind CHECK (kind IN ({allowed}))"
     )

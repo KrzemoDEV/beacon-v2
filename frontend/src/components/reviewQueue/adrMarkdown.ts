@@ -72,6 +72,7 @@ export function toMarkdown(content: AdrText): string {
 
 /** `- <label>: text` → text when the label matches (any case), else null. */
 function labelled(text: string, label: string): string | null {
+  // nosemgrep: detect-non-literal-regexp -- pattern built from code constants or escaped input, no ReDoS surface
   const match = new RegExp(`^${label}:\\s*(.*)$`, "i").exec(text);
   return match ? match[1].trim() : null;
 }

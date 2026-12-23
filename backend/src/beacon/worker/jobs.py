@@ -155,6 +155,7 @@ async def _update_owned(
 ) -> bool:
     """Apply ``changes`` (a constant SQL fragment) if the claim still holds."""
     updated = await db.scalar(
+        # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
         text(f"UPDATE jobs SET {changes} WHERE {_OWNED} RETURNING id"),
         {**values, "id": job.id, "attempts": job.attempts},
     )

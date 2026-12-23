@@ -132,6 +132,7 @@ def private_dir(run_dir: Path, create: bool) -> bool:
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         return False
     if info.st_mode & 0o077:
+        # nosemgrep: insecure-file-permissions -- tightens to owner-only 0o700
         os.chmod(run_dir, 0o700)
     return True
 

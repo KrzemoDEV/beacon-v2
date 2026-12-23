@@ -294,6 +294,7 @@ describe("Unassigned repositories", () => {
   async function addTo(repo: string, projectName: string) {
     await userEvent.click(await screen.findByRole("button", { name: `Add to project: ${repo}` }));
     const overlay = within(await screen.findByRole("dialog", { name: "Add to project" }));
+    // nosemgrep: detect-non-literal-regexp -- pattern built from code constants or escaped input, no ReDoS surface
     await userEvent.click(overlay.getByRole("radio", { name: new RegExp(projectName) }));
     return overlay;
   }

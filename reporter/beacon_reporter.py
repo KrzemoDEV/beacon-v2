@@ -627,6 +627,7 @@ def _request(
         headers["Authorization"] = f"Bearer {token}"
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
+    # nosemgrep: dynamic-urllib-use-detected -- configured Beacon server URL
     with urllib.request.urlopen(
         request, timeout=REQUEST_TIMEOUT_SECONDS, context=tls_context()
     ) as response:
