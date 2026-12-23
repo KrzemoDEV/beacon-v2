@@ -17,7 +17,9 @@ per step, each queueing the next:
   pinned head) and stores the comments that survived as drafts of the
   ``reviewer_model`` author at once. The file's summary waits for the last
   step as JSON in ``ReviewRun.summary`` (``run_rows.Progress``; the API does not
-  show it while the run is open). ``units_done`` counts the steps done.
+  show it while the run is open). ``units_done`` counts the steps done. A file
+  whose answer is not the JSON asked for is noted as not reviewed and the run
+  goes on; it fails only when no file's answer could be read.
 * **The last step** consolidates (``review_model.review.consolidate``):
   discards the drafts it names as duplicates, adds comments across files,
   writes the final summary and marks the run ``done``.
@@ -67,6 +69,7 @@ from beacon.github.client import shared as shared_github
 from beacon.github.snapshot import RepoSnapshot, snapshot
 from beacon.ids import new_id
 from beacon.models import Project, ReviewRun, Task
+from beacon.review_model.answer import MALFORMED, MalformedReview
 from beacon.review_model.client import ReviewModelClient, ReviewModelError
 from beacon.review_model.client import shared as shared_model
 from beacon.review_model.context import build_unit, build_units
@@ -346,7 +349,14 @@ async def _step(db: AsyncSession, settings: Settings, target: _Target, step: int
     read = _Pull(files, plan, room)
     model = shared_model(settings).using(target.model or None)
     if step < len(plan.planned):
-        reviewed = await _review_file(github, model, target, read, step, tokens)
+        try:
+            reviewed = await _review_file(github, model, target, read, step, tokens)
+        except MalformedReview as exc:
+            path = plan.planned[step]
+            log.warning("review run %s: %s: %s", target.run_id, path, exc)
+            unread = UnitReview(path, run_rows.UNREADABLE_NOTE, [], 0)
+            await _store_file(db, target, step, unread, context_missing=False, unreadable=True)
+            return
         if reviewed is None:
             await run_rows.fail(db, target.run_id, GUIDELINES_CHANGED)
             return
@@ -406,13 +416,19 @@ async def _repository(github: GitHubClient, target: _Target) -> RepoSnapshot | N
 
 
 async def _store_file(
-    db: AsyncSession, target: _Target, step: int, reviewed: UnitReview, *, context_missing: bool
+    db: AsyncSession,
+    target: _Target,
+    step: int,
+    reviewed: UnitReview,
+    *,
+    context_missing: bool,
+    unreadable: bool = False,
 ) -> None:
     """Store one file's drafts and summary, count the step, queue the next."""
     run = await run_rows.running(db, target.run_id)
     if run is None:
         return
-    run_rows.record_file(db, run, reviewed, context_missing=context_missing)
+    run_rows.record_file(db, run, reviewed, context_missing=context_missing, unreadable=unreadable)
     # In the same transaction as the step it follows: never lost, never twice.
     await _enqueue_step(db, run.run_id, step + 1)
     await run_rows.announce(db, run.task_id)
@@ -428,10 +444,14 @@ async def _finish(
     tokens: TokenBudget,
 ) -> None:
     """The last step: the consolidation over the whole pull request."""
+    drafted = await run_rows.drafted(db, target.run_id)
+    notes = drafted.progress.files
+    if notes and all(note.unreadable for note in notes):
+        await run_rows.fail(db, target.run_id, MALFORMED)
+        return
     repository = await _repository(github, target)
     # Every file with the code around it: what a comment across files may quote.
     units, _ = await asyncio.to_thread(build_units, read.files, repository, read.room)
-    drafted = await run_rows.drafted(db, target.run_id)
     final = await consolidate(
         model,
         guidelines=target.guidelines,

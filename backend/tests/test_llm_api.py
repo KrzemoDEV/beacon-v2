@@ -302,6 +302,7 @@ def test_the_list_maps_the_spans_newest_first(llm: TestClient, fake: FakePhoenix
         "prompt_tokens": 23,
         "completion_tokens": 5,
         "total_tokens": 28,
+        "cost_usd": None,
         "caller": "192.0.2.7",
         "route": "/v1/chat/completions",
         "content_captured": True,

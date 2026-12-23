@@ -130,6 +130,33 @@ def test_a_completion_for_an_allowed_purpose_is_exported(
     assert span["attributes"]["llm.token_count.total"] == 15
 
 
+@pytest.mark.parametrize("streamed", [True, False], ids=["streamed", "completion"])
+def test_what_openrouter_charged_is_in_the_span(
+    export_settings: Settings,
+    fake_openrouter: FakeOpenAI,
+    phoenix: FakePhoenix,
+    streamed: bool,
+) -> None:
+    fake_openrouter.script.append(Reply(text="done", content="done", cost=0.00213))
+
+    async def complete(client: ai_client.AiClient) -> Any:
+        return await client.complete_text(model=REMOTE, messages=USER)
+
+    run(export_settings, (lambda client: chat(client, REMOTE)) if streamed else complete)
+
+    (span,) = posted(phoenix)
+    assert span["attributes"]["llm.cost.total"] == 0.00213
+
+
+def test_a_server_that_reports_no_cost_leaves_the_span_without_one(
+    export_settings: Settings, phoenix: FakePhoenix
+) -> None:
+    run(export_settings, lambda client: chat(client, REMOTE))
+
+    (span,) = posted(phoenix)
+    assert "llm.cost.total" not in span["attributes"]
+
+
 def test_a_failed_openrouter_call_is_an_error_span_with_our_sentence(
     export_settings: Settings, fake_openrouter: FakeOpenAI, phoenix: FakePhoenix
 ) -> None:

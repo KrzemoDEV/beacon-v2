@@ -596,6 +596,28 @@ def test_a_comment_in_a_slightly_different_spelling_is_understood(
     assert drafts_of(result) == [expected]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A real answer of an OpenRouter model: it stopped two brackets early.
+        '{"summary": "Fine.", "comments": [COMMENT',
+        '```json\n{"summary": "Fine.", "comments": [COMMENT]\n```',
+        '{"summary": "Fine.", "comments": [COMMENT]',
+    ],
+    ids=["comments-and-object-open", "object-open-in-a-fence", "object-open"],
+)
+def test_brackets_a_model_left_off_at_the_end_are_added(
+    fake: FakeOpenAI, review_settings: Settings, text: str
+) -> None:
+    valid = comment(body="A [list] and a {dict} in a body are text: ] }")
+    fake.script.append(Reply(content=text.replace("COMMENT", json.dumps(as_json(valid)))))
+
+    result = run_unit(review_settings)
+
+    assert result.summary == "Fine."
+    assert drafts_of(result) == [valid]
+
+
 def test_a_summary_without_comments_is_a_review(
     fake: FakeOpenAI, review_settings: Settings
 ) -> None:

@@ -1,7 +1,8 @@
 """The review model's answers: parsed defensively, every comment checked (pure).
 
 **The answer is untrusted.** Models wrap JSON in code fences, prose and
-thinking, so the object is looked for in the text. A comment survives only
+thinking, so the object is looked for in the text; some end it without its
+last closing brackets, which are added. A comment survives only
 when it sits on a line GitHub would accept (a line of a diff the model was
 shown, ``domain/diffs.py``: GitHub refuses a whole review over one bad line)
 and when it quotes, word for word, a line of code the model was shown
@@ -39,7 +40,9 @@ MAX_EVIDENCE_CHARS: Final = 1000
 
 # What some models write before their answer, in the answer.
 _THINKING: Final = re.compile(r"\A\s*<think>.*?</think>", re.DOTALL)
-_MALFORMED: Final = "the review model did not answer with the JSON object it was asked for"
+# A JSON string (finished or not) or a bracket: brackets inside strings are text.
+_STRING_OR_BRACKET: Final = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?|[\[\]{}]')
+MALFORMED: Final = "the review model did not answer with the JSON object it was asked for"
 
 
 class MalformedReview(ReviewModelFailed):
@@ -154,19 +157,45 @@ def parse[T: BaseModel](text: str, shape: type[T]) -> T:
         MalformedReview: no such object, or one without any key asked for.
     """
     text = _THINKING.sub("", text, count=1)
-    # From the first "{" to the last "}": a code fence or a sentence before
-    # and after the object is left out.
-    start, end = text.find("{"), text.rfind("}")
     try:
         # RecursionError: brackets nested thousands deep.
-        answer = shape.model_validate(json.loads(text[start : end + 1]))
+        answer = shape.model_validate(_json(text))
     except (ValueError, RecursionError) as exc:
         # ValueError covers broken JSON and Pydantic's ValidationError.
-        raise MalformedReview(_MALFORMED) from exc
+        raise MalformedReview(MALFORMED) from exc
     if not answer.model_fields_set:
         # An object, but with none of the keys asked for.
-        raise MalformedReview(_MALFORMED)
+        raise MalformedReview(MALFORMED)
     return answer
+
+
+def _json(text: str) -> object:
+    """The JSON from the first "{" to the last "}" of ``text``: a code fence or
+    a sentence before and after the object is left out. A model that stops
+    (``finish_reason`` "stop") right after a complete value, but before closing
+    what holds it, has its brackets closed; anything else broken stays broken."""
+    start = text.find("{")
+    try:
+        return json.loads(text[start : text.rfind("}") + 1])
+    except json.JSONDecodeError:
+        tail = text.rstrip(" \t\r\n`")
+        if start == -1 or not tail.endswith(("}", "]")):
+            raise
+        body = tail[start:]
+        return json.loads(body + _unclosed(body))
+
+
+def _unclosed(body: str) -> str:
+    """The closing brackets ``body`` lacks, innermost first."""
+    closers: list[str] = []
+    for token in _STRING_OR_BRACKET.findall(body):
+        if token == "{":
+            closers.append("}")
+        elif token == "[":
+            closers.append("]")
+        elif token in ("}", "]") and closers:
+            closers.pop()
+    return "".join(reversed(closers))
 
 
 def checked(

@@ -164,6 +164,10 @@ with an answer budget of 16384.
   the files fit together. It also gives a verdict: `merge`, `changes` or `unclear` (a missing or
   unknown word is `unclear`). The run shows it once it is done; a failed run, a run where the model
   was not called, and runs from before verdicts have none.
+- **One unreadable answer does not end the run.** The answer must be one JSON object; closing
+  brackets a model left off at the very end are added. A file whose answer still cannot be read is
+  named in the summary as not reviewed, and the verdict is then never `merge`. The run fails only
+  when no file's answer could be read, or the last step's cannot.
 - **Short steps.** The worker runs one job at a time, so a run is a chain of jobs, one per file and
   one for the summary; the panel shows "Reading file 3 of 9" and the file's name (`current_path`,
   read from the plan the first step stores). The run pins the head commit: if the

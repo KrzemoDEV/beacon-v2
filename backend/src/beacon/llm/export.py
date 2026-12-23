@@ -39,6 +39,7 @@ from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.ingest.redaction import redact_text
 from beacon.llm.phoenix import failure, project_path, refusal
+from beacon.llm.spans import amount
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +75,8 @@ class Recording:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     total_tokens: int | None = None
+    # What OpenRouter charged for the call (its ``usage.cost``: credits are dollars).
+    cost_usd: float | None = None
 
     def add_chunk(self, chunk: ChatCompletionChunk) -> None:
         """One streamed chunk (its first choice; Beacon asks for one)."""
@@ -111,6 +114,8 @@ class Recording:
         self.prompt_tokens = usage.prompt_tokens
         self.completion_tokens = usage.completion_tokens
         self.total_tokens = usage.total_tokens
+        # Not in the OpenAI schema, so the SDK keeps it among the extras.
+        self.cost_usd = amount((usage.model_extra or {}).get("cost"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +157,8 @@ def build_span(recording: Recording, outcome: Outcome) -> dict[str, Any]:
     ):
         if count is not None:
             attrs[f"llm.token_count.{name}"] = count
+    if recording.cost_usd is not None:
+        attrs["llm.cost.total"] = recording.cost_usd
     if outcome.error is not None:
         status, status_message = "ERROR", _field(outcome.error)
     elif outcome.cancelled:

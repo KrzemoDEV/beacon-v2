@@ -6,6 +6,7 @@ import {
   formatCompact,
   formatDuration,
   formatPercent,
+  formatCost,
   formatTokens,
   messageMeta,
   middleTruncate,
@@ -105,6 +106,16 @@ test("the clock reads hours and minutes in the given zone", () => {
   expect(formatClock("2026-11-27T14:31:07Z", "UTC")).toBe("14:31");
   expect(formatClock("2026-11-27T23:59:59Z", "Asia/Tokyo")).toBe("08:59");
   expect(formatClock("not a time")).toBe("not a time");
+});
+
+test.each([
+  [null, null],
+  [0, "$0"],
+  [0.0000213, "<$0.0001"],
+  [0.00213, "$0.0021"],
+  [1.5, "$1.50"],
+])("a cost of %s reads as %s", (usd, text) => {
+  expect(formatCost(usd)).toBe(text);
 });
 
 describe("the duration bar is on a log scale from 50 ms to 30 s", () => {

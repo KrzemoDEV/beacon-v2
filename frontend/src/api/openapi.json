@@ -5169,6 +5169,17 @@
             "title": "Content Captured",
             "type": "boolean"
           },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
           "duration_ms": {
             "anyOf": [
               {
@@ -5307,6 +5318,7 @@
           "prompt_tokens",
           "completion_tokens",
           "total_tokens",
+          "cost_usd",
           "caller",
           "route",
           "content_captured",
@@ -5370,6 +5382,17 @@
           "content_captured": {
             "title": "Content Captured",
             "type": "boolean"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
           },
           "duration_ms": {
             "anyOf": [
@@ -5523,6 +5546,7 @@
           "prompt_tokens",
           "completion_tokens",
           "total_tokens",
+          "cost_usd",
           "caller",
           "route",
           "content_captured",

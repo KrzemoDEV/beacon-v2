@@ -189,7 +189,7 @@ into `BEACON_PHOENIX_PROJECT`, so the calls appear in Audit → LLM calls next t
   (your proxy traces those), nor are the review model's (`BEACON_REVIEW_AI_*`).
 * **What a span holds:** the model, `llm.provider` `openrouter`, the purpose as the caller
   (`beacon.chat`, ...), the request's messages, the answer and its tool calls, why it stopped,
-  tokens, and the status: `OK`, `ERROR` with the sentence the chat showed, or `UNSET` when the reader
+  tokens, the cost OpenRouter charged (`llm.cost.total`, from the answer's `usage.cost`), and the status: `OK`, `ERROR` with the sentence the chat showed, or `UNSET` when the reader
   stopped before the answer was complete (the chat's Stop).
 * **Masked before it leaves:** every text goes through the same scanner as hook events before the
   span is built, and is cut at 32,000 characters. Unlike a proxy's spans, Phoenix never holds the
@@ -204,12 +204,18 @@ Code: `backend/src/beacon/llm/export.py`, called from `ai/client.py`.
 ## What the tab shows, and what it never shows
 
 The list is metadata only: time, the model the client asked for, the upstream model, how long it
-took, tokens in and out, why it stopped, which route and which caller sent it. Chat completions and
+took, tokens in and out, what it cost, why it stopped, which route and which caller sent it. Chat completions and
 embeddings (`/v1/embeddings`) are both listed (Phoenix's span kinds `LLM` and `EMBEDDING`); the
 proxy's own spans are not. An embedding has no finish reason, so one that did not fail counts as
 `ok`. Opening a row asks for that one call and shows the prompt and the answer as plain text,
 clipped to 8,000 characters each; text from sessions, repositories and models is data, never
 markup.
+
+**The cost** (the Cost column, US dollars) is what the trace itself says, in `llm.cost.total`:
+Beacon writes it on its OpenRouter spans. It is a dash for a call whose span has none, such as a
+proxy's call, or one traced before Beacon recorded it; old spans are not filled in. Beacon does
+not estimate it from tokens. Phoenix's own cost columns are separate: Phoenix prices tokens from
+its model price table.
 
 **The caller** is the name the client gave in the OpenAI `user` field, else the address the proxy
 recorded. Beacon names each of its own requests (`beacon.chat`, `beacon.alert`, `beacon.summary`,

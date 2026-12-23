@@ -30,6 +30,29 @@ def test_a_span_becomes_a_call() -> None:
 
 
 @pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0.00213, 0.00213),
+        (0, 0.0),
+        (None, None),
+        ("0.5", None),
+        (True, None),
+        (-1.0, None),
+        (float("nan"), None),
+        (float("inf"), None),
+        (10**400, None),
+    ],
+)
+def test_the_cost_is_what_the_span_says_and_only_a_sum_of_money(
+    value: Any, expected: float | None
+) -> None:
+    call = spans.parse_call(llm_span(1, extra={"llm.cost.total": value}))
+
+    assert call is not None
+    assert call.cost_usd == expected
+
+
+@pytest.mark.parametrize(
     ("status_code", "finish_reason", "expected"),
     [
         pytest.param("UNSET", "stop", "ok", id="stop"),

@@ -3978,6 +3978,8 @@ export interface components {
             completion_tokens: number | null;
             /** Content Captured */
             content_captured: boolean;
+            /** Cost Usd */
+            cost_usd: number | null;
             /** Duration Ms */
             duration_ms: number | null;
             /** Endpoint */
@@ -4030,6 +4032,8 @@ export interface components {
             completion_tokens: number | null;
             /** Content Captured */
             content_captured: boolean;
+            /** Cost Usd */
+            cost_usd: number | null;
             /** Duration Ms */
             duration_ms: number | null;
             /** Endpoint */
