@@ -3,6 +3,7 @@ import type { components } from "./schema";
 // Types generated from the backend's OpenAPI schema (`npm run api:types`).
 export type SessionSummary = components["schemas"]["SessionSummary"];
 export type SessionDetail = components["schemas"]["SessionDetail"];
+export type OpenQuestion = components["schemas"]["OpenQuestion"];
 export type SessionEvent = components["schemas"]["EventSummary"];
 export type SessionStatus = SessionSummary["status"];
 export type SessionMessage = components["schemas"]["SessionMessage"];

@@ -2973,6 +2973,27 @@ export interface components {
             /** Configured */
             configured: boolean;
         };
+        /** ChoiceBlock */
+        ChoiceBlock: {
+            /**
+             * Answer
+             * @enum {string}
+             */
+            answer: "one" | "many" | "flag" | "yesno";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "choice";
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Options */
+            options: components["schemas"]["QuestionOption"][];
+            /** Other */
+            other: boolean;
+        };
         /** ChunkDetail */
         ChunkDetail: {
             /** Chunk No */
@@ -3755,6 +3776,7 @@ export interface components {
             pid?: number | null;
             /** Project */
             project?: string | null;
+            question_form?: components["schemas"]["QuestionForm"] | null;
             /** Result */
             result?: string | null;
             /** Session Id */
@@ -3777,6 +3799,22 @@ export interface components {
             tool_name?: string | null;
             /** Transcript */
             transcript?: components["schemas"]["TranscriptTurn"][] | null;
+        };
+        /** InputBlock */
+        InputBlock: {
+            /** Input */
+            input: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "input";
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
         };
         /** Inventory */
         Inventory: {
@@ -4368,6 +4406,16 @@ export interface components {
              */
             kind: "task" | "session" | "machine";
         };
+        /**
+         * OpenQuestion
+         * @description The form a waiting session asks (``ingest.question``). Untrusted text.
+         */
+        OpenQuestion: {
+            /** Blocks */
+            blocks: (components["schemas"]["TextBlock"] | components["schemas"]["ChoiceBlock"] | components["schemas"]["InputBlock"])[];
+            /** Event Id */
+            event_id: string;
+        };
         /** PageOut */
         PageOut: {
             /** Body */
@@ -4678,6 +4726,20 @@ export interface components {
             /** Source Kind */
             source_kind: string;
         };
+        /** QuestionForm */
+        QuestionForm: {
+            /** Blocks */
+            blocks: (components["schemas"]["TextBlock"] | components["schemas"]["ChoiceBlock"] | components["schemas"]["InputBlock"])[];
+        };
+        /** QuestionOption */
+        QuestionOption: {
+            /** Label */
+            label: string;
+            /** Selected */
+            selected: boolean;
+            /** Value */
+            value: string;
+        };
         /** Reason */
         Reason: {
             /** Reason */
@@ -4913,6 +4975,7 @@ export interface components {
             project: string | null;
             /** Project Id */
             project_id: string | null;
+            question: components["schemas"]["OpenQuestion"] | null;
             /** Recent Events */
             recent_events: components["schemas"]["EventSummary"][];
             /** Reply Blocked */
@@ -5514,6 +5577,18 @@ export interface components {
             by_status: {
                 [key: string]: number;
             };
+        };
+        /** TextBlock */
+        TextBlock: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "text";
+            /** Pre */
+            pre: boolean;
+            /** Text */
+            text: string;
         };
         /** TextPart */
         TextPart: {

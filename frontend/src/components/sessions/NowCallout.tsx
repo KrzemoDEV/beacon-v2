@@ -5,6 +5,7 @@ import { messageLine, span } from "../../sessions";
 import { AlertIcon, CheckIcon, ClockIcon, LockIcon, PauseIcon } from "../icons";
 import { Button, Callout } from "../ui";
 import { ReplyIcon } from "./icons";
+import { QuestionForm } from "./QuestionForm";
 import { ReplySheet } from "./ReplySheet";
 import { AckButton } from "./SessionBits";
 
@@ -17,13 +18,47 @@ type Words = {
   extra?: ReactNode;
 };
 
-function wordsFor(s: SessionDetail, age: string): Words | null {
+function wordsFor(s: SessionDetail, age: string, mobile: boolean): Words | null {
   const line = messageLine(s);
   const text = (
     <p className="sess-now-text" data-mono={line.mono || undefined}>
       {line.text}
     </p>
   );
+  // A question comes before "not reporting": a session on a form sends nothing while it waits, and
+  // it still takes the answer.
+  if (s.status === "waiting" && s.question) {
+    return {
+      tone: "waiting",
+      icon: <PauseIcon />,
+      title: `Waiting for your answer · ${age}`,
+      body: (
+        <QuestionForm
+          key={s.question.event_id}
+          sessionId={s.session_id}
+          tool={s.tool}
+          question={s.question}
+          disabled={s.reply_blocked !== null}
+          mobile={mobile}
+        />
+      ),
+      extra: s.reply_blocked ? (
+        <>
+          Answer in the terminal on <strong>{s.machine}</strong>.
+        </>
+      ) : (
+        <>
+          Your answer closes the question in the terminal and the session goes on. It expires after an hour.
+          {s.stale && (
+            <>
+              {" "}
+              <strong>{s.machine}</strong> has not reported for {age}: if it is offline, the answer does not arrive.
+            </>
+          )}
+        </>
+      ),
+    };
+  }
   if (s.stale) {
     return {
       tone: "idle",
@@ -107,8 +142,11 @@ export function NowCallout({
 }) {
   const reasonId = useId();
   const age = span(Math.max(0, Math.round((now - Date.parse(s.last_event_received_at)) / 1000)));
-  const words = wordsFor(s, age);
+  const words = wordsFor(s, age, mobile);
   if (words === null) return null;
+  // A question has its own primary button (Send answer): Ack steps back, and why a reply is off
+  // is said here, where the answer would be given.
+  const asking = s.status === "waiting" && s.question !== null;
   const where = s.project ? `${s.machine} · ${s.project}` : s.machine;
   const reason = s.reply_blocked ? blockedReason(s.reply_blocked, s.tool) : null;
   return (
@@ -136,13 +174,13 @@ export function NowCallout({
                 )}
               </ReplySheet>
             )}
-            {s.alerting && <AckButton session={s} size={mobile ? "lg" : "md"} />}
+            {s.alerting && <AckButton session={s} variant={asking ? "ghost" : "primary"} size={mobile ? "lg" : "md"} />}
           </>
         )
       }
     >
       {words.body}
-      {mobile && reason && (
+      {(mobile || asking) && reason && (
         <p id={reasonId} className="sess-reply-blocked">
           {reason}
         </p>

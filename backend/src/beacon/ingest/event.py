@@ -18,12 +18,14 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     Field,
+    WrapValidator,
     model_validator,
 )
 
 from beacon import machines
 from beacon.domain.remotes import MAX_LENGTH
 from beacon.domain.status import SessionStatus
+from beacon.ingest.question import QuestionForm, redact_form, whole_or_none
 from beacon.ingest.redaction import (
     CAPTURE_LIMIT,
     MESSAGE_LIMIT,
@@ -146,6 +148,8 @@ class IngestEvent(BaseModel):
     tool_name: Annotated[str | None, Field(max_length=200), Exact] = None
     status: SessionStatus
     message: Message = None
+    # The `ask` form a Notification waits on (omp). Kept whole or not at all.
+    question_form: Annotated[QuestionForm | None, WrapValidator(whole_or_none)] = None
     permission_mode: Annotated[str | None, Field(max_length=64), Line] = None
     # AwareDatetime: a timestamp without a timezone is rejected instead of
     # being silently read as local time.
@@ -177,9 +181,10 @@ class IngestEvent(BaseModel):
 
 
 def redacted(event: IngestEvent) -> IngestEvent:
-    """``event`` with credential-shaped text in its message, transcript and
-    tmux capture replaced by the scanner's marker, and without its result if
-    the scanner finds anything in that or the event is not a tool's outcome.
+    """``event`` with credential-shaped text in its message, question form,
+    transcript and tmux capture replaced by the scanner's marker, without its
+    result if the scanner finds anything in that or the event is not a tool's
+    outcome, and without a question form unless it is a ``Notification``.
 
     Every input is bounded (a message of 8000 characters, at most 40 turns
     of 4000, a capture of 4000, a result of 300) and the scanner is linear,
@@ -205,6 +210,17 @@ def redacted(event: IngestEvent) -> IngestEvent:
         if event.result is not None and event.hook_event_name in RESULT_HOOKS
         else None
     )
+    question_form = (
+        redact_form(event.question_form)
+        if event.question_form is not None and event.hook_event_name == "Notification"
+        else None
+    )
     return event.model_copy(
-        update={"message": message, "transcript": transcript, "tmux": tmux, "result": result}
+        update={
+            "message": message,
+            "question_form": question_form,
+            "transcript": transcript,
+            "tmux": tmux,
+            "result": result,
+        }
     )

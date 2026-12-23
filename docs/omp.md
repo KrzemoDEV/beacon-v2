@@ -242,12 +242,23 @@ steering message attributed to the user, and the tool then ends with `Ask interr
 omp runs `before_agent_start` for the steer, so its `UserPromptSubmit` carries the reply (fenced,
 once) and the model reads it as the answer and goes on.
 
-- **What you see:** the board's message for the waiting session is `omp is waiting for your
-  answer: ` followed by the form's text (legends, paragraphs and option labels on one line, at most
-  900 characters), so you can answer from the panel. In omp, the form closes and the fixed message
+- **What you see:** the session's page shows the form itself: its text, its questions with their
+  options as choices (preselected as in omp, with "Other" where omp offers it), text fields, and
+  `<booldeck>` cards as yes/no. **Send answer** sends what you chose. The extension sends the form
+  as data (`question_form`), at most 32,000 characters of JSON. A larger form, or one with a
+  password field, is not sent: nothing is ever shown cut. The board's message is then what you have,
+  `omp is waiting for your answer: ` followed by the form's text on one line (at most 1,900
+  characters), and you answer with a free-text reply. In omp, the form closes and the fixed message
   shows as yours.
-- **What the model gets:** your reply as text, not filled-in form data; it maps the words to the
-  question itself.
+- **What the model gets:** a reply, not a filled-in form. **Send answer** writes `User answers:`
+  and the values as JSON, keyed by the controls' names, as omp's own result does; a reply you type
+  is text the model maps to the question itself.
+- **What the step shows:** omp ends an `ask` closed this way with `Ask interrupted by message`.
+  That is an answer, not a failure: the step is done, with `Question answered from the panel` (or
+  `Question closed by a message in the session` when you typed past the form in omp). A cancelled
+  form is still a failed step.
+- **What it needs:** Beacon, the reporter and the extension from the same release: run the install
+  command again after upgrading Beacon, and start a new omp session.
 - **What it leaves alone:** a form answered in the terminal first (the reply then waits for the
   turn's end as usual), and omp's tool approval prompts, which Beacon never answers.
 

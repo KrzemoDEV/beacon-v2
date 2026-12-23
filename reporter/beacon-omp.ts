@@ -152,9 +152,25 @@ export function contentText(content: unknown): string {
 
 /** The Notification message while an `ask` form waits; the form's text follows it after `: `. */
 export const ASK_MESSAGE = "omp is waiting for your answer";
-const QUESTION_LIMIT = 900;
+// The summary in the message; with its prefix it fits the reporter's limit for a notification.
+const QUESTION_LIMIT = 1900;
+// The largest `question_form` sent, as JSON (Beacon's own bound). A larger form is not sent at
+// all: a question or an option is never shown cut.
+const FORM_LIMIT = 32_000;
 
-const ENTITIES: Record<string, string> = { nbsp: " ", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", amp: "&" };
+const ENTITIES: Record<string, string> = {
+	nbsp: " ", lt: "<", gt: ">", quot: '"', apos: "'", amp: "&", ndash: "–", mdash: "—", hellip: "…",
+	laquo: "«", raquo: "»", bdquo: "„", ldquo: "“", rdquo: "”", lsquo: "‘", rsquo: "’", bull: "•",
+	middot: "·", times: "×", larr: "←", rarr: "→", le: "≤", ge: "≥",
+};
+
+function decodeEntities(text: string): string {
+	return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, name: string) => {
+		if (name[0] !== "#") return ENTITIES[name] ?? whole;
+		const code = name[1] === "x" || name[1] === "X" ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
+		return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : whole;
+	});
+}
 
 /**
  * The visible text of an `ask` form on one line (legends, paragraphs, labels), for the board. Not
@@ -162,13 +178,267 @@ const ENTITIES: Record<string, string> = { nbsp: " ", lt: "<", gt: ">", quot: '"
  * labels are the words the person sees anyway.
  */
 export function formQuestionText(html: string): string {
-	const text = html
-		.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, " ")
-		.replace(/<[^>]*>/g, " ")
-		.replace(/&(nbsp|lt|gt|quot|#39|apos|amp);/g, (_, name: string) => ENTITIES[name])
+	const text = decodeEntities(html.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, " ").replace(/<[^>]*>/g, " "))
 		.replace(/\s+/g, " ")
 		.trim();
 	return clip(text, QUESTION_LIMIT);
+}
+
+// --- The `ask` form as data -------------------------------------------------------------------
+
+export interface AskOption {
+	value: string;
+	label: string;
+	selected: boolean;
+}
+
+/**
+ * One piece of an `ask` form, in the order of the form. `answer` says what omp's own result holds
+ * for a choice: one value, a list, a lone checkbox's value, or a `<booldeck>` card's true/false.
+ */
+export type AskBlock =
+	| { kind: "text"; text: string; pre: boolean }
+	| { kind: "choice"; name: string; label: string; answer: "one" | "many" | "flag" | "yesno"; other: boolean; options: AskOption[] }
+	| { kind: "input"; name: string; label: string; input: string; value: string };
+
+type Choice = Extract<AskBlock, { kind: "choice" }>;
+
+/** The part of Bun's `HTMLRewriter` used here (omp runs extensions on Bun). */
+interface RewriterElement {
+	tagName: string;
+	getAttribute(name: string): string | null;
+	hasAttribute(name: string): boolean;
+	onEndTag(handler: () => void): void;
+}
+declare const HTMLRewriter: new () => {
+	on(selector: string, handlers: { element(element: RewriterElement): void }): InstanceType<typeof HTMLRewriter>;
+	onDocument(handlers: { text(chunk: { text: string }): void }): InstanceType<typeof HTMLRewriter>;
+	transform(input: string): string;
+};
+
+const VOID_TAGS = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/;
+const HIDDEN_TAGS = /^(?:script|style|svg|button|template)$/;
+const BLOCK_TAGS = /^(?:p|h[1-6]|li|ul|ol|table|tr|div|section|fieldset|legend|summary|details|blockquote|dl|dt|dd|caption|hr|form)$/;
+
+/** Appends source text as a browser shows it: runs of whitespace are one space. */
+function flow(text: string): string {
+	return text.replace(/[ \t\r\n\f]+/g, " ");
+}
+
+function shown(raw: string): string {
+	return decodeEntities(raw).replace(/ *\n */g, "\n").replace(/ {2,}/g, " ").trim();
+}
+
+function parseForm(html: string): AskBlock[] | undefined {
+	const blocks: AskBlock[] = [];
+	let prose = "";
+	let pre = false;
+	let hidden = 0;
+	// Only the terminal takes a password.
+	let secret = false;
+	const labels: { raw: string; bind: ((label: string) => void)[] }[] = [];
+	const byId = new Map<string, (label: string) => void>();
+	const forId = new Map<string, string>();
+	const groups = new Map<string, Choice>();
+	let select: Choice | undefined;
+	let option: { raw: string; value: string | null; selected: boolean; disabled: boolean } | undefined;
+	let area: { raw: string; block: Extract<AskBlock, { kind: "input" }> } | undefined;
+	let deck: { yes?: string; no?: string } = {};
+	let card: string | undefined;
+
+	const flush = (): void => {
+		const text = pre ? decodeEntities(prose).replace(/^\n|\s+$/g, "") : shown(prose);
+		if (text) blocks.push({ kind: "text", text, pre });
+		prose = "";
+	};
+	/** The text right before a control is its question. */
+	const takeLead = (): string => {
+		flush();
+		const last = blocks.at(-1);
+		if (last?.kind !== "text" || last.pre) return "";
+		blocks.pop();
+		return last.text;
+	};
+	const write = (text: string): void => {
+		if (hidden > 0) return;
+		if (area) area.raw += text;
+		else if (option) option.raw += flow(text);
+		else if (labels.length > 0) labels[labels.length - 1].raw += flow(text);
+		else prose += pre ? text : flow(text);
+	};
+	/** A boundary between blocks: inside a label or an option it is only a space. */
+	const boundary = (): void => {
+		if (option || labels.length > 0) write(" ");
+		else flush();
+	};
+	/** Gives a control its label: the `<label>` around it, or one that names its id. */
+	const labelled = (element: RewriterElement, bind: (label: string) => void): boolean => {
+		const around = labels.at(-1);
+		if (around) around.bind.push(bind);
+		const id = element.getAttribute("id");
+		if (id) byId.set(id, bind);
+		return around !== undefined;
+	};
+	const closeOption = (): void => {
+		if (!option || !select) return;
+		const label = shown(option.raw);
+		if (!option.disabled) {
+			const value = option.value === null ? label : decodeEntities(option.value);
+			select.options.push({ value, label: label || value, selected: option.selected });
+		}
+		option = undefined;
+	};
+
+	const control = (element: RewriterElement, tag: string): void => {
+		const name = decodeEntities(element.getAttribute("name") ?? "");
+		if (!name || card !== undefined || element.hasAttribute("disabled")) return;
+		const type = tag === "input" ? (element.getAttribute("type") ?? "text").toLowerCase() : tag;
+		if (["hidden", "submit", "button", "reset", "image"].includes(type)) return;
+		if (type === "password") {
+			secret = true;
+			return;
+		}
+		if (type === "radio" || type === "checkbox") {
+			const key = `${type}:${name}`;
+			let group = groups.get(key);
+			if (!group) {
+				group = { kind: "choice", name, label: takeLead(), answer: type === "radio" ? "one" : "flag", other: false, options: [] };
+				groups.set(key, group);
+				blocks.push(group);
+			} else if (type === "checkbox") group.answer = "many";
+			const option = { value: decodeEntities(element.getAttribute("value") ?? "on"), label: "", selected: element.hasAttribute("checked") };
+			group.options.push(option);
+			labelled(element, (label) => {
+				option.label = label;
+			});
+			return;
+		}
+		if (type === "select") {
+			const answer = element.hasAttribute("multiple") ? "many" : "one";
+			const block: Choice = { kind: "choice", name, label: "", answer, other: false, options: [] };
+			if (!labelled(element, (label) => { block.label = label; })) block.label = takeLead();
+			else flush();
+			blocks.push(block);
+			select = block;
+			element.onEndTag(() => {
+				closeOption();
+				select = undefined;
+			});
+			return;
+		}
+		const value = decodeEntities(element.getAttribute("value") ?? "");
+		const block: Extract<AskBlock, { kind: "input" }> = { kind: "input", name, label: "", input: type, value };
+		if (!labelled(element, (label) => { block.label = label; })) block.label = takeLead();
+		else flush();
+		blocks.push(block);
+		if (type === "textarea") {
+			area = { raw: "", block };
+			element.onEndTag(() => {
+				if (area) area.block.value = decodeEntities(area.raw).replace(/^\n/, "");
+				area = undefined;
+			});
+		}
+	};
+
+	new HTMLRewriter()
+		.on("*", {
+			element(element) {
+				const tag = element.tagName;
+				const end = (handler: () => void): void => {
+					if (!VOID_TAGS.test(tag)) element.onEndTag(handler);
+				};
+				if (HIDDEN_TAGS.test(tag)) {
+					hidden++;
+					end(() => hidden--);
+				} else if (hidden > 0) return;
+				else if (tag === "pre") {
+					flush();
+					pre = true;
+					end(() => {
+						flush();
+						pre = false;
+					});
+				} else if (BLOCK_TAGS.test(tag)) {
+					boundary();
+					if (tag === "li") write("• ");
+					end(boundary);
+				} else if (tag === "br") write("\n");
+				else if (tag === "td" || tag === "th") {
+					if (prose.trim()) write(" | ");
+				} else if (tag === "img") write(element.getAttribute("alt") ?? "");
+				else if (tag === "label") {
+					const label = { raw: "", bind: [] as ((label: string) => void)[] };
+					const target = element.getAttribute("for");
+					labels.push(label);
+					end(() => {
+						labels.splice(labels.indexOf(label), 1);
+						const text = shown(label.raw);
+						for (const bind of label.bind) bind(text);
+						if (target) forId.set(target, text);
+						else if (label.bind.length === 0) write(label.raw);
+					});
+				} else if (tag === "input" || tag === "select" || tag === "textarea") control(element, tag);
+				else if (tag === "option") {
+					closeOption();
+					if (select) {
+						option = {
+							raw: "",
+							value: element.getAttribute("value"),
+							selected: element.hasAttribute("selected"),
+							disabled: element.hasAttribute("disabled"),
+						};
+					}
+				} else if (tag === "booldeck") {
+					flush();
+					deck = { yes: element.getAttribute("yes") ?? undefined, no: element.getAttribute("no") ?? undefined };
+				} else if (tag === "card") {
+					flush();
+					card = decodeEntities(element.getAttribute("name") ?? "");
+					const yes = decodeEntities(element.getAttribute("yes") ?? deck.yes ?? "Yes");
+					const no = decodeEntities(element.getAttribute("no") ?? deck.no ?? "No");
+					end(() => {
+						const name = card ?? "";
+						const label = takeLead();
+						card = undefined;
+						if (!name) return;
+						const options = [
+							{ value: "true", label: yes, selected: false },
+							{ value: "false", label: no, selected: false },
+						];
+						blocks.push({ kind: "choice", name, label, answer: "yesno", other: false, options });
+					});
+				}
+			},
+		})
+		.onDocument({ text: (chunk) => write(chunk.text) })
+		.transform(html);
+	flush();
+
+	if (secret) return undefined;
+	for (const [id, label] of forId) byId.get(id)?.(label);
+	for (const block of blocks) {
+		if (block.kind === "text") continue;
+		block.label ||= block.name;
+		if (block.kind === "choice") for (const option of block.options) option.label ||= option.value;
+	}
+	// omp adds its own "Other" answer to a radio or checkbox group that offers none.
+	for (const group of groups.values()) {
+		group.other = group.options.length > 1 && !group.options.some((option) => /^other/i.test(option.label));
+	}
+	return blocks.some((block) => block.kind !== "text") ? blocks : undefined;
+}
+
+/** An `ask` form as data for the panel, or undefined: nothing to answer, or too large to send whole. */
+export function askForm(html: string): { blocks: AskBlock[] } | undefined {
+	try {
+		const blocks = parseForm(html);
+		if (!blocks) return undefined;
+		const form = { blocks };
+		return JSON.stringify(form).length <= FORM_LIMIT ? form : undefined;
+	} catch {
+		// Without the data the board still shows the message's text.
+		return undefined;
+	}
 }
 
 /** omp session files end in `_<session uuid>.jsonl`; the id of a session we no longer hold. */
@@ -359,6 +629,8 @@ interface SessionState {
 	continuationPending: boolean;
 	/** Ids of the `ask` calls whose form is open: the session waits for an answer. */
 	asking: Set<string>;
+	/** The open form is being closed by the reply from the panel (the wake-up was sent). */
+	answeredFromPanel: boolean;
 }
 
 // Bounds on what a long session accumulates.
@@ -367,6 +639,8 @@ const MAX_PENDING_INPUTS = 8;
 const MAX_ENDED = 64;
 
 const ABORT_TEXT = "[aborted]";
+/** omp's result of an `ask` form that a queued message closed: the question was answered. */
+const ASK_CLOSED_TEXT = "Ask interrupted by message";
 
 function lastAssistant(messages: unknown): Json | undefined {
 	if (!Array.isArray(messages)) return undefined;
@@ -404,6 +678,7 @@ export class Tracker {
 				stopSent: false,
 				continuationPending: false,
 				asking: new Set(),
+				answeredFromPanel: false,
 			};
 			this.sessions.set(info.sessionId, state);
 		}
@@ -423,6 +698,12 @@ export class Tracker {
 	isRunning(sessionId: string): boolean {
 		const state = this.sessions.get(sessionId);
 		return state !== undefined && (state.runActive || state.continuationPending);
+	}
+
+	/** The message that closes the open `ask` form of `sessionId` with a panel reply is being sent. */
+	wokeAsk(sessionId: string): void {
+		const state = this.sessions.get(sessionId);
+		if (state) state.answeredFromPanel = true;
 	}
 
 	/** True while an `ask` form of `sessionId` is open (between its execution start and end). */
@@ -646,10 +927,12 @@ export class Tracker {
 		if (state.stopSent) return [];
 		const html = id ? str(state.calls.get(id)?.input.html) : undefined;
 		const question = html ? formQuestionText(html) : "";
+		const form = html ? askForm(html) : undefined;
 		return [
 			this.emit("Notification", info, {
 				message: question ? `${ASK_MESSAGE}: ${question}` : ASK_MESSAGE,
 				notification_type: "elicitation_dialog",
+				...(form ? { question_form: form } : {}),
 			}),
 		];
 	}
@@ -701,7 +984,19 @@ export class Tracker {
 			if (call.nestedSeen) return [];
 			out.push(this.emit("PreToolUse", info, this.toolFields(call, id)));
 		}
-		if (event.isError === true) {
+		// A message closing an `ask` form is how it gets answered from the panel (and by typing
+		// past it in omp): an answer, not a failed tool.
+		const closed = call.ompName === "ask" && event.isError === true && contentText(event.content) === ASK_CLOSED_TEXT;
+		if (closed) {
+			out.push(
+				this.emit("PostToolUse", info, {
+					...this.toolFields(call, id),
+					tool_response: ASK_CLOSED_TEXT,
+					question_closed: state.answeredFromPanel ? "panel" : "message",
+				}),
+			);
+			state.answeredFromPanel = false;
+		} else if (event.isError === true) {
 			out.push(this.failure(info, call, id, event.content));
 		} else {
 			out.push(
@@ -1556,6 +1851,7 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 	const sendWake = (ids: string[], message: { text: string; options: Json }): void => {
 		wake.lastAt = Date.now();
 		for (const id of ids) wake.woken.add(id);
+		if (message.text === ASK_WAKE_TEXT && wake.latest) tracker.wokeAsk(wake.latest.sessionId);
 		// Bounded: a long session sees few replies, but nothing here may grow without limit.
 		while (wake.woken.size > MAX_WOKEN_IDS) wake.woken.delete(wake.woken.values().next().value as string);
 		try {

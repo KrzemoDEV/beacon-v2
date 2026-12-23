@@ -226,6 +226,12 @@ def build_message(hook_type: str, payload: dict[str, Any]) -> str | None:
 # looks like a credential, but the line does travel to the server first.
 
 RESULT_HOOKS = frozenset({"PostToolUse", "PostToolUseFailure"})
+# The line beside an `ask` step whose form a message closed (omp's `question_closed`). Beacon's
+# own words, never a tool's output, so it is sent without BEACON_TOOL_RESULTS.
+QUESTION_CLOSED = {
+    "panel": "Question answered from the panel",
+    "message": "Question closed by a message in the session",
+}
 COMMAND_TOOLS = frozenset({"Bash", "PowerShell"})
 # Beacon keeps at most this much of a result (RESULT_LIMIT in beacon/ingest/redaction.py).
 RESULT_LIMIT = 300
@@ -702,6 +708,10 @@ def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         # True when this Stop follows a Stop hook that already kept the
         # session going; Beacon uses it to avoid continuation loops.
         event["stop_hook_active"] = payload.get("stop_hook_active") is True
+    # omp's `ask` form as questions and options, so the panel can show them as
+    # controls. Beacon bounds and redacts it; the message stays the summary.
+    if hook_type == "Notification" and isinstance(payload.get("question_form"), dict):
+        event["question_form"] = payload["question_form"]
     if hook_type == "SessionStart":
         event.update(platform_fields())
     if GIT_ENABLED:
@@ -723,6 +733,9 @@ def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         result = build_result(hook_type, payload)
         if result:
             event["result"] = result
+    closed = payload.get("question_closed")
+    if hook_type == "PostToolUse" and isinstance(closed, str) and closed in QUESTION_CLOSED:
+        event["result"] = QUESTION_CLOSED[closed]
     return event
 
 
