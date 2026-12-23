@@ -428,7 +428,7 @@ async def _store_file(
     run = await run_rows.running(db, target.run_id)
     if run is None:
         return
-    run_rows.record_file(db, run, reviewed, context_missing=context_missing)
+    run_rows.record_file(db, run, reviewed, context_missing=context_missing, unreadable=unreadable)
     # In the same transaction as the step it follows: never lost, never twice.
     await _enqueue_step(db, run.run_id, step + 1)
     await run_rows.announce(db, run.task_id)

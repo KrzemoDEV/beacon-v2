@@ -261,11 +261,10 @@ def summary(final: FinalReview, progress: Progress, skipped: list[str]) -> str:
     if progress.context_missing:
         parts.append(CONTEXT_MISSING)
     if skipped:
-        named = ", ".join(skipped[:MAX_SKIPPED_NAMED])
-        more = len(skipped) - MAX_SKIPPED_NAMED
-        if more > 0:
-            named += f" and {more} more"
-        parts.append(f"Not reviewed (no readable diff or no room for it): {named}.")
+        parts.append(f"Not reviewed (no readable diff or no room for it): {_named(skipped)}.")
+    unreadable = [note.path for note in progress.files if note.unreadable]
+    if unreadable:
+        parts.append(f"Not reviewed (the model's answer could not be read): {_named(unreadable)}.")
     return "\n\n".join(parts)
 
 
