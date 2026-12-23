@@ -18,6 +18,7 @@ from beacon.ai import client as ai_client
 from beacon.config import Settings
 from beacon.github.client import GitHubClient
 from beacon.review_model import client as review_client
+from beacon.review_model.answer import MALFORMED
 from beacon.review_model.client import ReviewModelClient
 from beacon.review_model.review import TokenBudget, unit_room
 from beacon.reviews import jobs
@@ -784,6 +785,42 @@ def test_the_first_step_stores_the_plan_and_the_current_path_follows_the_steps(
     page = run_page(client)
     # Both files are read: the next step is the one over the whole pull request.
     assert (page["units_done"], page["current_path"]) == (2, None)
+
+
+def test_a_file_whose_answer_cannot_be_read_is_named_and_the_run_goes_on(
+    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
+) -> None:
+    add_util(fake, pull)
+    start(client)
+    fake_model.script.extend(
+        [
+            Reply(content="I could not review this file."),
+            answer("util.", [on_util(2, "Why shout?", "return text.upper()")]),
+            answer("Fine.", [], verdict="merge"),
+        ]
+    )
+
+    run_chain(on)
+
+    (row,) = run_rows(on)
+    assert (row.status, row.error, row.units_done, row.comment_count) == ("done", None, 3, 1)
+    # Nobody read src/app.py: the model's "merge" does not stand.
+    assert row.verdict == "unclear"
+    assert "Not reviewed (the model's answer could not be read): src/app.py." in row.summary
+
+
+def test_a_run_with_no_readable_answer_about_any_file_fails(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI
+) -> None:
+    start(client)
+    fake_model.script.append(Reply(content="I could not review this file."))
+
+    run_chain(on)
+
+    (row,) = run_rows(on)
+    assert (row.status, row.error) == ("failed", MALFORMED)
+    # The consolidation was not asked about nothing.
+    assert len(fake_model.chat_requests) == 1
 
 
 def set_guidelines(settings: Settings, text: str) -> None:

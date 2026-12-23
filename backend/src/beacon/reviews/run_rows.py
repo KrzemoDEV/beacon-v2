@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.board import tasks
 from beacon.clock import utcnow
-from beacon.domain.reviews import CommentAuthor, CommentSide, CommentState, RunStatus
+from beacon.domain.reviews import CommentAuthor, CommentSide, CommentState, RunStatus, Verdict
 from beacon.github.client import ReviewCommentIn
 from beacon.ids import new_id
 from beacon.models import ReviewComment, ReviewRun, Task
@@ -37,6 +37,10 @@ MAX_SKIPPED_NAMED: Final = 20
 CONTEXT_MISSING: Final = (
     "The repository could not be read from GitHub, so some files were reviewed from their "
     "diff alone, without the code around them."
+)
+# A file whose answer was not the JSON asked for: its note for the last step.
+UNREADABLE_NOTE: Final = (
+    "The model's answer about this file could not be read, so it was not reviewed."
 )
 
 
@@ -73,6 +77,8 @@ class FileNote(BaseModel):
     summary: str
     # Comments dropped because their quotes were not in the material.
     unverified: int = 0
+    # The model's answer about the file could not be read.
+    unreadable: bool = False
 
 
 class Progress(BaseModel):
@@ -122,13 +128,21 @@ async def announce(db: AsyncSession, task_id: str) -> None:
 
 
 def record_file(
-    db: AsyncSession, run: ReviewRun, reviewed: UnitReview, *, context_missing: bool
+    db: AsyncSession,
+    run: ReviewRun,
+    reviewed: UnitReview,
+    *,
+    context_missing: bool,
+    unreadable: bool = False,
 ) -> None:
     """One file's drafts and its note for the last step, and the step counted."""
     _add_drafts(db, run, reviewed.comments, utcnow())
     progress = Progress.of(run)
     note = FileNote(
-        path=reviewed.path, summary=reviewed.summary, unverified=reviewed.dropped_unverified
+        path=reviewed.path,
+        summary=reviewed.summary,
+        unverified=reviewed.dropped_unverified,
+        unreadable=unreadable,
     )
     progress.files.append(note)
     progress.context_missing = progress.context_missing or context_missing
@@ -225,7 +239,11 @@ async def complete(
     )
     run.comment_count = kept or 0
     run.summary = summary(final, drafted.progress, [file.path for file in skipped])
-    run.verdict = None if final.verdict is None else final.verdict.value
+    verdict = final.verdict
+    # "Merge" cannot be said of a pull request with a file nobody read.
+    if verdict is Verdict.MERGE and any(note.unreadable for note in drafted.progress.files):
+        verdict = Verdict.UNCLEAR
+    run.verdict = None if verdict is None else verdict.value
     run.unverified_count = _unverified(drafted.progress) + final.dropped_unverified
     run.repeat_count = repeats
     run.units_done += 1
@@ -249,6 +267,12 @@ def summary(final: FinalReview, progress: Progress, skipped: list[str]) -> str:
             named += f" and {more} more"
         parts.append(f"Not reviewed (no readable diff or no room for it): {named}.")
     return "\n\n".join(parts)
+
+
+def _named(paths: list[str]) -> str:
+    named = ", ".join(paths[:MAX_SKIPPED_NAMED])
+    more = len(paths) - MAX_SKIPPED_NAMED
+    return f"{named} and {more} more" if more > 0 else named
 
 
 async def fail(db: AsyncSession, run_id: str, error: str) -> None:
