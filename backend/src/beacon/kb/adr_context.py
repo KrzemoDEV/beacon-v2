@@ -258,6 +258,7 @@ async def _fetch(db: AsyncSession, where: str, params: dict[str, Any], limit: in
         "WHERE NOT t.quarantined ORDER BY t.seq DESC LIMIT :limit"
     )
     values = {**params, "vis": queries.visibilities(include_private=False), "limit": limit}
+    # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
     rows = (await db.execute(text(sql), values)).mappings().all()
     return [Entry.from_row(row) for row in rows]
 

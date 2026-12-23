@@ -527,6 +527,7 @@ test("opening a call puts it in the address, marks its row, and shows its facts 
 test("prompt and answer text is shown as typed: never as Markdown, markup or a link", async () => {
   routeOneCall(
     llmCallDetail({
+      // nosemgrep: unknown-value-with-script-tag -- test fixture asserting markup is shown as plain text
       span_id: OPEN.span_id,
       input: [
         {

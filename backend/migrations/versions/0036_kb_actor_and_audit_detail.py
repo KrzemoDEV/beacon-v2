@@ -71,8 +71,10 @@ def _set_kinds(kinds: Sequence[str]) -> None:
 
 def _without_trigger(table: str, function: str, statement: str) -> None:
     """Run ``statement`` on an append-only table with its trigger lifted."""
+    # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
     op.execute(f"DROP TRIGGER {table}_append_only ON {table}")
     op.execute(statement)
+    # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
     op.execute(
         f"""
         CREATE TRIGGER {table}_append_only
@@ -113,6 +115,7 @@ def downgrade() -> None:
         elif table in ("ledger", "ephemeral"):
             _without_trigger(table, "ledger_append_only", statement)
         else:
+            # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
             op.execute(statement)
     _set_kinds(OLD_KINDS)
     op.drop_constraint(op.f("ck_audit_detail"), "audit", type_="check")

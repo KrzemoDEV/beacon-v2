@@ -221,6 +221,7 @@ async def chunks(
         where.append("e.source_at >= :since")
         params["since"] = since
     filters = " AND ".join(where)
+    # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
     total = await db.scalar(text(f"SELECT count(*) {CHUNK_FROM} WHERE {filters}"), params)
     if before is not None:
         filters += " AND e.id < :before"
@@ -233,6 +234,7 @@ async def chunks(
         LIMIT :limit
     """
     # One row more than a page tells whether there is a next page.
+    # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
     rows = (await db.execute(text(sql), params)).all()
     shown = rows[:PAGE_SIZE]
     notes = await _quarantine_notes(db, project_id, shown)
@@ -270,6 +272,7 @@ async def chunk(db: AsyncSession, project_id: str, chunk_id: int) -> ChunkDetail
     """
     row = (
         await db.execute(
+            # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
             text(sql),
             {
                 "pid": project_id,

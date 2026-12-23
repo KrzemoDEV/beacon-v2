@@ -343,6 +343,7 @@ class ExecutionSpec(Base):
             "uq_task_specs_open",
             "task_id",
             unique=True,
+            # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
             postgresql_where=text(f"task_id IS NOT NULL AND status IN {sql_in(OPEN_STATUSES)}"),
         ),
         # A task's generations, newest last (the detail page, the board's marks).

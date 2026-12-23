@@ -247,6 +247,7 @@ async def cancel(
     if session_id is not None:
         query = query.where(Directive.session_id == session_id)
     result = await db.scalars(query.values(cancelled_at=now).returning(Directive.directive_id))
+    # nosemgrep: len-all-count -- counts RETURNING rows
     return len(result.all())
 
 

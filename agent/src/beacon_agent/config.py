@@ -87,6 +87,7 @@ class Config:
         if base.startswith("https://"):
             return "wss://" + base[len("https://") :] + "/api/agent/ws"
         if base.startswith("http://"):
+            # nosemgrep: detect-insecure-websocket -- mirrors configured http:// URL, warned
             return "ws://" + base[len("http://") :] + "/api/agent/ws"
         raise ConfigError(f"beacon_url must start with http:// or https://: {base!r}")
 

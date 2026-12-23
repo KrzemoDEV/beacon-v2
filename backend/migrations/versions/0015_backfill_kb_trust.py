@@ -25,10 +25,13 @@ KB_SOURCE = "beacon://kb"
 
 def _relabel(old: str, new: str) -> None:
     for table in TABLES:
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"DROP TRIGGER {table}_append_only ON {table}")
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(
             f"UPDATE {table} SET trust = '{new}' WHERE source = '{KB_SOURCE}' AND trust = '{old}'"
         )
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(
             f"""
             CREATE TRIGGER {table}_append_only

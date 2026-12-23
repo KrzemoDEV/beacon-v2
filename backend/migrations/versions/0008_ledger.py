@@ -309,6 +309,7 @@ def upgrade() -> None:
         """
     )
     for table in ("ledger", "ephemeral"):
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(
             f"""
             CREATE TRIGGER {table}_append_only
@@ -320,6 +321,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     for table in ("ephemeral", "ledger"):
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"DROP TRIGGER {table}_append_only ON {table}")
     op.execute("DROP FUNCTION ledger_append_only()")
     op.drop_index("uq_ledger_quarantine_live", table_name="ledger_quarantine")

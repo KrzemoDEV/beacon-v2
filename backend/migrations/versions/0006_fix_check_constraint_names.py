@@ -26,9 +26,11 @@ RENAMES = [
 
 def upgrade() -> None:
     for table, old, new in RENAMES:
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"ALTER TABLE {table} RENAME CONSTRAINT {old} TO {new}")
 
 
 def downgrade() -> None:
     for table, old, new in RENAMES:
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"ALTER TABLE {table} RENAME CONSTRAINT {new} TO {old}")

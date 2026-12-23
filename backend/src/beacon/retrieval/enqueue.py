@@ -183,6 +183,7 @@ async def ledger_entries(db: AsyncSession, since: datetime) -> list[Source]:
     # is queued: a quarantine can be lifted and the cursor never comes back, so
     # search hides it at read time instead (a retraction is for good).
     rows = await db.execute(
+        # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
         text(
             "SELECT l.id, l.project_id, p.slug, l.type, l.subject, l.summary, l.body, "
             "l.visibility, l.session_id, l.recorded_at FROM ledger l "

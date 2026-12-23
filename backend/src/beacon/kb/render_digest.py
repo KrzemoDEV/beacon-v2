@@ -220,6 +220,7 @@ async def count_private(
         f"SELECT count(*) FROM ({queries.entries_sql(where, ephemeral=False)}) t "
         f"WHERE {queries.hidden_filter(False)}"
     )
+    # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
     found = await db.scalar(text(sql), {**(params or {}), "pid": project_id, "vis": ["private"]})
     return int(found or 0)
 
