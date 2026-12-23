@@ -18,7 +18,8 @@ Every function takes the caller's session and never commits. Leases use the
 database's clock, which all processes share.
 """
 
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -180,13 +181,48 @@ async def current(db: AsyncSession, conversation_id: str) -> ChatTurn | None:
     return found
 
 
-async def queue_position(db: AsyncSession, settings: Settings, turn: ChatTurn) -> int | None:
-    """1 for the next turn of its endpoint to start; None once it has started."""
-    if turn.status != TurnStatus.QUEUED:
+async def open_turns(db: AsyncSession, conversation_ids: Collection[str]) -> dict[str, ChatTurn]:
+    """The open turn of each of these conversations, in one query: the running
+    one, else the queued one. Conversations with none are left out."""
+    if not conversation_ids:
+        return {}
+    rows = await db.scalars(
+        select(ChatTurn).where(
+            ChatTurn.conversation_id.in_(conversation_ids),
+            ChatTurn.status.in_(OPEN_TURN_STATUSES),
+        )
+    )
+    found: dict[str, ChatTurn] = {}
+    for turn in rows:
+        if turn.status == TurnStatus.RUNNING or turn.conversation_id not in found:
+            found[turn.conversation_id] = turn
+    return found
+
+
+async def queue_positions(db: AsyncSession, settings: Settings) -> dict[str, int]:
+    """The place in line of every queued turn, by turn id: 1 for the next turn
+    of its endpoint to start."""
+    ahead: Counter[EndpointName] = Counter()
+    positions: dict[str, int] = {}
+    for turn in await _queued(db):
+        endpoint = settings.endpoint_of(turn.model)
+        ahead[endpoint] += 1
+        positions[turn.turn_id] = ahead[endpoint]
+    return positions
+
+
+async def error_kind(db: AsyncSession, turn: ChatTurn) -> str | None:
+    """The ``kind`` of the ``error`` event a failed turn ended with; None for
+    another ending, and once its events have been pruned."""
+    if turn.status != TurnStatus.ERROR:
         return None
-    endpoint = settings.endpoint_of(turn.model)
-    waiting = [row for row in await _queued(db) if settings.endpoint_of(row.model) == endpoint]
-    return 1 + sum((r.created_at, r.turn_id) < (turn.created_at, turn.turn_id) for r in waiting)
+    kind: str | None = await db.scalar(
+        select(ChatTurnEvent.data["kind"].astext)
+        .where(ChatTurnEvent.turn_id == turn.turn_id, ChatTurnEvent.kind == "error")
+        .order_by(ChatTurnEvent.seq.desc())
+        .limit(1)
+    )
+    return kind
 
 
 async def events_after(

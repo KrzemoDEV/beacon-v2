@@ -11,6 +11,7 @@ import { archivedSessionsKey, sessionKey, writeSessionStats, writeSessionUpdate 
 import { retryDelayMs } from "./autoRetry";
 import { taskSpecKey, taskSpecsKey } from "../../taskSpecs";
 import { tasksKey } from "../../tasks";
+import type { ChatTurnFrame } from "./useAnswersReady";
 
 export type Connection = "connecting" | "live" | "reconnecting";
 
@@ -24,11 +25,13 @@ type StreamState = { connection: Connection; reconnectingSince: number | null };
  *
  * Frames carry ids, not content, so a frame invalidates the queries it concerns and whatever is on
  * screen re-reads them. A frame kind this code does not know is ignored, so the server can add new
- * ones. `pointerOverTable` is read by the session frames: rows then update in place.
+ * ones. `pointerOverTable` is read by the session frames: rows then update in place. `onChatTurn` hears
+ * of every chat turn that changed its status.
  */
 export function usePanelStream(
   onLoggedOut: () => void,
   pointerOverTable: RefObject<boolean>,
+  onChatTurn: (frame: ChatTurnFrame) => void,
 ): StreamState {
   const queryClient = useQueryClient();
   const [state, setState] = useState<StreamState>({ connection: "connecting", reconnectingSince: null });
@@ -99,6 +102,9 @@ export function usePanelStream(
       // changes. Ids only: re-read the chat queries.
       source.addEventListener("chat", invalidate(chatKey));
       source.addEventListener("proposal", invalidate(chatKey));
+      // A chat turn was queued, started or ended. A `chat` frame comes with it, so there is nothing
+      // to re-read here: this is how the layout learns that an answer is ready.
+      source.addEventListener("chat_turn", (event) => onChatTurn(dataOf(event) as ChatTurnFrame));
       // A reply to a session was sent, cancelled or delivered. The frame names
       // the session and the message, but a list is cheap to re-read: refresh
       // every reply list on screen.
@@ -147,7 +153,7 @@ export function usePanelStream(
       window.clearTimeout(reopening);
       source.close();
     };
-  }, [queryClient, onLoggedOut, pointerOverTable]);
+  }, [queryClient, onLoggedOut, pointerOverTable, onChatTurn]);
 
   return state;
 }

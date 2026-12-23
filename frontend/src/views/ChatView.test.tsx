@@ -1,7 +1,17 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, vi } from "vitest";
-import type { AiStatus, Conversation, ConversationDetail, Proposal } from "../api/chat";
+import {
+  detail,
+  message,
+  minutesFromNow,
+  ON,
+  openConversation,
+  proposal,
+  summary,
+  turn,
+  turnServer,
+} from "../test/chatFakes";
 import {
   FakeEventSource,
   json,
@@ -18,137 +28,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const ON: AiStatus = {
-  configured: true,
-  reachable: true,
-  detail: null,
-  checked_at: null,
-  default_model: "local-coder",
-  fast_model: "local-fast",
-  embed_model: null,
-  models: ["local-coder", "big-model"],
-  spec_models: ["local-coder", "big-model"],
-  adr_models: ["local-coder", "big-model"],
-  model_descriptions: { "local-coder": "The default", "big-model": "Strongest, slow" },
-  model_endpoints: { "local-coder": "local", "big-model": "local" },
-  endpoints: [],
-};
-
 /** A request that never answers: the view stays in its loading state. */
 const never = () => new Promise<Response>(() => {});
-
-const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
-
-function detail(overrides: Partial<ConversationDetail> = {}): ConversationDetail {
-  return {
-    conversation_id: "c1",
-    title: "What is going on",
-    model: null,
-    created_at: minutesFromNow(-30),
-    updated_at: minutesFromNow(-5),
-    archived_at: null,
-    messages: [],
-    answering: false,
-    turn: null,
-    pending_proposals: 0,
-    proposals: [],
-    ...overrides,
-  };
-}
-
-function summary(overrides: Partial<Conversation> = {}): Conversation {
-  return {
-    conversation_id: "c1",
-    title: "What is going on",
-    model: null,
-    created_at: minutesFromNow(-30),
-    updated_at: minutesFromNow(-5),
-    archived_at: null,
-    pending_proposals: 0,
-    ...overrides,
-  };
-}
-
-function message(
-  seq: number,
-  role: string,
-  content: string,
-  overrides: Partial<ConversationDetail["messages"][number]> = {},
-): ConversationDetail["messages"][number] {
-  return {
-    message_id: `m${seq}`,
-    seq,
-    role,
-    content,
-    tool_calls: null,
-    tool_call_id: null,
-    tool_name: null,
-    model: null,
-    prompt_tokens: null,
-    completion_tokens: null,
-    untrusted: false,
-    state: "complete",
-    preview: null,
-    tool_ok: null,
-    notice: null,
-    created_at: "2026-11-28T12:00:00Z",
-    ...overrides,
-  };
-}
-
-function proposal(overrides: Partial<Proposal> = {}): Proposal {
-  return {
-    proposal_id: "p1",
-    conversation_id: "c1",
-    message_id: "m2",
-    tool_call_id: "call_1",
-    action: "stop_session",
-    payload: { session_id: "s1" },
-    policy: "confirm",
-    status: "pending",
-    read_untrusted: true,
-    decided_by_kind: null,
-    decided_at: null,
-    executed_at: null,
-    expires_at: minutesFromNow(50),
-    result: null,
-    error: null,
-    created_at: minutesFromNow(-10),
-    asks_for: null,
-    ...overrides,
-  };
-}
-
-/** An SSE body the test feeds frame by frame. */
-function controlledStream() {
-  const encoder = new TextEncoder();
-  let controller!: ReadableStreamDefaultController<Uint8Array>;
-  const body = new ReadableStream<Uint8Array>({
-    start(c) {
-      controller = c;
-    },
-  });
-  return {
-    body,
-    send(event: string, data: unknown) {
-      controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
-    },
-    close: () => controller.close(),
-  };
-}
-
-/** An open conversation c1 whose stored copy is `stored`, plus extra routes. */
-function openConversation(
-  stored: ConversationDetail,
-  routes: Record<string, () => Response | Promise<Response>> = {},
-) {
-  return routeFetch({
-    "GET /api/ai/status": () => json(200, ON),
-    "GET /api/chat/conversations": () => json(200, [summary()]),
-    "GET /api/chat/conversations/c1": () => json(200, stored),
-    ...routes,
-  });
-}
 
 function messagePosts(fetchMock: { mock: { calls: [string, RequestInit?][] } }) {
   return fetchMock.mock.calls.filter(
@@ -391,13 +272,12 @@ test("with one model there is nothing to choose", async () => {
 });
 
 test("a model chosen before the first message is the one the conversation starts with", async () => {
-  const stream = controlledStream();
+  const server = turnServer();
   const fetchMock = routeFetch({
     "GET /api/ai/status": () => json(200, ON),
     "GET /api/chat/conversations": () => json(200, []),
     "POST /api/chat/conversations": () => json(201, summary()),
-    "GET /api/chat/conversations/c1": () => json(200, detail()),
-    "POST /api/chat/conversations/c1/messages": () => new Response(stream.body, { status: 200 }),
+    ...server.routes,
   });
   renderWithProviders("/chat/new");
   await userEvent.click(await screen.findByRole("button", { name: /Model: local-coder/ }));
@@ -408,7 +288,6 @@ test("a model chosen before the first message is the one the conversation starts
     ([url, init]) => url === "/api/chat/conversations" && init?.method === "POST",
   );
   expect(JSON.parse(String(create?.[1]?.body))).toEqual({ title: "hello", model: "big-model" });
-  stream.close();
 });
 
 // --- Offline ---------------------------------------------------------------------
@@ -460,14 +339,13 @@ test("Check again that still gets no answer says so", async () => {
 // --- A turn ----------------------------------------------------------------------
 
 test("an answer streams in, with its tool line, then the stored messages replace it", async () => {
-  const stream = controlledStream();
-  let stored = detail();
+  const server = turnServer();
+  const { stream } = server;
   const fetchMock = routeFetch({
     "GET /api/ai/status": () => json(200, ON),
     "GET /api/chat/conversations": () => json(200, []),
     "POST /api/chat/conversations": () => json(201, summary()),
-    "GET /api/chat/conversations/c1": () => json(200, stored),
-    "POST /api/chat/conversations/c1/messages": () => new Response(stream.body, { status: 200 }),
+    ...server.routes,
   });
   const { router } = renderWithProviders("/chat/new");
   const box = await screen.findByRole("textbox", { name: "Message" });
@@ -488,13 +366,13 @@ test("an answer streams in, with its tool line, then the stored messages replace
   stream.send("delta", { text: "Two sessions " });
   // Visible while the answer is still streaming, marked as such.
   const partial = await within(log).findByText(/Two sessions/);
-  expect(within(log).getByText("streaming")).toBeInTheDocument();
+  expect(within(log).getByText("answering")).toBeInTheDocument();
   // Busy until complete: a screen reader reads the answer once, not word by word.
   expect(partial.closest("[aria-busy]")).toHaveAttribute("aria-busy", "true");
   stream.send("delta", { text: "are live." });
   expect(await within(log).findByText("Two sessions are live.")).toBeInTheDocument();
 
-  stored = detail({
+  server.finish({
     messages: [
       message(1, "user", "What is going on?"),
       message(2, "assistant", "Two sessions are live.", {
@@ -504,9 +382,7 @@ test("an answer streams in, with its tool line, then the stored messages replace
       }),
     ],
   });
-  stream.send("done", { message_id: "m2", model: "local-coder", usage: {} });
-  stream.close();
-  await waitFor(() => expect(within(log).queryByText("streaming")).not.toBeInTheDocument());
+  await waitFor(() => expect(within(log).queryByText("answering")).not.toBeInTheDocument());
   expect(await within(log).findByText("local-coder")).toBeInTheDocument();
   expect(within(log).getByText("4.2k in / 162 out")).toBeInTheDocument();
   expect(within(log).getByText("Two sessions are live.").closest("[aria-busy]")).toBeNull();
@@ -516,20 +392,18 @@ test("an answer streams in, with its tool line, then the stored messages replace
 });
 
 test("one turn at a time: while it answers nothing more is sent", async () => {
-  const stream = controlledStream();
-  const fetchMock = openConversation(detail(), {
-    "POST /api/chat/conversations/c1/messages": () => new Response(stream.body, { status: 200 }),
-  });
+  const server = turnServer();
+  const fetchMock = openConversation(detail(), server.routes);
   renderWithProviders("/chat/c1");
   const box = await screen.findByRole("textbox", { name: "Message" });
   await userEvent.type(box, "first{Enter}");
-  const answering = await screen.findByRole("button", { name: "Answering…" });
-  expect(answering).toHaveAttribute("aria-busy", "true");
+  expect(await screen.findByRole("button", { name: "Stop" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
   await userEvent.type(box, "second{Enter}");
   expect(messagePosts(fetchMock)).toHaveLength(1);
   // The draft waits for the turn to end.
   expect(box).toHaveValue("second");
-  stream.close();
+  server.finish();
   expect(await screen.findByRole("button", { name: "Send" })).toBeEnabled();
 });
 
@@ -562,27 +436,24 @@ test("Enter sends nothing while the AI status is still unknown", async () => {
 });
 
 test("a slow model shows that it is loading", async () => {
-  const stream = controlledStream();
-  openConversation(detail(), {
-    "POST /api/chat/conversations/c1/messages": () => new Response(stream.body, { status: 200 }),
-  });
+  const server = turnServer();
+  openConversation(detail(), server.routes);
   renderWithProviders("/chat/c1");
   await userEvent.type(await screen.findByRole("textbox", { name: "Message" }), "hi{Enter}");
   expect(await screen.findByText("thinking…")).toBeInTheDocument();
-  stream.send("status", { state: "loading_model", detail: null });
+  server.stream.send("status", { state: "loading_model", detail: null });
   expect(await screen.findByText("loading model…")).toBeInTheDocument();
-  stream.close();
 });
 
 test("a model that goes offline mid-turn says so and the status is asked again", async () => {
-  const stream = controlledStream();
-  const fetchMock = openConversation(detail(), {
-    "POST /api/chat/conversations/c1/messages": () => new Response(stream.body, { status: 200 }),
-  });
+  const server = turnServer();
+  const fetchMock = openConversation(detail(), server.routes);
   renderWithProviders("/chat/c1");
   await userEvent.type(await screen.findByRole("textbox", { name: "Message" }), "hi{Enter}");
-  stream.send("status", { state: "offline", detail: "HTTP 503: model host is down" });
-  stream.close();
+  server.finish({ turn: turn({ status: "error", error: "HTTP 503: model host is down" }) }, [
+    "status",
+    { state: "offline", detail: "HTTP 503: model host is down" },
+  ]);
   expect(await screen.findByText(/does not answer: HTTP 503: model host is down/)).toBeInTheDocument();
   expect(fetchMock.mock.calls.map(([url]) => url)).toContain("/api/ai/status?fresh=true");
 });
@@ -610,29 +481,7 @@ test("an answer cut short says so", async () => {
   );
   renderWithProviders("/chat/c1");
   expect(await screen.findByText("Because the")).toBeInTheDocument();
-  expect(screen.getByText("interrupted")).toBeInTheDocument();
-});
-
-test("a turn this tab did not start shows as streaming, and its answer arrives with the stream's frame", async () => {
-  let stored = detail({ answering: true, messages: [message(1, "user", "ack s1")] });
-  const fetchMock = openConversation(stored, {
-    "GET /api/chat/conversations/c1": () => json(200, stored),
-  });
-  renderWithProviders("/chat/c1");
-  expect(await screen.findByText("writing the answer…")).toBeInTheDocument();
-  expect(screen.getByText("streaming").closest("[aria-busy]")).toHaveAttribute("aria-busy", "true");
-  // One turn at a time, whoever started it.
-  expect(screen.getByRole("button", { name: "Answering…" })).toBeInTheDocument();
-
-  stored = detail({
-    answering: false,
-    messages: [message(1, "user", "ack s1"), message(2, "assistant", "Done.", { model: "local-coder" })],
-  });
-  FakeEventSource.latest().emit("chat", { type: "chat", conversation_id: "c1" });
-  expect(await screen.findByText("Done.")).toBeInTheDocument();
-  expect(screen.queryByText("writing the answer…")).not.toBeInTheDocument();
-  expect(await screen.findByRole("button", { name: "Send" })).toBeInTheDocument();
-  expect(messagePosts(fetchMock)).toHaveLength(0);
+  expect(screen.getByText("incomplete")).toBeInTheDocument();
 });
 
 // --- Tool lines and session text -------------------------------------------------
@@ -1027,16 +876,14 @@ test("the Send button is outlined while there is nothing to send and yellow with
 });
 
 test("a proposal streamed during a turn shows at once", async () => {
-  const stream = controlledStream();
-  openConversation(detail(), {
-    "POST /api/chat/conversations/c1/messages": () => new Response(stream.body, { status: 200 }),
-  });
+  const server = turnServer();
+  openConversation(detail(), server.routes);
   renderWithProviders("/chat/c1");
   await userEvent.type(await screen.findByRole("textbox", { name: "Message" }), "ack s1{Enter}");
-  stream.send("proposal", proposal({ action: "ack_session", read_untrusted: false }));
+  server.stream.send("proposal", proposal({ action: "ack_session", read_untrusted: false }));
   const card = await screen.findByRole("article", { name: "Acknowledge a session's alert" });
   expect(card).not.toHaveTextContent("turn read session text");
-  stream.close();
+  server.finish();
   await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
 });
 

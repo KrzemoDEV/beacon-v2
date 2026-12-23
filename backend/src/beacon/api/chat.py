@@ -17,7 +17,14 @@ from sqlalchemy import select
 from beacon.ai import roles, store, turns
 from beacon.ai.notices import ActionNotice
 from beacon.ai.schemas import ProposalOut, cards
-from beacon.api.chat_turns import SSE_HEADERS, TurnOut, stream_turn, turn_out
+from beacon.api.chat_turns import (
+    SSE_HEADERS,
+    OpenTurnOut,
+    TurnOut,
+    open_turns_out,
+    stream_turn,
+    turn_out,
+)
 from beacon.api.deps import CurrentLogin, CurrentUser, Db, HubDep, SettingsDep
 from beacon.api.params import UrlText
 from beacon.api.stream import sse_frame
@@ -42,9 +49,13 @@ class ConversationOut(BaseModel):
     archived_at: datetime | None
     # Proposals still waiting for Approve / Reject (pending and not expired).
     pending_proposals: int
+    # Its running turn, else its queued one. None when it is not answering.
+    open_turn: OpenTurnOut | None
 
     @classmethod
-    def build(cls, row: Conversation, pending_proposals: int) -> "ConversationOut":
+    def build(
+        cls, row: Conversation, pending_proposals: int, open_turn: OpenTurnOut | None
+    ) -> "ConversationOut":
         return cls(
             conversation_id=row.conversation_id,
             title=row.title,
@@ -53,6 +64,7 @@ class ConversationOut(BaseModel):
             updated_at=row.updated_at,
             archived_at=row.archived_at,
             pending_proposals=pending_proposals,
+            open_turn=open_turn,
         )
 
 
@@ -133,6 +145,7 @@ def check_model(settings: Settings, model: str | None) -> None:
 @router.get("/conversations", response_model=list[ConversationOut])
 async def list_conversations(
     db: Db,
+    settings: SettingsDep,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     before: Annotated[AwareDatetime | None, Query()] = None,
 ) -> list[ConversationOut]:
@@ -142,8 +155,15 @@ async def list_conversations(
     if before is not None:
         query = query.where(Conversation.updated_at < before)
     rows = (await db.scalars(query.order_by(Conversation.updated_at.desc()).limit(limit))).all()
-    pending = await store.pending_counts(db, [row.conversation_id for row in rows])
-    return [ConversationOut.build(row, pending.get(row.conversation_id, 0)) for row in rows]
+    ids = [row.conversation_id for row in rows]
+    pending = await store.pending_counts(db, ids)
+    answering = await open_turns_out(db, settings, ids)
+    return [
+        ConversationOut.build(
+            row, pending.get(row.conversation_id, 0), answering.get(row.conversation_id)
+        )
+        for row in rows
+    ]
 
 
 @router.post("/conversations", response_model=ConversationOut, status_code=201)
@@ -153,13 +173,15 @@ async def create_conversation(
     check_model(settings, body.model)
     row = await store.create_conversation(db, body.title, body.model)
     await db.commit()
-    # A conversation created a moment ago has proposed nothing yet.
-    return ConversationOut.build(row, pending_proposals=0)
+    # A conversation created a moment ago has proposed and been asked nothing yet.
+    return ConversationOut.build(row, pending_proposals=0, open_turn=None)
 
 
-async def _pending(db: Db, conversation_id: str) -> int:
-    counts = await store.pending_counts(db, [conversation_id])
-    return counts.get(conversation_id, 0)
+async def _summary(db: Db, settings: Settings, row: Conversation) -> ConversationOut:
+    cid = row.conversation_id
+    pending = await store.pending_counts(db, [cid])
+    answering = await open_turns_out(db, settings, [cid])
+    return ConversationOut.build(row, pending.get(cid, 0), answering.get(cid))
 
 
 async def detail(db: Db, settings: Settings, conversation_id: str) -> ConversationDetail:
@@ -169,7 +191,7 @@ async def detail(db: Db, settings: Settings, conversation_id: str) -> Conversati
     messages = await store.messages(db, conversation_id)
     proposals = await store.proposals(db, conversation_id)
     return ConversationDetail(
-        **ConversationOut.build(row, await _pending(db, conversation_id)).model_dump(),
+        **(await _summary(db, settings, row)).model_dump(),
         answering=turn is not None and turns.is_open(turn),
         turn=None if turn is None else await turn_out(db, settings, turn),
         messages=[MessageOut.build(m) for m in messages],
@@ -199,9 +221,9 @@ async def update_conversation(
         row.model = body.model
     row.updated_at = utcnow()
     await store.announce(db, conversation_id)
-    pending = await _pending(db, conversation_id)
+    summary = await _summary(db, settings, row)
     await db.commit()
-    return ConversationOut.build(row, pending)
+    return summary
 
 
 class MessageIn(BaseModel):

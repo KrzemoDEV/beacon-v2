@@ -2499,6 +2499,16 @@
             ],
             "title": "Model"
           },
+          "open_turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenTurnOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pending_proposals": {
             "title": "Pending Proposals",
             "type": "integer"
@@ -2538,6 +2548,7 @@
           "updated_at",
           "archived_at",
           "pending_proposals",
+          "open_turn",
           "answering",
           "turn",
           "messages",
@@ -2611,6 +2622,16 @@
             ],
             "title": "Model"
           },
+          "open_turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenTurnOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pending_proposals": {
             "title": "Pending Proposals",
             "type": "integer"
@@ -2632,7 +2653,8 @@
           "created_at",
           "updated_at",
           "archived_at",
-          "pending_proposals"
+          "pending_proposals",
+          "open_turn"
         ],
         "title": "ConversationOut",
         "type": "object"
@@ -6540,6 +6562,44 @@
           "id"
         ],
         "title": "NoticeTarget",
+        "type": "object"
+      },
+      "OpenTurnOut": {
+        "description": "A queued or running turn as the conversation list shows it.",
+        "properties": {
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Position"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TurnStatus"
+          }
+        },
+        "required": [
+          "status",
+          "queue_position",
+          "started_at"
+        ],
+        "title": "OpenTurnOut",
         "type": "object"
       },
       "PageOut": {
@@ -10704,6 +10764,17 @@
             ],
             "title": "Error"
           },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -10773,6 +10844,7 @@
           "queue_position",
           "start_seq",
           "error",
+          "error_kind",
           "created_at",
           "started_at",
           "finished_at",

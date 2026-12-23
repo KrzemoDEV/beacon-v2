@@ -1,12 +1,16 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import type { ChatMessage, Proposal } from "../../api/chat";
+import type { ChatMessage, Proposal, Turn } from "../../api/chat";
+import { ordinal, turnEnding, withDuration } from "../../chat";
+import { useNow } from "../../tasks";
 import { ProposalCard } from "../ProposalCard";
-import { Button } from "../ui";
+import { Button, type StatusTone } from "../ui";
 import { useIsMobile } from "../../useIsMobile";
 import { ChevronDownIcon } from "../icons";
+import { ChatNotice } from "./ChatNotice";
 import { ChatMarkdown, OrchestratorMessage, StoredMessage, UserMessage } from "./Message";
 import { ToolCallLine } from "./ToolCallLine";
-import type { Live } from "./useTurn";
+import type { Live, TurnPhase } from "./useTurn";
+import { WorkerCallout } from "./WorkerCallout";
 
 /** A longer conversation opens at its last messages; the older ones are one tap away. */
 const WINDOW = 30;
@@ -14,36 +18,37 @@ const WINDOW = 30;
 /**
  * The conversation as a log: stored messages with the cards of the proposals their tool calls
  * made under them, then the turn in progress (your message, its tool lines, cards and the text
- * streamed so far). A log is a live region: a screen reader announces what is added, not the
+ * streamed so far, or its place in line), or how the last one was cut short. A log is a live region: a screen reader announces what is added, not the
  * whole list again, and the answer being written is `aria-busy` so it is read once, complete.
  */
 export function ChatLog({
   messages,
   proposals,
   live,
-  busy,
+  phase,
+  turn,
   pendingText,
-  answeringElsewhere,
   modelName,
 }: {
   messages: ChatMessage[];
   proposals: Proposal[];
   live: Live;
-  /** This tab's turn is streaming. */
-  busy: boolean;
-  /** Your message of that turn, before the server's copy of it exists. */
+  phase: TurnPhase;
+  /** The open turn, else the last one. */
+  turn: Turn | null;
+  /** Your message, before the server's copy of it exists. */
   pendingText: string | null;
-  /** A turn this tab did not start is running (its answer is not here yet). */
-  answeringElsewhere: boolean;
   modelName: string | null;
 }) {
   const mobile = useIsMobile();
   const bottom = useRef<HTMLDivElement>(null);
   const [showAll, setShowAll] = useState(false);
+  const now = useNow(30_000);
+  const busy = phase !== null;
 
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });
-  }, [live.text, live.tools.length, messages.length, pendingText, answeringElsewhere]);
+  }, [live.text, live.tools.length, messages.length, pendingText, phase]);
 
   // Cards sit under the answer whose tool call made them; the rest (made by a message not shown
   // yet) at the end.
@@ -59,6 +64,12 @@ export function ChatLog({
   );
   const start = showAll ? 0 : Math.min(Math.max(0, messages.length - WINDOW), firstWaiting < 0 ? Infinity : firstWaiting);
   const lastAnswer = lastIndexWhere(messages, (m) => m.role === "assistant" && !!m.content);
+
+  const ending = !busy && turn ? turnEnding(turn) : null;
+  // The model that answers is the one the turn was queued with. A phone's header names the
+  // conversation's own already.
+  const answeredBy = live.model ?? (busy ? turn?.model : null) ?? modelName;
+  const liveModel = mobile && answeredBy === modelName ? null : answeredBy;
 
   return (
     <div className="chat-log" role="log" aria-label="Messages">
@@ -96,24 +107,36 @@ export function ChatLog({
               <ProposalCard key={p.proposal_id} proposal={latest(proposals, p)} />
             ))}
             {(live.text || live.status) && (
-              <OrchestratorMessage model={live.model ?? modelName} streaming>
+              <OrchestratorMessage
+                model={liveModel}
+                progress={progressPill(phase, turn, now)}
+              >
+                {phase === "queued" && <p className="chat-queued">{queuedLine(turn)}</p>}
                 {live.text && <ChatMarkdown text={live.text} tail={<span className="chat-cursor" aria-hidden="true" />} />}
                 {live.status === "loading_model" && <span className="chat-hint">loading model…</span>}
-                {live.status === "thinking" && !live.text && <span className="chat-hint">thinking…</span>}
-                {!live.text && <span className="chat-cursor" aria-hidden="true" />}
+                {phase !== "queued" && live.status !== "loading_model" && live.status && !live.text && <span className="chat-hint">thinking…</span>}
+                {phase !== "queued" && !live.text && <span className="chat-cursor" aria-hidden="true" />}
               </OrchestratorMessage>
             )}
+            {phase === "queued" && <WorkerCallout />}
           </>
         )}
-        {answeringElsewhere && (
-          <OrchestratorMessage model={modelName} streaming>
-            <span className="chat-hint">writing the answer…</span>
-            <span className="chat-cursor" aria-hidden="true" />
-          </OrchestratorMessage>
-        )}
+        {ending && <ChatNotice {...ending} />}
         <div ref={bottom} className="chat-bottom" />
       </div>
   );
+}
+
+/** The state of the answer being written, as a lamp and a word. */
+function progressPill(phase: TurnPhase, turn: Turn | null, now: number): { tone: StatusTone; label: string } {
+  if (phase === "queued" || phase === "stopping") return { tone: "idle", label: phase };
+  const startedAt = phase === "answering" ? (turn?.started_at ?? null) : null;
+  return { tone: "working", label: withDuration("answering", startedAt, now) };
+}
+
+function queuedLine(turn: Turn | null): string {
+  const place = turn?.queue_position;
+  return place ? `Waiting for a free slot. ${ordinal(place)} in line.` : "Waiting for a free slot.";
 }
 
 /** The stored copy of a card streamed in this turn, once it has been re-read (an Approve in another tab changes it while the turn still runs). */

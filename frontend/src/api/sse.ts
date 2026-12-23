@@ -1,7 +1,10 @@
 import { apiErrorFrom } from "./client";
 
-/** One Server-Sent Event: its `event:` name and its parsed `data:`. */
-export type SseEvent = { event: string; data: unknown };
+/**
+ * One Server-Sent Event: its `event:` name, its parsed `data:` and, when the server numbers its
+ * events, its `id:` (what a reader that lost the stream sends back to go on from there).
+ */
+export type SseEvent = { event: string; data: unknown; id?: string };
 
 /**
  * One SSE block (the lines between two blank lines) as an event, or null for
@@ -12,6 +15,7 @@ export type SseEvent = { event: string; data: unknown };
  */
 export function parseBlock(block: string): SseEvent | null {
   let event = "message";
+  let id: string | undefined;
   const data: string[] = [];
   for (const line of block.split("\n")) {
     if (line === "" || line.startsWith(":")) continue;
@@ -21,13 +25,14 @@ export function parseBlock(block: string): SseEvent | null {
     if (value.startsWith(" ")) value = value.slice(1);
     if (field === "event") event = value;
     else if (field === "data") data.push(value);
+    else if (field === "id") id = value;
   }
   if (data.length === 0) return null;
   const text = data.join("\n");
   try {
-    return { event, data: JSON.parse(text) as unknown };
+    return { event, data: JSON.parse(text) as unknown, id };
   } catch {
-    return { event, data: text };
+    return { event, data: text, id };
   }
 }
 
@@ -83,4 +88,22 @@ export async function* postSse(
   if (!response.ok) throw await apiErrorFrom(response, "POST", path);
   if (!response.body) return;
   yield* readSse(response.body);
+}
+
+/**
+ * GET a stream of numbered events, from the start or after `lastEventId`. `fetch` rather than
+ * `EventSource`: it says why it failed, and it ends when the server ends it. Null: the server has
+ * nothing after that event and never will (204).
+ */
+export async function openSse(
+  path: string,
+  lastEventId: string | null,
+  signal: AbortSignal,
+): Promise<AsyncGenerator<SseEvent> | null> {
+  const headers: Record<string, string> = { Accept: "text/event-stream" };
+  if (lastEventId !== null) headers["Last-Event-ID"] = lastEventId;
+  const response = await fetch(path, { headers, signal });
+  if (!response.ok) throw await apiErrorFrom(response, "GET", path);
+  if (response.status === 204 || !response.body) return null;
+  return readSse(response.body);
 }

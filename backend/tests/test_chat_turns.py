@@ -487,6 +487,8 @@ def test_a_turn_ends_at_the_wall_clock_limit(
     assert (last.event, last.data["kind"]) == ("error", "turn_timeout")
     ended = panel.detail(cid)
     assert (ended["turn"]["status"], ended["messages"][-1]["state"]) == ("error", "interrupted")
+    # A viewer that opens the conversation later can tell this from a failure of the model.
+    assert ended["turn"]["error_kind"] == "turn_timeout"
 
 
 def test_the_first_token_limit_must_fit_in_the_turn_limit() -> None:
@@ -610,6 +612,36 @@ def test_a_decided_proposal_continues_after_the_running_turn_once(ai_settings: S
     assert sorted(statuses(ai_settings)) == ["queued", "running"]
     execute(ai_settings, "UPDATE chat_turns SET status = 'done' WHERE status = 'running'")
     assert run_db(ai_settings, lambda db: turns.claim(db, roomy)) is not None
+
+
+def test_the_list_says_which_conversations_are_answering_or_waiting(
+    ai_client_app: TestClient, ai_settings: Settings
+) -> None:
+    running, first, second, stopped, idle = (new_conversation(ai_settings) for _ in range(5))
+    hold_turn(ai_settings, running)
+    # The reaction to a decided proposal waits behind the turn that runs: the running one counts.
+    run_db(ai_settings, lambda db: turns.continue_later(db, running, "test-orchestrator"))
+    execute(
+        ai_settings,
+        "UPDATE chat_turns SET created_at = now() + interval '1 hour' WHERE status = 'queued'",
+    )
+    queue(ai_settings, first)
+    queue(ai_settings, second)
+    turn_id = queue(ai_settings, stopped)
+    ai_client_app.post(f"/api/chat/conversations/{stopped}/turns/{turn_id}/stop")
+
+    listed = {
+        c["conversation_id"]: c["open_turn"]
+        for c in ai_client_app.get("/api/chat/conversations").json()
+    }
+    assert (listed[running]["status"], listed[running]["queue_position"]) == ("running", None)
+    assert listed[running]["started_at"] is not None
+    assert listed[first] == {"status": "queued", "queue_position": 1, "started_at": None}
+    assert listed[second] == {"status": "queued", "queue_position": 2, "started_at": None}
+    assert (listed[stopped], listed[idle]) == (None, None)
+    # A rename answers with the same summary.
+    renamed = ai_client_app.patch(f"/api/chat/conversations/{second}", json={"title": "x"})
+    assert renamed.json()["open_turn"] == listed[second]
 
 
 def test_a_queued_reaction_follows_a_switch_of_model(ai_settings: Settings) -> None:
