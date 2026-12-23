@@ -54,6 +54,21 @@ audiences):
   `beacon-log digest --audience lan` drops the flag and passes `--budget 5000` for a small model
   (re-run the install command to get the new `beacon-log`).
 
+**Upgrading to `pg17-trixie`:** the database image now names its Debian release. A volume last
+written under an older one (Debian bookworm) starts, but Postgres logs `collation version
+mismatch`, and indexes on text may be out of order. After the backup, rebuild them in every
+database with nothing else connected:
+
+```bash
+docker compose stop app worker phoenix
+docker compose exec db sh -c 'for d in $(psql -U "$POSTGRES_USER" -d postgres -Atc "select datname from pg_database where datallowconn"); do
+  psql -U "$POSTGRES_USER" -d "$d" -v ON_ERROR_STOP=1 -c "REINDEX DATABASE \"$d\"" -c "ALTER DATABASE \"$d\" REFRESH COLLATION VERSION" || exit 1
+done'
+docker compose up -d --wait
+```
+
+A `REINDEX` that fails on a unique index has found duplicate rows: remove them and run it again.
+
 Check what is running:
 
 ```bash

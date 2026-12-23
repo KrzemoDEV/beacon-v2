@@ -34,7 +34,7 @@ from tests.ai_helpers import ChatWorker, chat_worker
 from tests.fakes.openai_server import FakeOpenAI
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-PGVECTOR_IMAGE = "pgvector/pgvector:pg17"
+PGVECTOR_IMAGE = "pgvector/pgvector:pg17-trixie"
 
 INGEST_SECRET = "test-ingest-secret"
 PASSWORD = "correct horse battery staple"
