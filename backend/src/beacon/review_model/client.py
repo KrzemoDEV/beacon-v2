@@ -32,6 +32,7 @@ from openai import AsyncOpenAI
 from beacon.ai import client as ai_client
 from beacon.ai.endpoints import CALLER_REVIEW
 from beacon.config import Settings
+from beacon.llm.export import Ending, Trace
 
 # One answer, not streamed: the endpoint is silent until the whole review is
 # written, and a model on a home machine may need minutes for a large diff.
@@ -117,6 +118,14 @@ class ReviewModelClient:
             await self._client.close()
             self._client = None
         await self._remote.close()
+
+    def end_trace(self, trace: Trace, ending: Ending) -> None:
+        """The run whose calls were made in ``tracing(trace)`` is over. Only
+        OpenRouter's calls are traced, so another model's run has no trace."""
+        if (self._model or self.settings.review_default_model) in (
+            self.settings.review_remote_model_list
+        ):
+            self._remote.end_trace(trace, ending)
 
     async def complete(self, *, messages: list[dict[str, str]], max_tokens: int) -> str:
         """One non-streamed completion by the review model; its text.

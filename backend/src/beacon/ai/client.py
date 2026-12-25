@@ -63,7 +63,7 @@ from beacon.ai.endpoints import (
 )
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.llm.export import Outcome, Recording, SpanExporter
+from beacon.llm.export import Ending, Outcome, Recording, SpanExporter, Trace
 from beacon.models import EMBED_DIMENSIONS
 
 log = logging.getLogger(__name__)
@@ -297,6 +297,11 @@ class AiClient:
     ) -> None:
         if recording is not None and self._exporter is not None:
             self._exporter.send(recording, Outcome(utcnow(), error=error, cancelled=cancelled))
+
+    def end_trace(self, trace: Trace, ending: Ending) -> None:
+        """Send the span the calls made in ``tracing(trace)`` hang from."""
+        if self._exporter is not None:
+            self._exporter.end(trace, ending)
 
     # --- routing ----------------------------------------------------------------
 

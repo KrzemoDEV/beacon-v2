@@ -17,6 +17,7 @@ from beacon.ai.endpoints import CALLER_CHAT, CALLER_SUMMARY
 from beacon.config import Settings
 from beacon.llm import export
 from beacon.llm.phoenix import PhoenixClient
+from beacon.llm.spans import parse_detail
 from beacon.secret_scan import WITHHELD
 from tests.fakes.fake_phoenix import PROJECT_NAME, FakePhoenix
 from tests.fakes.openai_server import FakeOpenAI, Reply, ToolCall
@@ -155,6 +156,123 @@ def test_a_server_that_reports_no_cost_leaves_the_span_without_one(
 
     (span,) = posted(phoenix)
     assert "llm.cost.total" not in span["attributes"]
+
+
+@pytest.mark.parametrize("streamed", [True, False], ids=["streamed", "completion"])
+def test_who_answered_and_what_it_thought_are_in_the_span(
+    export_settings: Settings,
+    fake_openrouter: FakeOpenAI,
+    phoenix: FakePhoenix,
+    streamed: bool,
+) -> None:
+    fake_openrouter.script.append(
+        Reply(
+            text="done",
+            content="done",
+            provider="Some Host",
+            reasoning=f"keep {SECRET} out",
+            reasoning_tokens=4,
+        )
+    )
+
+    async def complete(client: ai_client.AiClient) -> Any:
+        return await client.complete_text(model=REMOTE, messages=USER)
+
+    run(export_settings, (lambda client: chat(client, REMOTE)) if streamed else complete)
+
+    (span,) = posted(phoenix)
+    attrs = span["attributes"]
+    assert attrs["metadata.upstream_provider"] == "Some Host"
+    assert attrs["metadata.generation_id"] == "chatcmpl-fake"
+    assert attrs["llm.response.model_name"] == REMOTE
+    assert attrs["llm.token_count.completion_details.reasoning"] == 4
+    part = "llm.output_messages.0.message.contents.0.message_content"
+    assert (attrs[f"{part}.type"], attrs[f"{part}.text"]) == (
+        "reasoning",
+        f"keep {WITHHELD} out",
+    )
+    assert "metadata.text_cut_chars" not in attrs
+
+
+def test_an_answer_cut_off_while_thinking_is_an_error_and_its_thinking_is_no_answer(
+    export_settings: Settings, fake_openrouter: FakeOpenAI, phoenix: FakePhoenix
+) -> None:
+    fake_openrouter.script.append(Reply(finish_reason="length", reasoning="round and round"))
+
+    with pytest.raises(ai_client.AiFailed):
+        run(
+            export_settings,
+            lambda client: client.complete_text(model=REMOTE, messages=USER, whole=True),
+        )
+
+    (span,) = posted(phoenix)
+    assert span["status_code"] == "ERROR"
+    assert span["status_message"] == "the answer was cut off at max_tokens"
+    detail = parse_detail(span)
+    assert detail is not None
+    assert [message.text for message in detail.output] == [""]
+
+
+def test_a_shortened_prompt_says_how_much_is_missing(
+    export_settings: Settings, phoenix: FakePhoenix
+) -> None:
+    long = [{"role": "user", "content": "word " * 10_000}]
+
+    run(export_settings, lambda client: client.complete_text(model=REMOTE, messages=long))
+
+    (span,) = posted(phoenix)
+    missing = 50_000 - export.EXPORT_TEXT_CHARS
+    assert span["attributes"]["metadata.text_cut_chars"] == missing
+
+
+def test_only_the_system_prompt_decides_the_prompt_version(
+    export_settings: Settings, phoenix: FakePhoenix
+) -> None:
+    def ask(system: str, user: str) -> None:
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        run(export_settings, lambda c: c.complete_text(model=REMOTE, messages=messages))
+
+    ask("Review the code.", "diff one")
+    ask("Review the code.", "diff two")
+    ask("Review the code twice.", "diff one")
+
+    first, same, other = [s["attributes"]["metadata.system_prompt_sha"] for s in posted(phoenix)]
+    assert first == same != other
+
+
+def test_calls_inside_a_trace_hang_from_its_span_and_calls_outside_do_not(
+    export_settings: Settings, phoenix: FakePhoenix
+) -> None:
+    def the_trace() -> export.Trace:
+        return export.Trace.of("job:1", name="a job", session="subject", metadata={"pr": 7})
+
+    async def go(client: ai_client.AiClient) -> None:
+        with export.tracing(the_trace()):
+            await client.complete_text(model=REMOTE, messages=USER)
+        await client.complete_text(model=REMOTE, messages=USER)
+        # Built again, as another process would.
+        started = export.utcnow()
+        client.end_trace(
+            the_trace(),
+            export.Ending(started, started, output=f"kept {SECRET}", error="it broke"),
+        )
+
+    run(export_settings, go)
+
+    spans = posted(phoenix)
+    (root,) = [s for s in spans if s["span_kind"] == "CHAIN"]
+    inside, outside = sorted(
+        (s for s in spans if s["span_kind"] == "LLM"), key=lambda s: s["start_time"]
+    )
+    assert inside["context"]["trace_id"] == root["context"]["trace_id"]
+    assert inside["parent_id"] == root["context"]["span_id"]
+    assert inside["attributes"]["metadata.pr"] == root["attributes"]["metadata.pr"] == 7
+    assert inside["attributes"]["session.id"] == root["attributes"]["session.id"] == "subject"
+    assert (root["status_code"], root["status_message"]) == ("ERROR", "it broke")
+    assert root["attributes"]["output.value"] == f"kept {WITHHELD}"
+    assert outside["parent_id"] is None
+    assert outside["context"]["trace_id"] != root["context"]["trace_id"]
+    assert "session.id" not in outside["attributes"]
 
 
 def test_a_failed_openrouter_call_is_an_error_span_with_our_sentence(

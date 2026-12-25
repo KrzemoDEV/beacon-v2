@@ -69,6 +69,10 @@ class Reply:
     finish_reason: str = "stop"
     # OpenRouter's ``usage.cost``; None: a server that sends none.
     cost: float | None = None
+    # OpenRouter's own fields: who answered, the thinking and its tokens.
+    provider: str | None = None
+    reasoning: str | None = None
+    reasoning_tokens: int | None = None
 
 
 @dataclass
@@ -219,18 +223,28 @@ def _resize(vector: list[float], dimensions: int) -> list[float]:
 
 def _completion(body: dict[str, Any], reply: Reply) -> dict[str, Any]:
     message: dict[str, Any] = {"role": "assistant", "content": reply.content or reply.text}
+    if reply.reasoning is not None:
+        message["reasoning"] = reply.reasoning
     return {
         "id": "chatcmpl-fake",
         "object": "chat.completion",
         "created": int(time.time()),
         "model": body.get("model"),
         "choices": [{"index": 0, "message": message, "finish_reason": reply.finish_reason}],
-        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15} | _cost(reply),
-    }
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15} | _usage(reply),
+    } | _provider(reply)
 
 
-def _cost(reply: Reply) -> dict[str, float]:
-    return {} if reply.cost is None else {"cost": reply.cost}
+def _usage(reply: Reply) -> dict[str, Any]:
+    """What OpenRouter adds to the token counts."""
+    extra: dict[str, Any] = {} if reply.cost is None else {"cost": reply.cost}
+    if reply.reasoning_tokens is not None:
+        extra["completion_tokens_details"] = {"reasoning_tokens": reply.reasoning_tokens}
+    return extra
+
+
+def _provider(reply: Reply) -> dict[str, str]:
+    return {} if reply.provider is None else {"provider": reply.provider}
 
 
 def _chunk(body: dict[str, Any], delta: dict[str, Any], finish: str | None = None) -> str:
@@ -249,6 +263,8 @@ async def _chunks(
 ) -> AsyncIterator[str]:
     await asyncio.sleep(first)
     yield _chunk(body, {"role": "assistant", "content": ""})
+    if reply.reasoning is not None:
+        yield _chunk(body, {"content": "", "reasoning": reply.reasoning})
     # Words, with their spaces, so the client sees the text grow.
     for token in re.findall(r"\S+\s*", reply.text):
         if per_token:
@@ -277,8 +293,8 @@ async def _chunks(
         "created": int(time.time()),
         "model": body.get("model"),
         "choices": [],
-        "usage": usage | _cost(reply),
-    }
+        "usage": usage | _usage(reply),
+    } | _provider(reply)
     yield f"data: {json.dumps(final)}\n\n"
     yield "data: [DONE]\n\n"
 

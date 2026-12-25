@@ -63,6 +63,8 @@ _INDEXED_TOOL_CALL: Final = re.compile(
     r"tool_calls\.(\d{1,6})\.tool_call\.function\.(name|arguments)"
 )
 _INDEXED_CONTENT_PART: Final = re.compile(r"contents\.(\d{1,6})\.message_content\.text")
+# The type of a part that holds the model's thinking, which is not its answer.
+REASONING_PART: Final = "reasoning"
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,7 +290,9 @@ def _indexed_message(fields: dict[str, Any]) -> Message | None:
         parts = sorted(
             (int(found.group(1)), value)
             for key, value in fields.items()
-            if (found := _INDEXED_CONTENT_PART.fullmatch(key)) and isinstance(value, str)
+            if (found := _INDEXED_CONTENT_PART.fullmatch(key))
+            and isinstance(value, str)
+            and fields.get(f"contents.{found.group(1)}.message_content.type") != REASONING_PART
         )
         content = "\n".join(value for _, value in parts)
     calls: dict[int, dict[str, str]] = {}

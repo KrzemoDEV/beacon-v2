@@ -17,6 +17,7 @@ from beacon.ai import budget
 from beacon.ai import client as ai_client
 from beacon.config import Settings
 from beacon.github.client import GitHubClient
+from beacon.llm import export
 from beacon.review_model import client as review_client
 from beacon.review_model.answer import MALFORMED
 from beacon.review_model.client import ReviewModelClient
@@ -26,6 +27,7 @@ from beacon.reviews.run_rows import CONTEXT_MISSING
 from beacon.reviews.service import PULL_MERGED
 from beacon.worker.registry import handlers, job_context
 from tests.board_helpers import fetch, run_db
+from tests.fakes.fake_phoenix import FakePhoenix
 from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, make_key_pair
 from tests.fakes.openai_server import FakeOpenAI, Reply
 from tests.review_helpers import (
@@ -303,6 +305,54 @@ def test_a_run_on_an_openrouter_model_sends_the_review_there_and_nowhere_else(
     assert sent == [(REMOTE, "beacon.review", {"effort": "low"})] * 2
     (row,) = run_rows(settings)
     assert (row.status, row.model, row.comment_count) == ("done", REMOTE, 1)
+
+
+@pytest.mark.parametrize("cut_off", [False, True], ids=["done", "cut-off"])
+def test_a_run_on_an_openrouter_model_is_one_trace_with_its_outcome(
+    on: Settings,
+    fake: FakeGitHub,
+    pull: FakePull,
+    fake_openrouter: FakeOpenAI,
+    monkeypatch: pytest.MonkeyPatch,
+    cut_off: bool,
+) -> None:
+    phoenix = FakePhoenix()
+    monkeypatch.setattr(export, "transport", phoenix.transport())
+    settings = with_openrouter(on, "beacon.review").model_copy(
+        update={"phoenix_url": "http://phoenix.test", "phoenix_export_openrouter": True}
+    )
+    model = ReviewModelClient(settings)
+    monkeypatch.setattr(jobs, "shared_model", lambda s: model)
+    add_task(settings, project_id=add_project(settings, GUIDELINES))
+    with panel(settings, fake) as client:
+        assert client.post(URL, json={"model": REMOTE}).status_code == 201
+    last = Reply(finish_reason="length") if cut_off else answer("Fine.", [], verdict="merge")
+    fake_openrouter.script.extend([answer("app.", [NAMING]), last])
+
+    async def step(db: Any, number: int) -> None:
+        await handlers[jobs.RUN_JOB](job_context(db, queued[number], settings))
+        # Waits for the spans in flight, as the worker's shutdown does.
+        await model.close()
+
+    for number in range(2):
+        queued = queued_steps(settings)
+        run_db(settings, lambda db, number=number: step(db, number))
+
+    spans = [span for _, span in phoenix.created]
+    assert len({span["context"]["trace_id"] for span in spans}) == 1
+    (root,) = [span for span in spans if span["span_kind"] == "CHAIN"]
+    calls = [span for span in spans if span["span_kind"] == "LLM"]
+    assert [call["parent_id"] for call in calls] == [root["context"]["span_id"]] * 2
+    (row,) = run_rows(settings)
+    facts = root["attributes"]
+    assert (facts["metadata.repo"], facts["metadata.commit"]) == (f"github.com/{SLUG}", HEAD)
+    assert facts["metadata.comments"] == 1
+    if cut_off:
+        assert (root["status_code"], root["status_message"]) == ("ERROR", row.error)
+        assert "metadata.verdict" not in facts
+    else:
+        assert root["status_code"] == "OK"
+        assert (facts["metadata.verdict"], facts["output.value"]) == ("merge", row.summary)
 
 
 def test_an_openrouter_model_is_refused_unless_beacon_review_is_allowed(

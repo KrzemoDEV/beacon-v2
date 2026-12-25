@@ -43,6 +43,9 @@ cannot undo that: a step writes only while its run is still ``running``.
 Like ``github.sync``, no transaction is open while GitHub or the model
 answers: each step commits what it read before the calls, then writes its
 result in a new transaction.
+
+A run on an OpenRouter model is one trace in Phoenix (``llm.export``): every
+step's calls join it, and the step that ends the run sends its outcome.
 """
 
 import asyncio
@@ -68,6 +71,7 @@ from beacon.github.client import GitHubClient, GitHubError, PrFile
 from beacon.github.client import shared as shared_github
 from beacon.github.snapshot import RepoSnapshot, snapshot
 from beacon.ids import new_id
+from beacon.llm.export import Ending, Trace, tracing
 from beacon.models import Project, ReviewRun, Task
 from beacon.review_model.answer import MALFORMED, MalformedReview
 from beacon.review_model.client import ReviewModelClient, ReviewModelError
@@ -282,10 +286,47 @@ async def review_model_run(ctx: JobContext) -> None:
     target = await _begin(db, job.run_id, job.step)
     if target is None:
         return
+    trace = Trace.of(
+        f"review-run:{target.run_id}",
+        name=f"review {target.repo}#{target.pr_number}",
+        session=f"{target.repo}#{target.pr_number}",
+        metadata={
+            "repo": target.repo,
+            "pr": target.pr_number,
+            "task_id": target.task_id,
+            "run_id": target.run_id,
+        },
+    )
     try:
-        await _step(db, settings, target, job.step)
+        with tracing(trace):
+            await _step(db, settings, target, job.step)
     except (GitHubError, ReviewModelError) as exc:
         await run_rows.fail(db, target.run_id, str(exc))
+    await _end_trace(db, settings, trace, target.run_id)
+
+
+async def _end_trace(db: AsyncSession, settings: Settings, trace: Trace, run_id: str) -> None:
+    """Send the run's outcome to its trace, once the run has one."""
+    run = await db.get(ReviewRun, run_id)
+    if run is None or run.status in _OPEN:
+        return
+    ending = Ending(
+        started_at=run.created_at,
+        ended_at=run.finished_at or utcnow(),
+        output=run.summary or "",
+        error=run.error,
+        metadata={
+            "commit": run.commit_sha,
+            "model": run.model,
+            "verdict": run.verdict,
+            "comments": run.comment_count,
+            "unverified": run.unverified_count,
+            "repeats": run.repeat_count,
+            "steps_done": run.units_done,
+            "steps_total": run.units_total,
+        },
+    )
+    shared_model(settings).using(run.model or None).end_trace(trace, ending)
 
 
 async def _begin(db: AsyncSession, run_id: str, step: int) -> _Target | None:
