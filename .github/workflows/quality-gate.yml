@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   gate:
-    uses: KrzemoDEV/quality-gate/.github/workflows/gate.yml@f200f3d579fe1ed3d6fb7bb63e85d857f4f0c8cb # v1.0.0
+    uses: KrzemoDEV/quality-gate/.github/workflows/gate.yml@fd858c9beeb7d85ca23ccebfc328c5cce5888dcb # v1.1.0
     with:
       runs-on: '["ubuntu-latest"]'
       sonar: false
