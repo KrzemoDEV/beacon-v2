@@ -1,0 +1,18 @@
+# Pull requests for newer GitHub Actions pins, including the KrzemoDEV/quality-gate release tags
+# (`@<sha> # vX.Y.Z`). Third-party actions wait 14 days (the gate's new-package minimum age).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+      exclude: ["KrzemoDEV/quality-gate*"]   # own gate releases: no waiting period
+    groups:
+      quality-gate:
+        patterns: ["KrzemoDEV/quality-gate*"]
+      actions:
+        patterns: ["*"]
+        exclude-patterns: ["KrzemoDEV/quality-gate*"]
