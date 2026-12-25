@@ -189,8 +189,24 @@ into `BEACON_PHOENIX_PROJECT`, so the calls appear in Audit → LLM calls next t
   (your proxy traces those), nor are the review model's (`BEACON_REVIEW_AI_*`).
 * **What a span holds:** the model, `llm.provider` `openrouter`, the purpose as the caller
   (`beacon.chat`, ...), the request's messages, the answer and its tool calls, why it stopped,
-  tokens, the cost OpenRouter charged (`llm.cost.total`, from the answer's `usage.cost`), and the status: `OK`, `ERROR` with the sentence the chat showed, or `UNSET` when the reader
-  stopped before the answer was complete (the chat's Stop).
+  tokens (thinking and cached prompt apart), the cost OpenRouter charged (`llm.cost.total`, from
+  the answer's `usage.cost`), the model's thinking when OpenRouter passes it on, and the status:
+  `OK`, `ERROR` with the sentence the chat showed or for an answer cut off at `max_tokens`, or
+  `UNSET` when the reader stopped before the answer was complete (the chat's Stop).
+* **What you can filter by** in Phoenix, for example `metadata["upstream_provider"] == "Fireworks"`:
+
+  | `metadata` key | What it is |
+  |---|---|
+  | `upstream_provider`, `generation_id` | Who answered behind OpenRouter, and the call's id there. |
+  | `system_prompt_sha` | Changes when the instructions change: compare two versions of a prompt. |
+  | `text_cut_chars` | Characters missing from this span's texts. The model had them. |
+  | `repo`, `pr`, `task_id`, `run_id` | On a review's calls; `repo` as tasks name it (`github.com/<owner>/<name>`). |
+
+* **A review is one trace.** Every call of a model review hangs from one span named
+  `review <repo>#<pr>`, sent when the run ends: its status and error, the summary, and in
+  `metadata` the commit, model, verdict, number of comments and steps. The reviews of one pull request
+  share a session (`<repo>#<pr>`). A run the worker lost sends no such span; its calls are still
+  one trace.
 * **Masked before it leaves:** every text goes through the same scanner as hook events before the
   span is built, and is cut at 32,000 characters. Unlike a proxy's spans, Phoenix never holds the
   original.
