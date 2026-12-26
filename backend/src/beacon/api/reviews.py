@@ -309,7 +309,7 @@ async def get_review(
     not_mergeable = merge.refusal(page.pull, page.task, merge.newest_submitted(page.reviews))
     pull = PullOut.build(page.pull, None if page.task is None else page.task.task_id)
     # What was read with the files, not what the sync may have stored since.
-    pull.head_sha = head
+    pull.head_sha, pull.base_branch = head, page.base_branch
     return ReviewPageOut(
         pr=pull,
         files=[FileOut.build(f) for f in page.files],
@@ -396,7 +396,8 @@ async def submit_review(
     """Post the drafts of the head commit the page showed as one GitHub review.
     A refusal is stored (state failed, the drafts stay) and answered 502
     with GitHub's reason; 409 while another submit of this one is in flight, and
-    when the head commit is another one by now (nothing is sent)."""
+    when the head commit or the base branch is another one by now (nothing is
+    sent)."""
     review: CodeReview = await submit.submit(db, actor, github, pull_id, body, settings=settings)
     await db.commit()
     if review.state == ReviewState.FAILED.value:
@@ -415,8 +416,8 @@ async def merge_pull(
 ) -> None:
     """Merge the pull request the operator approved in Beacon; its task, if
     it has one, goes to done. 409 when the pull request is not open, its head
-    is not the one the page showed, the newest review does not approve it, or
-    its task is not in review; 502 when GitHub refuses (a conflict, branch
+    or base branch is not the one the page showed, the newest review does not
+    approve it, or its task is not in review; 502 when GitHub refuses (a conflict, branch
     protection, a push in the last moment)."""
     await merge.merge(db, actor, github, pull_id, body, settings=settings)
     await db.commit()

@@ -121,7 +121,8 @@ a pull request from a fork is shown (marked "from a fork") and never linked.
 
 Both are audited (`task.pr_linked`, `task.pr_opened`) and update the board live. A task in `review`
 whose pull request is seen merged (by either job or a review page view) moves to `done`, audited as
-`task.status` by the system. Deleting a task keeps its pull request and the reviews on it.
+`task.status` by the system. A task edited to work in another repository (possible while it is queued)
+lets go of the pull request it had. Deleting a task keeps its pull request and the reviews on it.
 
 ## The review page
 
@@ -150,10 +151,12 @@ bar at the bottom of the page; on a phone it is a bar above the tab bar that ope
 merged pull request has no bar, only a note that it is merged.
 
 - **Files and diff** come live from GitHub (at most 300 files; a larger pull request says it was
-  cut). Binary files and very large diffs have no patch: open them on GitHub. A file's `no_patch`
-  says which it is (`binary` or `too_large`). `binary` is a guess: GitHub gives no sure sign, only
-  that it counted no changed lines, so an empty added or removed file and a pure mode change look
-  the same; a pure rename is not called binary.
+  cut). The pull request is read again after its files. When it changed in between, both are read
+  once more, and one that keeps changing is answered 502: try again. Binary files and very large
+  diffs have no patch: open them on GitHub. A file's `no_patch` says which it is (`binary` or
+  `too_large`). `binary` is a guess: GitHub gives no sure sign, only that it counted no changed
+  lines, so an empty added or removed file and a pure mode change look the same; a pure rename is not
+  called binary.
 - **Line comments** are drafts in Beacon until you submit them, edited or discarded where they sit.
   A draft sits on a line of the current head commit, on the old (`LEFT`) or new (`RIGHT`) side, and
   only on a line GitHub would accept (inside the diff's hunks); anything else is refused with 422.
@@ -163,14 +166,16 @@ merged pull request has no bar, only a note that it is merged.
   `APPROVE` (a comment or a change request needs some text or a draft). One submit per pull request at a
   time: a second one while the first talks to GitHub gets 409. If GitHub refuses, the review is
   recorded as failed with its reason and the drafts stay drafts. Audited as `review.submit`. The request
-  names the commit the page showed (`head_sha`): when the author pushed since, nothing is sent (409, code
-  `head_moved`). The panel then shows the new commit, keeps your text, and lets you submit once you say
-  you have read it; it does the same when the push reaches the open page by itself. A
+  names the commit and the base branch the page showed (`head_sha`, `base_branch`): when the author pushed
+  since, or sent the pull request to another branch, nothing is sent (409, code `head_moved` or
+  `base_moved`). The panel then shows what changed, keeps your text, and lets you submit once you say
+  you have read it; it does the same when the change reaches the open page by itself. A
   merged pull request takes no review (409, code `pull_request_merged`; the panel hides Submit).
 - **Merge** (`POST .../review/merge`) is offered (`merge`: `available`, `reason`) while the pull
-  request is open and not a draft, the newest submitted review approves its current head and its task,
-  if it has one, is in `review`. The request names the commit the page showed (`head_sha`): after a push
-  it is refused (409, code `head_moved`), and GitHub gets the commit too, so it refuses (502) one pushed
+  request is open and not a draft, the newest submitted review approves its current head for its current
+  base branch and its task, if it has one, is in `review`. An approval from before Beacon kept the base
+  branch does not count: approve again. The request names the commit and base branch the page showed, and
+  is refused like a submit when either moved. GitHub gets the commit too, so it refuses (502) one pushed
   in the last moment. Any other state is a 409 (code `not_mergeable`). The task then moves to
   `done`. Audited as `review.merge`.
 - **Ask the agent** is there for a pull request with a task. It sends a question as an operator reply to
@@ -258,7 +263,7 @@ with an answer budget of 16384.
 | `tasks` | `repo`, `base_branch`, `work_branch` (all or none), `pull_id` (its pull request), `pull_searched_at` |
 | `projects` | `review_guidelines` (at most 20,000 characters) |
 | `review_comments` | of a pull request: drafts, submitted and discarded comments, with their commit, file, line, side and author (`human` or `reviewer_model`); a model's draft keeps the quote that proved it (`evidence`) and its `title` |
-| `code_reviews` | each submit: event, body, state (`pending`, `submitted`, `failed`), GitHub's review id and link or the error |
+| `code_reviews` | each submit: commit, base branch, event, body, state (`pending`, `submitted`, `failed`), GitHub's review id and link or the error |
 | `review_runs` | each model run: model, commit, status, steps done of steps in all, the plan (the files its steps read, and the ones it skipped with the reason), summary, verdict, error, number of drafts, comments dropped without proof (`unverified_count`) and repeats dropped (`repeat_count`) |
 
 **Pull requests from before this table.** The upgrade moves every task's pull request and its reviews
@@ -276,4 +281,6 @@ database, and a downgrade gives them back to the task.
 - A pull request that was already closed when Beacon first read its repository is not shown.
 - Beacon reads at most 1,000 repositories. With more than that it cannot tell which are missing, so it
   reports none as not installed.
+- GitHub checks the head commit of a merge, not its base branch: a pull request sent to another branch
+  in the moment between Beacon's last read and the merge is merged there.
 - Replies to review comments written on GitHub are not brought back into Beacon.

@@ -160,6 +160,9 @@ class CodeReview(Base):
     review_id: Mapped[str] = mapped_column(Text, primary_key=True)
     pull_id: Mapped[str] = _pull_key()
     commit_sha: Mapped[str] = mapped_column(Text)
+    # The branch the pull request was to go into: another one is another diff.
+    # NULL for reviews from before it was kept; such an approval merges nothing.
+    base_branch: Mapped[str | None] = mapped_column(Text)
     event: Mapped[str] = mapped_column(Text)
     body: Mapped[str | None] = mapped_column(Text)
     state: Mapped[str] = mapped_column(Text)

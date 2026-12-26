@@ -57,6 +57,11 @@ HEAD_MOVED: Final = (
     "the pull request has other commits than the ones you were shown: nothing was sent; "
     "read it again first"
 )
+BASE_MOVED: Final = (
+    "the pull request goes into another branch than the one you were shown: nothing was sent; "
+    "read it again first"
+)
+KEEPS_MOVING: Final = "the pull request changed while Beacon read it from GitHub; try again"
 REPO_UNKNOWN: Final = (
     "Beacon does not know which repository this pull request is in, so it cannot be read "
     "from GitHub; its reviews and comments are kept"
@@ -94,6 +99,7 @@ FilePath = Annotated[
 ]
 LineNumber = Annotated[int, Field(ge=1, le=MAX_LINE)]
 CommitSha = Annotated[str, Field(min_length=1, max_length=64)]
+BaseBranch = Annotated[str, Field(min_length=1, max_length=pulls.MAX_BRANCH_CHARS)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,9 +124,11 @@ class PullView:
 @dataclass(frozen=True, slots=True)
 class ReviewPage:
     pull: Pull
-    # The commit the page shows, which the operator's verdict is about. The
-    # stored row may be ahead: the sync can write a push made meanwhile.
+    # The commit and the base branch the page shows, which the operator's
+    # verdict is about. The stored row may be ahead: the sync can write a push
+    # made meanwhile.
     head_sha: str
+    base_branch: str
     task: Task | None
     files: list[PrFile]
     comments: list[ReviewComment]
@@ -218,6 +226,41 @@ async def read_pull(client: GitHubClient, ref: PrRef) -> PullRequest:
     return found
 
 
+def check_shown(found: PullRequest, head_sha: str, base_branch: str) -> None:
+    """The diff the operator was shown is still the pull request's: the same
+    head commit, against the same base branch.
+
+    Raises:
+        Conflict: the author pushed, or sent it to another branch.
+    """
+    if found.head_sha != head_sha:
+        raise Conflict(HEAD_MOVED, code="head_moved")
+    if found.base_ref != base_branch:
+        raise Conflict(BASE_MOVED, code="base_moved")
+
+
+async def _read_with_files(client: GitHubClient, ref: PrRef) -> tuple[PullRequest, list[PrFile]]:
+    """The pull request and the files of that very diff. GitHub gives them in
+    two answers, so the pull request is read again after the files, and both
+    once more when it changed in between.
+
+    Raises:
+        BadGateway: as ``read_pull``, or its head or base moved both times.
+    """
+    before = await read_pull(client, ref)
+    for _ in range(2):
+        files = await from_github(client.pull_files(ref.repo, ref.number))
+        after = await read_pull(client, ref)
+        same_diff = (before.head_sha, before.base_ref) == (after.head_sha, after.base_ref)
+        # ``updated_at`` too: a push that was taken back leaves the same head.
+        if same_diff and before.updated_at == after.updated_at:
+            return after, files
+        before = after
+    if not same_diff:
+        raise BadGateway(KEEPS_MOVING)
+    return after, files
+
+
 async def refresh(db: AsyncSession, ref: PrRef, found: PullRequest) -> PullView:
     """The pull request and its task, locked, with what GitHub just said
     written down (announced when it changed; the caller commits)."""
@@ -249,17 +292,15 @@ async def page(
 
     Raises:
         Conflict, NotFound: as ``pr_ref``.
-        BadGateway: GitHub failed.
+        BadGateway: GitHub failed, or the pull request kept changing.
     """
     ref = await pr_ref(db, settings, pull_id)
-    # The head first, then the files: a push in between shows newer files under
-    # an older head, and a verdict on that one is refused.
-    found = await read_pull(client, ref)
-    files = await from_github(client.pull_files(ref.repo, ref.number))
+    found, files = await _read_with_files(client, ref)
     view = await refresh(db, ref, found)
     return ReviewPage(
         pull=view.pull,
         head_sha=found.head_sha,
+        base_branch=found.base_ref,
         task=view.task,
         files=files,
         comments=await _comments(db, pull_id),

@@ -33,6 +33,7 @@ import asyncio
 import hashlib
 import json
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -154,6 +155,8 @@ class FakeGitHub:
     public_key: bytes
     # "owner/name" -> its state.
     repos: dict[str, FakeRepo] = field(default_factory=dict)
+    # What happens on GitHub just before it answers with a pull request's files.
+    before_files: deque[Callable[[], None]] = field(default_factory=deque)
     _ids: int = 0
     # How long an installation token lives.
     token_lifetime: timedelta = timedelta(hours=1)
@@ -423,6 +426,8 @@ class FakeGitHub:
         answer, repo = await self._guard(request)
         if repo is None:
             return answer or Response(status_code=500)
+        if self.before_files:
+            self.before_files.popleft()()
         files = repo.files.get(request.path_params["number"], [])
         return JSONResponse([_file_json(f) for f in _page(files, request)])
 

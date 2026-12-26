@@ -27,6 +27,7 @@ ErrorCode = Literal[
     "github_off",  # the GitHub link is off, so no pull request can be read or reviewed
     "repository_unknown",  # Beacon does not know which repository the pull request is in
     "head_moved",  # the pull request has other commits than the ones the operator saw
+    "base_moved",  # the pull request goes into another branch than the one the operator saw
     "review_model_off",  # no model is set up to review code
     "run_open",  # a model review of this pull request is already queued or running
     "submit_in_flight",  # a review of this pull request is being submitted right now

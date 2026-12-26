@@ -303,8 +303,7 @@ async def _sync_all(db: AsyncSession, client: GitHubClient, settings: Settings) 
     unanswered = 0
     for repo, known in names.items():
         try:
-            await _sync_repo(db, client, repo, known)
-            await _search(db, client, known, to_search)
+            await _sync_repo(db, client, repo, known, to_search)
         except GitHubError as exc:
             if _ends_run(exc):
                 raise
@@ -327,11 +326,21 @@ def _ends_run(exc: GitHubError) -> bool:
 
 
 async def _sync_repo(
-    db: AsyncSession, client: GitHubClient, repo: str, names: Collection[str]
+    db: AsyncSession,
+    client: GitHubClient,
+    repo: str,
+    names: Collection[str],
+    to_search: Sequence[str],
 ) -> None:
     """Store the open pull requests of ``repo``, learn what became of the ones
-    no longer open, and bring the tasks up to date. No transaction is open
-    while GitHub answers. ``names``: every name the repository has had."""
+    no longer open, bring the tasks up to date, and look for the pull requests
+    of the ``to_search`` tasks in it. No transaction is open while GitHub
+    answers. ``names``: every name the repository has had.
+
+    Raises:
+        GitHubError: GitHub failed. One pull request it has no answer for is
+            told only after the tasks had their turn.
+    """
     listed = await client.open_pulls(repo)
     await _store_pulls(db, repo, listed)
     # At once: a pull request must not look like nobody's while the ones below
@@ -349,6 +358,7 @@ async def _sync_repo(
     )
     numbers = gone.all()
     await db.commit()
+    unanswered: GitHubUnanswered | None = None
     for number in numbers:
         try:
             pull = await client.get_pull(repo, number)
@@ -356,13 +366,19 @@ async def _sync_repo(
             # Marked first: one that never answers must not stay ahead of the others.
             await pulls.mark_checked(db, repo, [number])
             await db.commit()
-            if isinstance(exc, GitHubUnanswered) or _ends_run(exc):
+            if _ends_run(exc):
                 raise
+            if isinstance(exc, GitHubUnanswered):
+                unanswered = exc
+                break
             log.warning("pull request %s of %s was not read: %s", number, repo, exc.message)
         else:
             await _store_pulls(db, repo, [pull])
     if numbers:
         await _update_tasks(db, repo, names)
+    await _search(db, client, names, to_search)
+    if unanswered is not None:
+        raise unanswered
 
 
 async def _search(

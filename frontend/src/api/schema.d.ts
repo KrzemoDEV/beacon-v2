@@ -1608,8 +1608,8 @@ export interface paths {
          * Merge Pull
          * @description Merge the pull request the operator approved in Beacon; its task, if
          *     it has one, goes to done. 409 when the pull request is not open, its head
-         *     is not the one the page showed, the newest review does not approve it, or
-         *     its task is not in review; 502 when GitHub refuses (a conflict, branch
+         *     or base branch is not the one the page showed, the newest review does not
+         *     approve it, or its task is not in review; 502 when GitHub refuses (a conflict, branch
          *     protection, a push in the last moment).
          */
         post: operations["merge_pull_api_pulls__pull_id__review_merge_post"];
@@ -1656,7 +1656,8 @@ export interface paths {
          * @description Post the drafts of the head commit the page showed as one GitHub review.
          *     A refusal is stored (state failed, the drafts stay) and answered 502
          *     with GitHub's reason; 409 while another submit of this one is in flight, and
-         *     when the head commit is another one by now (nothing is sent).
+         *     when the head commit or the base branch is another one by now (nothing is
+         *     sent).
          */
         post: operations["submit_review_api_pulls__pull_id__review_submit_post"];
         delete?: never;
@@ -4331,6 +4332,8 @@ export interface components {
         };
         /** MergeIn */
         MergeIn: {
+            /** Base Branch */
+            base_branch: string;
             /** Head Sha */
             head_sha: string;
         };
@@ -5472,6 +5475,8 @@ export interface components {
         };
         /** SubmitIn */
         SubmitIn: {
+            /** Base Branch */
+            base_branch: string;
             /** Body */
             body?: string | null;
             event: components["schemas"]["ReviewEvent"];

@@ -697,7 +697,7 @@ describe("the verdict", () => {
     await userEvent.click(form().getByRole("radio", { name: "Request changes" }));
     await userEvent.type(form().getByRole("textbox", { name: "Review body" }), "Please fix.");
     await userEvent.click(form().getByRole("button", { name: "Submit review" }));
-    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/pulls/p7/review/submit")).toEqual({ event: "REQUEST_CHANGES", head_sha: HEAD, body: "Please fix." }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/pulls/p7/review/submit")).toEqual({ event: "REQUEST_CHANGES", head_sha: HEAD, base_branch: "main", body: "Please fix." }));
     await waitFor(() => expect(form().getByRole("textbox", { name: "Review body" })).toHaveValue(""));
   });
 
@@ -725,14 +725,14 @@ describe("the verdict", () => {
     expect(sent(fetchMock, "POST", "/api/pulls/p7/review/submit")).toBe(false);
     await userEvent.click(form().getByRole("radio", { name: "Approve" }));
     await userEvent.click(form().getByRole("button", { name: "Submit review" }));
-    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/pulls/p7/review/submit")).toEqual({ event: "APPROVE", head_sha: HEAD, body: null }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/pulls/p7/review/submit")).toEqual({ event: "APPROVE", head_sha: HEAD, base_branch: "main", body: null }));
   });
 
   test("drafts alone are enough for a comment review", async () => {
     const { fetchMock } = open({ "POST /api/pulls/p7/review/submit": () => json(201, reviewRecord()) }, page({ comments: [comment()] }));
     await screen.findByRole("form", { name: "Your verdict" });
     await userEvent.click(form().getByRole("button", { name: "Submit review" }));
-    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/pulls/p7/review/submit")).toEqual({ event: "COMMENT", head_sha: HEAD, body: null }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/pulls/p7/review/submit")).toEqual({ event: "COMMENT", head_sha: HEAD, base_branch: "main", body: null }));
   });
 
   test("a review GitHub has not confirmed blocks a second one, and past reviews link to GitHub", async () => {
@@ -823,6 +823,51 @@ describe("the verdict", () => {
     expect(screen.getByRole("button", { name: "Merge" })).toBeInTheDocument();
   });
 
+  test("a pull request sent to another branch meanwhile (409) is read again before the verdict goes", async () => {
+    let base = "main";
+    const { fetchMock } = open({
+      "GET /api/pulls/p7/review": () => json(200, page({ pr: { ...PR, base_branch: base } })),
+      "POST /api/pulls/p7/review/submit": () => {
+        if (base === "release") return json(201, reviewRecord());
+        base = "release";
+        return json(409, { detail: "the pull request goes into another branch", code: "base_moved" });
+      },
+    });
+    await screen.findByRole("form", { name: "Your verdict" });
+    await userEvent.type(form().getByRole("textbox", { name: "Review body" }), "Looks fine.");
+    await userEvent.click(form().getByRole("button", { name: "Submit review" }));
+
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("The base branch changed while you were reading");
+    expect(notice).toHaveTextContent("release");
+    expect(notice).not.toHaveTextContent("New commits");
+    expect(form().getByRole("textbox", { name: "Review body" })).toHaveValue("Looks fine.");
+    const submit = form().getByRole("button", { name: "Submit review" });
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+
+    await userEvent.click(form().getByRole("button", { name: "I have read it" }));
+    await userEvent.click(submit);
+    await waitFor(() => expect(form().getByRole("textbox", { name: "Review body" })).toHaveValue(""));
+    const bodies = fetchMock.mock.calls.filter(([u]) => u === "/api/pulls/p7/review/submit").map(([, init]) => JSON.parse(String(init?.body)));
+    expect(bodies.map((b: { base_branch: string }) => b.base_branch)).toEqual(["main", "release"]);
+  });
+
+  test("a merge refused because the base branch changed says so once", async () => {
+    let base = "main";
+    const approved = { reviews: [reviewRecord({ event: "APPROVE" })], merge: { available: true, reason: null } };
+    open({
+      "GET /api/pulls/p7/review": () => json(200, page({ ...approved, pr: { ...PR, base_branch: base } })),
+      "POST /api/pulls/p7/review/merge": () => {
+        base = "release";
+        return json(409, { detail: "the pull request goes into another branch", code: "base_moved" });
+      },
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Merge" }));
+    await screen.findByText("The base branch changed while you were reading.");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Merge" })).not.toBeInTheDocument();
+  });
+
   test("a pull request of a repository nobody knows says so", async () => {
     open({
       "GET /api/pulls/p7/review": () =>
@@ -851,7 +896,7 @@ describe("the verdict", () => {
     await screen.findByRole("form", { name: "Your verdict" });
     await userEvent.click(form().getByRole("button", { name: "Merge" }));
     expect(await screen.findByRole("group", { name: "Merged" })).toBeInTheDocument();
-    expect(bodyOf(fetchMock, "POST", "/api/pulls/p7/review/merge")).toEqual({ head_sha: HEAD });
+    expect(bodyOf(fetchMock, "POST", "/api/pulls/p7/review/merge")).toEqual({ head_sha: HEAD, base_branch: "main" });
   });
 
   test("without an approval there is no Merge", async () => {
@@ -885,7 +930,7 @@ describe("the verdict", () => {
     await userEvent.type(within(sheet).getByRole("textbox", { name: "Review body" }), "Fix it.");
     expect(fetchMock.mock.calls.some(([u]) => u === "/api/pulls/p7/review/submit")).toBe(false);
     await userEvent.click(within(sheet).getByRole("button", { name: "Submit review to GitHub" }));
-    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/pulls/p7/review/submit")).toEqual({ event: "REQUEST_CHANGES", head_sha: HEAD, body: "Fix it." }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/pulls/p7/review/submit")).toEqual({ event: "REQUEST_CHANGES", head_sha: HEAD, base_branch: "main", body: "Fix it." }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Your verdict" })).not.toBeInTheDocument());
   });
 });

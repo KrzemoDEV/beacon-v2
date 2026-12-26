@@ -7,9 +7,10 @@ written; a comment the review model drafted has its @mentions and
 refused review is stored as ``failed`` with GitHub's reason, and its drafts
 stay drafts.
 
-**Of the commit the operator saw.** The request names the head commit the page
-showed. When the author pushed since, nothing is claimed or sent: an approval
-must not land on code nobody read.
+**Of the diff the operator saw.** The request names the head commit and the base
+branch the page showed. When the author pushed since, or sent the pull request to
+another branch, nothing is claimed or sent: an approval must not land on code
+nobody read.
 
 **One submit at a time, without a lock across GitHub's answer.** Nothing may
 be held while GitHub answers, so the submit claims its turn in the database
@@ -63,12 +64,13 @@ from beacon.github.sync import neutralise
 from beacon.ids import new_id
 from beacon.models import CodeReview, ReviewComment
 from beacon.reviews.service import (
-    HEAD_MOVED,
     PULL_MERGED,
+    BaseBranch,
     CommentBody,
     CommitSha,
     PrRef,
     check_human,
+    check_shown,
     pr_ref,
     read_pull,
     refresh,
@@ -90,6 +92,8 @@ class SubmitIn(BaseModel):
     event: ReviewEvent
     # The head commit the page showed: the one the verdict is about.
     head_sha: CommitSha
+    # The branch it was shown against.
+    base_branch: BaseBranch
     # The review's own text, sent as written. An approval needs none.
     body: CommentBody | None = None
 
@@ -123,7 +127,7 @@ async def submit(
     Raises:
         Unprocessable: a comment or a request for changes with nothing to say.
         Conflict: another submit of this one is in flight, the pull request is
-            merged or its head is not ``request.head_sha`` (nothing is sent);
+            merged or not what the request says was shown (nothing is sent);
             or as ``page``.
         NotFound, BadGateway: as ``page`` (reading the pull request).
     """
@@ -132,8 +136,7 @@ async def submit(
     pull = await read_pull(client, ref)
     if pull.state is PrState.MERGED:
         raise Conflict(PULL_MERGED, code="pull_request_merged")
-    if pull.head_sha != request.head_sha:
-        raise Conflict(HEAD_MOVED, code="head_moved")
+    check_shown(pull, request.head_sha, request.base_branch)
     claim = await _claim(db, actor, ref, pull, request)
     try:
         outcome: SubmittedReview | GitHubError = await client.submit_review(
@@ -175,6 +178,7 @@ async def _claim(
             review_id=claim.review_id,
             pull_id=ref.pull_id,
             commit_sha=pull.head_sha,
+            base_branch=pull.base_ref,
             event=request.event.value,
             body=request.body,
             state=ReviewState.PENDING.value,
