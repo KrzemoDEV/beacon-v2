@@ -26,14 +26,14 @@ export type ModelRunControl = {
  * the same kind of answer, and a start that lost a race with another tab (`run_open`) only
  * re-reads the page, which then shows the run that is going.
  */
-export function useModelRun(taskId: string, page: ReviewPage): ModelRunControl {
-  const refresh = useRefreshReview(taskId);
+export function useModelRun(pullId: string, page: ReviewPage): ModelRunControl {
+  const refresh = useRefreshReview(pullId);
   const [picked, setPicked] = useState<string | null>(null);
   const { available, reason, models } = page.model_review;
   // A pick the endpoint no longer offers falls back to the reviewer role's model.
   const chosen = picked !== null && models.includes(picked) ? picked : null;
   const start = useMutation({
-    mutationFn: () => api.runModelReview(taskId, chosen),
+    mutationFn: () => api.runModelReview(pullId, chosen),
     onSuccess: refresh,
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) void refresh();

@@ -1084,7 +1084,7 @@ def test_a_database_stamped_before_the_verdict_columns_existed_is_repaired(
         execute(settings, "ALTER TABLE review_runs DROP COLUMN verdict, DROP COLUMN plan")
         execute(settings, "UPDATE alembic_version SET version_num = '0038'")
 
-        run_migrations(settings.database_url, "head")
+        run_migrations(settings.database_url, "0039")
 
         columns = fetch(
             settings,
@@ -1258,5 +1258,240 @@ def test_downgrading_past_adr_drafts_fails_the_requests_waiting_for_one(
         ]
         assert rows[0].error.startswith("ADR draft support was removed")
         assert rows[0].done_at is not None and rows[2].done_at is None
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+# --- 0048: pull requests get a table of their own ----------------------------------------
+
+
+def _reviewed_task(
+    settings: Settings, task_id: str, repo: str, number: int | None, *, moved_to: str | None = None
+) -> None:
+    """A task of the old schema, with its pull request in its own columns."""
+    execute(
+        settings,
+        "INSERT INTO tasks (task_id, title, brief, status, created_at, updated_at, "
+        "created_by_kind, created_by_id, repo, base_branch, work_branch, pr_number, pr_url, "
+        "pr_state, pr_head_sha, pr_checked_at) VALUES (:t, 'Title of ' || :t, 'b', 'review', "
+        "now(), now(), 'human', 'owner', :repo, 'develop', 'beacon/' || :t, :n, :url, :state, "
+        ":sha, now())",
+        t=task_id,
+        repo=moved_to or repo,
+        n=number,
+        url=None if number is None else f"https://github.com/{repo.split('/', 1)[1]}/pull/{number}",
+        state=None if number is None else "merged",
+        sha=None if number is None else "a" * 40,
+    )
+
+
+def _review_rows(
+    settings: Settings, name: str, task_id: str, number: int, sha: str, *, url: str | None = None
+) -> None:
+    """A run, a submitted review (``url``: GitHub's link to it) and a comment
+    of both, on pull request ``number``."""
+    execute(
+        settings,
+        "INSERT INTO review_runs (run_id, task_id, pr_number, commit_sha, model, status, "
+        "created_at) VALUES (:id, :t, :n, :sha, 'm', 'done', now())",
+        id=name,
+        t=task_id,
+        n=number,
+        sha=sha,
+    )
+    execute(
+        settings,
+        "INSERT INTO code_reviews (review_id, task_id, pr_number, commit_sha, event, state, "
+        "actor_kind, actor_id, github_url, created_at) VALUES (:id, :t, :n, :sha, 'APPROVE', "
+        "'submitted', 'human', 'owner', :url, now())",
+        id=name,
+        t=task_id,
+        n=number,
+        sha=sha,
+        url=url,
+    )
+    execute(
+        settings,
+        "INSERT INTO review_comments (comment_id, task_id, pr_number, commit_sha, path, line, "
+        "side, body, author_kind, run_id, state, review_id, created_at, updated_at) VALUES "
+        "(:id, :t, :n, :sha, 'a.py', 1, 'RIGHT', 'Why?', 'human', :id, 'submitted', :id, now(), "
+        "now())",
+        id=name,
+        t=task_id,
+        n=number,
+        sha=sha,
+    )
+
+
+REVIEWS_OF_TASKS = """
+SELECT r.run_id AS id, r.task_id, r.pr_number, c.review_id, m.run_id, m.body
+FROM review_runs r
+JOIN code_reviews c ON (c.review_id, c.task_id, c.pr_number) = (r.run_id, r.task_id, r.pr_number)
+JOIN review_comments m
+  ON (m.comment_id, m.task_id, m.pr_number) = (r.run_id, r.task_id, r.pr_number)
+ORDER BY r.run_id
+"""
+PULLS_OF_TASKS = (
+    "SELECT task_id, pr_number, pr_url, pr_state, pr_head_sha, pr_checked_at "
+    "FROM tasks ORDER BY task_id"
+)
+
+
+def test_pull_requests_and_their_reviews_survive_the_move_to_their_own_table(
+    settings: Settings,
+) -> None:
+    run_migrations(settings.database_url, "0047", downgrade=True)
+    try:
+        execute(
+            settings,
+            "INSERT INTO projects (project_id, slug, name, created_at) "
+            "VALUES ('p1', 'demo', 'Demo', now())",
+        )
+        execute(
+            settings,
+            "INSERT INTO project_repos (remote_url_normalized, project_id, added_at) "
+            "VALUES ('github.com/acme/widgets', 'p1', now())",
+        )
+        _reviewed_task(settings, "t1", "github.com/acme/widgets", 7)
+        _reviewed_task(settings, "t2", "github.com/acme/gadgets", 7, moved_to="github.com/acme/new")
+        _reviewed_task(settings, "t3", "github.com/acme/widgets", None)
+        # The task's pull request, and an earlier one that was closed and replaced.
+        _review_rows(settings, "now", "t1", 7, "a" * 40)
+        link = "https://github.com/Acme/widgets/pull/5#pullrequestreview-1"
+        _review_rows(settings, "earlier", "t1", 5, "b" * 40, url=link)
+        _review_rows(settings, "other", "t2", 7, "a" * 40)
+        tasks_before = fetch(settings, PULLS_OF_TASKS)
+        reviews_before = fetch(settings, REVIEWS_OF_TASKS)
+        assert len(reviews_before) == 3
+
+        run_migrations(settings.database_url, "0048")
+
+        pulls = fetch(
+            settings,
+            "SELECT p.repo, p.number, p.state, p.project_id, p.title, p.head_branch, p.head_sha, "
+            "p.url, t.task_id, r.run_id, c.review_id, m.comment_id FROM pull_requests p "
+            "LEFT JOIN tasks t USING (pull_id) JOIN review_runs r USING (pull_id) "
+            "JOIN code_reviews c USING (pull_id) JOIN review_comments m USING (pull_id) "
+            "ORDER BY p.repo, p.number",
+        )
+        gadgets, widgets = "github.com/acme/gadgets", "github.com/acme/widgets"
+        assert [tuple(row) for row in pulls] == [
+            # The repository the pull request is in, not the one its task moved to.
+            (gadgets, 7, "merged", None, "Title of t2", "beacon/t2", "a" * 40)
+            + (f"https://{gadgets}/pull/7", "t2", "other", "other", "other"),
+            # Not known to be closed: open until the next sync reads it.
+            (widgets, 5, "open", "p1", "Title of t1", "beacon/t1", "b" * 40)
+            + (f"https://{widgets}/pull/5", None, "earlier", "earlier", "earlier"),
+            (widgets, 7, "merged", "p1", "Title of t1", "beacon/t1", "a" * 40)
+            + (f"https://{widgets}/pull/7", "t1", "now", "now", "now"),
+        ]
+        # A pull request without a task cannot go back: the old schema has no place for it.
+        execute(
+            settings,
+            "INSERT INTO pull_requests (pull_id, repo, number, title, url, state, draft, "
+            "from_fork, base_branch, head_branch, head_sha, created_at, updated_at, checked_at) "
+            "VALUES ('byhand', 'github.com/acme/widgets', 9, 't', 'u', 'open', false, true, "
+            "'main', 'beacon/t3', 'abc', now(), now(), now())",
+        )
+        execute(
+            settings,
+            "INSERT INTO review_runs (run_id, pull_id, commit_sha, model, status, created_at) "
+            "VALUES ('byhand', 'byhand', 'abc', 'm', 'done', now())",
+        )
+
+        run_migrations(settings.database_url, "0047", downgrade=True)
+
+        assert fetch(settings, PULLS_OF_TASKS) == tasks_before
+        assert fetch(settings, REVIEWS_OF_TASKS) == reviews_before
+        assert len(fetch(settings, "SELECT 1 FROM review_runs")) == 3
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+def _audited(settings: Settings, task_id: str, action: str, detail: str | None) -> None:
+    execute(
+        settings,
+        "INSERT INTO audit (at, actor_kind, actor_id, action, target, outcome, detail) "
+        "VALUES (clock_timestamp(), 'human', 'owner', :action, :t, 'ok', :detail)",
+        action=action,
+        t=task_id,
+        detail=detail,
+    )
+
+
+def test_a_review_of_an_uncertain_repository_moves_to_a_stand_in_not_to_a_guess(
+    settings: Settings,
+) -> None:
+    """A queued task could be moved to another repository, so the number its
+    old reviews name may be another pull request's there."""
+    new = "github.com/acme/new"
+    run_migrations(settings.database_url, "0047", downgrade=True)
+    try:
+        # Reviewed elsewhere as number 5, moved, now new#9; new#5 is another task's.
+        _reviewed_task(settings, "collides", new, 9)
+        _review_rows(settings, "collides-old", "collides", 5, "b" * 40)
+        _review_rows(settings, "collides-now", "collides", 9, "a" * 40)
+        _reviewed_task(settings, "owner", new, 5)
+        _review_rows(settings, "owner-now", "owner", 5, "a" * 40)
+        # The same, and nobody has the number yet: the next sync may.
+        _reviewed_task(settings, "moved", new, 12)
+        _review_rows(settings, "moved-old", "moved", 4, "b" * 40)
+        # Reviewed elsewhere as number 6, moved, and linked to new#6: the number is no proof.
+        _reviewed_task(settings, "same", new, 6)
+        _audited(settings, "same", "task.create", None)
+        _review_rows(settings, "same-old", "same", 6, "b" * 40)
+        _audited(settings, "same", "task.update", "changed=repo,title")
+        _review_rows(settings, "same-now", "same", 6, "a" * 40)
+        # Never moved, by the audit log: the earlier number is certain.
+        _reviewed_task(settings, "stayed", new, 21)
+        _audited(settings, "stayed", "task.create", None)
+        _review_rows(settings, "stayed-old", "stayed", 20, "b" * 40)
+        _audited(settings, "stayed", "task.update", "changed=title")
+        # The old schema let two tasks name one pull request, and any number or link.
+        _reviewed_task(settings, "twin", new, 9)
+        _review_rows(settings, "twin-now", "twin", 9, "a" * 40)
+        _reviewed_task(settings, "broken", new, 0)
+        execute(
+            settings, "UPDATE tasks SET pr_url = NULL, pr_state = NULL WHERE task_id = 'broken'"
+        )
+        _review_rows(settings, "broken-now", "broken", 0, "a" * 40)
+        # Both reviews of the shared one are on their way.
+        execute(settings, "UPDATE code_reviews SET state = 'pending' WHERE pr_number = 9")
+        tasks_before = fetch(settings, PULLS_OF_TASKS)
+        reviews_before = fetch(settings, REVIEWS_OF_TASKS)
+
+        run_migrations(settings.database_url, "0048")
+
+        assert {
+            row.run_id: (row.repo, row.number, row.state)
+            for row in fetch(
+                settings,
+                "SELECT r.run_id, p.repo, p.number, p.state FROM review_runs r "
+                "JOIN pull_requests p USING (pull_id) JOIN code_reviews c USING (pull_id) "
+                "JOIN review_comments m USING (pull_id) "
+                "WHERE r.run_id = c.review_id AND r.run_id = m.comment_id",
+            )
+        } == {
+            "collides-old": ("unknown/collides", 5, "closed"),
+            "collides-now": (new, 9, "merged"),
+            "owner-now": (new, 5, "merged"),
+            "moved-old": ("unknown/moved", 4, "closed"),
+            "same-old": ("unknown/same", 6, "closed"),
+            "same-now": (new, 6, "merged"),
+            "stayed-old": (new, 20, "open"),
+            "twin-now": ("unknown/twin", 9, "merged"),
+            "broken-now": ("unknown/broken", 0, "closed"),
+        }
+        linked = "SELECT t.task_id, p.number FROM tasks t JOIN pull_requests p USING (pull_id)"
+        assert {row.task_id: row.number for row in fetch(settings, linked)} == {
+            row.task_id: row.pr_number for row in tasks_before
+        }
+
+        run_migrations(settings.database_url, "0047", downgrade=True)
+
+        assert fetch(settings, REVIEWS_OF_TASKS) == reviews_before
+        links = [(row.task_id, row.pr_number, row.pr_url) for row in tasks_before]
+        after = fetch(settings, PULLS_OF_TASKS)
+        assert [(row.task_id, row.pr_number, row.pr_url) for row in after] == links
     finally:
         run_migrations(settings.database_url, "head")

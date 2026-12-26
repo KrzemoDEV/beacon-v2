@@ -1,12 +1,15 @@
-"""The review page of a task's pull request, and what every review action
-shares: the task's pull request, read from GitHub and written back.
+"""The review page of a pull request, and what every review action shares:
+the pull request, read from GitHub and written back.
 
 **GitHub is read live.** The page's files come from GitHub on every view,
 and what GitHub says about the pull request (its state, its head commit) is
-written back onto the task. Like ``github.sync``, no transaction (or row
-lock) is open while GitHub answers: the task is read, the read transaction
-ends, GitHub is called, then the writes happen in a new short transaction
-that the caller commits. Nothing here commits.
+written back onto its row (``github.pulls``). Like ``github.sync``, no
+transaction (or row lock) is open while GitHub answers: the row is read, the
+read transaction ends, GitHub is called, then the writes happen in a new short
+transaction that the caller commits. Nothing here commits.
+
+A pull request may have a task, the one whose branch it comes from; it is
+reviewed the same without one.
 """
 
 import re
@@ -20,13 +23,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import Principal
 from beacon.board import leases, tasks
-from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.diffs import commentable_lines
-from beacon.domain.reviews import CommentSide, CommentState
+from beacon.domain.reviews import UNKNOWN_REPO, CommentSide, CommentState
 from beacon.errors import BadGateway, Conflict, Forbidden, NotFound
+from beacon.github import pulls
 from beacon.github.client import GitHubClient, GitHubError, PrFile, PullRequest
-from beacon.models import Assignment, CodeReview, ReviewComment, ReviewRun, Task
+from beacon.models import (
+    Assignment,
+    CodeReview,
+    GitHubRepo,
+    Pull,
+    ReviewComment,
+    ReviewRun,
+    Task,
+)
 
 MAX_BODY_CHARS: Final = 10_000
 MAX_PATH_CHARS: Final = 1_000
@@ -41,9 +52,19 @@ MAX_LISTED_RUNS: Final = 20
 MAX_LISTED_COMMENTS: Final = 1_000
 
 GITHUB_OFF: Final = "GitHub is off (BEACON_GITHUB_ENABLED): there is no pull request to review"
-NO_PULL: Final = "this task has no pull request yet: it appears once its branch is pushed"
-NO_BRANCH: Final = "this task has no branch: it was created without a repository"
 PULL_MERGED: Final = "the pull request is merged: there is nothing left to review"
+HEAD_MOVED: Final = (
+    "the pull request has other commits than the ones you were shown: nothing was sent; "
+    "read it again first"
+)
+REPO_UNKNOWN: Final = (
+    "Beacon does not know which repository this pull request is in, so it cannot be read "
+    "from GitHub; its reviews and comments are kept"
+)
+NAME_REUSED: Final = (
+    "the repository's name belongs to another repository on GitHub now; "
+    "Beacon looks for the new name with its next sync"
+)
 
 # Control characters (line breaks included) have no place in a file path.
 _PATH_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -72,21 +93,35 @@ FilePath = Annotated[
     str, Field(min_length=1, max_length=MAX_PATH_CHARS), AfterValidator(_file_path)
 ]
 LineNumber = Annotated[int, Field(ge=1, le=MAX_LINE)]
+CommitSha = Annotated[str, Field(min_length=1, max_length=64)]
 
 
 @dataclass(frozen=True, slots=True)
 class PrRef:
-    """What a review needs of its task, read before any GitHub call."""
+    """Which pull request a review is of, read before any GitHub call."""
 
-    task_id: str
+    pull_id: str
     repo: str
     number: int
+    # GitHub's id of the repository; None: the sync has not seen it yet.
+    repo_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class PullView:
+    """A pull request as GitHub just described it, and its task if it has one."""
+
+    pull: Pull
+    task: Task | None
 
 
 @dataclass(frozen=True, slots=True)
 class ReviewPage:
-    task: Task
-    pull: PullRequest
+    pull: Pull
+    # The commit the page shows, which the operator's verdict is about. The
+    # stored row may be ahead: the sync can write a push made meanwhile.
+    head_sha: str
+    task: Task | None
     files: list[PrFile]
     comments: list[ReviewComment]
     reviews: list[CodeReview]
@@ -97,9 +132,9 @@ class ReviewPage:
 
 @dataclass(frozen=True, slots=True)
 class ReviewActivity:
-    """What Beacon holds of a task's review: no GitHub involved."""
+    """What Beacon holds of a pull request's review: no GitHub involved."""
 
-    task: Task
+    pull: Pull
     comments: list[ReviewComment]
     reviews: list[CodeReview]
     runs: list[ReviewRun]
@@ -116,27 +151,48 @@ def commentable(file: PrFile) -> dict[CommentSide, set[int]]:
     return commentable_lines(file.patch or "")
 
 
-# --- the task and its pull request --------------------------------------------------------
+# --- the pull request ---------------------------------------------------------------------
 
 
-async def pr_ref(db: AsyncSession, settings: Settings, task_id: str) -> PrRef:
-    """The task's pull request, read in a transaction that is then ended, so
+async def find_pull(db: AsyncSession, pull_id: str) -> Pull:
+    """
+    Raises:
+        NotFound: no such pull request.
+    """
+    pull = await db.get(Pull, pull_id, populate_existing=True)
+    if pull is None:
+        raise NotFound(f"no pull request {pull_id!r}")
+    return pull
+
+
+def check_known(pull: Pull) -> None:
+    """
+    Raises:
+        Conflict: Beacon cannot say which repository the pull request is in.
+    """
+    if pull.repo.startswith(UNKNOWN_REPO):
+        raise Conflict(REPO_UNKNOWN, code="repository_unknown")
+
+
+async def pr_ref(db: AsyncSession, settings: Settings, pull_id: str) -> PrRef:
+    """Where the pull request is, read in a transaction that is then ended, so
     nothing is held while GitHub answers.
 
     Raises:
-        Conflict: GitHub is off, or the task has no branch or no pull request.
-        NotFound: no such task.
+        Conflict: GitHub is off, or the pull request's repository is not known.
+        NotFound: no such pull request.
     """
     if not settings.github_enabled:
         raise Conflict(GITHUB_OFF, code="github_off")
-    task = await db.get(Task, task_id, populate_existing=True)
-    if task is None:
-        raise NotFound(f"no task {task_id!r}")
-    if task.repo is None:
-        raise Conflict(NO_BRANCH, code="no_branch")
-    if task.pr_number is None:
-        raise Conflict(NO_PULL, code="no_pull_request")
-    ref = PrRef(task_id=task.task_id, repo=task.repo, number=task.pr_number)
+    pull = await find_pull(db, pull_id)
+    check_known(pull)
+    repo = await db.get(GitHubRepo, pull.repo, populate_existing=True)
+    ref = PrRef(
+        pull_id=pull.pull_id,
+        repo=pull.repo,
+        number=pull.number,
+        repo_id=None if repo is None else repo.github_id,
+    )
     await db.rollback()
     return ref
 
@@ -149,76 +205,91 @@ async def from_github[T](call: Awaitable[T]) -> T:
         raise BadGateway(exc.message) from exc
 
 
-async def refresh(db: AsyncSession, ref: PrRef, pull: PullRequest) -> Task:
-    """The task, locked, with what GitHub just said about its pull request
-    written onto it (announced when it changed; the caller commits)."""
-    task = await tasks.lock_task(db, ref.task_id)
-    # The poll may have linked another pull request since the read: leave it.
-    if task.pr_number != pull.number:
-        return task
-    seen = (pull.url, pull.state.value, pull.head_sha)
-    changed = (task.pr_url, task.pr_state, task.pr_head_sha) != seen
+async def read_pull(client: GitHubClient, ref: PrRef) -> PullRequest:
+    """The pull request as GitHub has it now.
+
+    Raises:
+        BadGateway: GitHub failed, or the repository's name belongs to another
+            one now, whose pull request with this number is a different one.
+    """
+    found = await from_github(client.get_pull(ref.repo, ref.number))
+    if ref.repo_id is not None and found.repo_id != ref.repo_id:
+        raise BadGateway(NAME_REUSED)
+    return found
+
+
+async def refresh(db: AsyncSession, ref: PrRef, found: PullRequest) -> PullView:
+    """The pull request and its task, locked, with what GitHub just said
+    written down (announced when it changed; the caller commits)."""
+    # The task first, then the pull request: the order the sync locks them in.
+    task = await db.scalar(
+        select(Task)
+        .where(Task.pull_id == ref.pull_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    changed = await pulls.update_one(db, ref.pull_id, found)
     if changed:
-        task.pr_url, task.pr_state, task.pr_head_sha = seen
-        task.pr_checked_at = utcnow()
+        await pulls.announce(db, [ref.pull_id])
     # A merged pull request ends the review: the task goes to done.
-    if await leases.finish_merged(db, task) or changed:
+    if task is not None and (await leases.finish_merged(db, task) or changed):
         await tasks.announce(db, task)
-    return task
+    return PullView(await find_pull(db, ref.pull_id), task)
 
 
 # --- the page ---------------------------------------------------------------------------
 
 
 async def page(
-    db: AsyncSession, settings: Settings, client: GitHubClient, task_id: str
+    db: AsyncSession, settings: Settings, client: GitHubClient, pull_id: str
 ) -> ReviewPage:
-    """The review page of the task: its pull request and files from GitHub,
-    and Beacon's comments, reviews and model runs (the caller commits the
-    refreshed task).
+    """The review page: the pull request and its files from GitHub, and
+    Beacon's comments, reviews and model runs (the caller commits the
+    refreshed row).
 
     Raises:
-        Conflict: GitHub is off, or the task has no pull request.
-        NotFound: no such task.
+        Conflict, NotFound: as ``pr_ref``.
         BadGateway: GitHub failed.
     """
-    ref = await pr_ref(db, settings, task_id)
-    pull = await from_github(client.get_pull(ref.repo, ref.number))
+    ref = await pr_ref(db, settings, pull_id)
+    # The head first, then the files: a push in between shows newer files under
+    # an older head, and a verdict on that one is refused.
+    found = await read_pull(client, ref)
     files = await from_github(client.pull_files(ref.repo, ref.number))
-    task = await refresh(db, ref, pull)
+    view = await refresh(db, ref, found)
     return ReviewPage(
-        task=task,
-        pull=pull,
+        pull=view.pull,
+        head_sha=found.head_sha,
+        task=view.task,
         files=files,
-        comments=await _comments(db, task_id),
-        reviews=await _reviews(db, task_id),
-        runs=await _runs(db, task_id),
-        consult_session_id=await last_session(db, task_id),
+        comments=await _comments(db, pull_id),
+        reviews=await _reviews(db, pull_id),
+        runs=await _runs(db, pull_id),
+        consult_session_id=(
+            None if view.task is None else await last_session(db, view.task.task_id)
+        ),
     )
 
 
-async def activity(db: AsyncSession, task_id: str) -> ReviewActivity:
-    """The task's comments, reviews and model runs, from the database alone.
+async def activity(db: AsyncSession, pull_id: str) -> ReviewActivity:
+    """The comments, reviews and model runs, from the database alone.
 
     Raises:
-        NotFound: no such task.
+        NotFound: no such pull request.
     """
-    task = await db.get(Task, task_id)
-    if task is None:
-        raise NotFound(f"no task {task_id!r}")
     return ReviewActivity(
-        task=task,
-        comments=await _comments(db, task_id),
-        reviews=await _reviews(db, task_id),
-        runs=await _runs(db, task_id),
+        pull=await find_pull(db, pull_id),
+        comments=await _comments(db, pull_id),
+        reviews=await _reviews(db, pull_id),
+        runs=await _runs(db, pull_id),
     )
 
 
-async def _comments(db: AsyncSession, task_id: str) -> list[ReviewComment]:
+async def _comments(db: AsyncSession, pull_id: str) -> list[ReviewComment]:
     rows = await db.scalars(
         select(ReviewComment)
         .where(
-            ReviewComment.task_id == task_id,
+            ReviewComment.pull_id == pull_id,
             ReviewComment.state != CommentState.DISCARDED.value,
         )
         .order_by(ReviewComment.created_at, ReviewComment.comment_id)
@@ -227,20 +298,20 @@ async def _comments(db: AsyncSession, task_id: str) -> list[ReviewComment]:
     return list(rows)
 
 
-async def _reviews(db: AsyncSession, task_id: str) -> list[CodeReview]:
+async def _reviews(db: AsyncSession, pull_id: str) -> list[CodeReview]:
     rows = await db.scalars(
         select(CodeReview)
-        .where(CodeReview.task_id == task_id)
+        .where(CodeReview.pull_id == pull_id)
         .order_by(CodeReview.created_at.desc(), CodeReview.review_id.desc())
         .limit(MAX_LISTED_REVIEWS)
     )
     return list(rows)
 
 
-async def _runs(db: AsyncSession, task_id: str) -> list[ReviewRun]:
+async def _runs(db: AsyncSession, pull_id: str) -> list[ReviewRun]:
     rows = await db.scalars(
         select(ReviewRun)
-        .where(ReviewRun.task_id == task_id)
+        .where(ReviewRun.pull_id == pull_id)
         .order_by(ReviewRun.created_at.desc(), ReviewRun.run_id.desc())
         .limit(MAX_LISTED_RUNS)
     )

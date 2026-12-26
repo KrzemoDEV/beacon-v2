@@ -319,7 +319,7 @@ class Settings(BaseSettings):
     # stays queued.
     task_start_timeout_seconds: int = Field(default=600, ge=60, le=3600)
 
-    # --- GitHub App: task pull requests and reviews (docs/github.md) ----------
+    # --- GitHub App: pull requests and reviews (docs/github.md) ---------------
     # The master switch. Off: Beacon never calls GitHub; tasks still get their
     # branch name in the brief, but no pull request is found, opened or reviewed.
     github_enabled: bool = False
@@ -332,7 +332,8 @@ class Settings(BaseSettings):
     github_app_id: str | None = None
     github_private_key_file: Path | None = None
     github_installation_id: int | None = None
-    # How often the worker looks for the pull requests of tasks with a branch.
+    # How often the worker reads the open pull requests of every repository the
+    # App is installed on.
     github_pr_poll_seconds: int = Field(default=120, ge=30, le=3600)
 
     # --- the review model (docs/github.md#the-review-model) -------------------

@@ -1,5 +1,5 @@
-"""Shared helpers for the code-review tests: a task with a branch and a pull
-request on the fake GitHub, and a logged-in panel whose GitHub client talks
+"""Shared helpers for the code-review tests: a pull request on the fake GitHub
+and in Beacon, with or without a task, and a logged-in panel whose GitHub client talks
 to that fake."""
 
 import io
@@ -21,7 +21,7 @@ from beacon.domain.status import SessionStatus
 from beacon.domain.tasks import TaskStatus
 from beacon.github.client import GitHubClient
 from beacon.main import create_app
-from beacon.models import AgentSession, Assignment, AuditEntry, Project, Task
+from beacon.models import AgentSession, Assignment, AuditEntry, Project, Pull, Task
 from tests.board_helpers import run_db
 from tests.conftest import PASSWORD
 from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, github_settings
@@ -29,6 +29,9 @@ from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, github_set
 REPO = "github.com/acme/widgets"
 SLUG = "acme/widgets"
 TASK = "t1"
+# The id Beacon gave the task's pull request.
+PULL = "pull-1"
+REVIEW_URL = f"/api/pulls/{PULL}/review"
 HEAD = "a" * 40
 REVIEW_MODEL = "test-reviewer"
 
@@ -96,15 +99,45 @@ def open_pull(fake: FakeGitHub, *, head_sha: str = HEAD) -> FakePull:
     return pull
 
 
-def add_task(
-    settings: Settings,
-    *,
-    pr_number: int | None = 1,
-    head_sha: str | None = HEAD,
-    project_id: str | None = None,
-) -> None:
+def pull_row(pull_id: str = PULL, **overrides: Any) -> Pull:
+    """A pull request as the sync stores it: open, from the task's branch."""
+    now = datetime.now(UTC)
+    number = overrides.get("number", 1)
+    repo = overrides.get("repo", REPO)
+    values: dict[str, Any] = {
+        "repo": repo,
+        "number": number,
+        "title": "work",
+        "author": "octocat",
+        "url": f"https://{repo}/pull/{number}",
+        "state": "open",
+        "draft": False,
+        "from_fork": False,
+        "base_branch": "main",
+        "head_branch": work_branch(TASK),
+        "head_sha": HEAD,
+        # Not later than what the fake GitHub says: newer data is never overwritten.
+        "created_at": datetime(2026, 1, 1, tzinfo=UTC),
+        "updated_at": datetime(2026, 1, 1, tzinfo=UTC),
+        "checked_at": now,
+    }
+    return Pull(pull_id=pull_id, **{**values, **overrides})
+
+
+def add_pull(settings: Settings, pull_id: str = PULL, **overrides: Any) -> None:
+    async def go(db: AsyncSession) -> None:
+        db.add(pull_row(pull_id, **overrides))
+
+    run_db(settings, go)
+
+
+def add_task(settings: Settings, *, project_id: str | None = None) -> None:
+    """The task and its pull request, linked."""
+
     async def go(db: AsyncSession) -> None:
         now = datetime.now(UTC)
+        db.add(pull_row(project_id=project_id))
+        await db.flush()
         db.add(
             Task(
                 task_id=TASK,
@@ -119,10 +152,7 @@ def add_task(
                 repo=REPO,
                 base_branch="main",
                 work_branch=work_branch(TASK),
-                pr_number=pr_number,
-                pr_url=None if pr_number is None else f"https://github.com/{SLUG}/pull/1",
-                pr_state=None if pr_number is None else "open",
-                pr_head_sha=head_sha if pr_number is not None else None,
+                pull_id=PULL,
             )
         )
 
@@ -189,6 +219,15 @@ def get_task(settings: Settings) -> Task:
     return run_db(settings, go)
 
 
+def get_pull(settings: Settings, pull_id: str = PULL) -> Pull:
+    async def go(db: AsyncSession) -> Pull:
+        pull = await db.get(Pull, pull_id)
+        assert pull is not None
+        return pull
+
+    return run_db(settings, go)
+
+
 def audit_actions(settings: Settings) -> list[str]:
     async def go(db: AsyncSession) -> list[str]:
         return list(await db.scalars(select(AuditEntry.action).order_by(AuditEntry.id)))
@@ -212,7 +251,7 @@ def draft(
 ) -> dict[str, Any]:
     body = {"path": "src/app.py", "line": line, "side": side, "body": "Name this better."}
     body.update(overrides)
-    response = client.post(f"/api/tasks/{TASK}/review/comments", json=body)
+    response = client.post(f"{REVIEW_URL}/comments", json=body)
     assert response.status_code == 201, response.text
     created: dict[str, Any] = response.json()
     return created

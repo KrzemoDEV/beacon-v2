@@ -12,7 +12,7 @@ test("a page in the navigation shows its group over its name", () => {
   });
   // A page below a section belongs to it.
   expect(pageHeading("/settings/actions", [])).toMatchObject({ kicker: "System", title: "Settings" });
-  expect(pageHeading("/tasks/t1/review", [])).toMatchObject({ kicker: "Monitor", title: "Tasks" });
+  expect(pageHeading("/pulls/p7", [])).toMatchObject({ kicker: "Monitor", title: "Pull requests" });
 });
 
 test("a page that draws its own h1 says so, and the kicker names the section it is in", () => {

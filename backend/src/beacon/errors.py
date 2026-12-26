@@ -24,12 +24,12 @@ ErrorCode = Literal[
     "secret_detected",  # the text looks like it holds a secret
     "reply_not_pending",  # the reply was delivered, cancelled or expired already
     # Code review
-    "github_off",  # the GitHub link is off, so there is no pull request to review
-    "no_branch",  # the task has no branch (it was created without a repository)
-    "no_pull_request",  # the task's branch has no pull request yet
+    "github_off",  # the GitHub link is off, so no pull request can be read or reviewed
+    "repository_unknown",  # Beacon does not know which repository the pull request is in
+    "head_moved",  # the pull request has other commits than the ones the operator saw
     "review_model_off",  # no model is set up to review code
-    "run_open",  # a model review of this task is already queued or running
-    "submit_in_flight",  # a review of this task is being submitted right now
+    "run_open",  # a model review of this pull request is already queued or running
+    "submit_in_flight",  # a review of this pull request is being submitted right now
     "pull_request_merged",  # the pull request is merged: nothing is left to review
     "not_mergeable",  # the pull request cannot be merged from Beacon now
     # Ledger

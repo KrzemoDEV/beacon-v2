@@ -41,7 +41,7 @@ const EVENT_WORDS = { COMMENT: "comment", REQUEST_CHANGES: "request changes", AP
  * so it is left out, and the way on is asking the agent.
  */
 export function ReviewComment({
-  taskId,
+  pullId,
   comment,
   page,
   number,
@@ -50,7 +50,7 @@ export function ReviewComment({
   onShowInDiff,
   onRemoved,
 }: {
-  taskId: string;
+  pullId: string;
   comment: Comment;
   page: ReviewPage;
   /** The finding's number, when this is one of the findings in the band. */
@@ -61,7 +61,7 @@ export function ReviewComment({
   /** The draft is gone, and so is the card that held the focus: the parent says where it goes. */
   onRemoved: () => void;
 }) {
-  const refresh = useRefreshReview(taskId);
+  const refresh = useRefreshReview(pullId);
   const [editing, setEditing] = useState(false);
   const [body, setBody] = useState(comment.body);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -76,14 +76,14 @@ export function ReviewComment({
   }, [editing]);
 
   const save = useMutation({
-    mutationFn: () => api.editComment(taskId, comment.comment_id, body),
+    mutationFn: () => api.editComment(pullId, comment.comment_id, body),
     onSuccess: async () => {
       await refresh();
       setEditing(false);
     },
   });
   const discard = useMutation({
-    mutationFn: () => api.discardComment(taskId, comment.comment_id),
+    mutationFn: () => api.discardComment(pullId, comment.comment_id),
     onSuccess: async () => {
       await refresh();
       onRemoved();
@@ -219,8 +219,7 @@ export function ReviewComment({
             <span className="rc-grow" />
             {inDiff && kind !== "outdated" && (
               <AskAgent
-                taskId={taskId}
-                sessionId={page.consult_session_id}
+                page={page}
                 target={{ path: comment.path, line: comment.line }}
                 variant="ghost"
               />

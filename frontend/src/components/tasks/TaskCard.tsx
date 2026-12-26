@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import type { SessionSummary, TaskSummary } from "../../api/client";
 import { ago } from "../../sessions";
 import { HELD, taskRef } from "../../tasks";
+import { pullPath } from "../../pulls";
 import { safeHttpUrl } from "../../reviews";
 import { useIsMobile } from "../../useIsMobile";
 import { CheckIcon, ClockIcon, XIcon } from "../icons";
@@ -10,10 +11,9 @@ import { GavelIcon, LinkIcon } from "./icons";
 import { AssignButton } from "./AssignButton";
 import { LeaseBar, TaskPill, TaskRef, TaskTags } from "./TaskBits";
 
-/** Where a review is judged: the code review page when there is a branch to read, else the task's own page. */
-export function judgePath(task: Pick<TaskSummary, "task_id" | "work_branch" | "pr_number">): string {
-  const base = `/tasks/${encodeURIComponent(task.task_id)}`;
-  return task.work_branch !== null || task.pr_number !== null ? `${base}/review` : base;
+/** Where a review is judged: its pull request's review page when there is one, else the task's own page. */
+export function judgePath(task: Pick<TaskSummary, "task_id" | "pull_id">): string {
+  return task.pull_id !== null ? pullPath(task.pull_id) : `/tasks/${encodeURIComponent(task.task_id)}`;
 }
 
 /**

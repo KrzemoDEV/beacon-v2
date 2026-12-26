@@ -17,9 +17,11 @@ from beacon.github.client import (
     Comparison,
     GitHubClient,
     GitHubError,
+    GitHubUnanswered,
     GitHubUnavailable,
     PrFile,
     PullRequest,
+    Repository,
     ReviewCommentIn,
     SubmittedReview,
     repo_slug,
@@ -164,6 +166,7 @@ def test_find_pull_asks_for_the_newest_pull_of_the_branch_in_any_state(
     pull = run(gh_settings, fake, lambda c: c.find_pull(REPO, BRANCH))
 
     assert pull == PullRequest(
+        repo_id=fake.repo(SLUG).id,
         number=newest.number,
         url=f"https://github.com/acme/widgets/pull/{newest.number}",
         state=PrState.OPEN,
@@ -171,6 +174,12 @@ def test_find_pull_asks_for_the_newest_pull_of_the_branch_in_any_state(
         head_ref=BRANCH,
         base_ref="main",
         title="second go",
+        author="octocat",
+        draft=False,
+        from_fork=False,
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+        updated_at=datetime(2026, 1, 1, tzinfo=UTC),
+        closed_at=None,
         merged_at=None,
         body="",
     )
@@ -178,6 +187,71 @@ def test_find_pull_asks_for_the_newest_pull_of_the_branch_in_any_state(
     assert request.path == "/repos/acme/widgets/pulls"
     assert request.query["head"] == "acme:beacon/t1"
     assert request.query["state"] == "all"
+
+
+def test_find_pull_passes_over_a_fork_of_the_same_owner(
+    gh_settings: Settings, fake: FakeGitHub
+) -> None:
+    """GitHub finds a head branch by its owner's name, and an owner may have a
+    fork of the repository too: its branch is not the repository's."""
+    own = fake.add_pull(SLUG, head=BRANCH)
+    fake.add_pull(SLUG, head=BRANCH, fork="acme/widgets-fork")
+
+    pull = run(gh_settings, fake, lambda c: c.find_pull(REPO, BRANCH))
+
+    assert pull is not None
+    assert pull.number == own.number
+
+
+def test_a_pull_from_a_deleted_fork_is_from_a_fork(gh_settings: Settings, fake: FakeGitHub) -> None:
+    answer = _pull_answer(1)
+    gone = {**answer, "user": None, "head": {"ref": BRANCH, "sha": "a" * 40, "repo": None}}
+    fake.scripted.append((200, gone, {}))
+
+    pull = run(gh_settings, fake, lambda c: c.get_pull(REPO, 1))
+
+    assert (pull.from_fork, pull.author) == (True, None)
+
+
+def test_open_pulls_reads_every_page_of_the_open_ones(
+    gh_settings: Settings, fake: FakeGitHub
+) -> None:
+    for i in range(130):
+        fake.add_pull(SLUG, head=f"b{i}")
+    fake.add_pull(SLUG, head="old", state="closed")
+
+    pulls = run(gh_settings, fake, lambda c: c.open_pulls(REPO))
+
+    assert [pull.number for pull in pulls] == list(range(130, 0, -1))
+    assert [r.query["page"] for r in fake.api_requests()] == ["1", "2"]
+
+
+def test_the_installations_repositories_are_normalised_remotes(
+    gh_settings: Settings, fake: FakeGitHub
+) -> None:
+    fake.repo("Acme/Gadgets")
+    fake.repo("acme/secret")
+    fake.hidden.add("acme/secret")
+
+    assert run(gh_settings, fake, lambda c: c.installation_repos()) == [
+        Repository(fake.repo("Acme/Gadgets").id, "github.com/acme/gadgets"),
+        Repository(fake.repo(SLUG).id, "github.com/acme/widgets"),
+    ]
+
+
+def test_an_unchanged_list_is_asked_for_conditionally(
+    gh_settings: Settings, fake: FakeGitHub
+) -> None:
+    fake.add_pull(SLUG, head="one")
+
+    async def go(client: GitHubClient) -> list[list[int]]:
+        seen = [[p.number for p in await client.open_pulls(REPO)] for _ in range(2)]
+        fake.add_pull(SLUG, head="two")
+        return [*seen, [p.number for p in await client.open_pulls(REPO)]]
+
+    assert run(gh_settings, fake, go) == [[1], [1], [2, 1]]
+    # The second answer was a 304, which GitHub does not count against the limit.
+    assert [r.status for r in fake.api_requests()] == [200, 304, 200]
 
 
 def test_find_pull_without_a_pull_is_none(gh_settings: Settings, fake: FakeGitHub) -> None:
@@ -223,8 +297,10 @@ def _pull_answer(number: int) -> dict[str, object]:
         "html_url": f"https://github.com/acme/widgets/pull/{number}",
         "state": "open",
         "title": "work",
-        "head": {"ref": BRANCH, "sha": "a" * 40},
-        "base": {"ref": "main", "sha": "0" * 40},
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "head": {"ref": BRANCH, "sha": "a" * 40, "repo": {"id": 1, "full_name": SLUG}},
+        "base": {"ref": "main", "sha": "0" * 40, "repo": {"id": 1, "full_name": SLUG}},
     }
 
 
@@ -544,6 +620,26 @@ def test_an_unreachable_github_is_unavailable(gh_settings: Settings) -> None:
         asyncio.run(go())
 
 
+def test_a_token_nobody_sells_is_not_one_requests_bad_luck(
+    gh_settings: Settings, fake: FakeGitHub
+) -> None:
+    """The caller may try another request after ``GitHubUnanswered``; without
+    a token there is no point."""
+    fake.down = True
+
+    with pytest.raises(GitHubUnavailable) as caught:
+        run(gh_settings, fake, lambda c: c.open_pulls(REPO))
+
+    assert not isinstance(caught.value, GitHubUnanswered)
+
+
+def test_the_limit_against_bursts_is_a_rate_limit(gh_settings: Settings, fake: FakeGitHub) -> None:
+    fake.scripted.append((403, {"message": "secondary rate limit"}, {"retry-after": "60"}))
+
+    with pytest.raises(GitHubUnavailable, match="rate limit"):
+        run(gh_settings, fake, lambda c: c.open_pulls(REPO))
+
+
 def test_a_refused_token_is_an_error_without_the_token(
     gh_settings: Settings, fake: FakeGitHub
 ) -> None:
@@ -602,18 +698,10 @@ def test_a_malformed_answer_is_an_error(gh_settings: Settings, fake: FakeGitHub)
 
 
 def test_a_pull_link_to_another_host_is_refused(gh_settings: Settings, fake: FakeGitHub) -> None:
-    pull = {
-        "number": 1,
-        "html_url": "https://evil.test/acme/widgets/pull/1",
-        "state": "open",
-        "title": "t",
-        "merged_at": None,
-        "head": {"ref": BRANCH, "sha": "a" * 40},
-        "base": {"ref": "main", "sha": "b" * 40},
-    }
+    pull = {**_pull_answer(1), "html_url": "https://evil.test/acme/widgets/pull/1"}
     fake.scripted.append((200, [pull], {}))
 
-    with pytest.raises(GitHubError, match="not what Beacon expected"):
+    with pytest.raises(GitHubError, match="a link elsewhere"):
         run(gh_settings, fake, lambda c: c.find_pull(REPO, BRANCH))
 
 

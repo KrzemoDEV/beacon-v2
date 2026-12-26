@@ -19,38 +19,41 @@ import { filterCounts, inFilter, kindOf, useReview } from "../reviews";
 import { useTask } from "../tasks";
 import { useIsMobile } from "../useIsMobile";
 
-/** What a 409 from the review page means, by the server's code: the page cannot be shown, and why. */
-const REFUSED: Record<string, string> = {
-  no_pull_request: "No pull request yet",
+const REFUSALS: Partial<Record<string, string>> = {
   github_off: "GitHub is off",
-  no_branch: "This task has no branch",
+  repository_unknown: "Its repository is not known",
 };
 
 /**
- * The code review of a task's pull request (`/tasks/:taskId/review`): the task and branch facts, the
- * review model's verdict and findings, the comments grouped by file, the diff of every changed
- * file, the acceptance criteria, and the verdict that goes to GitHub. The route's handle says the
- * page draws its own heading (routes.tsx).
+ * The code review of a pull request (`/pulls/:pullId`): the pull request and branch facts, the review
+ * model's verdict and findings, the comments grouped by file, the diff of every changed file, its
+ * task's acceptance criteria, and the verdict that goes to GitHub. One without a task is reviewed the
+ * same, without criteria and with nobody to ask. The route's handle says the page draws its own
+ * heading (routes.tsx).
  */
 export function ReviewView() {
-  const { taskId = "" } = useParams();
+  const { pullId = "" } = useParams();
   const phone = useIsMobile();
-  const review = useReview(taskId);
+  const review = useReview(pullId);
+  const taskId = review.data?.pr.task_id ?? null;
   const task = useTask(taskId);
-  const back = (
-    <BackLink to={`/tasks/${encodeURIComponent(taskId)}`}>{phone ? `Task ${taskId}` : (task.data?.title ?? taskId)}</BackLink>
-  );
+  // Back to where the work is: the task when it has one, else the list.
+  const back =
+    taskId === null ? (
+      <BackLink to="/pulls">Pull requests</BackLink>
+    ) : (
+      <BackLink to={`/tasks/${encodeURIComponent(taskId)}`}>{phone ? `Task ${taskId}` : (task.data?.title ?? taskId)}</BackLink>
+    );
 
-  // 404 is "no such task": a deleted task's address (Back after the delete, another tab) or a
-  // review that was open when it went. Retry could never succeed, and stale content would mislead.
+  // 404 is "no such pull request": the address is wrong. Retry could never succeed.
   if (review.error instanceof ApiError && review.error.status === 404) {
     return (
       <div className="rc-page">
-        <BackLink to="/tasks">{phone ? "Tasks" : "All tasks"}</BackLink>
-        <h1 className="visually-hidden">Task not found</h1>
+        <BackLink to="/pulls">Pull requests</BackLink>
+        <h1 className="visually-hidden">Pull request not found</h1>
         <Card>
-          <EmptyState title="No such task" actions={<LinkButton to="/tasks">Open the board</LinkButton>}>
-            It may have been removed, or the address is wrong. Pick one from the board.
+          <EmptyState title="No such pull request" actions={<LinkButton to="/pulls">Open the list</LinkButton>}>
+            The address is wrong, or Beacon has not read it from GitHub yet. Pick one from the list.
           </EmptyState>
         </Card>
       </div>
@@ -58,7 +61,7 @@ export function ReviewView() {
   }
   if (review.error && !review.data) {
     const error = review.error;
-    // 409 (GitHub off, no pull request yet, no branch) arrives with a reason written for the operator.
+    // 409 (GitHub is off, a repository nobody knows) arrives with a reason written for the operator.
     if (error instanceof ApiError && error.status === 409) {
       return (
         <div className="rc-page" data-focus-home tabIndex={-1}>
@@ -68,12 +71,7 @@ export function ReviewView() {
             tone="idle"
             level={2}
             icon={<AlertIcon />}
-            title={(error.code && REFUSED[error.code]) || "There is nothing to review yet"}
-            actions={
-              <LinkButton to={`/tasks/${encodeURIComponent(taskId)}`} size={phone ? "lg" : "md"}>
-                Open the task
-              </LinkButton>
-            }
+            title={(error.code && REFUSALS[error.code]) ?? "It cannot be reviewed now"}
           >
             {error.message}
           </Callout>
@@ -105,26 +103,25 @@ export function ReviewView() {
           What is shown may be old.
         </PageError>
       )}
-      <Review taskId={taskId} page={review.data} task={task.data} phone={phone} />
+      <Review key={review.data.pr.pull_id} page={review.data} task={taskId === null ? undefined : task.data} phone={phone} />
     </div>
   );
 }
 
 function Review({
-  taskId,
   page,
   task,
   phone,
 }: {
-  taskId: string;
   page: ReviewPage;
   task: TaskDetail | undefined;
   phone: boolean;
 }) {
   const params = useReviewParams(phone);
-  const run = useModelRun(taskId, page);
-  const form = useVerdict(taskId, page);
-  const mergeForm = useMerge(taskId, page);
+  const pullId = page.pr.pull_id;
+  const run = useModelRun(pullId, page);
+  const form = useVerdict(pullId, page);
+  const mergeForm = useMerge(pullId, page);
   const merged = page.pr.state === "merged";
   const counts = filterCounts(page.comments);
   const criteria = task?.criteria ?? [];
@@ -193,19 +190,19 @@ function Review({
       {tab === "comments" && (
         <div className="rc-columns">
           <div className="rc-main">
-            <CommentsTab taskId={taskId} page={page} params={params} phone={phone} />
+            <CommentsTab pullId={pullId} page={page} params={params} phone={phone} />
           </div>
           <div className="rc-side">
-            {!phone && criteria.length > 0 && <CriteriaCard taskId={taskId} criteria={criteria} merged={merged} phone={false} />}
+            {!phone && task && criteria.length > 0 && <CriteriaCard taskId={task.task_id} criteria={criteria} merged={merged} phone={false} />}
             {!phone && <FilesCard page={page} />}
             <RunsCard page={page} />
             <PastReviewsCard reviews={page.reviews} />
           </div>
         </div>
       )}
-      {tab === "files" && <FilesTab taskId={taskId} page={page} params={params} phone={phone} />}
+      {tab === "files" && <FilesTab pullId={pullId} page={page} params={params} phone={phone} />}
       {tab === "summary" && <SummaryTab page={page} run={run} onJump={jumpTo} />}
-      {tab === "criteria" && criteria.length > 0 && <CriteriaCard taskId={taskId} criteria={criteria} merged={merged} phone />}
+      {tab === "criteria" && task && criteria.length > 0 && <CriteriaCard taskId={task.task_id} criteria={criteria} merged={merged} phone />}
 
       {merged ? (
         <MergedNote page={page} />

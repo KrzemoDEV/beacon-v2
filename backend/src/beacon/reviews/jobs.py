@@ -1,4 +1,4 @@
-"""Model reviews: the review model reads a task's pull request one changed
+"""Model reviews: the review model reads a pull request one changed
 file at a time and drafts comments (docs/github.md#the-review-model).
 
 ``start_run`` queues a ``ReviewRun`` and its first ``review_model_run`` job.
@@ -33,7 +33,7 @@ discards the earlier runs' drafts the operator never touched, so running the
 review again does not pile up repeats. Nothing is submitted: the operator
 decides what reaches GitHub.
 
-One run per task at a time; each job runs once (no retry: a failed review
+One run per pull request at a time; each job runs once (no retry: a failed review
 says so, and the operator starts another). A run the worker lost (killed,
 timed out) stays open until ``STALE_AFTER`` has passed since its last
 progress, then the next ``start_run`` marks it ``failed``. The last progress
@@ -62,17 +62,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon import audit
 from beacon.ai import roles
 from beacon.auth.principals import Principal
-from beacon.board import tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.reviews import PrState, RunStatus
-from beacon.errors import Conflict, Unprocessable
+from beacon.errors import Conflict, NotFound, Unprocessable
+from beacon.github import pulls
 from beacon.github.client import GitHubClient, GitHubError, PrFile
 from beacon.github.client import shared as shared_github
 from beacon.github.snapshot import RepoSnapshot, snapshot
 from beacon.ids import new_id
 from beacon.llm.export import Ending, Trace, tracing
-from beacon.models import Project, ReviewRun, Task
+from beacon.models import Project, Pull, ReviewRun
 from beacon.review_model.answer import MALFORMED, MalformedReview
 from beacon.review_model.client import ReviewModelClient, ReviewModelError
 from beacon.review_model.client import shared as shared_model
@@ -85,7 +85,7 @@ from beacon.review_model.review import (
     unit_room,
 )
 from beacon.reviews import run_rows
-from beacon.reviews.service import GITHUB_OFF, NO_PULL, PULL_MERGED, check_human
+from beacon.reviews.service import GITHUB_OFF, PULL_MERGED, check_human, check_known, find_pull
 from beacon.worker.jobs import enqueue
 from beacon.worker.registry import JobContext, handler
 
@@ -103,7 +103,7 @@ MODEL_OFF: Final = (
     "the review model is off (BEACON_REVIEW_AI_BASE_URL is not set, and "
     "BEACON_OPENROUTER_PURPOSES does not allow beacon.review)"
 )
-RUN_OPEN: Final = "a model review of this task is already queued or running"
+RUN_OPEN: Final = "a model review of this pull request is already queued or running"
 HEAD_MOVED: Final = "the pull request changed during the review; run it again"
 GUIDELINES_CHANGED: Final = (
     "the review guidelines changed during the review and a file no longer fits; run it again"
@@ -125,9 +125,8 @@ class _Target:
     """What a step needs of its run, read before the GitHub and model calls."""
 
     run_id: str
-    task_id: str
     repo: str
-    pr_number: int
+    number: int
     guidelines: str
     # The head the run reads; step 0 pins it.
     commit_sha: str
@@ -154,18 +153,19 @@ class _Pull:
 async def start_run(
     db: AsyncSession,
     actor: Principal,
-    task_id: str,
+    pull_id: str,
     *,
     settings: Settings,
     model: str | None = None,
 ) -> ReviewRun:
-    """Queue a model review of the task's pull request (the caller commits),
+    """Queue a model review of the pull request (the caller commits),
     by ``model``, else by the reviewer role's model.
 
     Raises:
-        Conflict: the review model or GitHub is off, the task has no pull
-            request, or a run of it is already queued or running.
-        NotFound: no such task.
+        Conflict: the review model or GitHub is off, the pull request is
+            merged or in a repository Beacon does not know, or a run of it is
+            already queued or running.
+        NotFound: no such pull request.
         Unprocessable: ``model`` is not one of the review endpoint's models.
     """
     check_human(actor)
@@ -181,22 +181,22 @@ async def start_run(
         )
     if model is None:
         model = await roles.model_for_role(db, settings, roles.REVIEWER)
-    # The task's lock makes "is one open? then add one" a single step.
-    task = await tasks.lock_task(db, task_id)
-    if task.pr_number is None or task.pr_head_sha is None:
-        raise Conflict(NO_PULL, code="no_pull_request")
-    # The state the task last saw (the page and the poll keep it current).
-    if task.pr_state == PrState.MERGED.value:
+    # The row's lock makes "is one open? then add one" a single step.
+    pull = await db.get(Pull, pull_id, with_for_update=True, populate_existing=True)
+    if pull is None:
+        raise NotFound(f"no pull request {pull_id!r}")
+    check_known(pull)
+    # The state Beacon last saw (the page and the sync keep it current).
+    if pull.state == PrState.MERGED.value:
         raise Conflict(PULL_MERGED, code="pull_request_merged")
-    await fail_stale_runs(db, task_id)
-    if await has_open_run(db, task_id):
+    await _fail_stale_runs(db, pull_id)
+    if await db.scalar(select(exists().where(ReviewRun.pull_id == pull_id, _is_open()))):
         raise Conflict(RUN_OPEN, code="run_open")
     run = ReviewRun(
         run_id=new_id(),
-        task_id=task_id,
-        pr_number=task.pr_number,
+        pull_id=pull_id,
         # The job reads the head again and anchors the drafts to what it read.
-        commit_sha=task.pr_head_sha,
+        commit_sha=pull.head_sha,
         model=model or "",
         status=RunStatus.QUEUED.value,
         comment_count=0,
@@ -213,18 +213,11 @@ async def start_run(
         actor,
         "review.model_run",
         target=run.run_id,
-        payload={"task_id": task_id},
-        detail=audit.detail(task=task_id, pr=run.pr_number, model=run.model),
+        payload={"pull_id": pull_id},
+        detail=audit.detail(pull=pull_id, pr=pull.number, model=run.model),
     )
-    await tasks.announce(db, task)
+    await pulls.announce(db, [pull_id])
     return run
-
-
-async def has_open_run(db: AsyncSession, task_id: str) -> bool:
-    """Whether a model review of the task is queued or running. Call
-    ``fail_stale_runs`` first, so a dead worker never holds the task for
-    good. The caller holds the task's lock (``tasks.lock_task``)."""
-    return bool(await db.scalar(select(exists().where(ReviewRun.task_id == task_id, _is_open()))))
 
 
 def _is_open() -> ColumnElement[bool]:
@@ -249,14 +242,14 @@ def refusal(settings: Settings, pull_state: PrState, runs: Iterable[ReviewRun]) 
     return None
 
 
-async def fail_stale_runs(db: AsyncSession, task_id: str) -> None:
-    """Fail the task's open runs that made no progress for ``STALE_AFTER``:
+async def _fail_stale_runs(db: AsyncSession, pull_id: str) -> None:
+    """Fail the open runs that made no progress for ``STALE_AFTER``:
     their worker is gone (the caller commits)."""
     now = utcnow()
     last_progress = func.coalesce(ReviewRun.started_at, ReviewRun.created_at)
     await db.execute(
         update(ReviewRun)
-        .where(ReviewRun.task_id == task_id, _is_open(), last_progress < now - STALE_AFTER)
+        .where(ReviewRun.pull_id == pull_id, _is_open(), last_progress < now - STALE_AFTER)
         .values(
             status=RunStatus.FAILED.value,
             error="the run did not finish; start another",
@@ -288,12 +281,11 @@ async def review_model_run(ctx: JobContext) -> None:
         return
     trace = Trace.of(
         f"review-run:{target.run_id}",
-        name=f"review {target.repo}#{target.pr_number}",
-        session=f"{target.repo}#{target.pr_number}",
+        name=f"review {target.repo}#{target.number}",
+        session=f"{target.repo}#{target.number}",
         metadata={
             "repo": target.repo,
-            "pr": target.pr_number,
-            "task_id": target.task_id,
+            "pr": target.number,
             "run_id": target.run_id,
         },
     )
@@ -336,15 +328,12 @@ async def _begin(db: AsyncSession, run_id: str, step: int) -> _Target | None:
     waiting_for = RunStatus.QUEUED if step == 0 else RunStatus.RUNNING
     if run is None or run.status != waiting_for.value or run.units_done != step:
         return None
-    task = await db.get(Task, run.task_id)
-    if task is None or task.repo is None:
-        return None  # cannot happen: the run's row goes with its task
-    project = None if task.project_id is None else await db.get(Project, task.project_id)
+    pull = await find_pull(db, run.pull_id)
+    project = None if pull.project_id is None else await db.get(Project, pull.project_id)
     target = _Target(
         run_id=run.run_id,
-        task_id=run.task_id,
-        repo=task.repo,
-        pr_number=run.pr_number,
+        repo=pull.repo,
+        number=pull.number,
         guidelines=(project.review_guidelines if project else None) or "",
         commit_sha=run.commit_sha,
         model=run.model,
@@ -353,7 +342,7 @@ async def _begin(db: AsyncSession, run_id: str, step: int) -> _Target | None:
     run.status = RunStatus.RUNNING.value
     # The stale sweep measures from here.
     run.started_at = utcnow()
-    await tasks.announce(db, task)
+    await pulls.announce(db, [run.pull_id])
     # Committed now: the panel shows the progress, and nothing stays open
     # while GitHub and the model answer.
     await db.commit()
@@ -362,7 +351,7 @@ async def _begin(db: AsyncSession, run_id: str, step: int) -> _Target | None:
 
 async def _step(db: AsyncSession, settings: Settings, target: _Target, step: int) -> None:
     github = shared_github(settings)
-    pull = await github.get_pull(target.repo, target.pr_number)
+    pull = await github.get_pull(target.repo, target.number)
     # start_run saw the stored state, which the poll may not have updated yet.
     if step == 0 and pull.state is PrState.MERGED:
         await run_rows.fail(db, target.run_id, PULL_MERGED)
@@ -371,7 +360,7 @@ async def _step(db: AsyncSession, settings: Settings, target: _Target, step: int
         await run_rows.fail(db, target.run_id, HEAD_MOVED)
         return
     tokens = TokenBudget.of(settings)
-    files = await github.pull_files(target.repo, target.pr_number)
+    files = await github.pull_files(target.repo, target.number)
     room = unit_room(tokens, target.guidelines)
     if step == 0:
         # Without the repository: which files can be reviewed does not depend
@@ -418,7 +407,7 @@ async def _pin(
     run.units_total = len(plan.planned) + 1
     # Stored once: the files the steps read, in order, and those left out.
     run.plan = plan.model_dump()
-    await run_rows.announce(db, run.task_id)
+    await pulls.announce(db, [run.pull_id])
     await db.commit()
     return replace(target, commit_sha=head_sha, plan=plan)
 
@@ -472,7 +461,7 @@ async def _store_file(
     run_rows.record_file(db, run, reviewed, context_missing=context_missing, unreadable=unreadable)
     # In the same transaction as the step it follows: never lost, never twice.
     await _enqueue_step(db, run.run_id, step + 1)
-    await run_rows.announce(db, run.task_id)
+    await pulls.announce(db, [run.pull_id])
     await db.commit()
 
 

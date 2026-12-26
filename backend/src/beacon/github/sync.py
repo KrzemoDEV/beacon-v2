@@ -1,33 +1,57 @@
-"""A task's pull request, found (or opened) and followed (docs/github.md).
+"""The pull requests of GitHub, followed by polling (docs/github.md).
 
-The agent pushes ``beacon/<task_id>`` and usually opens the pull request
-itself. Beacon never trusts a link from the agent: it asks GitHub for the
-newest pull request whose head is the task's branch, and stores what GitHub
-says (number, link, state, head commit) on the task.
+Beacon is LAN-only and gets no webhooks, so two worker jobs keep its records
+(``models.Pull``) current:
 
-Two worker jobs do it, because Beacon is LAN-only and gets no webhooks:
-
+* ``github_pr_sync``, every ``BEACON_GITHUB_PR_POLL_SECONDS``: the open pull
+  requests of every repository the GitHub App's installation sees, whether or
+  not a project owns it. One stored as open and no longer listed is read once,
+  to learn whether it was merged or closed.
 * ``github_pr_link`` (payload ``{"task_id"}``), queued when a session reports
-  its task ``done`` (which lands in ``review``): link the pull request, or
-  open one when the branch was pushed without it. GitHub down: the job fails
-  and the worker retries it later.
-* ``github_pr_sync``, every ``BEACON_GITHUB_PR_POLL_SECONDS``: the tasks with
-  a branch that are being worked on or reviewed, or whose pull request is
-  still open, least recently checked first, a bounded batch per run. One
-  task's failure does not stop the others; GitHub down ends the run, and the
-  next period tries again.
+  its task ``done`` (which lands in ``review``): find the pull request of the
+  task's branch, or open one when the branch was pushed without it. GitHub
+  down: the job fails and the worker retries it later.
+
+**What fails.** A repository that cannot be read does not stop the others and
+is reported (``github_repos.error``), like a project's repository the App is
+not installed on. That includes one GitHub gives no usable answer for (HTTP
+5xx, a timeout), but two of those in a row are taken for GitHub being down.
+That ends the run, and so does what no other request would survive: no token,
+a used-up rate limit. The next period tries again, least recently tried
+repository first, so a run that ends early starves nobody.
+
+**A renamed or transferred repository** keeps GitHub's id; what is stored under
+its old name moves to the new one before anything is read (``pulls.claim_name``).
+
+**Tasks.** The agent pushes ``beacon/<task_id>`` and usually opens the pull
+request itself. Beacon never trusts a link from the agent: a task gets the
+newest pull request whose head is its branch *in the repository itself*. A
+fork's branch can carry any name, a task's too, so it links nothing. After
+each repository's list the sync links the tasks that are not finished, and
+moves a task in review whose pull request is merged to ``done``. A task in
+review that still has no open pull request is searched for one by one (a pull
+request opened and closed between two polls, a branch without one), least
+recently searched first, a bounded batch per run.
+
+**What a run costs.** One request per 100 repositories and one per repository
+(per 100 open pull requests), which GitHub does not count when nothing changed
+(``GitHubClient``, the ETags); then one per pull request that left the list,
+and one to three per task in review without an open pull request.
 
 Both do nothing while ``BEACON_GITHUB_ENABLED`` is off.
 """
 
 import logging
 import re
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Select, or_, select
+from sqlalchemy import Select, and_, delete, or_, select, union, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from beacon import audit
 from beacon.auth.principals import SYSTEM
@@ -36,30 +60,35 @@ from beacon.board import tasks as board_tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.reviews import PrState
-from beacon.domain.tasks import TaskStatus
+from beacon.domain.tasks import TERMINAL_TASK_STATUSES, TaskStatus
+from beacon.github import pulls
 from beacon.github.client import (
     HTTP_UNPROCESSABLE,
+    MAX_REPOS,
     GitHubClient,
     GitHubError,
+    GitHubUnanswered,
     GitHubUnavailable,
     PullRequest,
+    Repository,
     shared,
 )
-from beacon.models import Task
+from beacon.models import GitHubRepo, ProjectRepo, Pull, Task
 from beacon.worker.registry import JobContext, handler, periodic
 
 log = logging.getLogger(__name__)
 
 SYNC_JOB: Final = "github_pr_sync"
-# Tasks per poll; the rest wait for the next one, least recently checked
-# first, so every task gets its turn. Not Final: tests lower it.
+# Single requests per run (of a repository's pull requests that left the list,
+# and of tasks to search for); the rest wait for the next run, least recently
+# checked first, so each gets its turn. Not Final: tests lower it.
 BATCH = 50
-# A pull request Beacon opens: its body (the task's result) and title, cut.
+# A pull request Beacon opens: its body (the task's result), cut.
 MAX_BODY_CHARS: Final = 4000
-MAX_TITLE_CHARS: Final = 256
-# The poll follows tasks in these states, and any task whose pull request
-# is still open (a done task's pull request may be merged days later).
-FOLLOWED_STATUSES: Final = (TaskStatus.IN_PROGRESS, TaskStatus.REVIEW)
+# Repositories in a row GitHub gave no usable answer for: then it is GitHub.
+MAX_UNANSWERED: Final = 2
+
+NOT_INSTALLED: Final = "the GitHub App is not installed on it"
 
 # "@name" notifies a GitHub user or team, "#12" links (and "Fixes #12" closes)
 # an issue. The result is the agent's text, so neither may work: a zero-width
@@ -80,6 +109,7 @@ class _Branch:
 
     task_id: str
     status: TaskStatus
+    # What GitHub calls the task's repository now.
     repo: str
     base_branch: str
     work_branch: str
@@ -114,9 +144,9 @@ async def sync_task(db: AsyncSession, client: GitHubClient, task: Task) -> None:
     """Find the pull request of ``task``'s branch (or open it) and store it.
 
     A task in ``review`` whose branch is on GitHub without a pull request
-    gets one, from its branch into its base. ``pr_checked_at`` is stamped
+    gets one, from its branch into its base. ``pull_searched_at`` is stamped
     even when GitHub fails, so a task that keeps failing goes to the back of
-    the poll's queue instead of starving the others.
+    the sync's queue instead of starving the others.
 
     Like ``ai.summaries.summarize``, this ends its own transactions: no
     transaction (or row lock) is open during the GitHub calls, then one short
@@ -133,7 +163,7 @@ async def sync_task(db: AsyncSession, client: GitHubClient, task: Task) -> None:
     branch = _Branch(
         task_id=task.task_id,
         status=task.status,
-        repo=task.repo,
+        repo=await pulls.current_name(db, task.repo),
         base_branch=task.base_branch,
         work_branch=task.work_branch,
         title=task.title,
@@ -144,10 +174,10 @@ async def sync_task(db: AsyncSession, client: GitHubClient, task: Task) -> None:
     try:
         found = await _look_up(db, client, branch)
     except GitHubError:
-        await _store(db, branch.task_id, _Found(None))
+        await _store(db, branch, _Found(None))
         await db.commit()
         raise
-    await _store(db, branch.task_id, found)
+    await _store(db, branch, found)
     await db.commit()
 
 
@@ -169,7 +199,7 @@ async def _look_up(db: AsyncSession, client: GitHubClient, branch: _Branch) -> _
             branch.repo,
             head=branch.work_branch,
             base=branch.base_branch,
-            title=neutralise(branch.title)[:MAX_TITLE_CHARS],
+            title=neutralise(branch.title)[: pulls.MAX_TITLE_CHARS],
             body=pull_body(branch.task_id, branch.result),
         )
     except GitHubError as exc:
@@ -184,55 +214,56 @@ async def _look_up(db: AsyncSession, client: GitHubClient, branch: _Branch) -> _
     return _Found(opened, opened=True)
 
 
-async def _store(db: AsyncSession, task_id: str, found: _Found) -> None:
-    """Write what GitHub said onto the task, under its row lock (the caller
-    commits). A task deleted since the sync began is a normal outcome: there
-    is nothing to write."""
-    task = await db.scalar(
+async def _store(db: AsyncSession, branch: _Branch, found: _Found) -> None:
+    """Write what GitHub said, and point the task at it, under the task's row
+    lock (the caller commits). A task deleted since the sync began is a normal
+    outcome: its pull request is stored all the same."""
+    task = await _lock(db, branch.task_id)
+    if task is not None:
+        task.pull_searched_at = utcnow()
+    if found.pull is None:
+        return
+    await pulls.claim_name(db, branch.repo, found.pull.repo_id)
+    changed = await pulls.store(db, branch.repo, [found.pull])
+    await pulls.announce(db, changed)
+    if task is None:
+        return
+    pull = await db.scalar(
+        select(Pull)
+        .where(Pull.repo == branch.repo, Pull.number == found.pull.number)
+        .execution_options(populate_existing=True)
+    )
+    if pull is not None:
+        await _link(db, task, pull, opened=found.opened, changed=pull.pull_id in changed)
+
+
+async def _link(
+    db: AsyncSession, task: Task, pull: Pull, *, opened: bool = False, changed: bool = False
+) -> None:
+    """Point ``task`` (locked) at ``pull``. A task in review whose pull request
+    is merged goes to done, also when nothing else is new."""
+    newly_linked = task.pull_id != pull.pull_id
+    if newly_linked:
+        task.pull_id = pull.pull_id
+        audit.record(
+            db,
+            SYSTEM,
+            "task.pr_opened" if opened else "task.pr_linked",
+            target=task.task_id,
+            payload={"number": pull.number, "url": pull.url},
+            detail=audit.detail(pr=pull.number, state=pull.state),
+        )
+        await db.flush()
+    if await leases.finish_merged(db, task) or newly_linked or changed:
+        await board_tasks.announce(db, task)
+
+
+async def _lock(db: AsyncSession, task_id: str) -> Task | None:
+    return await db.scalar(
         select(Task)
         .where(Task.task_id == task_id)
         .with_for_update()
         .execution_options(populate_existing=True)
-    )
-    if task is None:
-        return
-    task.pr_checked_at = utcnow()
-    pull = found.pull
-    if pull is None:
-        return
-    seen = (pull.number, pull.url, pull.state.value, pull.head_sha)
-    if (task.pr_number, task.pr_url, task.pr_state, task.pr_head_sha) == seen:
-        # Still worth a look: a task that sat in review with its pull
-        # request already merged goes to done.
-        if await leases.finish_merged(db, task):
-            await board_tasks.announce(db, task)
-        return
-    newly_linked = task.pr_number != pull.number
-    task.pr_number, task.pr_url, task.pr_state, task.pr_head_sha = seen
-    await db.flush()
-    await leases.finish_merged(db, task)
-    if found.opened or newly_linked:
-        action = "task.pr_opened" if found.opened else "task.pr_linked"
-        audit.record(
-            db,
-            SYSTEM,
-            action,
-            target=task_id,
-            payload={"number": pull.number, "url": pull.url},
-            detail=audit.detail(pr=pull.number, state=pull.state.value),
-        )
-    await board_tasks.announce(db, task)
-
-
-def _followed() -> Select[str]:
-    return (
-        select(Task.task_id)
-        .where(
-            Task.work_branch.is_not(None),
-            or_(Task.status.in_(FOLLOWED_STATUSES), Task.pr_state == PrState.OPEN.value),
-        )
-        .order_by(Task.pr_checked_at.asc().nulls_first(), Task.task_id)
-        .limit(BATCH)
     )
 
 
@@ -247,26 +278,276 @@ async def github_pr_link(ctx: JobContext) -> None:
     await sync_task(ctx.db, shared(ctx.settings), task)
 
 
+# --- the poll: every repository ------------------------------------------------------------
+
+
 def _poll_interval(settings: Settings) -> float:
     return settings.github_pr_poll_seconds
 
 
 @periodic(SYNC_JOB, every=_poll_interval, timeout=300, when=github_on)
 async def github_pr_sync(ctx: JobContext) -> None:
-    db = ctx.db
     if not ctx.settings.github_enabled:
         return
-    client = shared(ctx.settings)
-    task_ids = (await db.scalars(_followed())).all()
-    for task_id in task_ids:
+    try:
+        await _sync_all(ctx.db, shared(ctx.settings), ctx.settings)
+    except GitHubError as exc:
+        log.warning("pull request sync stopped, next try in one period: %s", exc.message)
+
+
+async def _sync_all(db: AsyncSession, client: GitHubClient, settings: Settings) -> None:
+    names = await _follow(db, settings, await client.installation_repos())
+    every_name = [name for known in names.values() for name in known]
+    to_search = (await db.scalars(_unlinked(every_name).limit(BATCH))).all()
+    await db.commit()
+    unanswered = 0
+    for repo, known in names.items():
+        try:
+            await _sync_repo(db, client, repo, known)
+            await _search(db, client, known, to_search)
+        except GitHubError as exc:
+            if _ends_run(exc):
+                raise
+            log.warning("the pull requests of %s were not read: %s", repo, exc.message)
+            await _record_read(db, repo, exc.message)
+            unanswered = unanswered + 1 if isinstance(exc, GitHubUnanswered) else 0
+            if unanswered == MAX_UNANSWERED:
+                raise
+        else:
+            await _record_read(db, repo, None)
+            unanswered = 0
+
+
+def _ends_run(exc: GitHubError) -> bool:
+    """No other request would work now either: GitHub is off, there is no
+    token (or it is refused), or the rate limit is used up."""
+    if isinstance(exc, GitHubUnanswered):
+        return False
+    return isinstance(exc, GitHubUnavailable) or exc.status == 401
+
+
+async def _sync_repo(
+    db: AsyncSession, client: GitHubClient, repo: str, names: Collection[str]
+) -> None:
+    """Store the open pull requests of ``repo``, learn what became of the ones
+    no longer open, and bring the tasks up to date. No transaction is open
+    while GitHub answers. ``names``: every name the repository has had."""
+    listed = await client.open_pulls(repo)
+    await _store_pulls(db, repo, listed)
+    # At once: a pull request must not look like nobody's while the ones below
+    # are read, or when reading them fails.
+    await _update_tasks(db, repo, names)
+    gone = await db.scalars(
+        select(Pull.number)
+        .where(
+            Pull.repo == repo,
+            Pull.state == PrState.OPEN.value,
+            Pull.number.not_in([pull.number for pull in listed]),
+        )
+        .order_by(Pull.checked_at, Pull.number)
+        .limit(BATCH)
+    )
+    numbers = gone.all()
+    await db.commit()
+    for number in numbers:
+        try:
+            pull = await client.get_pull(repo, number)
+        except GitHubError as exc:
+            # Marked first: one that never answers must not stay ahead of the others.
+            await pulls.mark_checked(db, repo, [number])
+            await db.commit()
+            if isinstance(exc, GitHubUnanswered) or _ends_run(exc):
+                raise
+            log.warning("pull request %s of %s was not read: %s", number, repo, exc.message)
+        else:
+            await _store_pulls(db, repo, [pull])
+    if numbers:
+        await _update_tasks(db, repo, names)
+
+
+async def _search(
+    db: AsyncSession, client: GitHubClient, names: Collection[str], to_search: Sequence[str]
+) -> None:
+    """Look for the pull requests of the ``to_search`` tasks that are in the
+    repository called ``names`` and still have none open."""
+    for task_id in to_search:
         # populate_existing: the session may hold a copy from before the last commit.
-        task = await db.get(Task, task_id, populate_existing=True)
+        task = await db.scalar(
+            select(Task)
+            .where(Task.task_id.in_(_unlinked(names)), Task.task_id == task_id)
+            .execution_options(populate_existing=True)
+        )
         if task is None:
             continue
         try:
             await sync_task(db, client, task)
-        except GitHubUnavailable as exc:
-            log.warning("pull request sync stopped, next try in one period: %s", exc.message)
-            return
         except GitHubError as exc:
+            if isinstance(exc, GitHubUnanswered) or _ends_run(exc):
+                raise
             log.warning("pull request sync of task %s failed: %s", task_id, exc.message)
+
+
+async def _store_pulls(db: AsyncSession, repo: str, found: list[PullRequest]) -> None:
+    """Store ``found`` and commit; the board shows a changed one's state too."""
+    changed = await pulls.store(db, repo, found)
+    await pulls.announce(db, changed)
+    for task in (await db.scalars(select(Task).where(Task.pull_id.in_(changed)))).all():
+        await board_tasks.announce(db, task)
+    await db.commit()
+
+
+async def _update_tasks(db: AsyncSession, repo: str, names: Collection[str]) -> None:
+    """Link the tasks of ``repo`` (a task may still name it by an earlier one
+    of ``names``) to the pull requests now stored, and finish the ones whose
+    pull request is merged; one transaction per task."""
+    linked = aliased(Pull)
+    # DISTINCT ON keeps the first row per task: the newest pull request.
+    to_link = (
+        select(Task.task_id, Pull.pull_id)
+        .ext(distinct_on(Task.task_id))
+        .join(
+            Pull,
+            and_(
+                Pull.repo == repo,
+                Pull.head_branch == Task.work_branch,
+                Pull.from_fork.is_(False),
+                Pull.state == PrState.OPEN.value,
+            ),
+        )
+        .outerjoin(linked, linked.pull_id == Task.pull_id)
+        .where(
+            Task.repo.in_(names),
+            Task.status.not_in(TERMINAL_TASK_STATUSES),
+            # A newer one than it has: the earlier was closed and replaced.
+            or_(Task.pull_id.is_(None), linked.repo != repo, linked.number < Pull.number),
+        )
+        .order_by(Task.task_id, Pull.number.desc())
+    )
+    merged = (
+        select(Task.task_id)
+        .join(Pull, Pull.pull_id == Task.pull_id)
+        .where(
+            Pull.repo == repo,
+            Pull.state == PrState.MERGED.value,
+            Task.status == TaskStatus.REVIEW,
+        )
+    )
+    links = (await db.execute(to_link)).all()
+    await db.commit()
+    for task_id, pull_id in links:
+        task = await _lock(db, task_id)
+        pull = await db.get(Pull, pull_id, populate_existing=True)
+        # Looked up without a lock: the task may have moved on meanwhile.
+        if (
+            task is not None
+            and pull is not None
+            and task.repo in names
+            and task.status not in TERMINAL_TASK_STATUSES
+        ):
+            await _link(db, task, pull)
+        await db.commit()
+    to_finish = (await db.scalars(merged)).all()
+    await db.commit()
+    for task_id in to_finish:
+        task = await _lock(db, task_id)
+        if task is not None and await leases.finish_merged(db, task):
+            await board_tasks.announce(db, task)
+        await db.commit()
+
+
+def _unlinked(names: Collection[str]) -> Select[str]:
+    """Tasks in review without an open pull request, in the repositories
+    called ``names``, least recently searched first."""
+    return (
+        select(Task.task_id)
+        .outerjoin(Pull, Pull.pull_id == Task.pull_id)
+        .where(
+            Task.status == TaskStatus.REVIEW,
+            Task.work_branch.is_not(None),
+            Task.repo.in_(names),
+            or_(Task.pull_id.is_(None), Pull.state != PrState.OPEN.value),
+        )
+        .order_by(Task.pull_searched_at.asc().nulls_first(), Task.task_id)
+    )
+
+
+# --- the repositories ----------------------------------------------------------------------
+
+
+async def _follow(
+    db: AsyncSession, settings: Settings, repos: list[Repository]
+) -> dict[str, list[str]]:
+    """Bring ``github_repos`` up to date with ``repos``, everything the
+    installation sees, and commit. Returns every name each of them has had, by
+    its current one, least recently read first."""
+    current = select(GitHubRepo).execution_options(populate_existing=True)
+    known = {row.repo: row for row in await db.scalars(current)}
+    for repo in repos:
+        row = known.get(repo.name)
+        if row is None or row.github_id != repo.github_id or not row.installed:
+            await pulls.claim_name(db, repo.name, repo.github_id)
+    # A list cut at the limit does not tell what is missing from it.
+    if len(repos) < MAX_REPOS:
+        await _miss(db, settings, repos)
+    await db.commit()
+    names: dict[int | None, list[str]] = {}
+    for name, github_id in await db.execute(select(GitHubRepo.repo, GitHubRepo.github_id)):
+        names.setdefault(github_id, []).append(name)
+    order = await db.scalars(
+        current.where(GitHubRepo.installed).order_by(
+            GitHubRepo.read_at.asc().nulls_first(), GitHubRepo.repo
+        )
+    )
+    followed = {row.repo: names[row.github_id] for row in order}
+    await db.commit()
+    return followed
+
+
+async def _miss(db: AsyncSession, settings: Settings, repos: list[Repository]) -> None:
+    """Report the repositories Beacon has something of, a project, a task or a
+    pull request, that the installation does not see; forget the rest (the
+    caller commits). An earlier name of one it does see is not missing."""
+    on_host = f"{settings.github_host.lower()}/"
+    expected = set(
+        await db.scalars(
+            union(
+                *(
+                    select(column).where(column.startswith(on_host, autoescape=True))
+                    for column in (ProjectRepo.remote_url_normalized, Task.repo)
+                ),
+                select(Pull.repo),
+            )
+        )
+    )
+    seen = {repo.github_id for repo in repos}
+    absent = expected - {repo.name for repo in repos}
+    current = select(GitHubRepo).execution_options(populate_existing=True)
+    rows = {row.repo: row for row in await db.scalars(current)}
+    changed = False
+    for name in absent:
+        row = rows.get(name)
+        error = None if row is not None and row.github_id in seen else NOT_INSTALLED
+        if row is None:
+            db.add(GitHubRepo(repo=name, installed=False, error=error))
+        elif row.installed or row.error != error:
+            row.installed, row.error = False, error
+        else:
+            continue
+        changed = True
+    await db.flush()
+    await db.execute(
+        delete(GitHubRepo).where(GitHubRepo.repo.not_in(expected | {repo.name for repo in repos}))
+    )
+    if changed:
+        await pulls.announce_all(db)
+
+
+async def _record_read(db: AsyncSession, repo: str, error: str | None) -> None:
+    """Remember that ``repo`` was tried and what came of it, and commit."""
+    before = await db.scalar(select(GitHubRepo.error).where(GitHubRepo.repo == repo))
+    await db.execute(
+        update(GitHubRepo).where(GitHubRepo.repo == repo).values(error=error, read_at=utcnow())
+    )
+    if error != before:
+        await pulls.announce_all(db)
+    await db.commit()

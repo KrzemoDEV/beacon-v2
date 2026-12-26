@@ -43,7 +43,7 @@ from beacon.ingest.redaction import cut
 from beacon.kb import adr, events
 from beacon.kb.adr_content import MAX_ERROR_CHARS, AdrDraftContent
 from beacon.kb.adr_generate import GENERATE_TIMEOUT_SECONDS, DraftInputs, Generated
-from beacon.models import AuditEntry, Job, KbAdrDraft, KbAdrRequest, Project, Task
+from beacon.models import AuditEntry, Job, KbAdrDraft, KbAdrRequest, Project, Pull, Task
 from beacon.worker.jobs import enqueue
 
 JOB: Final = "kb.adr_draft"
@@ -337,11 +337,15 @@ async def fail_stale(db: AsyncSession, *, request_id: int | None = None) -> int:
 
 
 async def is_stale(db: AsyncSession, draft: KbAdrDraft) -> bool:
-    """The draft's pull request moved on since it was written: its task's
-    ``pr_head_sha`` (as the Board last saw it; no network call) differs."""
+    """The draft's pull request moved on since it was written: the task's
+    pull request has another head commit (as Beacon last saw it; no network call)."""
     if draft.task_id is None or draft.head_sha is None:
         return False
-    head = await db.scalar(select(Task.pr_head_sha).where(Task.task_id == draft.task_id))
+    head = await db.scalar(
+        select(Pull.head_sha)
+        .join(Task, Task.pull_id == Pull.pull_id)
+        .where(Task.task_id == draft.task_id)
+    )
     return head is not None and head != draft.head_sha
 
 

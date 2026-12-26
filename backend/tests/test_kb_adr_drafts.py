@@ -20,6 +20,7 @@ from beacon.models import Job, KbAdrDraft, KbAdrRequest, Project
 from beacon.worker.registry import handlers, job_context
 from tests.board_helpers import fetch, run_db, session_principal
 from tests.fakes.fake_kb import FakeKb
+from tests.review_helpers import TASK, add_task
 from tests.test_kb_adr import NOW, demo, fake, propose_and_accept, requests, run  # noqa: F401
 
 MODEL = "test-strong"
@@ -418,7 +419,15 @@ def test_stale_when_the_task_head_moved(
 
     run_db(ai_on, point)
     # No task row: nothing to compare, not stale.
-    assert panel.get(f"/api/kb/adr-requests/{request_id}/draft").json()["stale"] is False
+    url = f"/api/kb/adr-requests/{request_id}/draft"
+    assert panel.get(url).json()["stale"] is False
+
+    # Its pull request has another head than the draft was written from.
+    add_task(ai_on)
+    fetch(ai_on, "UPDATE kb_adr_drafts SET task_id = :t RETURNING 1", t=TASK)
+    assert panel.get(url).json()["stale"] is True
+    fetch(ai_on, "UPDATE pull_requests SET head_sha = 'abc' RETURNING 1")
+    assert panel.get(url).json()["stale"] is False
 
 
 def test_list_requests_by_state_in_active_projects(

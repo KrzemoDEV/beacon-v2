@@ -220,7 +220,7 @@ test("More opens a sheet with the other pages, a caption each, the status and Lo
     within(sheet)
       .getAllByRole("link")
       .map((link) => link.getAttribute("href")),
-  ).toEqual(["/machines", "/projects", "/audit", "/settings"]);
+  ).toEqual(["/pulls", "/machines", "/projects", "/audit", "/settings"]);
   const row = (name: string) => within(sheet).getByRole("link", { name });
   // The caption describes the link; its name is the page.
   expect(row("Machines")).toHaveAccessibleDescription("2 machines · laptop offline 19 h");

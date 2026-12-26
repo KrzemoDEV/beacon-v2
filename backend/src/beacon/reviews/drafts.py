@@ -1,4 +1,4 @@
-"""The operator's line-comment drafts on a task's pull request.
+"""The operator's line-comment drafts on a pull request.
 
 **Drafts belong to a commit.** A draft is anchored to the pull request's
 head commit when it is written, and its line is checked against that
@@ -18,22 +18,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import Principal
-from beacon.board import tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.reviews import CommentAuthor, CommentSide, CommentState
 from beacon.errors import Conflict, NotFound, Unprocessable
+from beacon.github import pulls
 from beacon.github.client import GitHubClient, PrFile
 from beacon.ids import new_id
-from beacon.models import ReviewComment, Task
+from beacon.models import Pull, ReviewComment
 from beacon.reviews.service import (
     CommentBody,
     FilePath,
     LineNumber,
     check_human,
     commentable,
+    find_pull,
     from_github,
     pr_ref,
+    read_pull,
     refresh,
 )
 
@@ -67,7 +69,7 @@ async def add_draft(
     db: AsyncSession,
     actor: Principal,
     client: GitHubClient,
-    task_id: str,
+    pull_id: str,
     draft: DraftIn,
     *,
     settings: Settings,
@@ -79,16 +81,15 @@ async def add_draft(
         Conflict, NotFound, BadGateway: as ``page``.
     """
     check_human(actor)
-    ref = await pr_ref(db, settings, task_id)
-    pull = await from_github(client.get_pull(ref.repo, ref.number))
+    ref = await pr_ref(db, settings, pull_id)
+    pull = await read_pull(client, ref)
     files = await from_github(client.pull_files(ref.repo, ref.number))
     _check_commentable(files, draft)
-    task = await refresh(db, ref, pull)
+    await refresh(db, ref, pull)
     now = utcnow()
     comment = ReviewComment(
         comment_id=new_id(),
-        task_id=task_id,
-        pr_number=ref.number,
+        pull_id=pull_id,
         commit_sha=pull.head_sha,
         path=draft.path,
         line=draft.line,
@@ -102,7 +103,7 @@ async def add_draft(
     db.add(comment)
     await db.flush()
     _audit_comment(db, actor, comment, "drafted")
-    await tasks.announce(db, task)
+    await pulls.announce(db, [pull_id])
     return DraftView(comment, pull.head_sha)
 
 
@@ -118,49 +119,49 @@ def _check_commentable(files: list[PrFile], draft: DraftIn) -> None:
 
 
 async def edit_draft(
-    db: AsyncSession, actor: Principal, task_id: str, comment_id: str, body: str
+    db: AsyncSession, actor: Principal, pull_id: str, comment_id: str, body: str
 ) -> DraftView:
     """Change a draft's text.
 
     Raises:
-        NotFound: no such comment on the task.
+        NotFound: no such comment on the pull request.
         Conflict: it is no longer a draft.
     """
     check_human(actor)
-    comment = await _lock_draft(db, task_id, comment_id)
+    comment = await _lock_draft(db, pull_id, comment_id)
     comment.body = body
     comment.updated_at = utcnow()
     _audit_comment(db, actor, comment, "edited")
-    task = await _announce(db, task_id)
-    return DraftView(comment, task.pr_head_sha)
+    pull = await _announce(db, pull_id)
+    return DraftView(comment, pull.head_sha)
 
 
-async def discard_draft(db: AsyncSession, actor: Principal, task_id: str, comment_id: str) -> None:
+async def discard_draft(db: AsyncSession, actor: Principal, pull_id: str, comment_id: str) -> None:
     """Drop a draft; the row stays, ``discarded``, for the record.
 
     Raises:
-        NotFound: no such comment on the task.
+        NotFound: no such comment on the pull request.
         Conflict: it is no longer a draft.
     """
     check_human(actor)
-    comment = await _lock_draft(db, task_id, comment_id)
+    comment = await _lock_draft(db, pull_id, comment_id)
     comment.state = CommentState.DISCARDED.value
     comment.updated_at = utcnow()
     _audit_comment(db, actor, comment, "discarded")
-    await _announce(db, task_id)
+    await _announce(db, pull_id)
 
 
-async def _lock_draft(db: AsyncSession, task_id: str, comment_id: str) -> ReviewComment:
+async def _lock_draft(db: AsyncSession, pull_id: str, comment_id: str) -> ReviewComment:
     # Locked first, then checked: a submit marking it at the same moment
     # either goes first (and this sees "submitted") or waits.
     comment = await db.scalar(
         select(ReviewComment)
-        .where(ReviewComment.comment_id == comment_id, ReviewComment.task_id == task_id)
+        .where(ReviewComment.comment_id == comment_id, ReviewComment.pull_id == pull_id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
     if comment is None:
-        raise NotFound(f"no comment {comment_id!r} on task {task_id!r}")
+        raise NotFound(f"no comment {comment_id!r} on pull request {pull_id!r}")
     if comment.state != CommentState.DRAFT.value:
         raise Conflict(f"the comment is {comment.state}: only a draft can change")
     return comment
@@ -174,7 +175,7 @@ def _audit_comment(db: AsyncSession, actor: Principal, comment: ReviewComment, c
         "review.comment",
         target=comment.comment_id,
         payload={
-            "task_id": comment.task_id,
+            "pull_id": comment.pull_id,
             "change": change,
             "path": comment.path,
             "line": comment.line,
@@ -183,14 +184,11 @@ def _audit_comment(db: AsyncSession, actor: Principal, comment: ReviewComment, c
         # Not the path either: a file name in a pull request is the
         # repository's text, not Beacon's.
         detail=audit.detail(
-            change=change, task=comment.task_id, line=comment.line, side=comment.side
+            change=change, pull=comment.pull_id, line=comment.line, side=comment.side
         ),
     )
 
 
-async def _announce(db: AsyncSession, task_id: str) -> Task:
-    task = await db.get(Task, task_id)
-    if task is None:
-        raise NotFound(f"no task {task_id!r}")
-    await tasks.announce(db, task)
-    return task
+async def _announce(db: AsyncSession, pull_id: str) -> Pull:
+    await pulls.announce(db, [pull_id])
+    return await find_pull(db, pull_id)

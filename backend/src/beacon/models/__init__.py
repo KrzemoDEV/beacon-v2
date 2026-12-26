@@ -83,6 +83,8 @@ from beacon.models.retrieval import (
 )
 from beacon.models.reviews import (
     CodeReview,
+    GitHubRepo,
+    Pull,
     ReviewComment,
     ReviewRun,
 )
@@ -133,6 +135,7 @@ __all__ = [
     "Event",
     "ExecutionSpec",
     "FLOOR_NAMES",
+    "GitHubRepo",
     "HookOutput",
     "Job",
     "KB_ADR_STATES",
@@ -161,6 +164,7 @@ __all__ = [
     "Project",
     "ProjectRepo",
     "Proposal",
+    "Pull",
     "ReviewComment",
     "ReviewRun",
     "RevokedLogin",

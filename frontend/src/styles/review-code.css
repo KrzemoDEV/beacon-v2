@@ -857,6 +857,31 @@ tr[data-kind="del"] .rc-code .rc-sign {
 .rc-bar-error {
   flex: 1 0 100%;
 }
+/* The author pushed meanwhile: above the form, so it is read before Submit. */
+.rc-bar-moved {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+/* Why Submit waits, or what GitHub said: on a line of its own over the sheet's button. */
+.ui-sheet-footer:has(> .rc-hint, > .rc-error) {
+  flex-wrap: wrap;
+}
+.ui-sheet-footer > .rc-hint,
+.ui-sheet-footer > .rc-error {
+  flex: 1 0 100%;
+}
+.rc-bar-moved p {
+  flex: 1 1 260px;
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.rc-bar-moved strong {
+  color: var(--color-ink);
+}
 .rc-bar-choice {
   display: inline-flex;
   align-items: center;

@@ -7,12 +7,16 @@ written; a comment the review model drafted has its @mentions and
 refused review is stored as ``failed`` with GitHub's reason, and its drafts
 stay drafts.
 
+**Of the commit the operator saw.** The request names the head commit the page
+showed. When the author pushed since, nothing is claimed or sent: an approval
+must not land on code nobody read.
+
 **One submit at a time, without a lock across GitHub's answer.** Nothing may
 be held while GitHub answers, so the submit claims its turn in the database
 instead, in three steps:
 
 1. A short transaction stores the review as ``pending`` and commits. A
-   partial unique index allows one pending review per task: a second submit
+   partial unique index allows one pending review per pull request: a second submit
    at the same moment fails on it and is refused (409), before it sends
    anything.
 2. GitHub is called, no transaction open.
@@ -22,7 +26,7 @@ instead, in three steps:
 
 A process that dies between 1 and 3 leaves a pending review behind; once it
 is ``PENDING_STALE_AFTER`` old, the next submit marks it failed, so it never
-blocks the task for good.
+blocks the pull request for good.
 """
 
 from dataclasses import dataclass
@@ -36,7 +40,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import Principal
-from beacon.board import tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.reviews import (
@@ -48,6 +51,7 @@ from beacon.domain.reviews import (
     ReviewState,
 )
 from beacon.errors import Conflict, Unprocessable
+from beacon.github import pulls
 from beacon.github.client import (
     GitHubClient,
     GitHubError,
@@ -59,12 +63,14 @@ from beacon.github.sync import neutralise
 from beacon.ids import new_id
 from beacon.models import CodeReview, ReviewComment
 from beacon.reviews.service import (
+    HEAD_MOVED,
     PULL_MERGED,
     CommentBody,
+    CommitSha,
     PrRef,
     check_human,
-    from_github,
     pr_ref,
+    read_pull,
     refresh,
 )
 
@@ -75,13 +81,15 @@ STALE_PENDING_ERROR: Final = (
     "the submit stopped before GitHub's answer was recorded; check the pull request on "
     "GitHub before submitting again"
 )
-SUBMIT_IN_FLIGHT: Final = "a review of this task is being submitted; wait for it to finish"
+SUBMIT_IN_FLIGHT: Final = "a review of this pull request is being submitted; wait for it to finish"
 
 
 class SubmitIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     event: ReviewEvent
+    # The head commit the page showed: the one the verdict is about.
+    head_sha: CommitSha
     # The review's own text, sent as written. An approval needs none.
     body: CommentBody | None = None
 
@@ -100,7 +108,7 @@ async def submit(
     db: AsyncSession,
     actor: Principal,
     client: GitHubClient,
-    task_id: str,
+    pull_id: str,
     request: SubmitIn,
     *,
     settings: Settings,
@@ -114,15 +122,18 @@ async def submit(
 
     Raises:
         Unprocessable: a comment or a request for changes with nothing to say.
-        Conflict: another submit of this task is in flight (nothing is sent),
-            or the pull request is merged; or as ``page``.
+        Conflict: another submit of this one is in flight, the pull request is
+            merged or its head is not ``request.head_sha`` (nothing is sent);
+            or as ``page``.
         NotFound, BadGateway: as ``page`` (reading the pull request).
     """
     check_human(actor)
-    ref = await pr_ref(db, settings, task_id)
-    pull = await from_github(client.get_pull(ref.repo, ref.number))
+    ref = await pr_ref(db, settings, pull_id)
+    pull = await read_pull(client, ref)
     if pull.state is PrState.MERGED:
         raise Conflict(PULL_MERGED, code="pull_request_merged")
+    if pull.head_sha != request.head_sha:
+        raise Conflict(HEAD_MOVED, code="head_moved")
     claim = await _claim(db, actor, ref, pull, request)
     try:
         outcome: SubmittedReview | GitHubError = await client.submit_review(
@@ -145,9 +156,9 @@ async def _claim(
 
     Raises:
         Unprocessable: nothing to say (see ``submit``).
-        Conflict: another review of the task is pending.
+        Conflict: another review of the pull request is pending.
     """
-    await fail_stale_pending(db, ref.task_id)
+    await _fail_stale_pending(db, ref.pull_id)
     drafts = await _current_drafts(db, ref, pull.head_sha)
     if request.event is not ReviewEvent.APPROVE and request.body is None and not drafts:
         raise Unprocessable(
@@ -162,8 +173,7 @@ async def _claim(
     db.add(
         CodeReview(
             review_id=claim.review_id,
-            task_id=ref.task_id,
-            pr_number=ref.number,
+            pull_id=ref.pull_id,
             commit_sha=pull.head_sha,
             event=request.event.value,
             body=request.body,
@@ -184,13 +194,13 @@ async def _claim(
     return claim
 
 
-async def fail_stale_pending(db: AsyncSession, task_id: str) -> None:
-    """Fail the task's reviews pending longer than ``PENDING_STALE_AFTER``:
+async def _fail_stale_pending(db: AsyncSession, pull_id: str) -> None:
+    """Fail the reviews pending longer than ``PENDING_STALE_AFTER``:
     their process died before GitHub answered (the caller commits)."""
     await db.execute(
         update(CodeReview)
         .where(
-            CodeReview.task_id == task_id,
+            CodeReview.pull_id == pull_id,
             CodeReview.state == ReviewState.PENDING.value,
             CodeReview.created_at < utcnow() - PENDING_STALE_AFTER,
         )
@@ -198,23 +208,11 @@ async def fail_stale_pending(db: AsyncSession, task_id: str) -> None:
     )
 
 
-async def has_pending(db: AsyncSession, task_id: str) -> bool:
-    """Whether a review of the task is on its way to GitHub. Call
-    ``fail_stale_pending`` first, as the next submit does: a review pending
-    longer than ``PENDING_STALE_AFTER`` lost its process, and it must not
-    hold the task for good."""
-    pending = select(CodeReview.review_id).where(
-        CodeReview.task_id == task_id, CodeReview.state == ReviewState.PENDING.value
-    )
-    return await db.scalar(pending.limit(1)) is not None
-
-
 async def _current_drafts(db: AsyncSession, ref: PrRef, head_sha: str) -> list[ReviewComment]:
     rows = await db.scalars(
         select(ReviewComment)
         .where(
-            ReviewComment.task_id == ref.task_id,
-            ReviewComment.pr_number == ref.number,
+            ReviewComment.pull_id == ref.pull_id,
             ReviewComment.commit_sha == head_sha,
             ReviewComment.state == CommentState.DRAFT.value,
         )
@@ -244,7 +242,7 @@ async def _record(
 ) -> CodeReview:
     """Move the pending review to what GitHub answered, with its audit row
     (step 3; the caller commits)."""
-    task = await refresh(db, ref, pull)
+    await refresh(db, ref, pull)
     review = await db.scalar(
         select(CodeReview)
         .where(CodeReview.review_id == claim.review_id)
@@ -252,7 +250,7 @@ async def _record(
         .execution_options(populate_existing=True)
     )
     if review is None:
-        raise Conflict(f"the review {claim.review_id!r} is gone")  # its task was deleted
+        raise Conflict(f"the review {claim.review_id!r} is gone")
     # Written even if a later submit took it for stale meanwhile: GitHub's
     # answer is the truth about what is on the pull request.
     if isinstance(outcome, SubmittedReview):
@@ -271,17 +269,17 @@ async def _record(
         actor,
         "review.submit",
         target=review.review_id,
-        payload={"task_id": ref.task_id, "event": review.event, "state": review.state},
+        payload={"pull_id": ref.pull_id, "event": review.event, "state": review.state},
         outcome="ok" if submitted else "error",
         # Not GitHub's error text: Beacon's words for what happened.
         detail=audit.detail(
             None if submitted else "github did not take the review",
-            task=ref.task_id,
+            pull=ref.pull_id,
             event=review.event,
             state=review.state,
         ),
     )
-    await tasks.announce(db, task)
+    await pulls.announce(db, [ref.pull_id])
     return review
 
 

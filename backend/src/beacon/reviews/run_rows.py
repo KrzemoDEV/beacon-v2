@@ -22,12 +22,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.board import tasks
 from beacon.clock import utcnow
 from beacon.domain.reviews import CommentAuthor, CommentSide, CommentState, RunStatus, Verdict
+from beacon.github import pulls
 from beacon.github.client import ReviewCommentIn
 from beacon.ids import new_id
-from beacon.models import ReviewComment, ReviewRun, Task
+from beacon.models import ReviewComment, ReviewRun
 from beacon.review_model.answer import ModelComment
 from beacon.review_model.context import Skipped, SkipReason
 from beacon.review_model.review import FinalReview, UnitReview
@@ -119,12 +119,6 @@ async def running(db: AsyncSession, run_id: str) -> ReviewRun | None:
     if run is None or run.status != RunStatus.RUNNING.value:
         return None
     return run
-
-
-async def announce(db: AsyncSession, task_id: str) -> None:
-    task = await db.get(Task, task_id)
-    if task is not None:
-        await tasks.announce(db, task)
 
 
 def record_file(
@@ -219,7 +213,7 @@ async def complete(
     await db.execute(
         update(ReviewComment)
         .where(
-            ReviewComment.task_id == run.task_id,
+            ReviewComment.pull_id == run.pull_id,
             ReviewComment.author_kind == CommentAuthor.MODEL.value,
             ReviewComment.run_id != run.run_id,
             ReviewComment.state == CommentState.DRAFT.value,
@@ -249,7 +243,7 @@ async def complete(
     run.units_done += 1
     run.status = RunStatus.DONE.value
     run.finished_at = now
-    await announce(db, run.task_id)
+    await pulls.announce(db, [run.pull_id])
 
 
 def summary(final: FinalReview, progress: Progress, skipped: list[str]) -> str:
@@ -285,7 +279,7 @@ async def fail(db: AsyncSession, run_id: str, error: str) -> None:
     run.unverified_count = _unverified(progress)
     # What was reviewed before the failure, readable; its drafts stay.
     run.summary = "\n\n".join(f"{note.path}: {note.summary}" for note in progress.files) or None
-    await announce(db, run.task_id)
+    await pulls.announce(db, [run.pull_id])
 
 
 def _unverified(progress: Progress) -> int:
@@ -301,8 +295,7 @@ def _add_drafts(
         db.add(
             ReviewComment(
                 comment_id=new_id(),
-                task_id=run.task_id,
-                pr_number=run.pr_number,
+                pull_id=run.pull_id,
                 # The pinned head: the code the model read.
                 commit_sha=run.commit_sha,
                 path=comment.path,

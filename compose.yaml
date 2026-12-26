@@ -62,7 +62,7 @@ x-beacon-env: &beacon-env
   BEACON_AGENT_ENABLED: ${BEACON_AGENT_ENABLED:-false}
   BEACON_AGENT_ACTION_TTL_SECONDS: ${BEACON_AGENT_ACTION_TTL_SECONDS:-60}
   BEACON_AGENT_LIST_TTL_SECONDS: ${BEACON_AGENT_LIST_TTL_SECONDS:-15}
-  # Task pull requests and their review through a GitHub App; off unless
+  # Pull requests and their review through a GitHub App; off unless
   # BEACON_GITHUB_ENABLED=true (docs/github.md). The App's private key is the
   # file github-app.pem in BEACON_GITHUB_KEY_DIR, mounted read-only below.
   BEACON_GITHUB_ENABLED: ${BEACON_GITHUB_ENABLED:-false}

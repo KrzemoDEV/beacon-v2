@@ -21,6 +21,10 @@ export type VerdictForm = {
   shortSummary: string;
   /** A refusal worth showing; the two the page answers by itself (merged, one in flight) are not here. */
   error: string | null;
+  /** The commit the page shows now, when the author pushed since the operator began: nothing is sent until they say they read it. */
+  newHead: string | null;
+  /** They read it: the verdict is about the new commit. */
+  acceptHead: () => void;
 };
 
 export const VERDICTS: { value: ReviewEvent; label: string; description: string }[] = [
@@ -38,14 +42,14 @@ export type MergeForm = {
 };
 
 /**
- * Merge the approved pull request; the task goes to done. A refusal (409: the page is old, 502:
+ * Merge the approved commit the page shows; the pull request's task, if it has one, goes to done. A refusal (409: the page is old, 502:
  * GitHub refused) re-reads the page, which then says why merging is not offered.
  */
-export function useMerge(taskId: string, page: ReviewPage): MergeForm {
-  const refreshReview = useRefreshReview(taskId);
+export function useMerge(pullId: string, page: ReviewPage): MergeForm {
+  const refreshReview = useRefreshReview(pullId);
   const refreshTasks = useRefreshTasks();
   const send = useMutation({
-    mutationFn: () => api.mergePull(taskId),
+    mutationFn: () => api.mergePull(pullId, { head_sha: page.pr.head_sha }),
     onSettled: () => Promise.all([refreshReview(), refreshTasks()]),
   });
   return {
@@ -63,21 +67,24 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
  * empty; a comment or a request for changes needs a line or a draft. A review GitHub has not confirmed
  * (or one another tab sent) blocks a second one; a pull request that was merged meanwhile (409
  * `pull_request_merged`) re-reads the page, which then shows the merged note instead of the bar.
+ *
+ * A verdict is about the commit the operator read. The page follows the author's pushes (a live frame, or a
+ * submit refused with 409 `head_moved`), so the form remembers the commit it began with: when the page shows
+ * another one, the text stays and Submit waits until the operator takes the new commit.
  */
-export function useVerdict(taskId: string, page: ReviewPage): VerdictForm {
-  const refresh = useRefreshReview(taskId);
+export function useVerdict(pullId: string, page: ReviewPage): VerdictForm {
+  const refresh = useRefreshReview(pullId);
   const [event, setEvent] = useState<ReviewEvent>("COMMENT");
   const [body, setBody] = useState("");
+  const [head, setHead] = useState(page.pr.head_sha);
   const send = useMutation({
-    mutationFn: () => api.submitReview(taskId, { event, body: body.trim() ? body : null }),
+    mutationFn: (head_sha: string) => api.submitReview(pullId, { event, head_sha, body: body.trim() ? body : null }),
     onSuccess: async () => {
       setBody("");
       await refresh();
     },
     onError: async (error) => {
-      if (error instanceof ApiError && (error.code === "pull_request_merged" || error.code === "submit_in_flight")) {
-        await refresh();
-      }
+      if (error instanceof ApiError && error.status === 409) await refresh();
     },
   });
 
@@ -96,23 +103,30 @@ export function useVerdict(taskId: string, page: ReviewPage): VerdictForm {
     behind +
     (running ? " · the review is still running" : "");
 
+  const newHead = page.pr.head_sha === head ? null : page.pr.head_sha;
   const error = send.error;
-  const answered = error instanceof ApiError && (error.code === "pull_request_merged" || error.code === "submit_in_flight");
+  const answered =
+    error instanceof ApiError &&
+    (error.code === "pull_request_merged" || error.code === "submit_in_flight" || (error.code === "head_moved" && page.pr.head_sha !== send.variables));
 
   return {
     event,
     setEvent,
     body,
     setBody,
-    submit: (onSent) => send.mutate(undefined, { onSuccess: onSent }),
+    submit: (onSent) => send.mutate(head, { onSuccess: onSent }),
     pending: send.isPending,
     blocked: inFlight
       ? "A review is being submitted to GitHub…"
-      : empty
-        ? "Write a line or draft a comment first: a verdict needs something to say."
-        : null,
+      : newHead !== null
+        ? "Read the new commits first."
+        : empty
+          ? "Write a line or draft a comment first: a verdict needs something to say."
+          : null,
     summary,
     shortSummary: withIt + behind.replace("stays behind", "stays").replace("stay behind", "stay"),
     error: error && !answered ? error.message : null,
+    newHead,
+    acceptHead: () => setHead(page.pr.head_sha),
   };
 }
