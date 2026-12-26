@@ -29,6 +29,7 @@ from beacon.models import (
     ReviewRun,
     Task,
 )
+from beacon.reviews import run_rows
 
 # Needs the pull request's ``GitHubRepo``, outer-joined: a repository the sync
 # has not met yet is readable for all anyone knows.
@@ -37,14 +38,16 @@ _READABLE = and_(GitHubRepo.installed.is_not(False), Pull.repo.not_like(f"{UNKNO
 
 @dataclass(frozen=True, slots=True)
 class Reviewed:
-    """The runs over one diff of a pull request, the newest that has any."""
+    """The runs over one diff of a pull request: the present one, or, while it
+    has none, the newest that has any."""
 
     diff: Diff
     # Runs on a machine, or waiting for the brief ...
     running: int
-    # ... waiting for a machine, and done; the rest failed.
+    # ... waiting for a machine, done, and failed (``run_rows.replaced`` ones aside).
     waiting: int
     done: int
+    failed: int
     # The findings of the done ones that are open, and how many are high.
     open: int
     high: int
@@ -115,12 +118,19 @@ async def list_pulls(
 
 
 async def _reviewed(db: AsyncSession, pull_ids: Sequence[str]) -> dict[str, Reviewed]:
-    newest = (
+    present = and_(ReviewRun.commit_sha == Pull.head_sha, ReviewRun.base_branch == Pull.base_branch)
+    chosen = (
         select(ReviewRun.pull_id, ReviewRun.commit_sha, ReviewRun.base_branch)
+        .join(Pull, Pull.pull_id == ReviewRun.pull_id)
         .ext(distinct_on(ReviewRun.pull_id))
         # Not the ones that read file by file, whose findings were not kept.
         .where(ReviewRun.pull_id.in_(pull_ids), ReviewRun.brief.is_not(None))
-        .order_by(ReviewRun.pull_id, ReviewRun.created_at.desc(), ReviewRun.run_id.desc())
+        .order_by(
+            ReviewRun.pull_id,
+            present.desc(),
+            ReviewRun.created_at.desc(),
+            ReviewRun.run_id.desc(),
+        )
         .subquery()
     )
     # A row per finding, or one for a run without any: runs are counted apart.
@@ -130,26 +140,28 @@ async def _reviewed(db: AsyncSession, pull_ids: Sequence[str]) -> dict[str, Revi
     is_open = ReviewFinding.state == FindingState.OPEN.value
     rows = await db.execute(
         select(
-            newest.c.pull_id,
-            newest.c.commit_sha,
-            newest.c.base_branch,
+            chosen.c.pull_id,
+            chosen.c.commit_sha,
+            chosen.c.base_branch,
             runs.filter(or_(ReviewRun.status == RunStatus.RUNNING.value, and_(queued, for_brief))),
             runs.filter(queued, ~for_brief),
             runs.filter(ReviewRun.status == RunStatus.DONE.value),
+            runs.filter(ReviewRun.status == RunStatus.FAILED.value),
             func.count().filter(is_open),
             func.count().filter(is_open, ReviewFinding.severity == Severity.HIGH.value),
         )
         .join(
             ReviewRun,
             and_(
-                ReviewRun.pull_id == newest.c.pull_id,
-                ReviewRun.commit_sha == newest.c.commit_sha,
-                ReviewRun.base_branch == newest.c.base_branch,
+                ReviewRun.pull_id == chosen.c.pull_id,
+                ReviewRun.commit_sha == chosen.c.commit_sha,
+                ReviewRun.base_branch == chosen.c.base_branch,
                 ReviewRun.brief.is_not(None),
             ),
         )
         .outerjoin(ReviewFinding, ReviewFinding.run_id == ReviewRun.run_id)
-        .group_by(newest.c.pull_id, newest.c.commit_sha, newest.c.base_branch)
+        .where(~run_rows.replaced())
+        .group_by(chosen.c.pull_id, chosen.c.commit_sha, chosen.c.base_branch)
     )
     return {
         pull_id: Reviewed(Diff(commit_sha, base_branch), *counted)

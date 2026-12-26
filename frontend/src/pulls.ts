@@ -71,20 +71,33 @@ export function yourMark(review: PullSummary["review"]): ReviewMark | null {
   return review.outdated ? { tone: "idle", label: label + OUTDATED } : { tone, label };
 }
 
+/**
+ * "2 of 3 reviews failed", or null when none did. It is said before anything the others found: what a
+ * failed one would have seen, nobody has seen.
+ */
+export const failedReviews = (failed: number, runs: number): string | null =>
+  failed === 0 ? null : `${failed} of ${runs} ${runs === 1 ? "review" : "reviews"} failed`;
+
+/** Who is left when some of `runs` reviews failed: "the third", "the other", "the others". */
+export const theRest = (left: number, runs: number) => (left > 1 ? "the others" : runs === 3 ? "the third" : "the other");
+
 /** How the newest review by Beacon's reviewers stands; null before the first. */
 export function reviewersMark(reviewed: PullSummary["reviewed"]): ReviewMark | null {
   if (!reviewed) return null;
-  const { state, open, high, outdated } = reviewed;
-  if (state === "reviewing") return { tone: "working", label: "reviewing" };
-  if (state === "waiting") return { tone: "idle", label: "waiting for a machine" };
-  const said: ReviewMark =
+  const { state, open, high, outdated, runs, failed_runs } = reviewed;
+  const failed = failedReviews(failed_runs, runs);
+  const first = (label: string) => (failed === null ? label : `${failed} · ${label}`);
+  if (state === "reviewing") return { tone: failed ? "waiting" : "working", label: first("reviewing") };
+  if (state === "waiting") return { tone: failed ? "waiting" : "idle", label: first("waiting for a machine") };
+  const found: ReviewMark =
     state === "failed"
       ? { tone: "error", label: "review failed" }
       : high > 0
         ? { tone: "error", label: `${high} high ${high === 1 ? "finding" : "findings"}` }
         : open > 0
           ? { tone: "waiting", label: findings(open) }
-          : { tone: "done", label: "no findings" };
+          : { tone: failed ? "waiting" : "done", label: failed ? `nothing found by ${theRest(runs - failed_runs, runs)}` : "no findings" };
+  const said = state === "failed" ? found : { ...found, label: first(found.label) };
   return outdated ? { tone: "idle", label: said.label + OUTDATED } : said;
 }
 

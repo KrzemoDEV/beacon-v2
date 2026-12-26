@@ -128,20 +128,79 @@ def test_a_pull_request_says_how_its_newest_reviews_stand(client: TestClient, gh
 
     add_run(gh, "r0", commit_sha=OLD_HEAD, created_at=NOW)
     add_finding(gh, "f0", "r0")
-    assert stands() == {"state": "done", "outdated": True, "open": 1, "high": 1}
+    counts = {"runs": 1, "open_runs": 0, "failed_runs": 0}
+    assert stands() == {"state": "done", "outdated": True, "open": 1, "high": 1, **counts}
 
     # One commit's runs are taken together, the newest commit's only.
     add_run(gh, "r1", status="failed", created_at=NOW + timedelta(hours=1))
-    assert stands() == {"state": "failed", "outdated": False, "open": 0, "high": 0}
+    assert stands() == {
+        "state": "failed",
+        "outdated": False,
+        "open": 0,
+        "high": 0,
+        **counts,
+        "failed_runs": 1,
+    }
     add_run(gh, "r2", created_at=NOW + timedelta(hours=1))
     add_finding(gh, "f1", "r2", severity="low")
     add_finding(gh, "f2", "r2", severity="medium")
     add_finding(gh, "f3", "r2", state="dismissed", reason="no")
-    assert stands() == {"state": "done", "outdated": False, "open": 2, "high": 0}
+    assert stands() == {
+        "state": "done",
+        "outdated": False,
+        "open": 2,
+        "high": 0,
+        # The other one is not forgotten: these are not all the findings there are.
+        **{"runs": 2, "open_runs": 0, "failed_runs": 1},
+    }
     add_run(gh, "r3", status="queued", created_at=NOW + timedelta(hours=1))
-    assert stands()["state"] == "waiting"
+    assert (stands()["state"], stands()["open_runs"]) == ("waiting", 1)
     add_run(gh, "r4", status="queued", brief="waiting", created_at=NOW + timedelta(hours=1))
-    assert stands()["state"] == "reviewing"
+    assert (stands()["state"], stands()["open_runs"], stands()["runs"]) == ("reviewing", 2, 4)
+
+
+def test_a_failed_review_counts_until_the_same_reviewer_finishes_one(
+    client: TestClient, gh: Settings
+) -> None:
+    def failed() -> tuple[int, int]:
+        """As the list counts them, which the page must agree with."""
+        listed = pulls(client)["pulls"][0]["reviewed"]
+        runs = client.get(f"/api/pulls/{PULL}/review/activity").json()["runs"]
+        present = [r for r in runs if not r["replaced"] and r["base_branch"] == "main"]
+        counted = (listed["failed_runs"], listed["runs"])
+        assert counted == (sum(r["status"] == "failed" for r in present), len(present))
+        return counted
+
+    add_pull(gh)
+    # The first reviewer's brief could not be written; it is still the one that gets it.
+    add_run(gh, "first", model="a/m", brief="missing", status="failed", created_at=NOW)
+    add_run(gh, "second", model="a/m", brief="without", created_at=NOW)
+    add_run(gh, "third", model="b/m", brief="without", created_at=NOW)
+    assert failed() == (1, 3)
+
+    later = NOW + timedelta(hours=1)
+    add_run(gh, "other", model="a/m", brief="without", created_at=later)
+    add_run(gh, "model", model="b/m", brief="with", created_at=later)
+    add_run(gh, "base", model="a/m", brief="with", base_branch="release", created_at=later)
+    add_run(gh, "again", model="a/m", brief="with", status="failed", created_at=later)
+    assert failed() == (2, 6)
+
+    add_run(gh, "good", model="a/m", brief="with", created_at=later + timedelta(hours=1))
+    assert failed() == (0, 5)
+
+
+def test_the_present_changes_reviews_come_before_newer_ones_of_others(
+    client: TestClient, gh: Settings
+) -> None:
+    add_pull(gh)
+    add_run(gh, "present", created_at=NOW)
+    add_finding(gh, "f1", "present")
+    # It went to another branch and came back, or a push was taken back.
+    add_run(gh, "elsewhere", base_branch="release", created_at=NOW + timedelta(hours=1))
+    add_run(gh, "pushed", commit_sha=OLD_HEAD, created_at=NOW + timedelta(hours=2))
+
+    (listed,) = pulls(client)["pulls"]
+    assert (listed["reviewed"]["outdated"], listed["reviewed"]["high"]) == (False, 1)
 
 
 def test_the_repositories_that_cannot_be_read_are_named(client: TestClient, gh: Settings) -> None:

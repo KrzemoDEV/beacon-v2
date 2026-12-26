@@ -4941,12 +4941,18 @@ export interface components {
          * @description The newest reviews by Beacon's reviewers, over one diff.
          */
         PullReviewedOut: {
+            /** Failed Runs */
+            failed_runs: number;
             /** High */
             high: number;
             /** Open */
             open: number;
+            /** Open Runs */
+            open_runs: number;
             /** Outdated */
             outdated: boolean;
+            /** Runs */
+            runs: number;
             /**
              * State
              * @enum {string}
@@ -5252,6 +5258,11 @@ export interface components {
             machine?: string | null;
             /** Model */
             model: string;
+            /**
+             * Replaced
+             * @default false
+             */
+            replaced: boolean;
             /** Run Id */
             run_id: string;
             /** Seconds */

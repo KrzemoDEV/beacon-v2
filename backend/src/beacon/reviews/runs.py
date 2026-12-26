@@ -60,6 +60,7 @@ MAX_WAITING: Final = 3
 # The page lists the newest runs; older ones stay in the database.
 MAX_LISTED: Final = 20
 
+PULL_CLOSED: Final = "the pull request is closed: reopen it on GitHub to have it reviewed"
 RUN_OPEN: Final = "a review of this pull request is already waiting or running"
 NO_MACHINE: Final = (
     "no machine may run reviews: switch the agent of one on (Machines), "
@@ -82,7 +83,7 @@ async def start(
     """Queue the runs of a review of the pull request's head (the caller commits).
 
     Raises:
-        Conflict: GitHub or the agents are off, the pull request is merged or in
+        Conflict: GitHub or the agents are off, the pull request is not open or in
             a repository Beacon does not know, or a review of it is open.
         NotFound: no such pull request.
     """
@@ -113,6 +114,8 @@ async def refusal(
         return NO_MACHINE, "agents_off"
     if state is PrState.MERGED:
         return PULL_MERGED, "pull_request_merged"
+    if state is PrState.CLOSED:
+        return PULL_CLOSED, "pull_request_closed"
     return (RUN_OPEN, "run_open") if is_open else None
 
 
@@ -317,8 +320,9 @@ def waits_for(run: ReviewRun, missing: str | None) -> str | None:
 class Reviews:
     """What Beacon holds of a pull request's reviews, for its page."""
 
-    # Newest first, each with the name of the machine it was sent to.
-    runs: list[tuple[ReviewRun, str | None]]
+    # Newest first, each with the name of the machine it was sent to, and
+    # whether it is ``run_rows.replaced``.
+    runs: list[tuple[ReviewRun, str | None, bool]]
     # Of the newest changes with a finished review: the present ones, when they
     # have one.
     findings: list[ReviewFinding]
@@ -334,15 +338,17 @@ class Reviews:
 async def reviews_of(db: AsyncSession, settings: Settings, pull: Pull, now: Diff) -> Reviews:
     """The reviews of ``pull``, judged against the changes shown (``now``)."""
     rows = await db.execute(
-        select(ReviewRun, Machine.name)
+        select(ReviewRun, Machine.name, run_rows.replaced())
         .outerjoin(Machine, Machine.machine_id == ReviewRun.machine_id)
         .where(ReviewRun.pull_id == pull.pull_id)
         .order_by(ReviewRun.created_at.desc(), ReviewRun.run_id.desc())
         .limit(MAX_LISTED)
         .execution_options(populate_existing=True)
     )
-    found: list[tuple[ReviewRun, str | None]] = [(run, machine) for run, machine in rows]
-    is_open = any(run.status in (RunStatus.QUEUED, RunStatus.RUNNING) for run, _ in found)
+    found: list[tuple[ReviewRun, str | None, bool]] = [
+        (run, machine, replaced) for run, machine, replaced in rows
+    ]
+    is_open = any(run.status in (RunStatus.QUEUED, RunStatus.RUNNING) for run, *_ in found)
     refused = await refusal(db, settings, PrState(pull.state), is_open=is_open)
     row = (
         await db.execute(

@@ -154,6 +154,21 @@ def test_a_request_for_changes_takes_the_ticked_findings_along(
     }
 
 
+def test_nothing_a_reviewer_writes_notifies_or_links_on_github(
+    client: TestClient, on: Settings, fake: FakeGitHub
+) -> None:
+    failure = "See GH-12, https://github.com/acme/other/issues/7 and acme/other#7."
+    add_finding(on, "f1", "r1", file="src/@octocat/#9.py", line=3, failure=failure)
+
+    assert submit(client, "REQUEST_CHANGES", finding_ids=["f1"]).status_code == 200
+
+    body = fake.repo(SLUG).reviews[0]["body"]
+    for live in ("@octocat", "#9", "GH-12", "issues/7", "#7"):
+        assert live not in body
+    # A reader sees the same words.
+    assert failure in body.replace("\u200d", "")
+
+
 def test_findings_are_enough_to_ask_for_changes(client: TestClient, on: Settings) -> None:
     add_finding(on, "f1", "r1")
     assert submit(client, "REQUEST_CHANGES").status_code == 422

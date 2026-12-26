@@ -7927,6 +7927,10 @@
       "PullReviewedOut": {
         "description": "The newest reviews by Beacon's reviewers, over one diff.",
         "properties": {
+          "failed_runs": {
+            "title": "Failed Runs",
+            "type": "integer"
+          },
           "high": {
             "title": "High",
             "type": "integer"
@@ -7935,9 +7939,17 @@
             "title": "Open",
             "type": "integer"
           },
+          "open_runs": {
+            "title": "Open Runs",
+            "type": "integer"
+          },
           "outdated": {
             "title": "Outdated",
             "type": "boolean"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
           },
           "state": {
             "enum": [
@@ -7952,6 +7964,9 @@
         },
         "required": [
           "state",
+          "runs",
+          "open_runs",
+          "failed_runs",
           "outdated",
           "open",
           "high"
@@ -8945,6 +8960,11 @@
           "model": {
             "title": "Model",
             "type": "string"
+          },
+          "replaced": {
+            "default": false,
+            "title": "Replaced",
+            "type": "boolean"
           },
           "run_id": {
             "title": "Run Id",

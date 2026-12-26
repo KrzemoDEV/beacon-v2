@@ -3,6 +3,7 @@ machine gets and what it may report. GitHub is the fake one; the machine is a
 token and the two HTTP routes (``test_review_machine.py`` has the real agent)."""
 
 import asyncio
+import errno
 import gzip
 import io
 import tarfile
@@ -23,6 +24,7 @@ from beacon.ai import client as ai_client
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.errors import BadGateway
+from beacon.github.client import GitHubClient
 from beacon.llm import export
 from beacon.reviews import bundle
 from beacon.reviews.service import KEEPS_MOVING
@@ -35,6 +37,7 @@ from tests.review_helpers import (
     APP_SOURCE,
     FOUND,
     HEAD,
+    REPO,
     REVIEW_URL,
     SLUG,
     Reviewer,
@@ -323,6 +326,26 @@ def test_a_run_no_machine_took_for_a_day_is_given_up(client: TestClient, on: Set
     assert (run["status"], run["error"]) == ("failed", "no machine took it within 24 hours")
 
 
+@pytest.mark.parametrize("state", ["merged", "closed"])
+def test_a_review_still_waiting_for_a_pull_request_that_is_over_is_not_sent(
+    client: TestClient, on: Settings, pull: FakePull, state: str
+) -> None:
+    connect_reviewer(client, on, "laptop", review_pull=False)
+    start(client, "full")
+    fetch(on, "UPDATE pull_requests SET state = :state RETURNING 1", state=state)
+    connect_reviewer(client, on)
+
+    work(on, "review_runs")
+
+    assert {(run["status"], run["error"]) for run in shown(client)["runs"]} == {
+        ("failed", f"the pull request was {state} before a machine took the review")
+    }
+    assert fetch(on, "SELECT 1 FROM agent_actions") == []
+    # Nor is another one started.
+    response = client.post(RUNS, json={"kind": "single"})
+    assert (response.status_code, response.json()["code"]) == (409, f"pull_request_{state}")
+
+
 # --- what the machine gets ---------------------------------------------------------------
 
 
@@ -382,6 +405,52 @@ def test_three_reviews_of_a_commit_download_it_once(
 
     assert held[0] == held[1] == held[2]
     assert len(fake.download_requests()) == 1
+
+
+def test_any_failure_to_make_the_bundle_is_forgotten(
+    client: TestClient, on: Settings, machine: Reviewer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    run_id = running(client, on)
+    url = f"/api/agent/reviews/{run_id}/bundle"
+    with monkeypatch.context() as patch:
+        patch.setattr(bundle, "_repack", full)
+        with pytest.raises(OSError, match="No space left"):
+            client.get(url, headers=machine.headers)
+
+    # The disk has room again: the machine's next try gets it.
+    assert "src/src/app.py" in bundle_of(client, machine, run_id)
+
+
+def test_a_request_given_up_leaves_its_download_running_for_the_next(
+    on: Settings, fake: FakeGitHub, pull: FakePull
+) -> None:
+    async def go() -> None:
+        fake.download_delay_seconds = 0.2
+        github = GitHubClient(on, transport=fake.transport())
+        given_up = asyncio.create_task(bundle.repository(github, REPO, HEAD))
+        await asyncio.sleep(0.05)
+        given_up.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await given_up
+
+        packed = await bundle.repository(github, REPO, HEAD)
+
+        assert packed.size > 0
+        assert len(fake.download_requests()) == 1
+        # One that fails with nobody waiting is not kept either.
+        fake.repo(SLUG).tarballs[NEW_HEAD] = b"not an archive"
+        given_up = asyncio.create_task(bundle.repository(github, REPO, NEW_HEAD))
+        await asyncio.sleep(0.05)
+        given_up.cancel()
+        await asyncio.sleep(0.4)
+        fake.repo(SLUG).tarballs[NEW_HEAD] = repo_archive({"a.py": "x\n"})
+        assert (await bundle.repository(github, REPO, NEW_HEAD)).size > 0
+        await github.close()
+
+    asyncio.run(go())
 
 
 def test_a_repository_too_large_for_the_agent_fails_the_run_not_the_machine(
@@ -469,6 +538,13 @@ def test_a_result_ends_the_run_once(client: TestClient, on: Settings, machine: R
         report([{**FOUND, "title": " "}]),
         report([{**FOUND, "failure": "a\x00b"}]),
         report([{**FOUND, "failure": "x" * 4001}]),
+        report([{**FOUND, "file": "a\n\n@octocat"}]),
+        report([{**FOUND, "file": "src/\u202epy.exe"}]),
+        report([{**FOUND, "file": "../../../other/repo/blob/main/x.md"}]),
+        report([{**FOUND, "file": "src/./app.py"}]),
+        report([{**FOUND, "file": "src//app.py"}]),
+        report([{**FOUND, "file": "/etc/passwd"}]),
+        report([{**FOUND, "file": "src/"}]),
         report([{**FOUND, "fix": "rm -rf"}]),
         report([FOUND] * 201),
         report([], cost_usd=-1),

@@ -28,6 +28,7 @@ import zlib
 from collections import OrderedDict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import IO, BinaryIO, Final
 from weakref import WeakKeyDictionary
 
@@ -276,16 +277,22 @@ async def repository(client: GitHubClient, repo: str, sha: str) -> Packed:
     task = recent.get(key)
     if task is None:
         task = recent[key] = asyncio.create_task(_make(client, repo, sha))
+        task.add_done_callback(partial(_forget_failed, recent, key))
     recent.move_to_end(key)
     while len(recent) > KEPT:
         recent.popitem(last=False)
-    try:
-        # It goes on when this request is given up: the agent asks again.
-        return await asyncio.shield(task)
-    except GitHubError:
-        if recent.get(key) is task:
-            del recent[key]
-        raise
+    # It goes on when this request is given up: the agent asks again.
+    return await asyncio.shield(task)
+
+
+def _forget_failed(
+    recent: OrderedDict[tuple[str, str], asyncio.Task[Packed]],
+    key: tuple[str, str],
+    task: asyncio.Task[Packed],
+) -> None:
+    """Whatever it failed with (GitHub, a full disk), the next request starts over."""
+    if (task.cancelled() or task.exception() is not None) and recent.get(key) is task:
+        del recent[key]
 
 
 async def _make(client: GitHubClient, repo: str, sha: str) -> Packed:

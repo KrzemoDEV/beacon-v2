@@ -2,7 +2,16 @@ import { countPulls, projectChoices, reviewersMark, yourMark } from "./pulls";
 import type { PullSummary } from "./api/client";
 
 type Reviewed = NonNullable<PullSummary["reviewed"]>;
-const reviewed = (overrides: Partial<Reviewed>): Reviewed => ({ state: "done", outdated: false, open: 0, high: 0, ...overrides });
+const reviewed = (overrides: Partial<Reviewed>): Reviewed => ({
+  state: "done",
+  runs: 1,
+  open_runs: 0,
+  failed_runs: 0,
+  outdated: false,
+  open: 0,
+  high: 0,
+  ...overrides,
+});
 
 test("the reviewers' mark says how the newest review stands, the worst first", () => {
   expect(reviewersMark(null)).toBeNull();
@@ -14,6 +23,16 @@ test("the reviewers' mark says how the newest review stands, the worst first", (
   expect(reviewersMark(reviewed({}))).toEqual({ tone: "done", label: "no findings" });
   // They read other changes: whatever they said, it is no green light for this head.
   expect(reviewersMark(reviewed({ outdated: true }))).toEqual({ tone: "idle", label: "no findings · outdated" });
+});
+
+test("a partly failed set of reviews is never green, and says the failure first", () => {
+  const some = (overrides: Partial<Reviewed>) => reviewersMark(reviewed({ runs: 3, failed_runs: 2, ...overrides }));
+  expect(some({})).toEqual({ tone: "waiting", label: "2 of 3 reviews failed · nothing found by the third" });
+  expect(some({ failed_runs: 1 })).toEqual({ tone: "waiting", label: "1 of 3 reviews failed · nothing found by the others" });
+  expect(some({ open: 1 })).toEqual({ tone: "waiting", label: "2 of 3 reviews failed · 1 finding" });
+  expect(some({ open: 1, high: 1 })).toEqual({ tone: "error", label: "2 of 3 reviews failed · 1 high finding" });
+  expect(some({ state: "reviewing", open_runs: 1 })).toEqual({ tone: "waiting", label: "2 of 3 reviews failed · reviewing" });
+  expect(some({ state: "failed", failed_runs: 3 })).toEqual({ tone: "error", label: "review failed" });
 });
 
 test("your mark is your newest review, grey once the changes are other ones", () => {

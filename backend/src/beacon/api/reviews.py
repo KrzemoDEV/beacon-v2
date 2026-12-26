@@ -161,6 +161,9 @@ class RunOut(BaseModel):
     # The stored status, or "superseded" for a done run that read an older
     # commit than the pull request's head.
     status: RunState
+    # It failed, and its reviewer has finished a later run over the same
+    # changes: it no longer counts against them.
+    replaced: bool = False
     # What a queued run waits for, in words.
     waits_for: str | None = None
     # Where it runs or ran; None while it waits.
@@ -179,9 +182,18 @@ class RunOut(BaseModel):
     finished_at: datetime | None
 
     @classmethod
-    def build(cls, run: ReviewRun, machine: str | None, now: Diff, missing: str | None) -> "RunOut":
+    def build(
+        cls,
+        run: ReviewRun,
+        machine: str | None,
+        now: Diff,
+        missing: str | None,
+        *,
+        replaced: bool = False,
+    ) -> "RunOut":
         out = cls.model_validate(run)
         out.status = run_state(RunStatus(run.status), run.diff, now)
+        out.replaced = replaced
         out.waits_for = runs.waits_for(run, missing)
         out.machine = machine if out.waits_for is None else None
         return out
@@ -298,7 +310,8 @@ def _held(
         "comments": [CommentOut.build(c, now.head_sha) for c in comments],
         "reviews": [ReviewOut.model_validate(r) for r in reviews],
         "runs": [
-            RunOut.build(run, machine, now, found.missing_machine) for run, machine in found.runs
+            RunOut.build(run, machine, now, found.missing_machine, replaced=replaced)
+            for run, machine, replaced in found.runs
         ],
         "findings": [FindingOut.model_validate(f) for f in found.findings],
         "findings_outdated": found.findings_outdated,

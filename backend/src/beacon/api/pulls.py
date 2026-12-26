@@ -82,8 +82,14 @@ class PullReviewedOut(BaseModel):
     """The newest reviews by Beacon's reviewers, over one diff."""
 
     # reviewing: a run is on a machine or gets its brief written; waiting: for a
-    # machine; done: at least one finished and none is open; failed: all did.
+    # machine; done: none is open and at least one finished; failed: all did.
     state: Literal["reviewing", "waiting", "done", "failed"]
+    # How many were started, how many of them are not over, and how many failed.
+    # A failed one whose reviewer finished a later run is not counted. Only when
+    # all finished do no findings mean that none was found.
+    runs: int
+    open_runs: int
+    failed_runs: int
     # They read another head commit or base branch than the pull request has now.
     outdated: bool
     # Findings of the finished ones that are not dismissed, and the high ones.
@@ -102,6 +108,9 @@ class PullReviewedOut(BaseModel):
                 if found.done
                 else "failed"
             ),
+            runs=found.running + found.waiting + found.done + found.failed,
+            open_runs=found.running + found.waiting,
+            failed_runs=found.failed,
             outdated=found.diff != now,
             open=found.open,
             high=found.high,

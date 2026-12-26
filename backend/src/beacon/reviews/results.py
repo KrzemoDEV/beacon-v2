@@ -46,7 +46,12 @@ def _storable(value: str) -> str:
 
 
 def _repo_path(value: str) -> str:
-    return value.removeprefix("./")
+    """A file of the repository, by its plain path: it is shown, sent to GitHub
+    and made a link of, where any other would lead somewhere else."""
+    path = value.removeprefix("./")
+    if not path.isprintable() or any(part in {"", ".", ".."} for part in path.split("/")):
+        raise ValueError("must be the path of a file in the repository")
+    return path
 
 
 Count = Annotated[StrictInt, Field(ge=0, le=MAX_COUNT)]

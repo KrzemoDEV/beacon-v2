@@ -98,7 +98,8 @@ was closed before Beacon first saw it is not fetched.
 database alone: newest update first, at most `limit` (200; up to 500, and `more` says when there are
 others), filtered by `state` (`open`, `merged`, `closed`), `project_id`, or `no_project=true`. Each row
 carries the newest review you submitted and how the newest reviews by Beacon's reviewers stand
-(`reviewed`: `reviewing`, `waiting`, `done` or `failed`, with the open findings and the high ones), and
+(`reviewed`: `reviewing`, `waiting`, `done` or `failed`, how many were started, are not over and
+failed, with the open findings and the high ones; those of its present changes, if there are any), and
 whether they are `outdated`: of another head commit or base branch than the pull request has now.
 `readable` is false for one whose repository the App no longer sees or Beacon cannot name (`repo` is
 then null). The answer also has the counts per project and state (without the open ones that are not
@@ -212,7 +213,7 @@ in that agent's `config.toml`.
 
 `POST .../review/runs` with `{"kind": "single"}` or `"full"` starts them (audited as `review.start`). It
 is refused (409) when the agents are off or no machine has its agent switched on (code `agents_off`),
-GitHub is off, the pull request is merged, or a review of it is open (code `run_open`).
+GitHub is off, the pull request is merged or closed, or a review of it is open (code `run_open`).
 
 **A run** is one reviewer over one head commit and the base branch it goes into:
 
@@ -221,6 +222,11 @@ GitHub is off, the pull request is merged, or a review of it is open (code `run_
   itself when that changes, and given up after 24 hours.
 - **It runs** for at most 30 minutes. Only the machine's report ends it, so a run whose machine went
   away fails 20 minutes after that.
+- **A review is clean only when every run of it finished.** When some failed, the list and the page say
+  that first ("2 of 3 reviews failed · nothing found by the third"), and never in green.
+  A failed run stops counting once the same reviewer (the same model, told the goal or not) finishes a
+  later one over the same commit and base branch; another reviewer's does not replace it.
+- **Merged or closed**: a run that still waits is ended, and none is started.
 - **A push fails it, and so does another base branch**: its findings would be about changes that are
   gone. Start another one.
 - **It ends** `done`, with or without findings, or `failed` with the reason. The runs list keeps every

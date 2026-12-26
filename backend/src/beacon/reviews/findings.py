@@ -195,7 +195,7 @@ def as_review(
             comments.append(ReviewCommentIn(finding.file, finding.line, CommentSide.RIGHT, words))
         else:
             place = finding.file.replace("`", "'") + (f":{finding.line}" if finding.line else "")
-            elsewhere.append(f"`{place}`: {words}")
+            elsewhere.append(f"`{neutralise(place)}`: {words}")
     text = "\n\n".join([*([body] if body else []), *elsewhere]) or None
     if text is not None and len(text) > MAX_REVIEW_CHARS:
         raise Unprocessable(

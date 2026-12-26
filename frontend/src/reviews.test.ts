@@ -79,7 +79,7 @@ function comment(overrides: Partial<ReviewComment>): ReviewComment {
   };
 }
 
-const RUN = { run_id: "run-2", commit_sha: "h", base_branch: "main", brief: "with", status: "done", waits_for: null, error: null } as ReviewRun;
+const RUN = { run_id: "run-2", commit_sha: "h", base_branch: "main", brief: "with", status: "done", replaced: false, waits_for: null, error: null } as ReviewRun;
 const run = (overrides: Partial<ReviewRun>): ReviewRun => ({ ...RUN, ...overrides });
 const finding = (overrides: Partial<ReviewFinding> = {}) =>
   ({ finding_id: "f", run_id: "run-2", severity: "high", file: "a.py", line: 2, state: "open", ...overrides }) as ReviewFinding;
@@ -106,8 +106,23 @@ test("the headline is the worst thing that is true of the head's reviews", () =>
   expect(says(at([RUN], [finding({ severity: "medium" })]))).toEqual(["waiting", "1 finding open, none high"]);
   expect(says(at([RUN], [finding({ state: "dismissed" })]))).toEqual(["done", "No findings left"]);
   expect(says(at([RUN]))).toEqual(["done", "No findings"]);
-  expect(standing(at([RUN, run({ status: "failed" })])).text).toContain("1 of 2 reviews failed.");
   expect(says(at([run({ status: "failed", error: "omp ended" })]))).toEqual(["error", "The review failed"]);
+});
+
+test("a partly failed set of reviews never looks clean: the headline says it first", () => {
+  const failed = run({ status: "failed" });
+  const says = (runs: ReviewRun[], findings: ReviewFinding[] = []) => {
+    const { tone, title } = standing(at(runs, findings));
+    return [tone, title];
+  };
+  expect(says([failed, failed, RUN])).toEqual(["waiting", "2 of 3 reviews failed · nothing found by the third"]);
+  expect(says([failed, RUN])).toEqual(["waiting", "1 of 2 reviews failed · nothing found by the other"]);
+  // Its reviewer finished a later run: the server says it is replaced.
+  expect(says([RUN, run({ status: "failed", replaced: true }), RUN])).toEqual(["done", "No findings"]);
+  expect(says([failed, RUN], [finding({ state: "dismissed" })])).toEqual(["waiting", "1 of 2 reviews failed · no findings left"]);
+  expect(says([failed, RUN], [finding({ severity: "low" })])).toEqual(["waiting", "1 of 2 reviews failed · 1 finding open, none high"]);
+  expect(says([failed, RUN], [finding()])).toEqual(["error", "1 of 2 reviews failed · 1 high finding open"]);
+  expect(says([failed, RUN, run({ status: "running" })])).toEqual(["waiting", "1 of 3 reviews failed · Reviewing"]);
 });
 
 test("a review of older code is no word about the head", () => {
@@ -127,6 +142,9 @@ test("a finding is read in the diff when the diff shows its line, else on GitHub
   expect(place(finding({ line: 0 }))).toEqual({ diff: { path: "a.py" } });
   expect(place(finding({ line: 90 }))).toEqual({ href: "https://github.com/o/r/blob/h/a.py#L90" });
   expect(place(finding({ file: "src/a b#.py", line: 0 }))).toEqual({ href: "https://github.com/o/r/blob/h/src/a%20b%23.py" });
+  for (const file of ["../../../../evil/repo/blob/main/x.md", "a/./b.py", "a//b.py", "/etc/passwd"]) {
+    expect(place(finding({ file }))).toBeNull();
+  }
   expect(place(finding(), true)).toEqual({ href: "https://github.com/o/r/blob/h/a.py#L2" });
 });
 

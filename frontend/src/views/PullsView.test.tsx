@@ -46,7 +46,7 @@ test("a row says what the pull request is and how its review stands, and opens t
               project_id: "p1",
               draft: true,
               review: { event: "APPROVE", outdated: true, submitted_at: null },
-              reviewed: { state: "done", outdated: false, open: 2, high: 1 },
+              reviewed: { state: "done", runs: 1, open_runs: 0, failed_runs: 0, outdated: false, open: 2, high: 1 },
             }),
             pull({ pull_id: "p8", number: 8, title: "Bump a library", author: null }),
           ],

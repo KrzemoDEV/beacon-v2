@@ -43,6 +43,7 @@ function run(overrides: Partial<ReviewRun> = {}): ReviewRun {
     model: "anthropic/reviewer",
     brief: "with",
     status: "done",
+    replaced: false,
     waits_for: null,
     machine: "studio",
     error: null,
@@ -323,14 +324,14 @@ describe("the reviews", () => {
         findings: [finding(), finding({ finding_id: "f2", run_id: "run-2", severity: "medium", title: "Unused result", file: "src/other.py", line: 9 })],
       }),
     );
-    expect(await screen.findByRole("heading", { name: "1 high finding open" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "1 of 3 reviews failed · 1 high finding open" })).toBeInTheDocument();
     const lines = within(screen.getByRole("list", { name: "Reviews of these changes" })).getAllByRole("listitem");
     expect(lines.map((line) => line.textContent)).toEqual([
       "reviewer · knows the goal · 1 finding in 6 min",
       "reviewer · without the goal · 1 finding in 6 min",
       "second · without the goal · failed: usage limit reached",
     ]);
-    expect(screen.getByText(/1 of 3 reviews failed\./)).toBeInTheDocument();
+    expect(screen.getByText(/There may be more: the failed ones saw nothing\./)).toBeInTheDocument();
     const cards = findings().getAllByRole("article");
     expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual(["high finding: Wrong total", "medium finding: Unused result"]);
     expect(within(cards[0]).getByText("Two items: the total is the last price.")).toBeInTheDocument();

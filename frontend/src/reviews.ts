@@ -11,7 +11,7 @@ import {
   type ReviewRun,
 } from "./api/client";
 import type { StatusTone } from "./components/ui";
-import { pullPagesKey } from "./pulls";
+import { failedReviews, pullPagesKey, theRest } from "./pulls";
 
 export const reviewKey = (pullId: string) => [...pullPagesKey, pullId] as const;
 const activityKey = (pullId: string) => [...reviewKey(pullId), "activity"] as const;
@@ -282,11 +282,11 @@ export const RUN_TONE: Record<ReviewRun["status"], StatusTone> = {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** The runs over the pull request's present changes (its head against its base), in the order they were asked for. */
+/** The runs over the pull request's present changes (its head against its base), in the order they were asked for, without the failed ones a later run of the same reviewer made good. */
 export function currentRuns(page: Pick<ReviewPage, "pr" | "runs">): ReviewRun[] {
   // One without a `brief` read file by file, from before runs had findings: history only.
   const { head_sha, base_branch } = page.pr;
-  return page.runs.filter((r) => r.commit_sha === head_sha && r.base_branch === base_branch && r.brief !== null).reverse();
+  return page.runs.filter((r) => r.commit_sha === head_sha && r.base_branch === base_branch && r.brief !== null && !r.replaced).reverse();
 }
 
 /** The model of a run without who serves it: "openrouter/deepseek/deepseek-v4" is "deepseek-v4". */
@@ -312,13 +312,15 @@ export function standing(page: ReviewPage): ReviewStanding {
   const done = runs.filter((r) => r.status === "done").length;
   const failed = runs.filter((r) => r.status === "failed").length;
   const found = countFindings(liveFindings(page));
+  const missing = failedReviews(failed, runs.length);
+  const first = (title: string) => (missing === null ? title : `${missing} · ${title}`);
   const worst = found.high > 0 ? `${found.high} high` : plural(found.open, "finding");
   if (open.length > 0) {
     const waits = open.every((r) => r.status === "queued" && r.brief !== "waiting");
     const soFar = found.open > 0 ? ` · ${worst} so far` : "";
     return {
-      tone: waits ? "waiting" : "working",
-      title: (waits ? "Waiting for a machine" : "Reviewing") + soFar,
+      tone: waits || missing ? "waiting" : "working",
+      title: first((waits ? "Waiting for a machine" : "Reviewing") + soFar),
       text: waits
         ? // Said once for all of them, when it is the same.
           `${sentence(open[0].waits_for ?? "")} It starts by itself, and gives up after a day.`
@@ -326,22 +328,34 @@ export function standing(page: ReviewPage): ReviewStanding {
     };
   }
   if (done > 0) {
-    const missing = failed > 0 ? ` ${failed} of ${runs.length} reviews failed.` : "";
+    const partly = missing === null ? "" : " There may be more: the failed ones saw nothing.";
     if (found.high > 0) {
       return {
         tone: "error",
-        title: `${plural(found.high, "high finding")} open`,
-        text: `Approving waits until each is fixed, or dismissed with a reason.${missing}`,
+        title: first(`${plural(found.high, "high finding")} open`),
+        text: `Approving waits until each is fixed, or dismissed with a reason.${partly}`,
       };
     }
     if (found.open > 0) {
-      return { tone: "waiting", title: `${plural(found.open, "finding")} open, none high`, text: `None of them blocks an approval.${missing}` };
+      return {
+        tone: "waiting",
+        title: first(`${plural(found.open, "finding")} open, none high`),
+        text: `None of them blocks an approval.${partly}`,
+      };
     }
     const dismissed = page.findings.length;
+    const cleared = `You dismissed ${dismissed === 1 ? "the one there was" : `all ${dismissed}`}.`;
+    if (missing !== null) {
+      return {
+        tone: "waiting",
+        title: first(dismissed > 0 ? "no findings left" : `nothing found by ${theRest(done, runs.length)}`),
+        text: `${dismissed > 0 ? `${cleared} ` : ""}This is not a clean review: the failed ones saw nothing.`,
+      };
+    }
     return {
       tone: "done",
       title: dismissed > 0 ? "No findings left" : "No findings",
-      text: (dismissed > 0 ? `You dismissed ${dismissed === 1 ? "the one there was" : `all ${dismissed}`}.` : "The review found nothing wrong.") + missing,
+      text: dismissed > 0 ? cleared : "The review found nothing wrong.",
     };
   }
   if (failed > 0) {
@@ -364,17 +378,20 @@ export function sentence(text: string): string {
 /** "src/app/cart.py:4"; without a number for a finding about the whole file. */
 export const placeOf = (finding: ReviewFinding) => finding.file + (finding.line > 0 ? `:${finding.line}` : "");
 
-/** Where a finding is read: its line in the diff, its file's diff, or the file on GitHub. */
+/** Where a finding is read: its line in the diff, its file's diff, or the file on GitHub; null: nowhere safe. */
 export type FindingPlace = { diff: { path: string; line?: string } } | { href: string } | null;
 
 export function findingPlace(page: ReviewPage, finding: ReviewFinding): FindingPlace {
   const file = page.findings_outdated ? undefined : page.files.find((f) => f.path === finding.file);
   if (file?.patch && inDiff(file, finding)) return { diff: { path: file.path, line: lineKey("RIGHT", finding.line) } };
   if (file?.patch && finding.line === 0) return { diff: { path: file.path } };
+  const segments = finding.file.split("/");
+  // A browser resolves "..": the link would leave the repository.
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) return null;
   const repository = safeHttpUrl(page.pr.url.replace(/\/pull\/\d+$/, ""));
   const commit = page.runs.find((r) => r.run_id === finding.run_id)?.commit_sha;
   if (repository === null || commit === undefined) return null;
-  const path = finding.file.split("/").map(encodeURIComponent).join("/");
+  const path = segments.map(encodeURIComponent).join("/");
   return { href: `${repository}/blob/${commit}/${path}${finding.line > 0 ? `#L${finding.line}` : ""}` };
 }
 

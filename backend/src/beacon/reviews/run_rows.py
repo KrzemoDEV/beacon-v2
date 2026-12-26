@@ -21,7 +21,7 @@ from sqlalchemy.orm import aliased
 
 from beacon.clock import utcnow
 from beacon.domain.agents import AgentActionKind, AgentActionState
-from beacon.domain.reviews import Diff, FindingState, RunBrief, RunStatus, Severity
+from beacon.domain.reviews import Diff, FindingState, PrState, RunBrief, RunStatus, Severity
 from beacon.github import pulls
 from beacon.ingest.redaction import cut
 from beacon.models import AgentAction, Machine, Pull, ReviewFinding, ReviewRun
@@ -46,6 +46,26 @@ OPEN: Final = ReviewRun.status.in_([RunStatus.QUEUED.value, RunStatus.RUNNING.va
 def over(diff: Diff) -> ColumnElement[bool]:
     """The runs over ``diff``."""
     return and_(ReviewRun.commit_sha == diff.head_sha, ReviewRun.base_branch == diff.base_branch)
+
+
+def replaced() -> ColumnElement[bool]:
+    """A failed run that no longer counts: the same reviewer (its model, and
+    whether it was to have the brief) finished a later run over the same diff.
+    Another reviewer's success does not stand in for it."""
+    later = aliased(ReviewRun)
+    return and_(
+        ReviewRun.status == RunStatus.FAILED.value,
+        exists().where(
+            later.pull_id == ReviewRun.pull_id,
+            later.commit_sha == ReviewRun.commit_sha,
+            later.base_branch == ReviewRun.base_branch,
+            later.model == ReviewRun.model,
+            # One whose brief was not written is still the reviewer that gets it.
+            (later.brief == RunBrief.WITHOUT.value) == (ReviewRun.brief == RunBrief.WITHOUT.value),
+            later.status == RunStatus.DONE.value,
+            later.created_at > ReviewRun.created_at,
+        ),
+    )
 
 
 def moved(read: Diff, now: Diff) -> str | None:
@@ -112,7 +132,8 @@ async def on_action_final(db: AsyncSession, action: AgentAction) -> None:
 
 
 async def fail_moved(db: AsyncSession) -> None:
-    """Fail the open runs over changes that are no longer the pull request's."""
+    """Fail the open runs over changes that are no longer the pull request's,
+    and those still waiting for one that is no longer open: nobody needs them."""
     rows = await db.execute(
         select(ReviewRun, Pull)
         .join(Pull, Pull.pull_id == ReviewRun.pull_id)
@@ -121,13 +142,22 @@ async def fail_moved(db: AsyncSession) -> None:
             or_(
                 Pull.head_sha != ReviewRun.commit_sha,
                 Pull.base_branch != ReviewRun.base_branch,
+                and_(
+                    ReviewRun.status == RunStatus.QUEUED.value,
+                    Pull.state != PrState.OPEN.value,
+                ),
             ),
         )
         .with_for_update(of=ReviewRun, skip_locked=True)
         .execution_options(populate_existing=True)
     )
     for run, pull in rows.all():
-        await fail(db, run, moved(run.diff, pull.diff) or HEAD_MOVED)
+        await fail(
+            db,
+            run,
+            moved(run.diff, pull.diff)
+            or f"the pull request was {pull.state} before a machine took the review",
+        )
 
 
 async def fail_overdue(db: AsyncSession, now: datetime, waited_since: datetime) -> None:
