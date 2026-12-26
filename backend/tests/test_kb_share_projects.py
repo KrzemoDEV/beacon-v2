@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
+from beacon.kb.base import KbError, Page, SplitKb
 from beacon.models import Project
 from beacon.retrieval import memory_view, search
 from tests.ai_helpers import execute
@@ -69,6 +70,19 @@ def move(settings: Settings, old: str, new: str) -> None:
 
     run_db(settings, unlink)
     link_existing(settings, new, "projects/demo")
+
+
+class Unreadable(SplitKb):
+    """A KB that lists its pages but fails to serve any of them."""
+
+    async def read(self, path: str) -> Page | None:
+        raise KbError(f"{path}: the KB answered 500")
+
+
+def unreadable(fake: FakeKb) -> Unreadable:
+    base = fake.kb()
+    assert isinstance(base, SplitKb)
+    return Unreadable(base.reader, base.writer)
 
 
 def chat_finds(settings: Settings) -> list[str]:
@@ -172,6 +186,33 @@ def test_a_page_that_moves_to_another_project_is_served_there_only(
     assert knowledge(ai_settings, demo, QUERY) is None
     found = knowledge(ai_settings, other, QUERY)
     assert found is not None and CONVENTIONS in found
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_a_page_that_cannot_be_read_still_leaves_its_old_project(
+    ai_settings: Settings, fake: FakeKb, deleted: bool
+) -> None:
+    old = prepared(ai_settings, fake)
+    if deleted:
+        delete(ai_settings, "demo")
+        new = link(ai_settings, "demo", "projects/demo")
+    else:
+        new = make_project(ai_settings, "other")
+        move(ai_settings, old, new)
+    poll(ai_settings, unreadable(fake), LATER)
+    row = pages(ai_settings)[CONVENTIONS]
+    assert (row.project_id, row.shared_body, row.title) == (new, None, None)
+    assert knowledge(ai_settings, old, QUERY) is None
+    scan(ai_settings)
+    assert chunks(ai_settings) == []
+
+    # Unchanged in the KB, but still owed a read: it is tried at every poll.
+    fake.reads.clear()
+    poll(ai_settings, unreadable(fake), LATER + timedelta(minutes=1))
+    poll(ai_settings, fake.kb(), LATER + timedelta(minutes=2))
+    assert CONVENTIONS in fake.reads
+    scan(ai_settings)
+    assert [row.project_id for row in chunks(ai_settings)] == [new]
 
 
 def test_pages_that_moved_before_0048_are_cut_again(ai_settings: Settings, fake: FakeKb) -> None:

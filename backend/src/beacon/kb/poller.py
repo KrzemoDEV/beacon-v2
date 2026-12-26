@@ -127,7 +127,8 @@ def _needs_share_pass(row: KbPage) -> bool:
 
 
 def _metadata_only(row: KbPage, meta: PageMeta, project_id: str | None, now: datetime) -> None:
-    """Update a row whose body Beacon does not read."""
+    """Update a row whose body Beacon does not read, or could not read when
+    the page changed projects."""
     # Such a row holds nothing that was read. One that does lost its project
     # without a poll noticing: deleting a project only sets ``project_id`` to
     # NULL, which is also what the page's owner is now.
@@ -302,6 +303,12 @@ async def poll(db: AsyncSession, kb: KnowledgeBase, *, now: datetime) -> PollRep
                 _metadata_only(row, meta, owner, now)
             continue
         page = bodies.get(meta.path)
+        if page is None and row is not None and row.project_id != project_id:
+            # The listing alone says it changed projects: the old one's text
+            # goes now, however long the page stays unreadable. With nothing
+            # read of it any more, the next poll tries again.
+            _metadata_only(row, meta, project_id, now)
+            continue
         if page is None or not _needs_read(row, meta, project_id):
             continue  # unchanged, or not fetched (unreadable, or changed since)
         linked = by_id[project_id]
