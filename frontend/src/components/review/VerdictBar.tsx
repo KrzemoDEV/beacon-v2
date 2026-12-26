@@ -173,7 +173,7 @@ export function PhoneVerdictBar({ form, merge }: { form: VerdictForm; merge: Mer
             rows={4}
             maxLength={10000}
             value={form.body}
-            hint="Optional with drafts. Markdown."
+            hint="Optional with drafts or findings. Markdown."
             onChange={form.setBody}
           />
           <p className="rc-hint">{form.summary}</p>

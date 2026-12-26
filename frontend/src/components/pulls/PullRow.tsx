@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { PullSummary } from "../../api/client";
-import { modelMark, pullPath, repoName, yourMark } from "../../pulls";
+import { pullPath, repoName, reviewersMark, yourMark } from "../../pulls";
 import { readableText } from "../../reviews";
 import { ago } from "../../sessions";
 import { PullRequestIcon } from "../review/icons";
@@ -11,11 +11,11 @@ const CHIP_TONE = { open: "working", merged: "done", closed: "idle" } as const;
 
 /**
  * A pull request as one row: what it is (repository and number, title, author, age), what it belongs
- * to, and how its review stands (yours, the model's), or that Beacon cannot read it from GitHub. The whole row is the link to its review. The
+ * to, and how its review stands (yours, Beacon's reviewers'), or that Beacon cannot read it from GitHub. The whole row is the link to its review. The
  * title, the author and the branch are other people's text: shown as text, control characters written out.
  */
 export function PullRow({ pull, slug, now }: { pull: PullSummary; slug: string | undefined; now: number }) {
-  const marks = [yourMark(pull.review), modelMark(pull.run)].filter((mark) => mark !== null);
+  const marks = [yourMark(pull.review), reviewersMark(pull.reviewed)].filter((mark) => mark !== null);
   return (
     <li className="pl-row">
       <IconChip tone={CHIP_TONE[pull.state]}>

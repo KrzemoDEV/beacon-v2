@@ -46,8 +46,8 @@ from beacon.registry import qualified_name
 
 # Checked with `fullmatch`: `$` alone also accepts a trailing newline.
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
-# The review guidelines go into the review model's prompt whole, next to the
-# diff, so they are bounded (in characters).
+# The review guidelines go into a reviewer's prompt whole, so they are bounded
+# (in characters).
 MAX_REVIEW_GUIDELINES = 20_000
 
 Lifecycle = Literal["created", "archived", "unarchived", "deleted"]
@@ -309,8 +309,8 @@ async def set_stale_after(
 async def set_review_guidelines(
     db: AsyncSession, actor: Principal, slug: str, guidelines: str | None
 ) -> Project:
-    """Set what the review model checks the project's pull requests against;
-    ``None`` (or blank text) goes back to Beacon's built-in guidelines.
+    """Set what the reviewers of the project's pull requests are told besides
+    Beacon's own instructions; ``None`` (or blank text): nothing.
 
     Separate from ``update_project`` for the same reason as
     ``set_stale_after``: ``None`` is a real value here, not "leave it".

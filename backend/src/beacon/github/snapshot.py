@@ -1,9 +1,8 @@
 """A repository's code at one commit, read from GitHub's tarball.
 
-The model review reads each changed file with the code around it: the whole
-file, its tests, the files that use it. That code comes from here: one
-archive download per commit, read **in memory** (never extracted to disk) into
-``{repo-relative path: text}``.
+A spec reads the files its task names, and a review's brief the rules of the
+target branch. That text comes from here: one archive download per commit, read
+**in memory** (never extracted to disk) into ``{repo-relative path: text}``.
 
 The archive is untrusted input, so reading it is defensive: only regular files
 under GitHub's one top-level directory, no ``..``, absolute or odd paths, no
@@ -33,7 +32,7 @@ BINARY_SNIFF_BYTES: Final = 8 * 1024
 MAX_KEPT_FILES = 20_000
 MAX_KEPT_TEXT_BYTES = 64 * 1024 * 1024
 MAX_UNPACKED_BYTES = 512 * 1024 * 1024
-# Each unit job of a review run needs the same commit, one after another.
+# The specs and briefs of a repository often ask for the same commit.
 CACHED_SNAPSHOTS: Final = 2
 
 # Directories of code nobody reviews: dependencies, build output, git's own.
@@ -61,7 +60,7 @@ def read_snapshot(repo: str, sha: str, tar_gz: bytes) -> RepoSnapshot:
         GitHubError: the archive is not a readable tar.gz, or it unpacks to
             more than ``MAX_UNPACKED_BYTES``.
     """
-    stream = _CappedReader(gzip.GzipFile(fileobj=io.BytesIO(tar_gz)), MAX_UNPACKED_BYTES)
+    stream = CappedReader(gzip.GzipFile(fileobj=io.BytesIO(tar_gz)), MAX_UNPACKED_BYTES)
     try:
         # "r|": a stream, read front to back once, so every byte the archive
         # unpacks to passes through the cap (skipped members' too).
@@ -83,12 +82,12 @@ def _read_members(archive: tarfile.TarFile) -> tuple[dict[str, str], int]:
         top = top if top is not None else member.name.partition("/")[0]
         if member.isdir():
             continue
-        path = _repo_path(member.name, top)
+        path = repo_path(member.name, top)
         too_many = len(files) >= MAX_KEPT_FILES or kept_bytes + member.size > MAX_KEPT_TEXT_BYTES
         if (
             path is None
             or not member.isreg()  # no symlinks, hardlinks, devices or fifos
-            or _is_generated(path)
+            or is_generated(path)
             or member.size > MAX_FILE_BYTES
             or too_many
         ):
@@ -103,9 +102,9 @@ def _read_members(archive: tarfile.TarFile) -> tuple[dict[str, str], int]:
     return files, skipped
 
 
-def _repo_path(name: str, top: str) -> str | None:
-    """``name`` without GitHub's top-level directory, or None when it is not
-    a plain relative path under it."""
+def repo_path(name: str, top: str) -> str | None:
+    """``name``, an entry of GitHub's archive, without the archive's top-level
+    directory, or None when it is not a plain relative path under it."""
     parts = name.split("/")
     if (
         len(parts) < 2
@@ -120,7 +119,8 @@ def _repo_path(name: str, top: str) -> str | None:
     return path if len(path) <= MAX_PATH_CHARS else None
 
 
-def _is_generated(path: str) -> bool:
+def is_generated(path: str) -> bool:
+    """Nobody reviews it: a dependency, build output or a lock file."""
     *dirs, name = path.split("/")
     return (
         any(part in _SKIPPED_DIRS for part in dirs)
@@ -145,7 +145,7 @@ def _text(data: bytes) -> str | None:
         return None
 
 
-class _CappedReader(io.RawIOBase):
+class CappedReader(io.RawIOBase):
     """A read-only stream that refuses to give more than ``limit`` bytes in
     total: the decompression-bomb guard around the gzip stream."""
 

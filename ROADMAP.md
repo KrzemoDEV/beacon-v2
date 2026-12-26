@@ -62,8 +62,9 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 | **Panel on a phone** | Tab bar, session cards and tables as cards up to 860 px wide | ✅ Merged | #52 |
 | **Project-only sessions** | Beacon stores only sessions whose repository belongs to a project; other repositories are offered as unassigned, not stored | ✅ Merged | #53 |
 | **Project memory view** | The Knowledge tab shows everything Beacon keeps for a project: counts, the memory chunks the chat searches (with why one is skipped) and a search like the chat's; stored chunks are redacted again with the events ([`docs/ai.md`](docs/ai.md#seeing-the-memory-of-a-project)) | 🔜 In review | #57 |
-| **Task branches and code review** | Each task works on `beacon/<task_id>` from a base branch set at creation; a GitHub App links (or opens) its pull request; the task's review page shows the diff, drafts line comments, asks the session, runs a separate review model, and submits one GitHub review ([`docs/github.md`](docs/github.md)) | 🔜 In review, off by default | |
+| **Task branches and code review** | Each task works on `beacon/<task_id>` from a base branch set at creation; a GitHub App links (or opens) its pull request; the task's review page shows the diff, drafts line comments, asks the session, and submits one GitHub review ([`docs/github.md`](docs/github.md)) | 🔜 In review, off by default | |
 | **Every pull request in Beacon** | A Pull requests page with every open pull request of the repositories the GitHub App can see, with or without a task or a project; each is read, commented, approved and merged from its review page ([`docs/github.md`](docs/github.md#which-pull-requests-beacon-knows)) | 🔜 In review, off by default | |
+| **Reviews by an agent** | From a pull request's page one reviewer, or three, read the whole repository on one of your machines and report findings; an open high one holds the approval back until it is fixed or dismissed with a reason ([`docs/github.md`](docs/github.md#reviews-by-an-agent)) | 🔜 In review, off by default | |
 
 ## Done (merged on `main`)
 
@@ -180,7 +181,6 @@ These are the gaps between what exists on `main` and what the panel can do with 
 | Gap | Today | To do |
 |---|---|---|
 | **Action list for the agent** | The per-machine agent switch is on the machine's card (`PATCH /api/machines/{id}/agent`); actions come from the chat's approved actions or `beacon-agent-dispatch` in the container. | An action list in the Machines page. |
-| **Code reviews on a machine** | `beacon-agent` can review a pull request's snapshot with OMP (`review_pull`, off by default; [`docs/agent.md`](docs/agent.md#code-reviews)). | The bundle and result routes, the runs and the panel. |
 | **Agent installer** | The agent is installed and run as a service by hand ([`agent/README.md`](agent/README.md)). | An installer and service files. |
 | **Agent credential** | The agent logs in with the reporter's machine token. | A credential of its own. |
 | **Agent housekeeping** | `agent_actions` rows are kept forever. | A retention job. |

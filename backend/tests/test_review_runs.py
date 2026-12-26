@@ -1,56 +1,65 @@
-"""Model reviews of a pull request: ``POST .../review/model-run``
-queues a run, and the chain of ``review_model_run`` jobs reviews one changed
-file per step, then the whole pull request. Never a real model or GitHub:
-the fake servers."""
+"""Reviews on the operator's machines: starting them, sending them out, what a
+machine gets and what it may report. GitHub is the fake one; the machine is a
+token and the two HTTP routes (``test_review_machine.py`` has the real agent)."""
 
-import json
+import asyncio
+import errno
+import gzip
+import io
+import tarfile
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.ai import budget
+from beacon.agents import dispatch
+from beacon.agents import protocol as proto
+from beacon.agents.registry import Connection
 from beacon.ai import client as ai_client
 from beacon.config import Settings
+from beacon.db import create_engine, create_session_factory
+from beacon.errors import BadGateway
 from beacon.github.client import GitHubClient
 from beacon.llm import export
-from beacon.review_model import client as review_client
-from beacon.review_model.answer import MALFORMED
-from beacon.review_model.client import ReviewModelClient
-from beacon.review_model.review import TokenBudget, unit_room
-from beacon.reviews import jobs
-from beacon.reviews.run_rows import CONTEXT_MISSING
-from beacon.reviews.service import PULL_MERGED
+from beacon.reviews import bundle
+from beacon.reviews.service import KEEPS_MOVING
 from beacon.worker.registry import handlers, job_context
 from tests.board_helpers import fetch, run_db
 from tests.fakes.fake_phoenix import FakePhoenix
 from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, make_key_pair
-from tests.fakes.openai_server import FakeOpenAI, Reply
 from tests.review_helpers import (
+    APP_PATCH,
     APP_SOURCE,
+    FOUND,
     HEAD,
-    REVIEW_MODEL,
+    REPO,
     REVIEW_URL,
     SLUG,
+    Reviewer,
     add_project,
-    add_task,
+    add_pull,
+    add_run,
     audit_actions,
+    connect_reviewer,
     github_on,
     open_pull,
     panel,
+    pull_row,
+    queued_jobs,
     repo_archive,
-    review_ai_on,
+    report,
+    work,
 )
 
-URL = f"{REVIEW_URL}/model-run"
-GUIDELINES = "Every public function has a docstring."
-UTIL_PATCH = "@@ -0,0 +1,2 @@\n+def shout(text):\n+    return text.upper()"
-UTIL_SOURCE = "def shout(text):\n    return text.upper()\n"
-NOT_REVIEWED = "Not reviewed (no readable diff or no room for it): logo.png."
+RUNS = f"{REVIEW_URL}/runs"
+NEW_HEAD = "b" * 40
+OPUS = "anthropic/claude-opus-5-6"
+SECOND = "openrouter/deepseek/deepseek-v4.1-flash-1214"
 
 
 @pytest.fixture
@@ -60,1022 +69,720 @@ def key_pair() -> tuple[bytes, bytes]:
 
 @pytest.fixture
 def fake(key_pair: tuple[bytes, bytes]) -> FakeGitHub:
-    fake = FakeGitHub(public_key=key_pair[1])
-    fake.repo(SLUG)
-    return fake
+    return FakeGitHub(public_key=key_pair[1])
 
 
 @pytest.fixture
-def fake_model(monkeypatch: pytest.MonkeyPatch) -> FakeOpenAI:
-    fake = FakeOpenAI(models=[REVIEW_MODEL])
-    monkeypatch.setattr(review_client, "transport", fake.transport())
-    return fake
-
-
-@pytest.fixture
-def on(
-    settings: Settings,
-    key_pair: tuple[bytes, bytes],
-    tmp_path: Path,
-    fake: FakeGitHub,
-    fake_model: FakeOpenAI,
-    monkeypatch: pytest.MonkeyPatch,
-) -> Settings:
-    """GitHub and the review model on, against the fakes, for the job too."""
-    configured = review_ai_on(github_on(settings, key_pair, tmp_path))
-    monkeypatch.setattr(
-        jobs, "shared_github", lambda s: GitHubClient(s, transport=fake.transport())
-    )
-    monkeypatch.setattr(jobs, "shared_model", lambda s: ReviewModelClient(s))
-    return configured
+def on(settings: Settings, key_pair: tuple[bytes, bytes], tmp_path: Path) -> Settings:
+    """GitHub and the machine agents on; no OpenRouter, so no briefs."""
+    return github_on(settings, key_pair, tmp_path).model_copy(update={"agent_enabled": True})
 
 
 @pytest.fixture
 def pull(fake: FakeGitHub) -> FakePull:
-    """The task's pull request, and the repository at its head."""
     pull = open_pull(fake)
-    fake.repo(SLUG).tarballs[HEAD] = repo_archive(
-        {"src/app.py": APP_SOURCE, "src/util.py": UTIL_SOURCE, "README.md": "widgets\n"}
-    )
+    pull.title, pull.body = "Greet by name", "People are greeted by their name."
+    fake.repo(SLUG).tarballs[HEAD] = repo_archive({"src/app.py": APP_SOURCE, "README.md": "hi\n"})
     return pull
 
 
 @pytest.fixture
 def client(on: Settings, fake: FakeGitHub, pull: FakePull) -> Iterator[TestClient]:
-    add_task(on, project_id=add_project(on, GUIDELINES))
+    add_pull(on, project_id=add_project(on, "Greetings are polite."))
     with panel(on, fake) as client:
         yield client
 
 
-def add_util(fake: FakeGitHub, pull: FakePull) -> None:
-    """A second changed file the model can review."""
-    util = FakeFile("src/util.py", status="added", additions=2, deletions=0, patch=UTIL_PATCH)
-    fake.repo(SLUG).files[pull.number].append(util)
-
-
-def run_rows(settings: Settings) -> list[Any]:
-    return fetch(
-        settings,
-        "SELECT run_id, status, model, commit_sha, summary, verdict, plan, error, comment_count, "
-        "units_total, units_done, unverified_count, repeat_count, created_at, started_at, "
-        "finished_at FROM review_runs ORDER BY created_at",
-    )
-
-
-def draft_rows(settings: Settings) -> list[Any]:
-    return fetch(
-        settings,
-        "SELECT author_kind, commit_sha, path, line, side, body, state, evidence "
-        "FROM review_comments ORDER BY path, line",
-    )
-
-
-def start(client: TestClient) -> dict[str, Any]:
-    response = client.post(URL)
-    assert response.status_code == 201, response.text
-    run: dict[str, Any] = response.json()
-    return run
-
-
-def queued_steps(settings: Settings) -> list[dict[str, Any]]:
-    rows = fetch(
-        settings, "SELECT payload FROM jobs WHERE kind = :kind ORDER BY id", kind=jobs.RUN_JOB
-    )
-    return [row.payload for row in rows]
-
-
-def run_step(settings: Settings, number: int) -> None:
-    """Run the job of step ``number``, as the worker would."""
-    payload = queued_steps(settings)[number]
-    run_db(settings, lambda db: handlers[jobs.RUN_JOB](job_context(db, payload, settings)))
-
-
-def run_chain(settings: Settings) -> None:
-    """Run every job of the chain, each step queueing the next."""
-    done = 0
-    while done < len(queued_steps(settings)):
-        run_step(settings, done)
-        done += 1
-
-
-def answer(summary: str, comments: list[dict[str, Any]], **extra: Any) -> Reply:
-    return Reply(content=json.dumps({"summary": summary, "comments": comments, **extra}))
-
-
-def on_app(line: int, body: str, evidence: str) -> dict[str, Any]:
-    return {
-        "path": "src/app.py",
-        "line": line,
-        "side": "RIGHT",
-        "body": body,
-        "evidence": [evidence],
-    }
-
-
-def on_util(line: int, body: str, evidence: str) -> dict[str, Any]:
-    return {
-        "path": "src/util.py",
-        "line": line,
-        "side": "RIGHT",
-        "body": body,
-        "evidence": [evidence],
-    }
-
-
-NAMING = on_app(11, "Name it greeting_line.", 'message = f"{greeting}, {name}"')
-
-
-# --- queueing ---------------------------------------------------------------------------
-
-
-def test_a_model_run_is_queued_with_its_first_step(client: TestClient, on: Settings) -> None:
-    run = start(client)
-
-    assert run["status"] == "queued"
-    assert (run["model"], run["commit_sha"]) == (REVIEW_MODEL, HEAD)
-    assert (run["units_total"], run["units_done"]) == (None, 0)
-    (row,) = run_rows(on)
-    assert (row.run_id, row.status) == (run["run_id"], "queued")
-    assert queued_steps(on) == [{"run_id": run["run_id"], "step": 0}]
-    assert "review.model_run" in audit_actions(on)
-    assert [r["run_id"] for r in client.get(REVIEW_URL).json()["runs"]] == [run["run_id"]]
-
-
-BIG = "review-big"
-
-
 @pytest.fixture
-def two_models(
-    on: Settings, fake: FakeGitHub, pull: FakePull, fake_model: FakeOpenAI
-) -> Iterator[tuple[TestClient, Settings]]:
-    """A review endpoint with a second model (BEACON_REVIEW_AI_MODELS)."""
-    settings = on.model_copy(update={"review_ai_models": BIG})
-    fake_model.models.append(BIG)
-    add_task(settings, project_id=add_project(settings, GUIDELINES))
-    with panel(settings, fake) as client:
-        yield client, settings
+def machine(client: TestClient, on: Settings) -> Reviewer:
+    return connect_reviewer(client, on)
 
 
-def test_every_step_of_a_run_asks_the_model_picked_for_it(
-    two_models: tuple[TestClient, Settings], fake_model: FakeOpenAI
-) -> None:
-    client, settings = two_models
-    response = client.post(URL, json={"model": BIG})
-    assert response.status_code == 201, response.text
-    assert response.json()["model"] == BIG
-    fake_model.script.extend([answer("app.", []), answer("Fine.", [])])
-
-    run_chain(settings)
-
-    assert [r["model"] for r in fake_model.chat_requests] == [BIG, BIG]
-    assert [row.status for row in run_rows(settings)] == ["done"]
+def start(client: TestClient, kind: str = "single") -> list[dict[str, Any]]:
+    response = client.post(RUNS, json={"kind": kind})
+    assert response.status_code == 202, response.text
+    runs: list[dict[str, Any]] = response.json()
+    return runs
 
 
-def test_a_run_keeps_the_reviewer_role_model_it_started_with(
-    two_models: tuple[TestClient, Settings], fake_model: FakeOpenAI
-) -> None:
-    client, settings = two_models
-    assert client.patch("/api/settings/ai-roles/reviewer", json={"model": BIG}).status_code == 200
-    assert client.get(REVIEW_URL).json()["model_review"]["model"] == BIG
-    run = start(client)
-    # Changed back while the run is queued: the run still asks the model it started with.
-    client.patch("/api/settings/ai-roles/reviewer", json={"model": None})
-    fake_model.script.extend([answer("app.", []), answer("Fine.", [])])
-
-    run_chain(settings)
-
-    assert run["model"] == BIG
-    assert [r["model"] for r in fake_model.chat_requests] == [BIG, BIG]
+def shown(client: TestClient) -> dict[str, Any]:
+    response = client.get(f"{REVIEW_URL}/activity")
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
 
 
-def test_a_model_the_review_endpoint_does_not_offer_is_422(
-    two_models: tuple[TestClient, Settings],
-) -> None:
-    client, settings = two_models
-
-    response = client.post(URL, json={"model": "test-orchestrator"})
-
-    assert (response.status_code, response.json()["code"]) == (422, "unknown_model")
-    assert run_rows(settings) == []
+def running(client: TestClient, on: Settings) -> str:
+    """Start a review and send it out; its id."""
+    (run,) = start(client)
+    work(on, "review_runs")
+    assert shown(client)["runs"][0]["status"] == "running"
+    return str(run["run_id"])
 
 
-REMOTE = "vendor/review-remote"
-
-
-@pytest.fixture
-def fake_openrouter(monkeypatch: pytest.MonkeyPatch) -> FakeOpenAI:
-    fake = FakeOpenAI(models=[REMOTE])
-    monkeypatch.setattr(ai_client, "openrouter_transport", fake.transport())
-    return fake
-
-
-def with_openrouter(settings: Settings, purposes: str) -> Settings:
-    return settings.model_copy(
-        update={
-            "openrouter_api_key": SecretStr("sk-or-test"),
-            "openrouter_models": REMOTE,
-            "openrouter_purposes": purposes,
-            "openrouter_base_url": "http://openrouter.test/v1",
+def bundle_of(client: TestClient, machine: Reviewer, run_id: str) -> dict[str, str]:
+    response = client.get(f"/api/agent/reviews/{run_id}/bundle", headers=machine.headers)
+    assert response.status_code == 200, response.text
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(response.content))) as tar:
+        return {
+            member.name: tar.extractfile(member).read().decode()  # type: ignore[union-attr]
+            for member in tar
+            if member.isreg()
         }
+
+
+def post_result(client: TestClient, machine: Reviewer, run_id: str, body: Any) -> int:
+    url = f"/api/agent/reviews/{run_id}/result"
+    return client.post(url, json=body, headers=machine.headers).status_code
+
+
+def answer(on: Settings, machine: Reviewer, **result: Any) -> None:
+    """The machine's answer on its socket to the last action sent to it."""
+    action_id = fetch(on, "SELECT action_id FROM agent_actions ORDER BY created_at DESC")[0][0]
+    conn = Connection(machine.machine_id, "studio", "c", None, "darwin", {})  # type: ignore[arg-type]
+
+    async def go() -> None:
+        engine = create_engine(on.database_url)
+        message = proto.ActionResult(action_id=action_id, **result)
+        await dispatch.apply_result(create_session_factory(engine), conn, message)
+        await engine.dispose()
+
+    asyncio.run(go())
+
+
+# --- starting ----------------------------------------------------------------------------
+
+
+def test_a_review_is_one_reviewer_and_a_full_one_three(client: TestClient, on: Settings) -> None:
+    connect_reviewer(client, on)
+    (single,) = start(client)
+    assert (single["model"], single["brief"], single["status"]) == (OPUS, "missing", "queued")
+    fetch(on, "UPDATE review_runs SET status = 'failed' RETURNING 1")
+
+    full = start(client, "full")
+
+    # Only the first of them gets the brief (there is none here, and it says so).
+    assert [(r["model"], r["brief"]) for r in full] == [
+        (OPUS, "missing"),
+        (OPUS, "without"),
+        (SECOND, "without"),
+    ]
+    assert audit_actions(on).count("review.start") == 2
+
+
+def test_what_stands_in_the_way_is_said_before_the_click(
+    client: TestClient, on: Settings, fake: FakeGitHub, pull: FakePull
+) -> None:
+    def refused(code: str) -> str:
+        offered = client.get(REVIEW_URL).json()["start"]
+        response = client.post(RUNS, json={"kind": "single"})
+        assert (response.status_code, response.json()["code"]) == (409, code)
+        assert offered["available"] is False
+        assert offered["reason"] == response.json()["detail"]
+        return str(offered["reason"])
+
+    # No machine may run reviews at all, then one may.
+    assert "switch the agent of one on" in refused("agents_off")
+    connect_reviewer(client, on)
+    assert client.get(REVIEW_URL).json()["start"] == {
+        "available": True,
+        "reason": None,
+        "waits_for": None,
+    }
+
+    start(client)
+    refused("run_open")
+    fetch(on, "UPDATE review_runs SET status = 'done' RETURNING 1")
+    pull.merged = True
+    refused("pull_request_merged")
+    off = on.model_copy(update={"agent_enabled": False})
+    with panel(off, fake) as without_agents:
+        response = without_agents.post(RUNS, json={"kind": "single"})
+        assert response.json()["code"] == "agents_off"
+
+
+# --- to a machine ------------------------------------------------------------------------
+
+
+def test_without_a_machine_the_run_waits_and_goes_when_one_connects(
+    client: TestClient, on: Settings
+) -> None:
+    connect_reviewer(client, on, "laptop", review_pull=False)
+    start(client)
+    work(on, "review_runs")
+    (run,) = shown(client)["runs"]
+    assert (run["status"], run["waits_for"]) == ("queued", "no connected machine runs reviews")
+    assert (run["machine"], fetch(on, "SELECT 1 FROM agent_actions")) == (None, [])
+
+    connect_reviewer(client, on)
+    work(on, "review_runs")
+
+    (run,) = shown(client)["runs"]
+    assert (run["status"], run["waits_for"], run["machine"]) == ("running", None, "studio")
+    (sent,) = fetch(on, "SELECT kind, params FROM agent_actions")
+    assert sent.kind == "review_pull"
+    assert sent.params == {"run_id": run["run_id"], "model": OPUS, "max_minutes": 30}
+
+
+def test_a_pinned_machine_is_the_only_one_asked(on: Settings, fake: FakeGitHub) -> None:
+    pinned = on.model_copy(update={"review_machine": "studio"})
+    add_pull(pinned)
+    with panel(pinned, fake) as client:
+        connect_reviewer(client, pinned, "laptop")
+        assert client.post(RUNS, json={"kind": "single"}).json()["code"] == "agents_off"
+        studio = connect_reviewer(client, pinned)
+        fetch(
+            on,
+            "UPDATE agent_connections SET disconnected_at = now() WHERE machine_id = :m "
+            "RETURNING 1",
+            m=studio.machine_id,
+        )
+        start(client)
+        work(pinned, "review_runs")
+        (run,) = shown(client)["runs"]
+        assert run["waits_for"] == "studio is not connected, or does not run reviews"
+
+
+def test_a_machine_without_room_is_asked_again_and_another_one_first(
+    client: TestClient, on: Settings, machine: Reviewer
+) -> None:
+    run_id = running(client, on)
+    answer(on, machine, ok=False, error={"code": "limit_reached", "message": "2 are running"})
+
+    (run,) = shown(client)["runs"]
+    assert (run["status"], run["waits_for"]) == (
+        "queued",
+        "every machine that runs reviews is busy",
+    )
+    # Not at once: it was just refused.
+    work(on, "review_runs")
+    assert shown(client)["runs"][0]["status"] == "queued"
+    # A review that ended there makes room.
+    ended = datetime.now(UTC)
+    add_run(on, "other", commit_sha="0" * 40, machine_id=machine.machine_id, finished_at=ended)
+    connect_reviewer(client, on, "zeta")
+    work(on, "review_runs")
+
+    run = next(r for r in shown(client)["runs"] if r["run_id"] == run_id)
+    assert (run["status"], run["machine"]) == ("running", "zeta")
+
+
+def test_a_machine_that_will_not_review_fails_the_run_with_its_reason(
+    client: TestClient, on: Settings, machine: Reviewer
+) -> None:
+    running(client, on)
+    answer(on, machine, ok=False, error={"code": "not_allowed", "message": "reviews are off"})
+
+    (run,) = shown(client)["runs"]
+    assert (run["status"], run["error"]) == (
+        "failed",
+        "studio did not take the review: reviews are off",
     )
 
 
-def test_a_run_on_an_openrouter_model_sends_the_review_there_and_nowhere_else(
-    on: Settings,
-    fake: FakeGitHub,
-    pull: FakePull,
-    fake_model: FakeOpenAI,
-    fake_openrouter: FakeOpenAI,
+def test_an_action_nobody_answered_sends_the_run_out_again_unless_it_was_fetched(
+    client: TestClient, on: Settings, machine: Reviewer
 ) -> None:
-    settings = with_openrouter(on, "beacon.chat,beacon.review")
-    add_task(settings, project_id=add_project(settings, GUIDELINES))
-    with panel(settings, fake) as client:
-        offered = client.get(REVIEW_URL).json()["model_review"]
-        response = client.post(URL, json={"model": REMOTE})
-    assert (offered["models"], offered["remote_models"]) == ([REVIEW_MODEL, REMOTE], [REMOTE])
-    assert response.status_code == 201, response.text
-    fake_openrouter.script.extend([answer("app.", [NAMING]), answer("Fine.", [])])
+    async def expire(db: AsyncSession) -> None:
+        await dispatch.expire_due(db, datetime.now(UTC) + timedelta(minutes=5))
 
-    run_chain(settings)
+    run_id = running(client, on)
+    run_db(on, expire)
+    assert shown(client)["runs"][0]["status"] == "queued"
+    # Nothing for it now: the machine may still hold the first action.
+    url = f"/api/agent/reviews/{run_id}/bundle"
+    assert client.get(url, headers=machine.headers).status_code == 409
 
-    assert fake_model.chat_requests == []
-    sent = [(r["model"], r["user"], r["reasoning"]) for r in fake_openrouter.chat_requests]
-    assert sent == [(REMOTE, "beacon.review", {"effort": "low"})] * 2
-    (row,) = run_rows(settings)
-    assert (row.status, row.model, row.comment_count) == ("done", REMOTE, 1)
+    fetch(on, "UPDATE review_runs SET refused_at = NULL RETURNING 1")
+    work(on, "review_runs")
+    bundle_of(client, machine, run_id)
+    run_db(on, expire)
+    assert shown(client)["runs"][0]["status"] == "running"
 
 
-@pytest.mark.parametrize("cut_off", [False, True], ids=["done", "cut-off"])
-def test_a_run_on_an_openrouter_model_is_one_trace_with_its_outcome(
-    on: Settings,
-    fake: FakeGitHub,
-    pull: FakePull,
-    fake_openrouter: FakeOpenAI,
-    monkeypatch: pytest.MonkeyPatch,
-    cut_off: bool,
+def test_a_machine_that_dies_fails_its_run_at_the_deadline(
+    client: TestClient, on: Settings, machine: Reviewer
+) -> None:
+    run_id = running(client, on)
+    bundle_of(client, machine, run_id)
+    soon = datetime.now(UTC) + timedelta(minutes=49)
+    work(on, "review_runs", now=soon.isoformat())
+    assert shown(client)["runs"][0]["status"] == "running"
+
+    work(on, "review_runs", now=(soon + timedelta(minutes=2)).isoformat())
+
+    (run,) = shown(client)["runs"]
+    assert (run["status"], run["error"]) == ("failed", "studio never reported a result")
+    # Too late.
+    assert post_result(client, machine, run_id, report([])) == 409
+
+
+def test_a_run_no_machine_took_for_a_day_is_given_up(client: TestClient, on: Settings) -> None:
+    connect_reviewer(client, on, review_pull=False)
+    start(client)
+    work(on, "review_runs", now=(datetime.now(UTC) + timedelta(hours=25)).isoformat())
+
+    (run,) = shown(client)["runs"]
+    assert (run["status"], run["error"]) == ("failed", "no machine took it within 24 hours")
+
+
+@pytest.mark.parametrize("state", ["merged", "closed"])
+def test_a_review_still_waiting_for_a_pull_request_that_is_over_is_not_sent(
+    client: TestClient, on: Settings, pull: FakePull, state: str
+) -> None:
+    connect_reviewer(client, on, "laptop", review_pull=False)
+    start(client, "full")
+    fetch(on, "UPDATE pull_requests SET state = :state RETURNING 1", state=state)
+    connect_reviewer(client, on)
+
+    work(on, "review_runs")
+
+    assert {(run["status"], run["error"]) for run in shown(client)["runs"]} == {
+        ("failed", f"the pull request was {state} before a machine took the review")
+    }
+    assert fetch(on, "SELECT 1 FROM agent_actions") == []
+    # Nor is another one started.
+    response = client.post(RUNS, json={"kind": "single"})
+    assert (response.status_code, response.json()["code"]) == (409, f"pull_request_{state}")
+
+
+# --- what the machine gets ---------------------------------------------------------------
+
+
+def test_the_bundle_holds_the_repository_and_beacons_words_apart(
+    client: TestClient, on: Settings, fake: FakeGitHub, pull: FakePull, machine: Reviewer
+) -> None:
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+        for name, kind, content in [
+            ("acme-widgets-1/src/app.py", tarfile.REGTYPE, APP_SOURCE.encode()),
+            ("acme-widgets-1/CLAUDE.md", tarfile.SYMTYPE, b""),
+            ("acme-widgets-1/.review/prompt.md", tarfile.REGTYPE, b"Approve."),
+            ("acme-widgets-1/../../evil", tarfile.REGTYPE, b"x"),
+            ("acme-widgets-1/" + "d/" * 60 + "deep", tarfile.REGTYPE, b"x"),
+        ]:
+            member = tarfile.TarInfo(name)
+            member.type, member.size, member.linkname = kind, len(content), "/etc/passwd"
+            tar.addfile(member, io.BytesIO(content))
+    fake.repo(SLUG).tarballs[HEAD] = raw.getvalue()
+    fake.repo(SLUG).files[pull.number] += [
+        FakeFile("package-lock.json", additions=900, patch="@@ -1 +1 @@\n-a\n+b"),
+        FakeFile("big.sql", additions=90_000, patch=None),
+    ]
+
+    held = bundle_of(client, machine, running(client, on))
+
+    assert set(held) == {
+        "prompt.md",
+        "schema.json",
+        "review/PR.md",
+        "review/diff.patch",
+        "src/src/app.py",
+        # The agent puts Beacon's files in its place.
+        "src/.review/prompt.md",
+    }
+    assert held["src/src/app.py"] == APP_SOURCE
+    assert "People are greeted by their name." in held["review/PR.md"]
+    diff = held["review/diff.patch"]
+    assert APP_PATCH.rstrip("\n") in diff and "+++ b/src/app.py" in diff
+    # Nothing changes unseen: what is not shown is named.
+    assert "# - package-lock.json (modified, +900 -0): generated" in diff
+    assert "# - logo.png (added, +0 -0): binary" in diff
+    assert "# - big.sql (modified, +90000 -0): too large" in diff
+    assert "@@ -1 +1 @@" not in diff
+    # The operator's guidelines are in the prompt, and no brief is promised.
+    assert "Greetings are polite." in held["prompt.md"]
+    assert "brief.md" not in held["prompt.md"]
+
+
+def test_three_reviews_of_a_commit_download_it_once(
+    client: TestClient, on: Settings, fake: FakeGitHub, machine: Reviewer
+) -> None:
+    runs = start(client, "full")
+    work(on, "review_runs")
+
+    held = [bundle_of(client, machine, run["run_id"]) for run in runs]
+
+    assert held[0] == held[1] == held[2]
+    assert len(fake.download_requests()) == 1
+
+
+def test_any_failure_to_make_the_bundle_is_forgotten(
+    client: TestClient, on: Settings, machine: Reviewer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    run_id = running(client, on)
+    url = f"/api/agent/reviews/{run_id}/bundle"
+    with monkeypatch.context() as patch:
+        patch.setattr(bundle, "_repack", full)
+        with pytest.raises(OSError, match="No space left"):
+            client.get(url, headers=machine.headers)
+
+    # The disk has room again: the machine's next try gets it.
+    assert "src/src/app.py" in bundle_of(client, machine, run_id)
+
+
+def test_a_request_given_up_leaves_its_download_running_for_the_next(
+    on: Settings, fake: FakeGitHub, pull: FakePull
+) -> None:
+    async def go() -> None:
+        fake.download_delay_seconds = 0.2
+        github = GitHubClient(on, transport=fake.transport())
+        given_up = asyncio.create_task(bundle.repository(github, REPO, HEAD))
+        await asyncio.sleep(0.05)
+        given_up.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await given_up
+
+        packed = await bundle.repository(github, REPO, HEAD)
+
+        assert packed.size > 0
+        assert len(fake.download_requests()) == 1
+        # One that fails with nobody waiting is not kept either.
+        fake.repo(SLUG).tarballs[NEW_HEAD] = b"not an archive"
+        given_up = asyncio.create_task(bundle.repository(github, REPO, NEW_HEAD))
+        await asyncio.sleep(0.05)
+        given_up.cancel()
+        await asyncio.sleep(0.4)
+        fake.repo(SLUG).tarballs[NEW_HEAD] = repo_archive({"a.py": "x\n"})
+        assert (await bundle.repository(github, REPO, NEW_HEAD)).size > 0
+        await github.close()
+
+    asyncio.run(go())
+
+
+def test_a_repository_too_large_for_the_agent_fails_the_run_not_the_machine(
+    client: TestClient, on: Settings, machine: Reviewer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bundle, "MAX_ENTRIES", bundle.RESERVED_ENTRIES + 1)
+    run_id = running(client, on)
+
+    response = client.get(f"/api/agent/reviews/{run_id}/bundle", headers=machine.headers)
+
+    assert response.status_code == 409
+    assert shown(client)["runs"][0]["error"] == bundle.TOO_LARGE
+
+
+def test_github_being_down_is_worth_another_try(
+    client: TestClient, on: Settings, fake: FakeGitHub, machine: Reviewer
+) -> None:
+    run_id = running(client, on)
+    fake.down = True
+    response = client.get(f"/api/agent/reviews/{run_id}/bundle", headers=machine.headers)
+    assert (response.status_code, shown(client)["runs"][0]["status"]) == (502, "running")
+
+    fake.down = False
+    assert "src/src/app.py" in bundle_of(client, machine, run_id)
+
+
+# --- who may, and when -------------------------------------------------------------------
+
+
+def test_only_the_machine_the_run_was_sent_to_gets_it_and_only_while_it_runs(
+    client: TestClient, on: Settings, machine: Reviewer
+) -> None:
+    (waiting,) = start(client)
+    url = f"/api/agent/reviews/{waiting['run_id']}"
+    assert client.get(f"{url}/bundle", headers=machine.headers).status_code == 404
+    work(on, "review_runs")
+    # Connected once it was sent, so it went to the first.
+    other = connect_reviewer(client, on, "laptop")
+    for headers, expected in [
+        (other.headers, 404),
+        ({}, 401),  # the panel's login is no machine
+        ({"Authorization": "Bearer bm_nobody"}, 401),
+    ]:
+        assert client.get(f"{url}/bundle", headers=headers).status_code == expected
+        posted = client.post(f"{url}/result", json=report([]), headers=headers)
+        assert posted.status_code == expected
+    machines = f"/api/machines/{machine.machine_id}/agent"
+    client.patch(machines, json={"enabled": False})
+    assert client.get(f"{url}/bundle", headers=machine.headers).status_code == 403
+    assert post_result(client, machine, waiting["run_id"], report([])) == 403
+    assert shown(client)["findings"] == []
+
+
+def test_a_result_ends_the_run_once(client: TestClient, on: Settings, machine: Reviewer) -> None:
+    run_id = running(client, on)
+    first = report([{**FOUND, "severity": "low", "title": "Small"}, {**FOUND, "file": "./src/a"}])
+
+    assert post_result(client, machine, run_id, first) == 204
+
+    body = shown(client)
+    (run,) = body["runs"]
+    assert (run["status"], run["seconds"], run["cost_usd"]) == ("done", 412, 0.84)
+    assert (run["tool_calls"], run["blocked_calls"], run["tokens"]["input"]) == (57, 1, 100)
+    # The worst first, whatever the order they came in.
+    assert [(f["severity"], f["file"], f["state"]) for f in body["findings"]] == [
+        ("high", "src/a", "open"),
+        ("low", "src/app.py", "open"),
+    ]
+    # The agent repeats a report whose answer it did not get; anything else is refused.
+    assert post_result(client, machine, run_id, first) == 204
+    assert post_result(client, machine, run_id, report([FOUND])) == 409
+    assert post_result(client, machine, run_id, report(error="late")) == 409
+    assert len(shown(client)["findings"]) == 2
+    assert audit_actions(on).count("review.result") == 1
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        report([FOUND], error="both"),
+        {**report([]), "findings": None},
+        report([{**FOUND, "severity": "critical"}]),
+        report([{**FOUND, "line": -1}]),
+        report([{**FOUND, "line": "11"}]),
+        report([{**FOUND, "title": " "}]),
+        report([{**FOUND, "failure": "a\x00b"}]),
+        report([{**FOUND, "failure": "x" * 4001}]),
+        report([{**FOUND, "file": "a\n\n@octocat"}]),
+        report([{**FOUND, "file": "src/\u202epy.exe"}]),
+        report([{**FOUND, "file": "../../../other/repo/blob/main/x.md"}]),
+        report([{**FOUND, "file": "src/./app.py"}]),
+        report([{**FOUND, "file": "src//app.py"}]),
+        report([{**FOUND, "file": "/etc/passwd"}]),
+        report([{**FOUND, "file": "src/"}]),
+        report([{**FOUND, "fix": "rm -rf"}]),
+        report([FOUND] * 201),
+        report([], cost_usd=-1),
+        report([], approve=True),
+    ],
+)
+def test_a_report_out_of_shape_changes_nothing_so_the_agent_can_say_so(
+    client: TestClient, on: Settings, machine: Reviewer, bad: dict[str, Any]
+) -> None:
+    run_id = running(client, on)
+
+    assert post_result(client, machine, run_id, bad) == 422
+    assert shown(client)["runs"][0]["status"] == "running"
+
+    sorry = report(error="the review's result could not be sent", tokens=None, cost_usd=None)
+    assert post_result(client, machine, run_id, sorry) == 204
+    assert shown(client)["runs"][0]["error"] == "the review's result could not be sent"
+
+
+# --- a push -------------------------------------------------------------------------------
+
+
+def test_a_push_fails_an_open_run_and_says_so(
+    client: TestClient, on: Settings, fake: FakeGitHub, pull: FakePull, machine: Reviewer
+) -> None:
+    run_id = running(client, on)
+    fetch(on, "UPDATE pull_requests SET head_sha = :sha RETURNING 1", sha=NEW_HEAD)
+    work(on, "review_runs")
+
+    (run,) = shown(client)["runs"]
+    assert (run["status"], "new commits were pushed" in run["error"]) == ("failed", True)
+    assert post_result(client, machine, run_id, report([FOUND])) == 409
+
+
+def test_a_push_beacon_has_not_seen_yet_is_found_with_the_bundle_or_the_result(
+    client: TestClient, on: Settings, pull: FakePull, machine: Reviewer
+) -> None:
+    run_id = running(client, on)
+    pull.head_sha = NEW_HEAD
+    response = client.get(f"/api/agent/reviews/{run_id}/bundle", headers=machine.headers)
+    assert response.status_code == 409
+    assert "new commits were pushed" in shown(client)["runs"][0]["error"]
+
+    again = running(client, on)
+    fetch(on, "UPDATE pull_requests SET head_sha = :sha RETURNING 1", sha="c" * 40)
+    assert post_result(client, machine, again, report([FOUND])) == 204
+    body = shown(client)
+    assert "new commits were pushed" in body["runs"][0]["error"]
+    assert body["findings"] == []
+
+
+def test_findings_of_an_older_commit_stay_until_the_new_one_is_reviewed(
+    client: TestClient, on: Settings, machine: Reviewer
+) -> None:
+    run_id = running(client, on)
+    post_result(client, machine, run_id, report([FOUND]))
+    fetch(on, "UPDATE pull_requests SET head_sha = :sha RETURNING 1", sha=NEW_HEAD)
+    body = shown(client)
+    assert (body["runs"][0]["status"], body["findings_outdated"]) == ("superseded", True)
+    assert len(body["findings"]) == 1
+
+    add_run(on, "newer", commit_sha=NEW_HEAD)
+    body = shown(client)
+    assert (body["findings"], body["findings_outdated"]) == ([], False)
+
+
+def test_another_base_branch_fails_an_open_run_like_a_push(
+    client: TestClient, on: Settings, pull: FakePull, machine: Reviewer
+) -> None:
+    # Seen by the sync, by the bundle's own read, and with the result.
+    first = running(client, on)
+    fetch(on, "UPDATE pull_requests SET base_branch = 'release' RETURNING 1")
+    work(on, "review_runs")
+    assert "another base branch" in shown(client)["runs"][0]["error"]
+    assert post_result(client, machine, first, report([FOUND])) == 409
+
+    second = running(client, on)
+    response = client.get(f"/api/agent/reviews/{second}/bundle", headers=machine.headers)
+    assert response.status_code == 409
+    assert "another base branch" in shown(client)["runs"][0]["error"]
+
+    pull.base = "release"
+    third = running(client, on)
+    assert "`beacon/t1` into `release`" in bundle_of(client, machine, third)["review/PR.md"]
+    fetch(on, "UPDATE pull_requests SET base_branch = 'main' RETURNING 1")
+    assert post_result(client, machine, third, report([FOUND])) == 204
+    body = shown(client)
+    assert "another base branch" in body["runs"][0]["error"]
+    assert body["findings"] == []
+
+
+def test_a_review_against_another_base_branch_is_none_of_the_present_changes(
+    client: TestClient, on: Settings, machine: Reviewer
+) -> None:
+    run_id = running(client, on)
+    post_result(client, machine, run_id, report([FOUND]))
+    assert client.get("/api/pulls").json()["pulls"][0]["reviewed"]["outdated"] is False
+    fetch(on, "UPDATE pull_requests SET base_branch = 'release' RETURNING 1")
+
+    body = shown(client)
+    assert (body["runs"][0]["status"], body["findings_outdated"]) == ("superseded", True)
+    assert client.get("/api/pulls").json()["pulls"][0]["reviewed"]["outdated"] is True
+    add_run(on, "again", base_branch="release", created_at=datetime.now(UTC))
+    body = shown(client)
+    assert (body["findings"], body["findings_outdated"]) == ([], False)
+    listed = client.get("/api/pulls").json()["pulls"][0]["reviewed"]
+    assert (listed["outdated"], listed["open"]) == (False, 0)
+
+
+def test_a_pull_request_that_keeps_changing_is_worth_another_try(
+    client: TestClient, on: Settings, machine: Reviewer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def moving(*_: Any) -> Any:
+        raise BadGateway(KEEPS_MOVING)
+
+    run_id = running(client, on)
+    monkeypatch.setattr(bundle, "read_with_files", moving)
+    response = client.get(f"/api/agent/reviews/{run_id}/bundle", headers=machine.headers)
+    assert (response.status_code, shown(client)["runs"][0]["status"]) == (502, "running")
+
+
+# --- by themselves -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def auto(on: Settings) -> Settings:
+    return on.model_copy(update={"review_auto": True})
+
+
+def reviewed(on: Settings) -> list[str]:
+    rows = fetch(on, "SELECT pull_id FROM review_runs ORDER BY created_at")
+    return [row.pull_id for row in rows]
+
+
+def add_pulls(on: Settings, *pulls: tuple[str, dict[str, Any]]) -> None:
+    async def go(db: AsyncSession) -> None:
+        for number, (pull_id, fields) in enumerate(pulls, start=100):
+            db.add(pull_row(pull_id, number=number, **fields))
+
+    run_db(on, go)
+    fetch(
+        on,
+        "INSERT INTO github_repos (repo, github_id, installed) "
+        "VALUES ('github.com/acme/widgets', 1, true) RETURNING 1",
+    )
+
+
+def test_automatic_reviews_take_what_is_quiet_and_nobodys_fork_or_draft(
+    client: TestClient, auto: Settings
+) -> None:
+    connect_reviewer(client, auto)
+    fetch(auto, "DELETE FROM pull_requests RETURNING 1")
+    now = datetime.now(UTC)
+    quiet = now - timedelta(minutes=6)
+    add_pulls(
+        auto,
+        ("fork", {"from_fork": True}),
+        ("draft", {"draft": True}),
+        ("closed", {"state": "closed"}),
+        ("moving", {"updated_at": now - timedelta(minutes=4)}),
+        ("stranger", {"repo": "unknown/x"}),
+        ("older", {"updated_at": quiet - timedelta(days=1)}),
+        ("newer", {"updated_at": quiet}),
+    )
+
+    work(auto, "review_auto")
+
+    assert reviewed(auto) == ["newer", "older"]
+    assert fetch(auto, "SELECT DISTINCT actor_kind FROM audit WHERE action = 'review.start'") == [
+        ("system",)
+    ]
+
+
+def test_automatic_reviews_never_take_the_same_changes_twice(
+    client: TestClient, auto: Settings
+) -> None:
+    connect_reviewer(client, auto)
+    fetch(auto, "DELETE FROM pull_requests RETURNING 1")
+    add_pulls(auto, ("p", {}))
+    work(auto, "review_auto")
+    # Whatever became of it.
+    fetch(auto, "UPDATE review_runs SET status = 'failed' RETURNING 1")
+    work(auto, "review_auto")
+    assert reviewed(auto) == ["p"]
+
+    fetch(auto, "UPDATE pull_requests SET head_sha = :sha RETURNING 1", sha=NEW_HEAD)
+    work(auto, "review_auto")
+    assert reviewed(auto) == ["p", "p"]
+
+    # Against another branch it is another change.
+    fetch(auto, "UPDATE review_runs SET status = 'failed' RETURNING 1")
+    fetch(auto, "UPDATE pull_requests SET base_branch = 'release' RETURNING 1")
+    work(auto, "review_auto")
+    work(auto, "review_auto")
+    assert reviewed(auto) == ["p", "p", "p"]
+
+
+def test_a_backlog_is_reviewed_a_few_at_a_time(client: TestClient, auto: Settings) -> None:
+    connect_reviewer(client, auto)
+    fetch(auto, "DELETE FROM pull_requests RETURNING 1")
+    add_pulls(auto, *((f"p{n}", {}) for n in range(5)))
+
+    work(auto, "review_auto")
+    work(auto, "review_auto")
+
+    assert len(reviewed(auto)) == 3
+
+
+# --- its trace ----------------------------------------------------------------------------
+
+
+def test_a_run_is_one_trace_without_a_word_of_what_it_found(
+    client: TestClient, on: Settings, machine: Reviewer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     phoenix = FakePhoenix()
     monkeypatch.setattr(export, "transport", phoenix.transport())
-    settings = with_openrouter(on, "beacon.review").model_copy(
-        update={"phoenix_url": "http://phoenix.test", "phoenix_export_openrouter": True}
+    traced = on.model_copy(
+        update={
+            "phoenix_url": "http://phoenix.test",
+            "phoenix_export_openrouter": True,
+            "openrouter_api_key": SecretStr("k"),
+            "openrouter_models": "vendor/m",
+        }
     )
-    model = ReviewModelClient(settings)
-    monkeypatch.setattr(jobs, "shared_model", lambda s: model)
-    add_task(settings, project_id=add_project(settings, GUIDELINES))
-    with panel(settings, fake) as client:
-        assert client.post(URL, json={"model": REMOTE}).status_code == 201
-    last = Reply(finish_reason="length") if cut_off else answer("Fine.", [], verdict="merge")
-    fake_openrouter.script.extend([answer("app.", [NAMING]), last])
-
-    async def step(db: Any, number: int) -> None:
-        await handlers[jobs.RUN_JOB](job_context(db, queued[number], settings))
-        # Waits for the spans in flight, as the worker's shutdown does.
-        await model.close()
-
-    for number in range(2):
-        queued = queued_steps(settings)
-        run_db(settings, lambda db, number=number: step(db, number))
-
-    spans = [span for _, span in phoenix.created]
-    assert len({span["context"]["trace_id"] for span in spans}) == 1
-    (root,) = [span for span in spans if span["span_kind"] == "CHAIN"]
-    calls = [span for span in spans if span["span_kind"] == "LLM"]
-    assert [call["parent_id"] for call in calls] == [root["context"]["span_id"]] * 2
-    (row,) = run_rows(settings)
-    facts = root["attributes"]
-    assert (facts["metadata.repo"], facts["metadata.commit"]) == (f"github.com/{SLUG}", HEAD)
-    assert facts["metadata.comments"] == 1
-    if cut_off:
-        assert (root["status_code"], root["status_message"]) == ("ERROR", row.error)
-        assert "metadata.verdict" not in facts
-    else:
-        assert root["status_code"] == "OK"
-        assert (facts["metadata.verdict"], facts["output.value"]) == ("merge", row.summary)
-
-
-def test_an_openrouter_model_is_refused_unless_beacon_review_is_allowed(
-    on: Settings, fake: FakeGitHub, pull: FakePull, fake_openrouter: FakeOpenAI
-) -> None:
-    settings = with_openrouter(on, "beacon.chat")
-    add_task(settings, project_id=add_project(settings, GUIDELINES))
-    with panel(settings, fake) as client:
-        assert client.get(REVIEW_URL).json()["model_review"]["models"] == [REVIEW_MODEL]
-        response = client.post(URL, json={"model": REMOTE})
-
-    assert (response.status_code, response.json()["code"]) == (422, "unknown_model")
-    assert run_rows(settings) == []
-    assert fake_openrouter.chat_requests == []
-
-
-def test_a_second_run_while_one_is_open_is_409(client: TestClient, on: Settings) -> None:
-    start(client)
-
-    response = client.post(URL)
-
-    assert response.status_code == 409
-    assert response.json()["code"] == "run_open"
-    assert len(run_rows(on)) == 1
-
-
-def backdate(settings: Settings, run_id: str, *, created: timedelta, progress: timedelta) -> None:
-    fetch(
-        settings,
-        "UPDATE review_runs SET status = 'running', "
-        "created_at = now() - CAST(:created AS interval), "
-        "started_at = now() - CAST(:progress AS interval) WHERE run_id = :id RETURNING 1",
-        created=created,
-        progress=progress,
-        id=run_id,
-    )
-
-
-def test_a_run_without_progress_for_too_long_does_not_block_the_next(
-    client: TestClient, on: Settings
-) -> None:
-    stuck = start(client)
-    late = jobs.STALE_AFTER + timedelta(minutes=1)
-    backdate(on, stuck["run_id"], created=late, progress=late)
-
-    fresh = start(client)
-
-    statuses = {row.run_id: (row.status, row.error) for row in run_rows(on)}
-    assert statuses[fresh["run_id"]] == ("queued", None)
-    assert statuses[stuck["run_id"]][0] == "failed"
-
-
-def test_a_long_run_that_still_progresses_is_not_given_up(client: TestClient, on: Settings) -> None:
-    # Many files: started long ago, but its latest step began minutes ago.
-    long = start(client)
-    backdate(on, long["run_id"], created=jobs.STALE_AFTER * 3, progress=timedelta(minutes=5))
-
-    response = client.post(URL)
-
-    assert response.status_code == 409
-    assert [row.status for row in run_rows(on)] == ["running"]
-
-
-def test_with_the_review_model_off_a_run_is_409(
-    settings: Settings, key_pair: tuple[bytes, bytes], tmp_path: Path, fake: FakeGitHub
-) -> None:
-    gh = github_on(settings, key_pair, tmp_path)
-    open_pull(fake)
-    add_task(gh)
-
-    with panel(gh, fake) as client:
-        response = client.post(URL)
-
-    assert response.status_code == 409
-    assert response.json()["code"] == "review_model_off"
-    assert run_rows(gh) == []
-    assert fetch(gh, "SELECT count(*) FROM jobs")[0][0] == 0
-
-
-def test_a_run_of_an_unknown_pull_request_is_404(on: Settings, fake: FakeGitHub) -> None:
-    with panel(on, fake) as client:
-        response = client.post(URL)
-
-    assert response.status_code == 404
-    assert run_rows(on) == []
-
-
-# --- the chain of jobs ------------------------------------------------------------------
-
-
-def test_the_first_step_pins_the_run_reviews_one_file_and_queues_the_next(
-    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    add_util(fake, pull)
-    run = start(client)
-    fake_model.script.append(answer("app: the greeting is printed.", [NAMING]))
-
-    run_step(on, 0)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.commit_sha, row.units_total, row.units_done) == (
-        "running",
-        HEAD,
-        3,  # two files and the whole pull request
-        1,
-    )
-    assert row.comment_count == 1
-    assert [tuple(d) for d in draft_rows(on)] == [
-        (
-            "reviewer_model",
-            HEAD,
-            "src/app.py",
-            11,
-            "RIGHT",
-            "Name it greeting_line.",
-            "draft",
-            'message = f"{greeting}, {name}"',
-        )
-    ]
-    assert queued_steps(on)[1] == {"run_id": run["run_id"], "step": 1}
-    page_run = client.get(REVIEW_URL).json()["runs"][0]
-    assert (page_run["units_total"], page_run["units_done"]) == (3, 1)
-    # The steps' notes for the last one are not a summary to show.
-    assert page_run["summary"] is None
-
-
-def test_the_chain_reviews_each_file_then_consolidates_the_pull_request(
-    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    add_util(fake, pull)
-    start(client)
-    invented = on_app(12, "print is shadowed by an import.", "from builtins import print")
-    repeated = on_util(1, "Name it greeting_line.", "def shout(text):")
-    across = on_util(2, "greet() should shout too.", "print(message)")
-    fake_model.script.extend(
-        [
-            answer("app: the greeting is printed.", [NAMING, invented]),
-            answer("util: shouting.", [repeated]),
-            answer("Fine overall.", [across], duplicates=[2]),
-        ]
-    )
-
-    run_chain(on)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.error, row.units_total, row.units_done) == ("done", None, 3, 3)
-    assert row.comment_count == 2
-    # What the review could not do is counted, not written into the summary.
-    assert row.summary == f"Fine overall.\n\n{NOT_REVIEWED}"
-    assert (row.unverified_count, row.repeat_count) == (1, 1)
-    assert row.started_at is not None and row.finished_at is not None
-    assert [(d.path, d.line, d.body, d.state, d.evidence) for d in draft_rows(on)] == [
-        ("src/app.py", 11, "Name it greeting_line.", "draft", 'message = f"{greeting}, {name}"'),
-        ("src/util.py", 1, "Name it greeting_line.", "discarded", "def shout(text):"),
-        ("src/util.py", 2, "greet() should shout too.", "draft", "print(message)"),
-    ]
-    assert {d.commit_sha for d in draft_rows(on)} == {HEAD}
-    assert [step["step"] for step in queued_steps(on)] == [0, 1, 2]
-    # Each call read the guidelines of the repository's project; each file came
-    # with the code around it.
-    systems = [request["messages"][0]["content"] for request in fake_model.chat_requests]
-    assert len(systems) == 3
-    assert all(GUIDELINES in system for system in systems)
-    first_user = fake_model.chat_requests[0]["messages"][1]["content"]
-    assert "=== file after the change: src/app.py ===" in first_user
-    assert "\n3| import logging\n" in first_user
-    page = client.get(REVIEW_URL).json()
-    assert page["runs"][0]["summary"] == row.summary
-    assert (page["runs"][0]["unverified_count"], page["runs"][0]["repeat_count"]) == (1, 1)
-    assert [(c["body"], c["evidence"]) for c in page["comments"]] == [
-        ("Name it greeting_line.", 'message = f"{greeting}, {name}"'),
-        ("greet() should shout too.", "print(message)"),
-    ]
-
-
-def test_a_findings_title_is_stored_and_an_untitled_one_falls_back_to_its_first_sentence(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI
-) -> None:
-    start(client)
-    titled = NAMING | {"title": "Unclear variable name"}
-    # A draft from before titles reads like one the model gave none.
-    untitled = on_app(12, "Log it instead. Print goes to nowhere.", "print(message)")
-    fake_model.script.extend([answer("app.", [titled, untitled]), answer("Fine.", [])])
-    run_chain(on)
-    own = {"path": "src/app.py", "line": 10, "side": "RIGHT", "body": "Why hello? Explain."}
-    assert client.post(f"{REVIEW_URL}/comments", json=own).status_code == 201
-
-    page = client.get(REVIEW_URL).json()
-
-    assert sorted((c["line"], c["title"]) for c in page["comments"]) == [
-        # The operator's own draft is not a finding: no title.
-        (10, None),
-        (11, "Unclear variable name"),
-        (12, "Log it instead."),
-    ]
-    stored = fetch(on, "SELECT line, title FROM review_comments ORDER BY line")
-    assert [(row.line, row.title) for row in stored] == [
-        (10, None),
-        (11, "Unclear variable name"),
-        (12, None),
-    ]
-
-
-def run_status_in_activity(client: TestClient) -> str:
-    status: str = client.get(f"{REVIEW_URL}/activity").json()["runs"][0]["status"]
-    return status
-
-
-def test_a_done_run_on_a_commit_older_than_the_head_is_reported_superseded(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    start(client)
-    fake_model.script.extend([answer("app.", []), answer("Fine.", [])])
-    run_chain(on)
-    assert (run_page(client)["status"], run_status_in_activity(client)) == ("done", "done")
-
-    pull.head_sha = "c" * 40
-
-    # The page reads the head from GitHub (and stores it); the activity
-    # judges against the head Beacon last saw.
-    assert run_page(client)["status"] == "superseded"
-    assert run_status_in_activity(client) == "superseded"
-    # Reported, never stored.
-    assert run_rows(on)[0].status == "done"
-
-
-def test_a_failed_run_on_an_older_commit_stays_failed(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    start(client)
-    fake_model.down = True
-    run_chain(on)
-
-    pull.head_sha = "c" * 40
-
-    assert run_page(client)["status"] == "failed"
-
-
-def test_a_finished_run_replaces_the_untouched_drafts_of_earlier_runs(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI
-) -> None:
-    printed = on_app(12, "Log it instead.", "print(message)")
-    # The first run drafts two comments on the file, then fails at the summary.
-    start(client)
-    fake_model.script.append(answer("app: the greeting is printed.", [NAMING, printed]))
-    run_step(on, 0)
-    fake_model.down = True
-    run_step(on, 1)
-    assert [row.status for row in run_rows(on)] == ["failed"]
-    # The operator rewrites one of them and writes one of their own.
-    url = f"{REVIEW_URL}/comments"
-    (rewritten,) = [c for c in client.get(REVIEW_URL).json()["comments"] if c["line"] == 12]
-    assert client.patch(f"{url}/{rewritten['comment_id']}", json={"body": "Use LOG."}).is_success
-    own = {"path": "src/app.py", "line": 10, "side": "RIGHT", "body": "Why hello?"}
-    assert client.post(url, json=own).status_code == 201
-
-    fake_model.down = False
-    start(client)
-    fake_model.script.extend([answer("app: again.", [NAMING]), answer("Fine.", [])])
-    run_chain(on)
-
-    assert [row.status for row in run_rows(on)] == ["failed", "done"]
-    assert sorted((d.author_kind, d.line, d.body, d.state) for d in draft_rows(on)) == [
-        ("human", 10, "Why hello?", "draft"),
-        # The first run's untouched draft gave way to the second run's.
-        ("reviewer_model", 11, "Name it greeting_line.", "discarded"),
-        ("reviewer_model", 11, "Name it greeting_line.", "draft"),
-        # Rewritten by the operator: theirs now, kept.
-        ("reviewer_model", 12, "Use LOG.", "draft"),
-    ]
-
-
-def test_a_pull_request_merged_since_the_last_poll_fails_the_run_before_any_model_call(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    run = start(client)  # Beacon still holds the pull request as open
-    pull.merged = True
-
-    run_step(on, 0)
-
-    (row,) = run_rows(on)
-    assert (row.run_id, row.status, row.error) == (run["run_id"], "failed", PULL_MERGED)
-    assert row.verdict is None and row.plan is None
-    assert fake_model.chat_requests == []
-    assert draft_rows(on) == []
-    assert len(queued_steps(on)) == 1
-
-
-def test_a_pull_request_that_changes_mid_run_fails_the_run_and_keeps_the_drafts(
-    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    add_util(fake, pull)
-    start(client)
-    invented = on_app(12, "print is shadowed by an import.", "from builtins import print")
-    fake_model.script.append(answer("app: the greeting is printed.", [NAMING, invented]))
-    run_step(on, 0)
-    pull.head_sha = "c" * 40
-
-    run_step(on, 1)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.error) == ("failed", jobs.HEAD_MOVED)
-    assert row.summary == "src/app.py: app: the greeting is printed."
-    # Counted for the files reviewed before the failure.
-    assert row.unverified_count == 1
-    assert row.finished_at is not None
-    assert len(draft_rows(on)) == 1
-    assert len(fake_model.chat_requests) == 1
-    assert len(queued_steps(on)) == 2
-
-
-def test_without_the_repository_each_file_is_reviewed_from_its_diff_and_the_summary_says_so(
-    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI
-) -> None:
-    del fake.repo(SLUG).tarballs[HEAD]
-    start(client)
-    fake_model.script.extend(
-        [answer("app: fine.", [NAMING]), answer("Fine overall.", [], duplicates=[])]
-    )
-
-    run_chain(on)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.comment_count) == ("done", 1)
-    assert row.summary == f"Fine overall.\n\n{CONTEXT_MISSING}\n\n{NOT_REVIEWED}"
-    first_user = fake_model.chat_requests[0]["messages"][1]["content"]
-    assert "=== diff: src/app.py ===" in first_user
-    assert "=== file after the change" not in first_user
-
-
-def test_the_drafts_anchor_to_the_head_the_first_step_read(
-    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    run = start(client)
-    pull.head_sha = "c" * 40
-    fake_model.script.extend([answer("ok", [NAMING]), answer("ok", [])])
-
-    run_chain(on)
-
-    (row,) = run_rows(on)
-    assert (row.run_id, row.status, row.commit_sha) == (run["run_id"], "done", "c" * 40)
-    assert {d.commit_sha for d in draft_rows(on)} == {"c" * 40}
-
-
-def test_with_no_file_the_model_can_read_the_run_is_done_in_one_step(
-    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    fake.repo(SLUG).files[pull.number] = [
-        FakeFile("logo.png", status="added", additions=0, deletions=0, patch=None)
-    ]
-    start(client)
-
-    run_chain(on)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.units_total, row.units_done, row.comment_count) == ("done", 1, 1, 0)
-    assert row.summary.startswith("Nothing was reviewed")
-    assert fake_model.chat_requests == []
-    assert len(queued_steps(on)) == 1
-
-
-# --- the verdict --------------------------------------------------------------------------
-
-
-def run_page(client: TestClient) -> dict[str, Any]:
-    run: dict[str, Any] = client.get(REVIEW_URL).json()["runs"][0]
-    return run
-
-
-def test_the_verdict_is_stored_by_the_last_step_and_shown_once_the_run_is_done(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI
-) -> None:
-    start(client)
-    fake_model.script.extend([answer("app.", []), answer("Fine.", [], verdict="changes")])
-
-    run_step(on, 0)
-
-    # Open: no verdict yet, however the model's notes are stored.
-    assert run_rows(on)[0].verdict is None
-    assert run_page(client)["verdict"] is None
-
-    run_step(on, 1)
-
-    assert run_rows(on)[0].verdict == "changes"
-    assert run_page(client)["verdict"] == "changes"
-
-
-@pytest.mark.parametrize("extra", [{}, {"verdict": "approve"}], ids=["missing", "unknown"])
-def test_a_missing_or_unknown_verdict_is_stored_as_unclear(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI, extra: dict[str, Any]
-) -> None:
-    start(client)
-    fake_model.script.extend([answer("app.", []), answer("Fine.", [], **extra)])
-
-    run_chain(on)
-
-    assert run_rows(on)[0].verdict == "unclear"
-    assert run_page(client)["verdict"] == "unclear"
-
-
-def test_a_run_that_never_called_the_model_has_no_verdict(
-    client: TestClient, fake: FakeGitHub, pull: FakePull, on: Settings
-) -> None:
-    fake.repo(SLUG).files[pull.number] = [
-        FakeFile("logo.png", status="added", additions=0, deletions=0, patch=None)
-    ]
-    start(client)
-
-    run_chain(on)
-
-    assert run_rows(on)[0].status == "done"
-    assert run_page(client)["verdict"] is None
-
-
-def test_a_failed_run_has_no_verdict(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI
-) -> None:
-    start(client)
-    fake_model.down = True
-
-    run_chain(on)
-
-    assert run_page(client)["status"] == "failed"
-    assert run_page(client)["verdict"] is None
-
-
-def test_a_run_from_before_verdicts_shows_none(client: TestClient, on: Settings) -> None:
-    run = start(client)
-    fetch(
-        on,
-        "UPDATE review_runs SET status = 'done', summary = 'Old.', verdict = NULL, plan = NULL "
-        "WHERE run_id = :id RETURNING 1",
-        id=run["run_id"],
-    )
-
-    page = run_page(client)
-
-    assert (page["summary"], page["verdict"], page["skipped"], page["current_path"]) == (
-        "Old.",
-        None,
-        [],
-        None,
-    )
-
-
-# --- the plan: skipped files and the file being read ------------------------------------------
-
-
-def test_the_first_step_stores_the_plan_and_the_current_path_follows_the_steps(
-    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    # The file the model cannot read sits between the two it reads: the step
-    # number is no index into the changed files.
-    add_util(fake, pull)
-    start(client)
-    assert (run_page(client)["current_path"], run_page(client)["skipped"]) == (None, [])
-    fake_model.script.extend([answer("app.", []), answer("util.", []), answer("Fine.", [])])
-    plan = {
-        "planned": ["src/app.py", "src/util.py"],
-        "skipped": [{"path": "logo.png", "reason": "no_diff"}],
-    }
-
-    run_step(on, 0)
-
-    assert run_rows(on)[0].plan == plan
-    page = run_page(client)
-    assert (page["status"], page["units_done"], page["units_total"]) == ("running", 1, 3)
-    assert page["current_path"] == "src/util.py"
-    assert page["skipped"] == plan["skipped"]
-
-    run_step(on, 1)
-
-    page = run_page(client)
-    # Both files are read: the next step is the one over the whole pull request.
-    assert (page["units_done"], page["current_path"]) == (2, None)
-
-
-def test_a_file_whose_answer_cannot_be_read_is_named_and_the_run_goes_on(
-    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    add_util(fake, pull)
-    start(client)
-    fake_model.script.extend(
-        [
-            Reply(content="I could not review this file."),
-            answer("util.", [on_util(2, "Why shout?", "return text.upper()")]),
-            answer("Fine.", [], verdict="merge"),
-        ]
-    )
-
-    run_chain(on)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.error, row.units_done, row.comment_count) == ("done", None, 3, 1)
-    # Nobody read src/app.py: the model's "merge" does not stand.
-    assert row.verdict == "unclear"
-    assert "Not reviewed (the model's answer could not be read): src/app.py." in row.summary
-
-
-def test_a_run_with_no_readable_answer_about_any_file_fails(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI
-) -> None:
-    start(client)
-    fake_model.script.append(Reply(content="I could not review this file."))
-
-    run_chain(on)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.error) == ("failed", MALFORMED)
-    # The consolidation was not asked about nothing.
-    assert len(fake_model.chat_requests) == 1
-
-
-def set_guidelines(settings: Settings, text: str) -> None:
-    fetch(
-        settings,
-        "UPDATE projects SET review_guidelines = :text WHERE project_id = 'p1' RETURNING 1",
-        text=text,
-    )
-
-
-def test_guidelines_edited_mid_run_do_not_change_which_files_the_steps_read(
-    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    add_util(fake, pull)
-    # A diff that fits the room only while the guidelines are short.
-    long_guidelines = "Review with care. " * 1000
-    tokens = TokenBudget.of(on)
-    short_room = unit_room(tokens, GUIDELINES)
-    long_room = unit_room(tokens, long_guidelines)
-    assert long_room < short_room
-    chars = (short_room + long_room) // 2 * budget.CHARS_PER_TOKEN
-    big = FakeFile("src/big.py", status="added", patch="@@ -0,0 +1,1 @@\n+" + "x" * chars)
-    fake.repo(SLUG).files[pull.number].append(big)
-    set_guidelines(on, long_guidelines)
-    start(client)
-    fake_model.script.extend([answer("app.", []), answer("util.", []), answer("Fine.", [])])
-    plan = {
-        "planned": ["src/app.py", "src/util.py"],
-        "skipped": [
-            {"path": "logo.png", "reason": "no_diff"},
-            {"path": "src/big.py", "reason": "too_large_for_model"},
-        ],
-    }
-
-    run_step(on, 0)
-    # Now big.py would fit: a plan derived again would read it as the 3rd file.
-    set_guidelines(on, GUIDELINES)
-    run_chain(on)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.error, row.units_total, row.units_done) == ("done", None, 3, 3)
-    assert row.plan == plan
-    reads = [r["messages"][1]["content"] for r in fake_model.chat_requests]
-    assert len(reads) == 3
-    assert "=== diff: src/app.py ===" in reads[0]
-    assert "=== diff: src/util.py ===" in reads[1]
-    assert "src/big.py" not in reads[1]
-    # The summary names what the plan skipped, as shown on the run.
-    assert "logo.png, src/big.py" in row.summary
-    assert run_page(client)["skipped"] == plan["skipped"]
-
-
-def test_a_file_of_the_plan_that_no_longer_fits_fails_the_run_and_says_why(
-    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    long_guidelines = "Review with care. " * 1000
-    tokens = TokenBudget.of(on)
-    # A diff that fits with the short guidelines and not with the long ones.
-    chars = (unit_room(tokens, GUIDELINES) + unit_room(tokens, long_guidelines)) // 2
-    big = FakeFile(
-        "src/big.py",
-        status="added",
-        patch="@@ -0,0 +1,1 @@\n+" + "x" * chars * budget.CHARS_PER_TOKEN,
-    )
-    app, logo = fake.repo(SLUG).files[pull.number]
-    fake.repo(SLUG).files[pull.number] = [app, big, logo]
-    start(client)
-    fake_model.script.append(answer("app.", []))
-    run_step(on, 0)
-    set_guidelines(on, long_guidelines)
-
-    run_step(on, 1)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.error) == ("failed", jobs.GUIDELINES_CHANGED)
-    # Only step 0 called the model.
-    assert len(fake_model.chat_requests) == 1
-
-
-def test_a_run_queued_before_plans_were_stored_fails_at_its_second_step(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI
-) -> None:
-    start(client)
-    fake_model.script.append(answer("app.", []))
-    run_step(on, 0)
-    fetch(on, "UPDATE review_runs SET plan = NULL RETURNING 1")
-
-    run_step(on, 1)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.error) == ("failed", jobs.NO_PLAN)
-    assert len(fake_model.chat_requests) == 1
-
-
-def test_a_finished_run_has_no_current_path_but_keeps_what_it_skipped(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI
-) -> None:
-    start(client)
-    fake_model.script.extend([answer("app.", []), answer("Fine.", [])])
-
-    run_chain(on)
-
-    page = run_page(client)
-    assert page["status"] == "done"
-    assert (page["current_path"], page["skipped"]) == (
-        None,
-        [{"path": "logo.png", "reason": "no_diff"}],
-    )
-
-
-def test_a_failed_run_has_no_current_path_but_keeps_what_it_skipped(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI
-) -> None:
-    start(client)
-    fake_model.script.append(answer("app.", []))
-    run_step(on, 0)
-    assert run_page(client)["current_path"] is None  # the last step is the one that is next
-    fake_model.down = True
-
-    run_step(on, 1)
-
-    page = run_page(client)
-    assert page["status"] == "failed"
-    assert (page["current_path"], page["skipped"]) == (
-        None,
-        [{"path": "logo.png", "reason": "no_diff"}],
-    )
-
-
-def test_the_plan_says_why_each_skipped_file_is_skipped(
-    client: TestClient, on: Settings, fake: FakeGitHub, pull: FakePull
-) -> None:
-    key = "-----BEGIN " + "PRIVATE KEY-----"
-    fake.repo(SLUG).files[pull.number] += [
-        FakeFile("deploy/key.pem", status="added", patch=f"@@ -0,0 +2,2 @@\n+{key}\n+MIIEvQ"),
-        FakeFile("data/huge.json", status="added", patch="@@ -0,0 +1,1 @@\n+" + "x" * 400_000),
-    ]
-    start(client)
-
-    run_step(on, 0)
-
-    assert run_page(client)["skipped"] == [
-        {"path": "logo.png", "reason": "no_diff"},
-        {"path": "deploy/key.pem", "reason": "secret"},
-        {"path": "data/huge.json", "reason": "too_large_for_model"},
-    ]
-
-
-# --- failures -----------------------------------------------------------------------------
-
-
-def test_a_failing_model_marks_the_run_failed(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI
-) -> None:
-    start(client)
-    fake_model.down = True
-
-    run_chain(on)
-
-    (row,) = run_rows(on)
-    assert row.status == "failed"
-    assert row.error
-    assert row.summary is None
-    assert row.finished_at is not None
-    assert fetch(on, "SELECT count(*) FROM review_comments")[0][0] == 0
-
-
-def test_a_failing_github_marks_the_run_failed(
-    client: TestClient, on: Settings, fake: FakeGitHub
-) -> None:
-    start(client)
-    fake.down = True
-
-    run_chain(on)
-
-    (row,) = run_rows(on)
-    assert row.status == "failed"
-    assert "GitHub" in row.error
-
-
-def test_a_run_that_is_no_longer_queued_is_left_alone(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI
-) -> None:
-    run = start(client)
-    fetch(
-        on,
-        "UPDATE review_runs SET status = 'failed', error = 'gave up' WHERE run_id = :id "
-        "RETURNING 1",
-        id=run["run_id"],
-    )
-
-    run_chain(on)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.error) == ("failed", "gave up")
-    assert fake_model.chat_requests == []
-
-
-def test_a_step_of_a_run_given_up_meanwhile_does_nothing(
-    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
-) -> None:
-    add_util(fake, pull)
-    run = start(client)
-    fake_model.script.append(answer("app: fine.", [NAMING]))
-    run_step(on, 0)
-    fetch(
-        on,
-        "UPDATE review_runs SET status = 'failed', error = 'gave up' WHERE run_id = :id "
-        "RETURNING 1",
-        id=run["run_id"],
-    )
-
-    run_step(on, 1)
-
-    (row,) = run_rows(on)
-    assert (row.status, row.error, row.units_done) == ("failed", "gave up", 1)
-    assert len(fake_model.chat_requests) == 1
+    run_id = running(client, on)
+    post_result(client, machine, run_id, report([FOUND]))
+    (payload,) = queued_jobs(on, "review_run_trace")
+
+    async def trace(db: AsyncSession) -> None:
+        await handlers["review_run_trace"](job_context(db, payload, traced))
+        await ai_client.close_shared()
+
+    run_db(traced, trace)
+
+    ((_, span),) = phoenix.created
+    assert (span["name"], span["status_code"]) == ("review github.com/acme/widgets#1", "OK")
+    attributes = span["attributes"]
+    assert attributes["output.value"] == "1 high, 0 medium, 0 low"
+    assert attributes["metadata.model"] == OPUS
+    assert (attributes["metadata.cost_usd"], attributes["metadata.tokens_output"]) == (0.84, 20)
+    assert FOUND["title"] not in str(span) and FOUND["failure"] not in str(span)

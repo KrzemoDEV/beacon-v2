@@ -18,15 +18,14 @@ space (unchanged, in both).
 A review comment sits on one of those lines and names its side (GitHub's
 rule): ``LEFT`` with the old file's line number, ``RIGHT`` with the new
 file's. An unchanged line can be named either way. GitHub refuses a whole
-review when one comment names any other line, so both the operator's drafts
-and the review model's are checked against ``commentable_lines`` first.
+review when one comment names any other line, so the operator's drafts and the
+findings of a review are checked against ``commentable_lines`` first.
 
 **All or nothing.** A patch that is not exactly this format has no
 commentable lines at all: guessing would offer lines GitHub then refuses.
 """
 
 import re
-from collections.abc import Iterable
 from dataclasses import dataclass
 
 from beacon.domain.reviews import CommentSide
@@ -71,21 +70,16 @@ def diff_lines(patch: str) -> list[DiffLine]:
         return []
 
 
-def commentable(lines: Iterable[DiffLine]) -> dict[CommentSide, set[int]]:
-    """The line numbers a review comment may name, per side."""
+def commentable_lines(patch: str) -> dict[CommentSide, set[int]]:
+    """The line numbers a review comment may name, per side. Both sides are
+    always in the result; both are empty for an empty or malformed patch."""
     numbers: dict[CommentSide, set[int]] = {CommentSide.LEFT: set(), CommentSide.RIGHT: set()}
-    for line in lines:
+    for line in diff_lines(patch):
         if line.old is not None:
             numbers[CommentSide.LEFT].add(line.old)
         if line.new is not None:
             numbers[CommentSide.RIGHT].add(line.new)
     return numbers
-
-
-def commentable_lines(patch: str) -> dict[CommentSide, set[int]]:
-    """``commentable`` for a patch as GitHub gives it. Both sides are always
-    in the result; both are empty for an empty or malformed patch."""
-    return commentable(diff_lines(patch))
 
 
 @dataclass(slots=True)

@@ -95,6 +95,10 @@ const TARGET_OF_ACTION: Record<string, string> = {
   "task.spec_edit": "spec",
   "review.consult": "pull",
   "review.merge": "pull",
+  "review.start": "pull",
+  "review.result": "run",
+  "review.finding": "finding",
+  // Before reviews ran on machines.
   "review.model_run": "run",
   "review.comment": "comment",
   "agent.connect": "machine",

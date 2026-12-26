@@ -43,7 +43,7 @@ class ProjectPatch(BaseModel):
     """Only the fields present in the body change. ``"kb_path": null``
     clears the path; leaving ``kb_path`` out keeps it. The same goes for
     ``stale_after_seconds`` (``null`` goes back to the server default) and
-    for ``review_guidelines`` (``null`` goes back to Beacon's built-in ones)."""
+    for ``review_guidelines`` (``null``: a reviewer is told nothing more)."""
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     kb_path: str | None = Field(default=None, max_length=200)
@@ -67,8 +67,8 @@ class ProjectOut(BaseModel):
     # This project's own staleness threshold; None means the server default
     # (GET /api/health shows it).
     stale_after_seconds: int | None
-    # What the review model checks this project's pull requests against;
-    # None means Beacon's built-in guidelines.
+    # What the reviewers of this project's pull requests are told besides
+    # Beacon's own instructions; None: nothing.
     review_guidelines: str | None
     repos: list[str]
     # Every session ever mapped to the project: the sum of sessions_by_status.

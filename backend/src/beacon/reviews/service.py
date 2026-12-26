@@ -35,7 +35,6 @@ from beacon.models import (
     GitHubRepo,
     Pull,
     ReviewComment,
-    ReviewRun,
     Task,
 )
 
@@ -44,11 +43,9 @@ MAX_PATH_CHARS: Final = 1_000
 # The largest line number a hunk header can carry (domain/diffs.py reads
 # nine digits at most).
 MAX_LINE: Final = 999_999_999
-# The page lists the newest submitted reviews and model runs; older ones
-# stay in the database. Comments: every draft and submitted one, up to a
-# number no review reaches.
+# The page lists the newest submitted reviews; older ones stay in the database.
+# Comments: every draft and submitted one, up to a number no review reaches.
 MAX_LISTED_REVIEWS: Final = 20
-MAX_LISTED_RUNS: Final = 20
 MAX_LISTED_COMMENTS: Final = 1_000
 
 GITHUB_OFF: Final = "GitHub is off (BEACON_GITHUB_ENABLED): there is no pull request to review"
@@ -133,7 +130,6 @@ class ReviewPage:
     files: list[PrFile]
     comments: list[ReviewComment]
     reviews: list[CodeReview]
-    runs: list[ReviewRun]
     # The session that last held the task: the one a question goes to.
     consult_session_id: str | None
 
@@ -145,7 +141,6 @@ class ReviewActivity:
     pull: Pull
     comments: list[ReviewComment]
     reviews: list[CodeReview]
-    runs: list[ReviewRun]
 
 
 def check_human(actor: Principal) -> None:
@@ -239,7 +234,7 @@ def check_shown(found: PullRequest, head_sha: str, base_branch: str) -> None:
         raise Conflict(BASE_MOVED, code="base_moved")
 
 
-async def _read_with_files(client: GitHubClient, ref: PrRef) -> tuple[PullRequest, list[PrFile]]:
+async def read_with_files(client: GitHubClient, ref: PrRef) -> tuple[PullRequest, list[PrFile]]:
     """The pull request and the files of that very diff. GitHub gives them in
     two answers, so the pull request is read again after the files, and both
     once more when it changed in between.
@@ -287,7 +282,7 @@ async def page(
     db: AsyncSession, settings: Settings, client: GitHubClient, pull_id: str
 ) -> ReviewPage:
     """The review page: the pull request and its files from GitHub, and
-    Beacon's comments, reviews and model runs (the caller commits the
+    Beacon's comments and submitted reviews (the caller commits the
     refreshed row).
 
     Raises:
@@ -295,7 +290,7 @@ async def page(
         BadGateway: GitHub failed, or the pull request kept changing.
     """
     ref = await pr_ref(db, settings, pull_id)
-    found, files = await _read_with_files(client, ref)
+    found, files = await read_with_files(client, ref)
     view = await refresh(db, ref, found)
     return ReviewPage(
         pull=view.pull,
@@ -305,7 +300,6 @@ async def page(
         files=files,
         comments=await _comments(db, pull_id),
         reviews=await _reviews(db, pull_id),
-        runs=await _runs(db, pull_id),
         consult_session_id=(
             None if view.task is None else await last_session(db, view.task.task_id)
         ),
@@ -313,7 +307,7 @@ async def page(
 
 
 async def activity(db: AsyncSession, pull_id: str) -> ReviewActivity:
-    """The comments, reviews and model runs, from the database alone.
+    """The comments and submitted reviews, from the database alone.
 
     Raises:
         NotFound: no such pull request.
@@ -322,7 +316,6 @@ async def activity(db: AsyncSession, pull_id: str) -> ReviewActivity:
         pull=await find_pull(db, pull_id),
         comments=await _comments(db, pull_id),
         reviews=await _reviews(db, pull_id),
-        runs=await _runs(db, pull_id),
     )
 
 
@@ -345,16 +338,6 @@ async def _reviews(db: AsyncSession, pull_id: str) -> list[CodeReview]:
         .where(CodeReview.pull_id == pull_id)
         .order_by(CodeReview.created_at.desc(), CodeReview.review_id.desc())
         .limit(MAX_LISTED_REVIEWS)
-    )
-    return list(rows)
-
-
-async def _runs(db: AsyncSession, pull_id: str) -> list[ReviewRun]:
-    rows = await db.scalars(
-        select(ReviewRun)
-        .where(ReviewRun.pull_id == pull_id)
-        .order_by(ReviewRun.created_at.desc(), ReviewRun.run_id.desc())
-        .limit(MAX_LISTED_RUNS)
     )
     return list(rows)
 

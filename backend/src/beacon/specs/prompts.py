@@ -51,8 +51,7 @@ from beacon.specs.tiers import COMPLEXITIES, Complexity
 
 # The answer gets at most this many tokens, and at most this share of the
 # context. A spec is a page or two (about 3000 tokens), but a model that
-# thinks first spends its thinking from the same allowance (as the review
-# model's BEACON_REVIEW_AI_ANSWER_TOKENS).
+# thinks first spends its thinking from the same allowance.
 MAX_ANSWER_TOKENS: Final = 12288
 # Asked of an OpenRouter model: without it a model now and then thought past
 # MAX_ANSWER_TOKENS and left nothing for the answer.
@@ -69,7 +68,7 @@ NOT_JSON: Final = "the model's answer is not JSON"
 NOT_AN_OBJECT: Final = "the model's answer is not a JSON object"
 UNKNOWN_COMPLEXITY: Final = "the model's answer rates the complexity as none of S, M, L and XL"
 WRONG_SHAPE: Final = "the model's answer does not have the fields of a spec"
-# {} is the reason, as a failed model review shows it (ai/client.failure).
+# {} is the reason (ai/client.failure).
 MODEL_FAILED: Final = "the model call failed: {}"
 TIMED_OUT: Final = "the model endpoint did not answer in time"
 

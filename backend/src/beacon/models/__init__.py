@@ -85,7 +85,9 @@ from beacon.models.reviews import (
     CodeReview,
     GitHubRepo,
     Pull,
+    PullBrief,
     ReviewComment,
+    ReviewFinding,
     ReviewRun,
 )
 from beacon.models.sessions import (
@@ -165,7 +167,9 @@ __all__ = [
     "ProjectRepo",
     "Proposal",
     "Pull",
+    "PullBrief",
     "ReviewComment",
+    "ReviewFinding",
     "ReviewRun",
     "RevokedLogin",
     "SeenRemote",

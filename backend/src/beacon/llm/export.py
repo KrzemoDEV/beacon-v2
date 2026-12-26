@@ -16,8 +16,9 @@ cut at ``EXPORT_TEXT_CHARS``; the span says how much of it is missing
 
 **One trace per piece of work.** A call made inside ``tracing(trace)`` joins
 that ``Trace``; ``SpanExporter.end`` then sends the span the calls hang from.
-A trace's ids come from its key alone, so the jobs of one review run, which
-share no memory, build the same one. A call outside any trace is its own.
+A trace's ids come from its key alone. A call outside any trace is its own. A
+review's run is a trace without calls: its model is asked on the operator's
+machine, and Beacon only knows how it ended.
 
 **Never in the way of the call.** A span is built and posted in a background
 task after the call has ended: masking runs in a worker thread, a failure is
@@ -68,7 +69,7 @@ PROVIDER: Final = "openrouter"
 # The finish reason of an answer that stopped at ``max_tokens``.
 CUT_OFF: Final = "length"
 
-type Metadata = Mapping[str, str | int | None]
+type Metadata = Mapping[str, str | int | float | None]
 
 
 @dataclass(frozen=True, slots=True)

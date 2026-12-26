@@ -163,6 +163,8 @@ SESSION_ROUTES = {
     # The installer's "whose token is this?" (machines.whoami).
     ("GET", "/machine"),
     ("GET", "/api/machine"),
+    # A machine's report about a review it runs (here: refused for its shape).
+    ("POST", "/api/agent/reviews/x/result"),
     # MCP (its tools check the session themselves).
     ("POST", "/mcp"),
     # The ledger as a session sees it: its own project's, read and append.

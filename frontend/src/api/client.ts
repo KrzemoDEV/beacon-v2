@@ -37,6 +37,8 @@ export type ReviewFile = components["schemas"]["FileOut"];
 export type ReviewComment = components["schemas"]["CommentOut"];
 export type CodeReview = components["schemas"]["ReviewOut"];
 export type ReviewRun = components["schemas"]["RunOut"];
+export type ReviewFinding = components["schemas"]["FindingOut"];
+export type ReviewKind = components["schemas"]["ReviewKind"];
 export type ReviewEvent = components["schemas"]["ReviewEvent"];
 export type ReviewActivity = components["schemas"]["ActivityOut"];
 export type Criterion = components["schemas"]["CriterionOut"];
@@ -352,7 +354,7 @@ export const api = {
   },
   // The pull request's files and diff are read from GitHub on every call.
   review: (pullId: string) => request<ReviewPage>(`/api/pulls/${encodeURIComponent(pullId)}/review`),
-  // Comments, reviews and runs from Beacon's own database only (no GitHub call): cheap to poll.
+  // Comments, reviews, runs and findings from Beacon's own database only (no GitHub call): cheap to poll.
   reviewActivity: (pullId: string) =>
     request<ReviewActivity>(`/api/pulls/${encodeURIComponent(pullId)}/review/activity`),
   // The owner checks (or unchecks) acceptance criterion `n`; 409 `criteria_changed` when its text moved on.
@@ -391,10 +393,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  // Without a model: the reviewer role's.
-  runModelReview: (pullId: string, model: string | null) =>
-    request<ReviewRun>(`/api/pulls/${encodeURIComponent(pullId)}/review/model-run`, {
+  startReview: (pullId: string, kind: ReviewKind) =>
+    request<ReviewRun[]>(`/api/pulls/${encodeURIComponent(pullId)}/review/runs`, {
       method: "POST",
-      body: JSON.stringify(model === null ? {} : { model }),
+      body: JSON.stringify({ kind }),
     }),
+  dismissFinding: (pullId: string, findingId: string, reason: string) =>
+    request<ReviewFinding>(
+      `/api/pulls/${encodeURIComponent(pullId)}/review/findings/${encodeURIComponent(findingId)}/dismiss`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+    ),
+  reopenFinding: (pullId: string, findingId: string) =>
+    request<ReviewFinding>(
+      `/api/pulls/${encodeURIComponent(pullId)}/review/findings/${encodeURIComponent(findingId)}/reopen`,
+      { method: "POST" },
+    ),
 };

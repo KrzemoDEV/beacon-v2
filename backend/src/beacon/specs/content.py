@@ -62,7 +62,7 @@ class Source(BaseModel):
 class SpecGenerationError(Exception):
     """A generation that produced no spec. The message becomes the spec's
     ``error``, shown in the panel: a short sentence of Beacon's own (or the
-    model endpoint's error, as a failed review shows it), never secrets,
+    model endpoint's error), never secrets,
     session text or material the model was given."""
 
 

@@ -32,13 +32,14 @@ refused); the token, the JWT and the key never appear in it or in a log.
 """
 
 import asyncio
+import io
 import json
 import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Final, Literal
+from typing import Any, BinaryIO, Final, Literal
 from urllib.parse import quote
 
 import httpx2
@@ -554,7 +555,14 @@ class GitHubClient:
         await self._api("PUT", path, body={"sha": head_sha})
 
     async def tarball(self, repo: str, sha: str) -> bytes:
-        """The gzip'd tar of ``repo`` at commit ``sha``, at most ``MAX_TARBALL_BYTES``.
+        """``save_tarball``, in memory."""
+        archive = io.BytesIO()
+        await self.save_tarball(repo, sha, archive)
+        return archive.getvalue()
+
+    async def save_tarball(self, repo: str, sha: str, out: BinaryIO) -> None:
+        """Write the gzip'd tar of ``repo`` at commit ``sha`` to ``out``, at
+        most ``MAX_TARBALL_BYTES``.
 
         Raises:
             GitHubError: ``sha`` is not a full commit id, GitHub refused, the
@@ -569,7 +577,7 @@ class GitHubClient:
         path = f"/repos/{owner}/{name}/tarball/{sha}"
         try:
             async with asyncio.timeout(TARBALL_TIMEOUT_SECONDS):
-                return await self._download_tarball(path, token)
+                await self._download_tarball(path, token, out)
         except (httpx2.HTTPError, httpx2.InvalidURL) as exc:
             raise _unreachable(exc) from None
         except TimeoutError:
@@ -740,7 +748,7 @@ class GitHubClient:
                         "which Beacon does not follow: check BEACON_GITHUB_API_URL",
                         status=response.status_code,
                     )
-                raw = await _read_capped(response, MAX_RESPONSE_BYTES)
+                raw = await _read_capped(response)
         # InvalidURL is not an HTTPError: an address the client cannot parse
         # would otherwise escape as an exception with the URL in it.
         except (httpx2.HTTPError, httpx2.InvalidURL, TimeoutError) as exc:
@@ -754,11 +762,11 @@ class GitHubClient:
         except ValueError:  # JSONDecodeError and bad UTF-8 are both ValueErrors
             raise GitHubError("GitHub's answer is not JSON") from None
 
-    async def _download_tarball(self, path: str, token: str) -> bytes:
+    async def _download_tarball(self, path: str, token: str, out: BinaryIO) -> None:
         """Ask the API for the archive, then follow its one redirect."""
         async with self._client().stream("GET", path, headers=_bearer(token)) as response:
             if not response.is_redirect:
-                return await _archive(response)
+                return await _archive(response, out)
             target = self._download_url(response.headers.get("location", ""))
         # The signed URL needs no token; it goes along only to the API itself.
         headers = _bearer(token) if self._is_api_origin(target) else {}
@@ -769,7 +777,7 @@ class GitHubClient:
                     "which Beacon does not follow",
                     status=response.status_code,
                 )
-            return await _archive(response)
+            await _archive(response, out)
 
     async def _installation_token(self) -> str:
         if not self.settings.github_enabled:
@@ -828,24 +836,27 @@ class GitHubClient:
 # --- helpers -------------------------------------------------------------------------------
 
 
-async def _read_capped(response: httpx2.Response, limit: int) -> bytes:
-    """The body, refusing one over ``limit`` bytes."""
-    chunks: list[bytes] = []
+async def _read_capped(response: httpx2.Response) -> bytes:
+    """The body, refusing one over ``MAX_RESPONSE_BYTES``."""
+    body = io.BytesIO()
+    await _copy_capped(response, body, MAX_RESPONSE_BYTES)
+    return body.getvalue()
+
+
+async def _copy_capped(response: httpx2.Response, out: BinaryIO, limit: int) -> None:
     size = 0
     async for chunk in response.aiter_bytes():
         size += len(chunk)
         if size > limit:
             raise GitHubError("GitHub's answer is too large")
-        chunks.append(chunk)
-    return b"".join(chunks)
+        out.write(chunk)
 
 
-async def _archive(response: httpx2.Response) -> bytes:
-    """An archive download's body, or GitHub's refusal as an error."""
+async def _archive(response: httpx2.Response, out: BinaryIO) -> None:
+    """An archive download's body into ``out``, or GitHub's refusal as an error."""
     if not response.is_success:
-        raw = await _read_capped(response, MAX_RESPONSE_BYTES)
-        raise _refusal(response.status_code, response.headers, raw)
-    return await _read_capped(response, MAX_TARBALL_BYTES)
+        raise _refusal(response.status_code, response.headers, await _read_capped(response))
+    await _copy_capped(response, out, MAX_TARBALL_BYTES)
 
 
 def _bearer(token: str) -> dict[str, str]:

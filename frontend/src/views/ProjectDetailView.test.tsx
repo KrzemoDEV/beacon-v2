@@ -175,7 +175,7 @@ test("a project without guidelines or a KB path says so", async () => {
   renderWithProviders("/projects/demo");
   const details = await screen.findByRole("region", { name: "Details" });
   expect(within(details).getByText("not linked")).toBeInTheDocument();
-  expect(within(details).getByText("None: reviews use the built-in guidelines.")).toBeInTheDocument();
+  expect(within(details).getByText("None: reviewers get Beacon's own instructions only.")).toBeInTheDocument();
 });
 
 test("proposals that wait are named in a callout with the way to the Review tab", async () => {
@@ -274,7 +274,7 @@ test("Edit saves only what changed, and the page shows it", async () => {
   expect(await screen.findByRole("heading", { level: 1, name: "Demo App 2 demo" })).toBeInTheDocument();
 });
 
-test("Clear KB path is saved with the form as null, and empty guidelines go back to the built-in ones", async () => {
+test("Clear KB path is saved with the form as null, and so are empty guidelines", async () => {
   const { state, routes } = stateful(rich());
   const calls = serveProject({ project: state.current, routes });
   renderWithProviders("/projects/demo");

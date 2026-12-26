@@ -91,9 +91,14 @@ MAX_UNANSWERED: Final = 2
 NOT_INSTALLED: Final = "the GitHub App is not installed on it"
 
 # "@name" notifies a GitHub user or team, "#12" links (and "Fixes #12" closes)
-# an issue. The result is the agent's text, so neither may work: a zero-width
-# joiner after the sign keeps the text readable and makes GitHub ignore it.
-_MENTION = re.compile(r"([@#])(?=[A-Za-z0-9])")
+# an issue, and so do "GH-12" and the address of an issue or pull request. The
+# text is an agent's, so none may work: a zero-width joiner in the middle keeps it
+# readable and makes GitHub ignore it.
+_REFERENCE = re.compile(
+    r"[@#](?=[A-Za-z0-9])"
+    r"|(?:\bGH-|//[^\s/]+/[^\s/]+/[^\s/]+/(?:issues|pull)/)(?=[0-9])",
+    re.IGNORECASE,
+)
 _ZERO_WIDTH_JOINER: Final = "\u200d"
 
 
@@ -128,8 +133,9 @@ def github_on(settings: Settings) -> bool:
 
 
 def neutralise(text: str) -> str:
-    """``text`` with its @mentions and #references made inert on GitHub."""
-    return _MENTION.sub(rf"\1{_ZERO_WIDTH_JOINER}", text)
+    """``text`` with its @mentions and its references to issues and pull
+    requests made inert on GitHub."""
+    return _REFERENCE.sub(rf"\g<0>{_ZERO_WIDTH_JOINER}", text)
 
 
 def pull_body(task_id: str, result: str | None) -> str:

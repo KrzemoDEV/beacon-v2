@@ -46,7 +46,7 @@ test("a row says what the pull request is and how its review stands, and opens t
               project_id: "p1",
               draft: true,
               review: { event: "APPROVE", outdated: true, submitted_at: null },
-              run: { status: "done", verdict: "changes", comment_count: 2 },
+              reviewed: { state: "done", runs: 1, open_runs: 0, failed_runs: 0, outdated: false, open: 2, high: 1 },
             }),
             pull({ pull_id: "p8", number: 8, title: "Bump a library", author: null }),
           ],
@@ -57,7 +57,7 @@ test("a row says what the pull request is and how its review stands, and opens t
   expect(within(first).getByRole("link")).toHaveAttribute("href", "/pulls/p7");
   expect(first).toHaveTextContent("example/demo #7");
   expect(first).toHaveTextContent("octocat");
-  for (const text of ["draft", "billing", "approved · older commit", "model would not merge · 2 findings"]) {
+  for (const text of ["draft", "billing", "approved · outdated", "1 high finding"]) {
     expect(within(first).getByText(text)).toBeInTheDocument();
   }
   expect(within(await row(/Bump a library/)).getByText("not reviewed")).toBeInTheDocument();

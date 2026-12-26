@@ -6,6 +6,7 @@ import io
 import tarfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,9 +22,20 @@ from beacon.domain.status import SessionStatus
 from beacon.domain.tasks import TaskStatus
 from beacon.github.client import GitHubClient
 from beacon.main import create_app
-from beacon.models import AgentSession, Assignment, AuditEntry, Project, Pull, Task
-from tests.board_helpers import run_db
-from tests.conftest import PASSWORD
+from beacon.models import (
+    AgentConnection,
+    AgentSession,
+    Assignment,
+    AuditEntry,
+    Project,
+    Pull,
+    ReviewFinding,
+    ReviewRun,
+    Task,
+)
+from beacon.worker.registry import handlers, job_context
+from tests.board_helpers import fetch, run_db
+from tests.conftest import PASSWORD, enroll_machine
 from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, github_settings
 
 REPO = "github.com/acme/widgets"
@@ -33,7 +45,6 @@ TASK = "t1"
 PULL = "pull-1"
 REVIEW_URL = f"/api/pulls/{PULL}/review"
 HEAD = "a" * 40
-REVIEW_MODEL = "test-reviewer"
 
 # Old lines 10-13 (LEFT), new lines 10-14 (RIGHT); old 11 was removed, new
 # 11 and 12 were added.
@@ -81,12 +92,6 @@ def github_on(base: Settings, key_pair: tuple[bytes, bytes], tmp_path: Path) -> 
     key_file = tmp_path / "app.pem"
     key_file.write_bytes(key_pair[0])
     return github_settings(base, key_file)
-
-
-def review_ai_on(base: Settings) -> Settings:
-    return base.model_copy(
-        update={"review_ai_base_url": "http://review.test/v1", "review_ai_model": REVIEW_MODEL}
-    )
 
 
 def open_pull(fake: FakeGitHub, *, head_sha: str = HEAD) -> FakePull:
@@ -244,6 +249,120 @@ def panel(settings: Settings, fake: FakeGitHub) -> Iterator[TestClient]:
     with TestClient(app) as client:
         assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 204
         yield client
+
+
+@dataclass(frozen=True)
+class Reviewer:
+    """A machine whose agent runs reviews, as far as Beacon can tell."""
+
+    machine_id: str
+    token: str
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}"}
+
+
+def connect_reviewer(
+    client: TestClient, settings: Settings, name: str = "studio", **capabilities: Any
+) -> Reviewer:
+    """Enroll a machine, switch its agent on and record it as connected. No
+    socket: what Beacon sends it stays in ``agent_actions``."""
+    token = enroll_machine(client, name)
+    machine_id = fetch(settings, "SELECT machine_id FROM machines WHERE name = :n", n=name)[0][0]
+    client.patch(f"/api/machines/{machine_id}/agent", json={"enabled": True}).raise_for_status()
+
+    async def go(db: AsyncSession) -> None:
+        now = datetime.now(UTC)
+        db.add(
+            AgentConnection(
+                machine_id=machine_id,
+                conn_id=name,
+                connected_at=now,
+                last_heartbeat_at=now,
+                agent_version="1",
+                protocol_version=1,
+                platform="darwin",
+                capabilities={"review_pull": True, **capabilities},
+            )
+        )
+
+    run_db(settings, go)
+    return Reviewer(machine_id, token)
+
+
+def work(settings: Settings, kind: str, **payload: Any) -> None:
+    """Run one job of ``kind``, as the worker would."""
+    run_db(settings, lambda db: handlers[kind](job_context(db, payload, settings)))
+
+
+def queued_jobs(settings: Settings, kind: str) -> list[dict[str, Any]]:
+    return [
+        row.payload
+        for row in fetch(
+            settings,
+            "SELECT payload FROM jobs WHERE kind = :kind AND finished_at IS NULL ORDER BY id",
+            kind=kind,
+        )
+    ]
+
+
+def add_run(settings: Settings, run_id: str, *, pull_id: str = PULL, **fields: Any) -> None:
+    """A run as its row; by default done, without a brief, at the head."""
+
+    async def go(db: AsyncSession) -> None:
+        values: dict[str, Any] = {
+            "commit_sha": HEAD,
+            "base_branch": "main",
+            "model": "vendor/model",
+            "brief": "without",
+            "status": "done",
+            "created_at": datetime.now(UTC),
+            **fields,
+        }
+        db.add(ReviewRun(run_id=run_id, pull_id=pull_id, **values))
+
+    run_db(settings, go)
+
+
+def add_finding(settings: Settings, finding_id: str, run_id: str, **fields: Any) -> None:
+    async def go(db: AsyncSession) -> None:
+        values: dict[str, Any] = {
+            "position": 0,
+            "severity": "high",
+            "title": "Wrong greeting",
+            "file": "src/app.py",
+            "line": 11,
+            "failure": "An empty name prints a comma.",
+            "state": "open",
+            **fields,
+        }
+        db.add(ReviewFinding(finding_id=finding_id, run_id=run_id, **values))
+
+    run_db(settings, go)
+
+
+def report(findings: list[dict[str, Any]] | None = None, **fields: Any) -> dict[str, Any]:
+    """What a machine posts about a run; by default, that it found nothing."""
+    return {
+        "findings": [] if findings is None and "error" not in fields else findings,
+        "error": None,
+        "seconds": 412,
+        "cost_usd": 0.84,
+        "tokens": {"input": 100, "output": 20, "cache_read": 5, "cache_write": 3},
+        "tool_calls": 57,
+        "blocked_calls": 1,
+        **fields,
+    }
+
+
+FOUND = {
+    "title": "Wrong greeting",
+    "severity": "high",
+    "file": "src/app.py",
+    "line": 11,
+    "failure": "An empty name prints a comma.",
+}
 
 
 def draft(

@@ -218,13 +218,9 @@ export function NewProjectModal({
             hint={
               phone
                 ? "Optional"
-                : "Optional · Markdown · empty uses Beacon's built-in ones"
+                : "Optional · Markdown"
             }
-            foot={
-              phone
-                ? "Empty uses Beacon's built-in ones. Used when sessions review a change for this project"
-                : "Used when sessions review a change for this project"
-            }
+            foot="What a reviewer of its pull requests is told on top of Beacon's own instructions"
             value={guidelines}
             maxLength={MAX_GUIDELINES}
             onChange={setGuidelines}

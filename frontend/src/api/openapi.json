@@ -139,14 +139,35 @@
         "type": "object"
       },
       "ActivityOut": {
-        "description": "What Beacon itself holds of the review, read from the database alone\n(no call to GitHub): for polling while a model run is open.",
+        "description": "What Beacon itself holds of the review, read from the database alone\n(no call to GitHub): for polling while a review is open.",
         "properties": {
+          "brief": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BriefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "comments": {
             "items": {
               "$ref": "#/components/schemas/CommentOut"
             },
             "title": "Comments",
             "type": "array"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingOut"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "findings_outdated": {
+            "title": "Findings Outdated",
+            "type": "boolean"
           },
           "reviews": {
             "items": {
@@ -161,12 +182,19 @@
             },
             "title": "Runs",
             "type": "array"
+          },
+          "start": {
+            "$ref": "#/components/schemas/StartOut"
           }
         },
         "required": [
           "comments",
           "reviews",
-          "runs"
+          "runs",
+          "findings",
+          "findings_outdated",
+          "brief",
+          "start"
         ],
         "title": "ActivityOut",
         "type": "object"
@@ -1018,10 +1046,6 @@
             "title": "Builtin",
             "type": "boolean"
           },
-          "can_orchestrate": {
-            "title": "Can Orchestrate",
-            "type": "boolean"
-          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -1084,7 +1108,6 @@
           "builtin",
           "fixed",
           "orchestrator",
-          "can_orchestrate",
           "model",
           "effective_model",
           "models",
@@ -1891,6 +1914,95 @@
         "title": "AuthState",
         "type": "object"
       },
+      "Brief": {
+        "description": "``PullBrief.content``.",
+        "properties": {
+          "criteria": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "goal": {
+            "title": "Goal",
+            "type": "string"
+          },
+          "guessed": {
+            "title": "Guessed",
+            "type": "boolean"
+          },
+          "questions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "goal",
+          "criteria",
+          "guessed",
+          "rules",
+          "questions"
+        ],
+        "title": "Brief",
+        "type": "object"
+      },
+      "BriefOut": {
+        "description": "What the reviewers of the present changes are told beforehand. A model's\nwords over the description and the repository's rules: shown as text.",
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Brief"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BriefStatus"
+          }
+        },
+        "required": [
+          "status",
+          "content",
+          "error"
+        ],
+        "title": "BriefOut",
+        "type": "object"
+      },
+      "BriefStatus": {
+        "description": "The writing of a brief.",
+        "enum": [
+          "open",
+          "done",
+          "failed"
+        ],
+        "title": "BriefStatus",
+        "type": "string"
+      },
       "ChoiceBlock": {
         "properties": {
           "answer": {
@@ -2293,22 +2405,12 @@
             "title": "Created At",
             "type": "string"
           },
-          "evidence": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Evidence"
-          },
           "line": {
             "title": "Line",
             "type": "integer"
           },
           "outdated": {
+            "default": false,
             "title": "Outdated",
             "type": "boolean"
           },
@@ -2326,17 +2428,6 @@
               }
             ],
             "title": "Review Id"
-          },
-          "run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Id"
           },
           "side": {
             "$ref": "#/components/schemas/CommentSide"
@@ -2356,17 +2447,6 @@
             ],
             "title": "Submitted At"
           },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -2380,16 +2460,12 @@
           "line",
           "side",
           "body",
-          "evidence",
           "author_kind",
-          "run_id",
           "state",
           "review_id",
           "created_at",
           "updated_at",
-          "submitted_at",
-          "outdated",
-          "title"
+          "submitted_at"
         ],
         "title": "CommentOut",
         "type": "object"
@@ -3015,6 +3091,19 @@
           "left_out"
         ],
         "title": "DigestSectionOut",
+        "type": "object"
+      },
+      "DismissIn": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "DismissIn",
         "type": "object"
       },
       "DraftEdit": {
@@ -4067,6 +4156,136 @@
         ],
         "title": "FilePart",
         "type": "object"
+      },
+      "FindingIn": {
+        "additionalProperties": false,
+        "properties": {
+          "failure": {
+            "maxLength": 4000,
+            "title": "Failure",
+            "type": "string"
+          },
+          "file": {
+            "maxLength": 1000,
+            "title": "File",
+            "type": "string"
+          },
+          "line": {
+            "maximum": 999999999.0,
+            "minimum": 0.0,
+            "title": "Line",
+            "type": "integer"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "title": {
+            "maxLength": 500,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "severity",
+          "file",
+          "line",
+          "failure"
+        ],
+        "title": "FindingIn",
+        "type": "object"
+      },
+      "FindingOut": {
+        "description": "A defect a run reports. Title, file and failure are a model's words\nabout other people's code: shown as text.",
+        "properties": {
+          "dismissed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed At"
+          },
+          "failure": {
+            "title": "Failure",
+            "type": "string"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "finding_id": {
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "review_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Id"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "state": {
+            "$ref": "#/components/schemas/FindingState"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "finding_id",
+          "run_id",
+          "severity",
+          "title",
+          "file",
+          "line",
+          "failure",
+          "state",
+          "reason",
+          "dismissed_at",
+          "review_id"
+        ],
+        "title": "FindingOut",
+        "type": "object"
+      },
+      "FindingState": {
+        "enum": [
+          "open",
+          "dismissed"
+        ],
+        "title": "FindingState",
+        "type": "string"
       },
       "GenerateRequest": {
         "additionalProperties": false,
@@ -6566,80 +6785,6 @@
         "title": "MessageStatus",
         "type": "string"
       },
-      "ModelReviewOut": {
-        "description": "Whether a model review can be started now.",
-        "properties": {
-          "available": {
-            "title": "Available",
-            "type": "boolean"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "models": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Models",
-            "type": "array"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "remote_models": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Remote Models",
-            "type": "array"
-          }
-        },
-        "required": [
-          "available",
-          "reason",
-          "model",
-          "models",
-          "remote_models"
-        ],
-        "title": "ModelReviewOut",
-        "type": "object"
-      },
-      "ModelRunIn": {
-        "additionalProperties": false,
-        "properties": {
-          "model": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          }
-        },
-        "title": "ModelRunIn",
-        "type": "object"
-      },
       "NoticeOutcome": {
         "description": "How a proposal ended, as its chat notice (an ``action_result``\nmessage) says it.",
         "enum": [
@@ -7229,7 +7374,7 @@
         "type": "object"
       },
       "ProjectPatch": {
-        "description": "Only the fields present in the body change. ``\"kb_path\": null``\nclears the path; leaving ``kb_path`` out keeps it. The same goes for\n``stale_after_seconds`` (``null`` goes back to the server default) and\nfor ``review_guidelines`` (``null`` goes back to Beacon's built-in ones).",
+        "description": "Only the fields present in the body change. ``\"kb_path\": null``\nclears the path; leaving ``kb_path`` out keeps it. The same goes for\n``stale_after_seconds`` (``null`` goes back to the server default) and\nfor ``review_guidelines`` (``null``: a reviewer is told nothing more).",
         "properties": {
           "kb_path": {
             "anyOf": [
@@ -7779,33 +7924,54 @@
         "title": "PullReviewOut",
         "type": "object"
       },
-      "PullRunOut": {
-        "description": "The newest model run.",
+      "PullReviewedOut": {
+        "description": "The newest reviews by Beacon's reviewers, over one diff.",
         "properties": {
-          "comment_count": {
-            "title": "Comment Count",
+          "failed_runs": {
+            "title": "Failed Runs",
             "type": "integer"
           },
-          "status": {
-            "$ref": "#/components/schemas/RunState"
+          "high": {
+            "title": "High",
+            "type": "integer"
           },
-          "verdict": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Verdict"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "open_runs": {
+            "title": "Open Runs",
+            "type": "integer"
+          },
+          "outdated": {
+            "title": "Outdated",
+            "type": "boolean"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "reviewing",
+              "waiting",
+              "done",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
           }
         },
         "required": [
-          "status",
-          "verdict",
-          "comment_count"
+          "state",
+          "runs",
+          "open_runs",
+          "failed_runs",
+          "outdated",
+          "open",
+          "high"
         ],
-        "title": "PullRunOut",
+        "title": "PullReviewedOut",
         "type": "object"
       },
       "PullSummary": {
@@ -7903,10 +8069,10 @@
               }
             ]
           },
-          "run": {
+          "reviewed": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PullRunOut"
+                "$ref": "#/components/schemas/PullReviewedOut"
               },
               {
                 "type": "null"
@@ -8226,6 +8392,90 @@
         "title": "ResolveIn",
         "type": "object"
       },
+      "ResultIn": {
+        "additionalProperties": false,
+        "description": "Exactly one of ``findings`` and ``error`` is null.",
+        "properties": {
+          "blocked_calls": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Blocked Calls",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FindingIn"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findings"
+          },
+          "seconds": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seconds",
+            "type": "integer"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TokensIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tool_calls": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Tool Calls",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "findings",
+          "error",
+          "seconds",
+          "cost_usd",
+          "tokens",
+          "tool_calls",
+          "blocked_calls"
+        ],
+        "title": "ResultIn",
+        "type": "object"
+      },
       "ReviewEvent": {
         "description": "What a submitted review says (GitHub's own names).",
         "enum": [
@@ -8285,6 +8535,14 @@
         ],
         "title": "ReviewItemOut",
         "type": "object"
+      },
+      "ReviewKind": {
+        "enum": [
+          "single",
+          "full"
+        ],
+        "title": "ReviewKind",
+        "type": "string"
       },
       "ReviewOut": {
         "properties": {
@@ -8381,6 +8639,16 @@
       },
       "ReviewPageOut": {
         "properties": {
+          "brief": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BriefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "comments": {
             "items": {
               "$ref": "#/components/schemas/CommentOut"
@@ -8410,11 +8678,19 @@
             "title": "Files Cut",
             "type": "boolean"
           },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingOut"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "findings_outdated": {
+            "title": "Findings Outdated",
+            "type": "boolean"
+          },
           "merge": {
             "$ref": "#/components/schemas/MergeOut"
-          },
-          "model_review": {
-            "$ref": "#/components/schemas/ModelReviewOut"
           },
           "pr": {
             "$ref": "#/components/schemas/PullOut"
@@ -8432,16 +8708,22 @@
             },
             "title": "Runs",
             "type": "array"
+          },
+          "start": {
+            "$ref": "#/components/schemas/StartOut"
           }
         },
         "required": [
-          "pr",
-          "files",
-          "files_cut",
           "comments",
           "reviews",
           "runs",
-          "model_review",
+          "findings",
+          "findings_outdated",
+          "brief",
+          "start",
+          "pr",
+          "files",
+          "files_cut",
           "merge",
           "consult_session_id"
         ],
@@ -8556,22 +8838,40 @@
         "title": "RoleUpdate",
         "type": "object"
       },
-      "RunOut": {
+      "Rule": {
+        "description": "A rule of the repository, quoted.",
         "properties": {
-          "comment_count": {
-            "title": "Comment Count",
-            "type": "integer"
-          },
-          "commit_sha": {
-            "title": "Commit Sha",
+          "file": {
+            "title": "File",
             "type": "string"
           },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
+          "quote": {
+            "title": "Quote",
             "type": "string"
-          },
-          "current_path": {
+          }
+        },
+        "required": [
+          "file",
+          "quote"
+        ],
+        "title": "Rule",
+        "type": "object"
+      },
+      "RunBrief": {
+        "description": "What a run has of the brief of its commit.",
+        "enum": [
+          "without",
+          "waiting",
+          "with",
+          "missing"
+        ],
+        "title": "RunBrief",
+        "type": "string"
+      },
+      "RunOut": {
+        "description": "One reviewer over one commit, on one of the operator's machines.",
+        "properties": {
+          "base_branch": {
             "anyOf": [
               {
                 "type": "string"
@@ -8580,7 +8880,48 @@
                 "type": "null"
               }
             ],
-            "title": "Current Path"
+            "title": "Base Branch"
+          },
+          "blocked_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Calls"
+          },
+          "brief": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commit_sha": {
+            "title": "Commit Sha",
+            "type": "string"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
           "error": {
             "anyOf": [
@@ -8605,25 +8946,40 @@
             ],
             "title": "Finished At"
           },
+          "machine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machine"
+          },
           "model": {
             "title": "Model",
             "type": "string"
           },
-          "repeat_count": {
-            "title": "Repeat Count",
-            "type": "integer"
+          "replaced": {
+            "default": false,
+            "title": "Replaced",
+            "type": "boolean"
           },
           "run_id": {
             "title": "Run Id",
             "type": "string"
           },
-          "skipped": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/SkippedFile"
-            },
-            "title": "Skipped",
-            "type": "array"
+          "seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds"
           },
           "started_at": {
             "anyOf": [
@@ -8640,22 +8996,21 @@
           "status": {
             "$ref": "#/components/schemas/RunState"
           },
-          "summary": {
+          "tokens": {
             "anyOf": [
               {
-                "type": "string"
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Summary"
+            "title": "Tokens"
           },
-          "units_done": {
-            "title": "Units Done",
-            "type": "integer"
-          },
-          "units_total": {
+          "tool_calls": {
             "anyOf": [
               {
                 "type": "integer"
@@ -8664,36 +9019,33 @@
                 "type": "null"
               }
             ],
-            "title": "Units Total"
+            "title": "Tool Calls"
           },
-          "unverified_count": {
-            "title": "Unverified Count",
-            "type": "integer"
-          },
-          "verdict": {
+          "waits_for": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Verdict"
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Waits For"
           }
         },
         "required": [
           "run_id",
           "commit_sha",
+          "base_branch",
           "model",
+          "brief",
           "status",
-          "summary",
-          "verdict",
           "error",
-          "comment_count",
-          "units_total",
-          "units_done",
-          "unverified_count",
-          "repeat_count",
+          "seconds",
+          "cost_usd",
+          "tokens",
+          "tool_calls",
+          "blocked_calls",
           "created_at",
           "started_at",
           "finished_at"
@@ -8702,7 +9054,7 @@
         "type": "object"
       },
       "RunState": {
-        "description": "How the API reports a run: its stored ``RunStatus``, or ``superseded``\nfor a done run that read an older commit than the pull request's head\n(its drafts are outdated). Computed when shown, never stored.",
+        "description": "How the API reports a run: its stored ``RunStatus``, or ``superseded``\nfor a done run over other changes than the pull request's present ones.\nComputed when shown, never stored.",
         "enum": [
           "queued",
           "running",
@@ -9460,6 +9812,16 @@
         "title": "SessionsOut",
         "type": "object"
       },
+      "Severity": {
+        "description": "How bad a finding is, in the reviewer's words (docs/github.md).",
+        "enum": [
+          "high",
+          "medium",
+          "low"
+        ],
+        "title": "Severity",
+        "type": "string"
+      },
       "SharedPageOut": {
         "properties": {
           "chars": {
@@ -9528,29 +9890,6 @@
           "embedded"
         ],
         "title": "SharedPageOut",
-        "type": "object"
-      },
-      "SkippedFile": {
-        "properties": {
-          "path": {
-            "title": "Path",
-            "type": "string"
-          },
-          "reason": {
-            "enum": [
-              "no_diff",
-              "secret",
-              "too_large_for_model"
-            ],
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "path",
-          "reason"
-        ],
-        "title": "SkippedFile",
         "type": "object"
       },
       "Source": {
@@ -9943,6 +10282,57 @@
         "title": "SpecStatus",
         "type": "string"
       },
+      "StartIn": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ReviewKind"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "StartIn",
+        "type": "object"
+      },
+      "StartOut": {
+        "description": "Whether a review can be started now.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "waits_for": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waits For"
+          }
+        },
+        "required": [
+          "available",
+          "reason",
+          "waits_for"
+        ],
+        "title": "StartOut",
+        "type": "object"
+      },
       "StartSessionIn": {
         "additionalProperties": false,
         "description": "What the panel may ask for. The folder is not here: it is always the\none the machine reported for the project.",
@@ -10102,6 +10492,15 @@
           },
           "event": {
             "$ref": "#/components/schemas/ReviewEvent"
+          },
+          "finding_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Finding Ids",
+            "type": "array"
           },
           "head_sha": {
             "maxLength": 64,
@@ -11316,6 +11715,39 @@
         "title": "TmuxCapture",
         "type": "object"
       },
+      "TokensIn": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_read": {
+            "minimum": 0.0,
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "cache_write": {
+            "minimum": 0.0,
+            "title": "Cache Write",
+            "type": "integer"
+          },
+          "input": {
+            "minimum": 0.0,
+            "title": "Input",
+            "type": "integer"
+          },
+          "output": {
+            "minimum": 0.0,
+            "title": "Output",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "cache_read",
+          "cache_write"
+        ],
+        "title": "TokensIn",
+        "type": "object"
+      },
       "TranscriptTurn": {
         "properties": {
           "role": {
@@ -11592,16 +12024,6 @@
         "title": "ValidationError",
         "type": "object"
       },
-      "Verdict": {
-        "description": "What the review model says about merging the pull request.",
-        "enum": [
-          "merge",
-          "changes",
-          "unclear"
-        ],
-        "title": "Verdict",
-        "type": "string"
-      },
       "WaitingReplies": {
         "additionalProperties": false,
         "properties": {
@@ -11711,6 +12133,120 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/agent/reviews/{run_id}/bundle": {
+      "get": {
+        "description": "The run's bundle, a gzip'd tar. 404 for a run that was not sent to this\nmachine, 409 for one that is not running (any more), 502 while GitHub does\nnot answer.",
+        "operationId": "get_bundle_api_agent_reviews__run_id__bundle_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Bundle",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/agent/reviews/{run_id}/result": {
+      "post": {
+        "description": "What came of the run. The same report again is taken again (204); 404\nand 409 as for the bundle.",
+        "operationId": "post_result_api_agent_reviews__run_id__result_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResultIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Result",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/ai/status": {
       "get": {
         "description": "``fresh=true`` asks the endpoints again instead of taking the cached\nanswer (the panel's \"Check again\"), unless the last check is under 2 s old.",
@@ -16792,7 +17328,7 @@
     },
     "/api/pulls": {
       "get": {
-        "description": "The pull requests of every repository the GitHub App sees, newest\nupdate first, each with its newest submitted review and model run.\n``no_project`` keeps the ones of repositories no project owns.",
+        "description": "The pull requests of every repository the GitHub App sees, newest\nupdate first, each with your newest review and how Beacon's stand.\n``no_project`` keeps the ones of repositories no project owns.",
         "operationId": "list_pulls_api_pulls_get",
         "parameters": [
           {
@@ -16881,7 +17417,7 @@
     },
     "/api/pulls/{pull_id}/review": {
       "get": {
-        "description": "The pull request's files, read live from GitHub, with Beacon's drafts,\nsubmitted reviews and model runs. 409 when GitHub is off; 502 when GitHub\nfails.",
+        "description": "The pull request's files, read live from GitHub, with Beacon's drafts,\nsubmitted reviews, runs and findings. 409 when GitHub is off; 502 when\nGitHub fails.",
         "operationId": "get_review_api_pulls__pull_id__review_get",
         "parameters": [
           {
@@ -16924,7 +17460,7 @@
     },
     "/api/pulls/{pull_id}/review/activity": {
       "get": {
-        "description": "The comments, submitted reviews and model runs, from\nBeacon's database only: cheap enough to poll while a run is open (the\npage reads GitHub on every view). A comment is ``outdated`` against the\nhead commit Beacon last saw; the page's view refreshes it. 404 for an\nunknown pull request.",
+        "description": "The comments, submitted reviews, runs and findings, from Beacon's\ndatabase only: cheap enough to poll while a review is open (the page reads\nGitHub on every view). A comment is ``outdated`` against the head commit\nBeacon last saw; the page's view refreshes it. 404 for an unknown pull\nrequest.",
         "operationId": "get_activity_api_pulls__pull_id__review_activity_get",
         "parameters": [
           {
@@ -17176,6 +17712,120 @@
         ]
       }
     },
+    "/api/pulls/{pull_id}/review/findings/{finding_id}/dismiss": {
+      "post": {
+        "description": "Say that a finding does not hold, or is accepted. 422 for a high one\nwithout a reason.",
+        "operationId": "dismiss_finding_api_pulls__pull_id__review_findings__finding_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pull_id",
+            "required": true,
+            "schema": {
+              "title": "Pull Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Finding",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/pulls/{pull_id}/review/findings/{finding_id}/reopen": {
+      "post": {
+        "description": "Take a dismissal back.",
+        "operationId": "reopen_finding_api_pulls__pull_id__review_findings__finding_id__reopen_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pull_id",
+            "required": true,
+            "schema": {
+              "title": "Pull Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reopen Finding",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
     "/api/pulls/{pull_id}/review/merge": {
       "post": {
         "description": "Merge the pull request the operator approved in Beacon; its task, if\nit has one, goes to done. 409 when the pull request is not open, its head\nor base branch is not the one the page showed, the newest review does not\napprove it, or its task is not in review; 502 when GitHub refuses (a conflict, branch\nprotection, a push in the last moment).",
@@ -17222,10 +17872,10 @@
         ]
       }
     },
-    "/api/pulls/{pull_id}/review/model-run": {
+    "/api/pulls/{pull_id}/review/runs": {
       "post": {
-        "description": "Queue a model review of the pull request: the review model drafts\ncomments, the operator decides what to submit. 409 when the review model\nor GitHub is off, the pull request is merged, or a run is already open;\n422 for a model the review endpoint does not offer.",
-        "operationId": "start_model_run_api_pulls__pull_id__review_model_run_post",
+        "description": "Start a review of the pull request's head on one of the operator's\nmachines. It waits while none is connected or none has room. 409 when\nGitHub or the agents are off, the pull request is merged, or a review of it\nis open.",
+        "operationId": "start_review_api_pulls__pull_id__review_runs_post",
         "parameters": [
           {
             "in": "path",
@@ -17241,25 +17891,22 @@
           "content": {
             "application/json": {
               "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/ModelRunIn"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
+                "$ref": "#/components/schemas/StartIn"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
-          "201": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunOut"
+                  "items": {
+                    "$ref": "#/components/schemas/RunOut"
+                  },
+                  "title": "Response Start Review Api Pulls  Pull Id  Review Runs Post",
+                  "type": "array"
                 }
               }
             },
@@ -17276,7 +17923,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Start Model Run",
+        "summary": "Start Review",
         "tags": [
           "reviews"
         ]
@@ -17284,7 +17931,7 @@
     },
     "/api/pulls/{pull_id}/review/submit": {
       "post": {
-        "description": "Post the drafts of the head commit the page showed as one GitHub review.\nA refusal is stored (state failed, the drafts stay) and answered 502\nwith GitHub's reason; 409 while another submit of this one is in flight, and\nwhen the head commit or the base branch is another one by now (nothing is\nsent).",
+        "description": "Post the drafts of the head commit the page showed as one GitHub review.\nA refusal is stored (state failed, the drafts stay) and answered 502\nwith GitHub's reason; 409 while another submit of this one is in flight,\nwhen the head commit or the base branch is another one by now, and for an\napproval while a review has a high finding open (nothing is sent).",
         "operationId": "submit_review_api_pulls__pull_id__review_submit_post",
         "parameters": [
           {

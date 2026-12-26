@@ -12,7 +12,17 @@ from beacon.config import Settings
 from tests.board_helpers import add_project, fetch
 from tests.conftest import enroll_machine
 from tests.fakes.github_server import FakeGitHub, make_key_pair
-from tests.review_helpers import HEAD, PULL, TASK, add_pull, add_task, github_on, panel
+from tests.review_helpers import (
+    HEAD,
+    PULL,
+    TASK,
+    add_finding,
+    add_pull,
+    add_run,
+    add_task,
+    github_on,
+    panel,
+)
 
 NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 OLD_HEAD = "0" * 40
@@ -47,26 +57,13 @@ def ids(body: dict[str, Any]) -> list[str]:
     return [pull["pull_id"] for pull in body["pulls"]]
 
 
-def add_run(settings: Settings, run_id: str, *, sha: str = HEAD, **fields: Any) -> None:
-    row = {"status": "done", "verdict": None, "comments": 0, "at": NOW, **fields}
-    fetch(
-        settings,
-        "INSERT INTO review_runs (run_id, pull_id, commit_sha, model, status, verdict, "
-        "comment_count, created_at) VALUES (:id, :pull, :sha, 'm', :status, :verdict, :comments, "
-        ":at) RETURNING 1",
-        id=run_id,
-        pull=PULL,
-        sha=sha,
-        **row,
-    )
-
-
 def add_review(settings: Settings, review_id: str, *, sha: str = HEAD, **fields: Any) -> None:
     row = {"event": "APPROVE", "state": "submitted", "at": NOW, **fields}
     fetch(
         settings,
-        "INSERT INTO code_reviews (review_id, pull_id, commit_sha, event, state, actor_kind, "
-        "actor_id, created_at) VALUES (:id, :pull, :sha, :event, :state, 'human', 'owner', :at) "
+        "INSERT INTO code_reviews (review_id, pull_id, commit_sha, base_branch, event, state, "
+        "actor_kind, actor_id, created_at) "
+        "VALUES (:id, :pull, :sha, 'main', :event, :state, 'human', 'owner', :at) "
         "RETURNING 1",
         id=review_id,
         pull=PULL,
@@ -96,34 +93,114 @@ def test_the_list_is_newest_update_first_and_filtered(client: TestClient, gh: Se
     ]
 
 
-def test_a_pull_request_carries_its_newest_review_and_model_run(
-    client: TestClient, gh: Settings
-) -> None:
+def test_a_pull_request_carries_your_newest_review(client: TestClient, gh: Settings) -> None:
     add_task(gh)
     (bare,) = pulls(client)["pulls"]
-    assert (bare["task_id"], bare["review"], bare["run"]) == (TASK, None, None)
+    assert (bare["task_id"], bare["review"], bare["reviewed"]) == (TASK, None, None)
 
-    add_run(gh, "r1", verdict="merge", at=NOW - timedelta(hours=1))
-    add_run(gh, "r2", verdict="changes", comments=3)
     add_review(gh, "v1", event="REQUEST_CHANGES", at=NOW - timedelta(hours=1))
     add_review(gh, "v2")
     # GitHub never took this one: it says nothing about the pull request.
     add_review(gh, "v3", event="COMMENT", state="failed", at=NOW + timedelta(hours=1))
     (listed,) = pulls(client)["pulls"]
-
-    assert listed["run"] == {"status": "done", "verdict": "changes", "comment_count": 3}
     assert (listed["review"]["event"], listed["review"]["outdated"]) == ("APPROVE", False)
 
+    # What it approved went into another branch.
+    fetch(gh, "UPDATE pull_requests SET base_branch = 'release' RETURNING 1")
+    assert pulls(client)["pulls"][0]["review"]["outdated"] is True
 
-def test_a_review_and_a_run_of_an_older_commit_say_so(client: TestClient, gh: Settings) -> None:
+    fetch(gh, "UPDATE pull_requests SET base_branch = 'main' RETURNING 1")
+    add_pull(gh, "other", number=2, repo="github.com/acme/other")
+    add_review(gh, "v4", sha=OLD_HEAD, at=NOW + timedelta(hours=2))
+    by_id = {p["pull_id"]: p["review"] for p in pulls(client)["pulls"]}
+    assert (by_id[PULL]["outdated"], by_id["other"]) == (True, None)
+
+
+def test_a_pull_request_says_how_its_newest_reviews_stand(client: TestClient, gh: Settings) -> None:
+    def stands() -> dict[str, Any]:
+        (listed,) = pulls(client)["pulls"]
+        return dict(listed["reviewed"])
+
     add_pull(gh)
-    add_run(gh, "r1", sha=OLD_HEAD, verdict="merge")
-    add_review(gh, "v1", sha=OLD_HEAD)
+    # What read file by file left no findings behind: it says nothing.
+    add_run(gh, "old", brief=None, created_at=NOW)
+    assert pulls(client)["pulls"][0]["reviewed"] is None
+
+    add_run(gh, "r0", commit_sha=OLD_HEAD, created_at=NOW)
+    add_finding(gh, "f0", "r0")
+    counts = {"runs": 1, "open_runs": 0, "failed_runs": 0}
+    assert stands() == {"state": "done", "outdated": True, "open": 1, "high": 1, **counts}
+
+    # One commit's runs are taken together, the newest commit's only.
+    add_run(gh, "r1", status="failed", created_at=NOW + timedelta(hours=1))
+    assert stands() == {
+        "state": "failed",
+        "outdated": False,
+        "open": 0,
+        "high": 0,
+        **counts,
+        "failed_runs": 1,
+    }
+    add_run(gh, "r2", created_at=NOW + timedelta(hours=1))
+    add_finding(gh, "f1", "r2", severity="low")
+    add_finding(gh, "f2", "r2", severity="medium")
+    add_finding(gh, "f3", "r2", state="dismissed", reason="no")
+    assert stands() == {
+        "state": "done",
+        "outdated": False,
+        "open": 2,
+        "high": 0,
+        # The other one is not forgotten: these are not all the findings there are.
+        **{"runs": 2, "open_runs": 0, "failed_runs": 1},
+    }
+    add_run(gh, "r3", status="queued", created_at=NOW + timedelta(hours=1))
+    assert (stands()["state"], stands()["open_runs"]) == ("waiting", 1)
+    add_run(gh, "r4", status="queued", brief="waiting", created_at=NOW + timedelta(hours=1))
+    assert (stands()["state"], stands()["open_runs"], stands()["runs"]) == ("reviewing", 2, 4)
+
+
+def test_a_failed_review_counts_until_the_same_reviewer_finishes_one(
+    client: TestClient, gh: Settings
+) -> None:
+    def failed() -> tuple[int, int]:
+        """As the list counts them, which the page must agree with."""
+        listed = pulls(client)["pulls"][0]["reviewed"]
+        runs = client.get(f"/api/pulls/{PULL}/review/activity").json()["runs"]
+        present = [r for r in runs if not r["replaced"] and r["base_branch"] == "main"]
+        counted = (listed["failed_runs"], listed["runs"])
+        assert counted == (sum(r["status"] == "failed" for r in present), len(present))
+        return counted
+
+    add_pull(gh)
+    # The first reviewer's brief could not be written; it is still the one that gets it.
+    add_run(gh, "first", model="a/m", brief="missing", status="failed", created_at=NOW)
+    add_run(gh, "second", model="a/m", brief="without", created_at=NOW)
+    add_run(gh, "third", model="b/m", brief="without", created_at=NOW)
+    assert failed() == (1, 3)
+
+    later = NOW + timedelta(hours=1)
+    add_run(gh, "other", model="a/m", brief="without", created_at=later)
+    add_run(gh, "model", model="b/m", brief="with", created_at=later)
+    add_run(gh, "base", model="a/m", brief="with", base_branch="release", created_at=later)
+    add_run(gh, "again", model="a/m", brief="with", status="failed", created_at=later)
+    assert failed() == (2, 6)
+
+    add_run(gh, "good", model="a/m", brief="with", created_at=later + timedelta(hours=1))
+    assert failed() == (0, 5)
+
+
+def test_the_present_changes_reviews_come_before_newer_ones_of_others(
+    client: TestClient, gh: Settings
+) -> None:
+    add_pull(gh)
+    add_run(gh, "present", created_at=NOW)
+    add_finding(gh, "f1", "present")
+    # It went to another branch and came back, or a push was taken back.
+    add_run(gh, "elsewhere", base_branch="release", created_at=NOW + timedelta(hours=1))
+    add_run(gh, "pushed", commit_sha=OLD_HEAD, created_at=NOW + timedelta(hours=2))
 
     (listed,) = pulls(client)["pulls"]
-
-    assert listed["run"]["status"] == "superseded"
-    assert listed["review"]["outdated"] is True
+    assert (listed["reviewed"]["outdated"], listed["reviewed"]["high"]) == (False, 1)
 
 
 def test_the_repositories_that_cannot_be_read_are_named(client: TestClient, gh: Settings) -> None:

@@ -185,7 +185,7 @@ export function EditProjectModal({ project, onClose }: { project: Project; onClo
             onChange={setGuidelines}
             maxLength={20000}
             rows={phone ? 7 : 9}
-            foot="What the review model checks a pull request against. Empty uses the built-in guidelines."
+            foot="What a reviewer of its pull requests is told on top of Beacon's own instructions."
           />
         </div>
       </FullscreenModal>

@@ -24,7 +24,8 @@ stays ``sent`` and goes out again on the agent's next connect.
 
 ``wait_result()`` lets a caller (the CLI) wait for the outcome by polling
 the row. An action the chat queued (``proposal_id``) ends its proposal when
-it becomes final, in the same transaction (``executor.finish_agent_action``).
+it becomes final, in the same transaction (``executor.finish_agent_action``);
+so does the start of a task's session, and a code review the machine did not take.
 """
 
 import asyncio
@@ -51,6 +52,7 @@ from beacon.domain.agents import OPEN_STATES, TERMINAL_STATES, AgentActionKind, 
 from beacon.errors import Conflict, Invalid, NotFound, validation_summary
 from beacon.models import AgentAction, Machine
 from beacon.realtime.bus import notify
+from beacon.reviews import run_rows
 
 log = logging.getLogger(__name__)
 
@@ -355,6 +357,7 @@ async def apply_result(
         await _announce(db, row)
         await executor.finish_agent_action(db, row, machine_principal(conn))
         await task_starts.on_action_final(db, row)
+        await run_rows.on_action_final(db, row)
         await db.commit()
 
 
@@ -423,6 +426,7 @@ async def _expire(
     await _announce(db, row)
     await executor.finish_agent_action(db, row, SYSTEM)
     await task_starts.on_action_final(db, row)
+    await run_rows.on_action_final(db, row)
 
 
 async def expire_due(db: AsyncSession, now: datetime) -> int:

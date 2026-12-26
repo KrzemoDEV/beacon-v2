@@ -254,13 +254,17 @@ def _no_web_search(value: str) -> str:
     return value
 
 
+# The one rule for a review's model, for the action and for Beacon's settings.
+ReviewModel = Annotated[str, Field(pattern=REVIEW_MODEL), AfterValidator(_no_web_search)]
+
+
 class ReviewPullParams(Model):
     """A code review. The agent fetches the run's bundle (prompt, schema, snapshot) from the
     Beacon it is configured for and decides itself how OMP runs: no path, prompt or flag is
     ever sent along."""
 
     run_id: Uuid
-    model: Annotated[str, Field(pattern=REVIEW_MODEL), AfterValidator(_no_web_search)]
+    model: ReviewModel
     max_minutes: Annotated[StrictInt, Field(ge=1, le=60)] = 30
 
 

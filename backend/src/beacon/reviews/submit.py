@@ -1,11 +1,13 @@
 """Submitting the operator's drafts to GitHub as one review.
 
 **One review, the operator's words.** Every draft on the pull request's
-current head commit goes, as one GitHub review. The operator's text goes as
-written; a comment the review model drafted has its @mentions and
-#references made inert, since the model read untrusted text (the diff). A
-refused review is stored as ``failed`` with GitHub's reason, and its drafts
-stay drafts.
+current head commit goes, as one GitHub review, as it was written. A request
+for changes takes the findings the operator left ticked along
+(``findings.py``). A refused review is stored as ``failed`` with GitHub's
+reason, and its drafts stay drafts.
+
+**No approval over an open high finding** of a finished review of that diff: it is
+fixed, or dismissed with a reason.
 
 **Of the diff the operator saw.** The request names the head commit and the base
 branch the page showed. When the author pushed since, or sent the pull request to
@@ -32,9 +34,9 @@ blocks the pull request for good.
 
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Final
+from typing import Annotated, Final, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,9 +46,9 @@ from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.reviews import (
-    CommentAuthor,
     CommentSide,
     CommentState,
+    Diff,
     PrState,
     ReviewEvent,
     ReviewState,
@@ -56,13 +58,14 @@ from beacon.github import pulls
 from beacon.github.client import (
     GitHubClient,
     GitHubError,
+    PrFile,
     PullRequest,
     ReviewCommentIn,
     SubmittedReview,
 )
-from beacon.github.sync import neutralise
 from beacon.ids import new_id
-from beacon.models import CodeReview, ReviewComment
+from beacon.models import CodeReview, ReviewComment, ReviewFinding
+from beacon.reviews import findings, run_rows
 from beacon.reviews.service import (
     PULL_MERGED,
     BaseBranch,
@@ -73,6 +76,7 @@ from beacon.reviews.service import (
     check_shown,
     pr_ref,
     read_pull,
+    read_with_files,
     refresh,
 )
 
@@ -82,6 +86,10 @@ PENDING_STALE_AFTER: Final = timedelta(minutes=10)
 STALE_PENDING_ERROR: Final = (
     "the submit stopped before GitHub's answer was recorded; check the pull request on "
     "GitHub before submitting again"
+)
+OPEN_FINDINGS: Final = (
+    "a finished review of these changes has a high finding still open: "
+    "dismiss it with a reason, or request changes"
 )
 SUBMIT_IN_FLIGHT: Final = "a review of this pull request is being submitted; wait for it to finish"
 
@@ -96,6 +104,14 @@ class SubmitIn(BaseModel):
     base_branch: BaseBranch
     # The review's own text, sent as written. An approval needs none.
     body: CommentBody | None = None
+    # The open findings that go with a request for changes.
+    finding_ids: Annotated[list[str], Field(max_length=findings.MAX_LISTED)] = []
+
+    @model_validator(mode="after")
+    def _findings_ask_for_changes(self) -> Self:
+        if self.finding_ids and self.event is not ReviewEvent.REQUEST_CHANGES:
+            raise ValueError("findings are sent with a request for changes only")
+        return self
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,9 +119,13 @@ class _Claim:
     """A pending review and what goes to GitHub with it."""
 
     review_id: str
+    # The operator's text, and the findings GitHub takes no comment for.
+    body: str | None
     comments: list[ReviewCommentIn]
     # The drafts sent: they become ``submitted`` when GitHub takes the review.
     draft_ids: list[str]
+    # The findings sent: they remember the review, and stay open.
+    finding_ids: list[str]
 
 
 async def submit(
@@ -127,24 +147,30 @@ async def submit(
     Raises:
         Unprocessable: a comment or a request for changes with nothing to say.
         Conflict: another submit of this one is in flight, the pull request is
-            merged or not what the request says was shown (nothing is sent);
-            or as ``page``.
+            merged or not what the request says was shown, an approval meets an
+            open high finding, or a finding to send is not open (nothing is
+            sent); or as ``page``.
         NotFound, BadGateway: as ``page`` (reading the pull request).
     """
     check_human(actor)
     ref = await pr_ref(db, settings, pull_id)
-    pull = await read_pull(client, ref)
+    files: list[PrFile] = []
+    if request.finding_ids:
+        # Which of them sit on a line of the diff.
+        pull, files = await read_with_files(client, ref)
+    else:
+        pull = await read_pull(client, ref)
     if pull.state is PrState.MERGED:
         raise Conflict(PULL_MERGED, code="pull_request_merged")
     check_shown(pull, request.head_sha, request.base_branch)
-    claim = await _claim(db, actor, ref, pull, request)
+    claim = await _claim(db, actor, ref, pull, request, files)
     try:
         outcome: SubmittedReview | GitHubError = await client.submit_review(
             ref.repo,
             ref.number,
             commit_sha=pull.head_sha,
             event=request.event,
-            body=request.body,
+            body=claim.body,
             comments=claim.comments,
         )
     except GitHubError as exc:
@@ -153,25 +179,38 @@ async def submit(
 
 
 async def _claim(
-    db: AsyncSession, actor: Principal, ref: PrRef, pull: PullRequest, request: SubmitIn
+    db: AsyncSession,
+    actor: Principal,
+    ref: PrRef,
+    pull: PullRequest,
+    request: SubmitIn,
+    files: list[PrFile],
 ) -> _Claim:
     """Store the review as ``pending`` and commit (step 1).
 
     Raises:
         Unprocessable: nothing to say (see ``submit``).
-        Conflict: another review of the pull request is pending.
+        Conflict: another review of the pull request is pending, or the
+            findings do not allow this one.
     """
     await _fail_stale_pending(db, ref.pull_id)
+    shown = Diff(pull.head_sha, pull.base_ref)
+    if request.event is ReviewEvent.APPROVE and await run_rows.open_high(db, ref.pull_id, shown):
+        raise Conflict(OPEN_FINDINGS, code="open_findings")
     drafts = await _current_drafts(db, ref, pull.head_sha)
-    if request.event is not ReviewEvent.APPROVE and request.body is None and not drafts:
+    found = await findings.to_send(db, ref.pull_id, shown, request.finding_ids)
+    if request.event is not ReviewEvent.APPROVE and not (request.body or drafts or found):
         raise Unprocessable(
-            "a comment or a request for changes needs a text or at least one draft "
-            "on the pull request's current commit"
+            "a comment or a request for changes needs a text, a finding or at least one "
+            "draft on the pull request's current commit"
         )
+    body, comments = findings.as_review(found, files, request.body)
     claim = _Claim(
         review_id=new_id(),
-        comments=[_outgoing(c) for c in drafts],
+        body=body,
+        comments=[*(_outgoing(c) for c in drafts), *comments],
         draft_ids=[c.comment_id for c in drafts],
+        finding_ids=[f.finding_id for f in found],
     )
     db.add(
         CodeReview(
@@ -226,13 +265,8 @@ async def _current_drafts(db: AsyncSession, ref: PrRef, head_sha: str) -> list[R
 
 
 def _outgoing(comment: ReviewComment) -> ReviewCommentIn:
-    # The model read the diff, which is untrusted: its text must not
-    # notify anyone or link an issue on GitHub.
-    body = comment.body
-    if comment.author_kind == CommentAuthor.MODEL.value:
-        body = neutralise(body)
     return ReviewCommentIn(
-        path=comment.path, line=comment.line, side=CommentSide(comment.side), body=body
+        path=comment.path, line=comment.line, side=CommentSide(comment.side), body=comment.body
     )
 
 
@@ -263,7 +297,7 @@ async def _record(
         review.github_url = outcome.url
         review.error = None
         review.submitted_at = utcnow()
-        await _mark_submitted(db, review, claim.draft_ids)
+        await _mark_submitted(db, review, claim)
     else:
         review.state = ReviewState.FAILED.value
         review.error = outcome.message
@@ -287,16 +321,21 @@ async def _record(
     return review
 
 
-async def _mark_submitted(db: AsyncSession, review: CodeReview, draft_ids: list[str]) -> None:
+async def _mark_submitted(db: AsyncSession, review: CodeReview, claim: _Claim) -> None:
     # Every comment GitHub took, even one edited or discarded while the
     # review was on its way: it is on GitHub now.
     await db.execute(
         update(ReviewComment)
-        .where(ReviewComment.comment_id.in_(draft_ids))
+        .where(ReviewComment.comment_id.in_(claim.draft_ids))
         .values(
             state=CommentState.SUBMITTED.value,
             review_id=review.review_id,
             submitted_at=review.submitted_at,
             updated_at=review.submitted_at,
         )
+    )
+    await db.execute(
+        update(ReviewFinding)
+        .where(ReviewFinding.finding_id.in_(claim.finding_ids))
+        .values(review_id=review.review_id)
     )

@@ -29,12 +29,12 @@ from tests.fakes.github_server import MERGED_AT, FakeFile, FakeGitHub, FakePull,
 from tests.review_helpers import (
     HEAD,
     PULL,
-    REVIEW_MODEL,
     REVIEW_URL,
     SLUG,
     TASK,
     add_assignment,
     add_pull,
+    add_run,
     add_task,
     audit_actions,
     draft,
@@ -43,7 +43,6 @@ from tests.review_helpers import (
     github_on,
     open_pull,
     panel,
-    review_ai_on,
 )
 
 URL = REVIEW_URL
@@ -325,29 +324,12 @@ def test_a_file_without_a_patch_says_why(
 # --- activity: Beacon's own records, without GitHub ----------------------------------
 
 
-def add_run(settings: Settings, run_id: str, status: str, *, progress_ago: timedelta) -> None:
-    fetch(
-        settings,
-        "INSERT INTO review_runs (run_id, pull_id, commit_sha, model, status, "
-        "created_at, started_at) VALUES (:id, :pull, :sha, 'm', :status, "
-        "now() - CAST(:ago AS interval), now() - CAST(:ago AS interval)) RETURNING 1",
-        id=run_id,
-        pull=PULL,
-        sha=HEAD,
-        status=status,
-        ago=progress_ago,
-    )
-
-
 def test_the_activity_is_read_without_a_call_to_github(
     client: TestClient, gh: Settings, fake: FakeGitHub, pull: FakePull
 ) -> None:
     current = draft(client, 11, body="Stays current.")
-    add_run(gh, "r1", "running", progress_ago=timedelta(minutes=1))
-    client.post(
-        f"{URL}/submit",
-        json={**SHOWN, "event": "COMMENT", "body": "Sent."},
-    )
+    add_run(gh, "r1", status="running")
+    client.post(f"{URL}/submit", json={**SHOWN, "event": "COMMENT", "body": "Sent."})
     made_before = len(fake.requests)
 
     response = client.get(f"{URL}/activity")
@@ -355,7 +337,6 @@ def test_the_activity_is_read_without_a_call_to_github(
     assert response.status_code == 200, response.text
     assert len(fake.requests) == made_before
     body = response.json()
-    assert set(body) == {"comments", "reviews", "runs"}
     assert [(c["comment_id"], c["state"]) for c in body["comments"]] == [
         (current["comment_id"], "submitted")
     ]
@@ -382,85 +363,7 @@ def test_the_activity_of_an_unknown_pull_request_is_404(client: TestClient) -> N
     assert client.get("/api/pulls/nope/review/activity").status_code == 404
 
 
-# --- can a model review be started? ----------------------------------------------------
-
-
-@pytest.fixture
-def modelled(gh: Settings, fake: FakeGitHub, pull: FakePull) -> Iterator[TestClient]:
-    """The panel with the review model set up."""
-    on = review_ai_on(gh)
-    add_task(on)
-    with panel(on, fake) as client:
-        yield client
-
-
-def model_review(client: TestClient) -> dict[str, Any]:
-    out: dict[str, Any] = client.get(URL).json()["model_review"]
-    return out
-
-
-AVAILABLE = {
-    "available": True,
-    "reason": None,
-    "model": REVIEW_MODEL,
-    "models": [REVIEW_MODEL],
-    "remote_models": [],
-}
-
-
-def test_a_model_review_is_available_when_nothing_stands_in_the_way(modelled: TestClient) -> None:
-    assert model_review(modelled) == AVAILABLE
-
-
-def test_without_a_review_model_the_page_says_so_with_the_words_of_the_refusal(
-    client: TestClient, gh: Settings
-) -> None:
-    unavailable = model_review(client)
-    refusal = client.post(f"{URL}/model-run")
-
-    assert unavailable["available"] is False
-    assert unavailable["reason"] == refusal.json()["detail"]
-    assert refusal.json()["code"] == "review_model_off"
-
-
-def test_an_open_run_makes_a_model_review_unavailable_unless_it_was_lost(
-    modelled: TestClient, gh: Settings
-) -> None:
-    add_run(gh, "r1", "running", progress_ago=timedelta(minutes=5))
-    page = model_review(modelled)
-    refusal = modelled.post(f"{URL}/model-run")
-
-    assert page["available"] is False
-    assert page["reason"] == refusal.json()["detail"]
-    assert refusal.json()["code"] == "run_open"
-
-    # A run without progress for hours is given up by the next start: available.
-    fetch(gh, "UPDATE review_runs SET started_at = now() - interval '3 hours' RETURNING 1")
-    assert model_review(modelled) == AVAILABLE
-
-
-def test_a_finished_run_does_not_stand_in_the_way(modelled: TestClient, gh: Settings) -> None:
-    add_run(gh, "r1", "done", progress_ago=timedelta(minutes=5))
-
-    assert model_review(modelled)["available"] is True
-
-
 # --- a merged pull request takes no review --------------------------------------------------
-
-
-def test_a_merged_pull_request_takes_no_model_run_and_says_so_before_the_click(
-    modelled: TestClient, gh: Settings, pull: FakePull
-) -> None:
-    pull.merged = True
-    page = model_review(modelled)  # the view also stores the merge
-
-    response = modelled.post(f"{URL}/model-run")
-
-    assert page["available"] is False
-    assert page["reason"] == response.json()["detail"]
-    assert (response.status_code, response.json()["code"]) == (409, "pull_request_merged")
-    assert fetch(gh, "SELECT count(*) FROM review_runs")[0][0] == 0
-    assert fetch(gh, "SELECT count(*) FROM jobs")[0][0] == 0
 
 
 def test_a_merged_pull_request_takes_no_submit_and_nothing_is_sent(
@@ -579,23 +482,6 @@ def test_a_submitted_comment_cannot_be_edited(client: TestClient) -> None:
     response = client.patch(f"{URL}/comments/{created['comment_id']}", json={"body": "later"})
 
     assert response.status_code == 409
-
-
-def test_mentions_in_a_model_draft_are_made_inert(
-    client: TestClient, gh: Settings, fake: FakeGitHub
-) -> None:
-    created = draft(client, body="Ask @alice about #12.")
-    fetch(
-        gh,
-        "UPDATE review_comments SET author_kind = 'reviewer_model' WHERE comment_id = :id "
-        "RETURNING 1",
-        id=created["comment_id"],
-    )
-
-    assert client.post(f"{URL}/submit", json={**SHOWN, "event": "COMMENT"}).status_code == 200
-
-    (sent,) = fake.repo(SLUG).reviews[0]["comments"]
-    assert sent["body"] == "Ask @\u200dalice about #\u200d12."
 
 
 def test_a_push_after_the_page_was_read_stops_the_submit(
@@ -887,7 +773,9 @@ def test_every_route_needs_the_panel_login(client: TestClient) -> None:
         ("DELETE", comment_url, None),
         ("POST", f"{URL}/submit", {**SHOWN, "event": "APPROVE"}),
         ("POST", f"{URL}/consult", {"path": "src/app.py", "question": "x"}),
-        ("POST", f"{URL}/model-run", None),
+        ("POST", f"{URL}/runs", {"kind": "single"}),
+        ("POST", f"{URL}/findings/x/dismiss", {"reason": "x"}),
+        ("POST", f"{URL}/findings/x/reopen", None),
         ("GET", f"{URL}/activity", None),
     ]
 

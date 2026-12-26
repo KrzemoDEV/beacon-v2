@@ -157,8 +157,8 @@ person (the chat, a policy) is refused with 422. The agent's own `allowed_tools`
 ## Code reviews
 
 `review_pull` runs a fresh headless OMP over the files of a pull request. Beacon names a run, a model
-and a time limit, and nothing else: no path, prompt, flag or address. The rest of Beacon's side (the
-two routes below and the runs themselves) is not there yet, so nothing sends this action today.
+and a time limit, and nothing else: no path, prompt, flag or address. When Beacon sends one, and what
+becomes of the findings, is in [`github.md`](github.md#reviews-by-an-agent).
 
 It is off until the machine's owner sets `reviews = true` in the agent's `config.toml`. The agent then
 reports the `review_pull` capability if the OMP at `omp_path` has every option a review needs (it does

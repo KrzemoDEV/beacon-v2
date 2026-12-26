@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import type { ReviewFile, ReviewPage } from "../../api/client";
-import { draftCounts, finishedRun, readableText, safeHttpUrl, skipReason, splitPath, type DraftCount } from "../../reviews";
+import { fileCounts, inDiff, liveFindings, readableText, safeHttpUrl, splitPath, type FileCount } from "../../reviews";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "../icons";
 import { Button, Card, EmptyState, LinkButton, ResponsiveOverlay, Tag } from "../ui";
 import { AskAgent } from "./AskAgent";
 import { DiffView } from "./DiffView";
+import { FindingCard } from "./FindingCard";
 import { LinkIcon } from "./icons";
 import { PathLabel } from "./CommentsTab";
 import type { ReviewParams } from "./useReviewParams";
@@ -25,18 +26,26 @@ export function Stat({ file }: { file: ReviewFile }) {
   );
 }
 
-/** The draft counts of a file: the model's and yours, as words with the numbers. */
-export function Counts({ count }: { count: DraftCount | undefined }) {
-  if (!count || (count.model === 0 && count.mine === 0)) return null;
+/** What waits on a file: the open findings and your drafts, as words with the numbers. */
+function Counts({ count }: { count: FileCount | undefined }) {
+  if (!count) return null;
   return (
     <>
-      {count.model > 0 && <span className="rc-count-chip" data-by="model">{count.model} model</span>}
-      {count.mine > 0 && <span className="rc-count-chip">{count.mine} yours</span>}
+      {count.findings > 0 && (
+        <span className="rc-count-chip" data-by="finding">
+          {count.findings} {count.findings === 1 ? "finding" : "findings"}
+        </span>
+      )}
+      {count.drafts > 0 && (
+        <span className="rc-count-chip">
+          {count.drafts} {count.drafts === 1 ? "draft" : "drafts"}
+        </span>
+      )}
     </>
   );
 }
 
-/** One file of the list: its folder, its name, how it changed and what is drafted on it. */
+/** One file of the list: its folder, its name, how it changed and what waits on it. */
 export function FileItem({
   file,
   count,
@@ -44,7 +53,7 @@ export function FileItem({
   onSelect,
 }: {
   file: ReviewFile;
-  count: DraftCount | undefined;
+  count: FileCount | undefined;
   active: boolean;
   onSelect: () => void;
 }) {
@@ -64,8 +73,8 @@ export function FileItem({
 }
 
 /**
- * Files changed: every changed file, and the selected one's diff with the comments under their lines.
- * A desktop keeps the list beside the diff; a phone shows the chosen file in one row that opens the
+ * Files changed: every changed file, and the selected one's diff with the findings and comments under
+ * their lines. A desktop keeps the list beside the diff; a phone shows the chosen file in one row that opens the
  * list in a sheet, with Previous and Next under it.
  */
 export function FilesTab({
@@ -87,7 +96,7 @@ export function FilesTab({
       </Card>
     );
   }
-  const counts = draftCounts(page.comments);
+  const counts = fileCounts(page);
   const index = Math.max(0, files.findIndex((f) => f.path === params.file));
   const file = files[index];
   const go = (to: number) => params.chooseFile(files[to].path);
@@ -167,8 +176,8 @@ export function FilesTab({
           </h2>
           <nav aria-label="Changed files">{list()}</nav>
           <p className="rc-legend">
-            <span data-by="model">line with a model draft</span>
-            <span data-by="you">line with your draft</span>
+            <span data-by="finding">line with a finding</span>
+            <span data-by="you">line with your comment</span>
           </p>
         </Card>
       )}
@@ -196,6 +205,7 @@ function FilePane({
   pager: ReactNode;
 }) {
   const link = safeHttpUrl(page.pr.url);
+  const elsewhere = liveFindings(page).filter((f) => f.file === file.path && !(file.patch !== null && inDiff(file, f)));
   const filesLink = link ? `${link}/files` : null;
   return (
     <Card flush className="rc-pane" as="section" aria-label={`Changes in ${readableText(file.path)}`}>
@@ -224,14 +234,22 @@ function FilePane({
           {pager}
         </header>
       )}
+      {elsewhere.length > 0 && (
+        <div className="rc-elsewhere">
+          <h3 className="rc-kicker">In this file, outside the diff</h3>
+          {elsewhere.map((finding) => (
+            <FindingCard key={finding.finding_id} page={page} finding={finding} phone={phone} level={4} />
+          ))}
+        </div>
+      )}
       {file.patch === null ? (
-        <NoDiff page={page} file={file} filesLink={filesLink} phone={phone} />
+        <NoDiff file={file} filesLink={filesLink} phone={phone} />
       ) : (
         <>
           <p className="rc-hint">
             {phone
               ? "Tap a line to comment. Lines scroll sideways."
-              : "Point at a line and press + to draft a comment. Comments sit under their lines; outdated drafts stay in the Comments tab."}
+              : "Point at a line and press + to draft a comment. Findings and comments sit under their lines; outdated drafts stay in the Comments tab."}
           </p>
           <DiffView key={file.path} pullId={pullId} page={page} file={file} phone={phone} target={params.file === file.path ? params.line : null} />
         </>
@@ -253,26 +271,21 @@ function FilePane({
 
 /** A file GitHub sent no diff for: the reason in words, and the way to read it on GitHub. */
 function NoDiff({
-  page,
   file,
   filesLink,
   phone,
 }: {
-  page: ReviewPage;
   file: ReviewFile;
   filesLink: string | null;
   phone: boolean;
 }) {
-  const finished = finishedRun(page.runs);
-  const skipped = finished?.skipped.find((s) => s.path === file.path);
   return (
     <div className="rc-nodiff">
       <p className="rc-kicker">No diff to show</p>
       <p className="rc-nodiff-text">
         {file.no_patch === "binary" ? (
           <>
-            <strong>Binary file.</strong> GitHub shows it in the pull request; Beacon cannot show it or draft comments on it
-            {skipped ? `, and the review model skipped it (${skipReason(skipped.reason, file)})` : ""}.
+            <strong>Binary file.</strong> GitHub shows it in the pull request; Beacon cannot show it or draft comments on it.
           </>
         ) : file.no_patch === "too_large" ? (
           <>

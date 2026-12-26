@@ -2,8 +2,10 @@
 
 **Approved here, on the head commit.** The merge is offered while the pull
 request is open (and no draft), the newest review the operator submitted from
-Beacon approves its current head for its current base branch, and its task, if it has one, is in
-``review``. The request names the head commit and the base branch the page showed, and it goes to
+Beacon approves its current head for its current base branch, no finished review
+of that has a high finding open (one may have ended after the approval), and its
+task, if it has one, is in ``review``. The request names the head commit and the
+base branch the page showed, and the commit goes to
 GitHub with the merge: a push after the page was read is refused (409), by
 Beacon or, in the last moment, by GitHub, instead of merging unreviewed code.
 
@@ -29,6 +31,7 @@ from beacon.domain.tasks import TaskStatus
 from beacon.errors import BadGateway, Conflict
 from beacon.github.client import GitHubClient, PullRequest
 from beacon.models import CodeReview, Pull, Task
+from beacon.reviews import run_rows
 from beacon.reviews.service import (
     PULL_MERGED,
     BaseBranch,
@@ -48,6 +51,7 @@ NOT_IN_REVIEW: Final = "the task is not in review"
 NOT_APPROVED: Final = "approve the pull request in Beacon first"
 OLD_APPROVAL: Final = "the approval is for an older commit: review the new one first"
 OTHER_BASE: Final = "the approval is not for this base branch: review the changes again first"
+OPEN_FINDINGS: Final = "a review found a high finding since: dismiss it with a reason first"
 
 
 class MergeIn(BaseModel):
@@ -59,9 +63,12 @@ class MergeIn(BaseModel):
     base_branch: BaseBranch
 
 
-def refusal(pull: Pull, task: Task | None, approval: CodeReview | None) -> str | None:
+def refusal(
+    pull: Pull, task: Task | None, approval: CodeReview | None, open_high: int
+) -> str | None:
     """Why the pull request cannot be merged from Beacon now; None when it can.
-    ``approval`` is its newest submitted review."""
+    ``approval`` is its newest submitted review, ``open_high`` how many high
+    findings of its current changes are open."""
     if pull.state == PrState.MERGED.value:
         return PULL_MERGED
     if pull.state == PrState.CLOSED.value:
@@ -76,6 +83,8 @@ def refusal(pull: Pull, task: Task | None, approval: CodeReview | None) -> str |
         return OLD_APPROVAL
     if approval.base_branch != pull.base_branch:
         return OTHER_BASE
+    if open_high:
+        return OPEN_FINDINGS
     return None
 
 
@@ -115,7 +124,12 @@ async def merge(
     ref = await pr_ref(db, settings, pull_id)
     found = await read_pull(client, ref)
     view = await refresh(db, ref, found)
-    reason = refusal(view.pull, view.task, await _newest_submitted(db, pull_id))
+    reason = refusal(
+        view.pull,
+        view.task,
+        await _newest_submitted(db, pull_id),
+        await run_rows.open_high(db, pull_id, view.pull.diff),
+    )
     # What GitHub said is kept, and nothing is held while it merges.
     await db.commit()
     if found.state is PrState.OPEN:

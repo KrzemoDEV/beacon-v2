@@ -14,6 +14,7 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from beacon.agents.protocol import REVIEW_MODEL, ReviewModel, searches_the_web
 from beacon.ai.endpoints import (
     CALLER_ALERT,
     CALLER_CHAT,
@@ -290,8 +291,8 @@ class Settings(BaseSettings):
     # The purposes a request may go to OpenRouter for, comma-separated: any of
     # beacon.chat (always needed: the models join the chat's picker),
     # beacon.alert, beacon.summary, beacon.spec, beacon.adr, beacon.review (a
-    # pull request's code, for a model review). A third party reads what is
-    # sent, so the operator names them; nothing else goes there.
+    # pull request's diff, for the brief of its review). A third party reads what
+    # is sent, so the operator names them; nothing else goes there.
     openrouter_purposes: str | None = None
     # Unset: https://openrouter.ai/api/v1 (a proxy in front of it may differ).
     openrouter_base_url: str | None = None
@@ -336,22 +337,21 @@ class Settings(BaseSettings):
     # App is installed on.
     github_pr_poll_seconds: int = Field(default=120, ge=30, le=3600)
 
-    # --- the review model (docs/github.md#the-review-model) -------------------
-    # Any OpenAI-compatible endpoint, separate from the chat's: it reads a
-    # pull request's diff and the project's review guidelines, nothing else
-    # of the task. Unset: no model review.
-    review_ai_base_url: str | None = None
-    review_ai_api_key: SecretStr | None = None
-    review_ai_model: str | None = None
-    # More models of that endpoint the operator may pick (Settings -> AI, the
-    # review page), comma-separated. Unset: only review_ai_model.
-    review_ai_models: str | None = None
-    # Its context window in tokens: one changed file, its diff and the code
-    # around it (the whole file, its tests, its usages) must fit with the answer.
-    review_ai_context_tokens: int = Field(default=65536, ge=4096)
-    # Room kept for the answer, thinking included (a reasoning model spends
-    # most of it thinking); at most a quarter of the context.
-    review_ai_answer_tokens: int = Field(default=12288, ge=1024)
+    # --- reviews of pull requests (docs/github.md#reviews) --------------------
+    # They run on a machine whose agent takes ``review_pull``, so they need
+    # agent_enabled too. Models are named as OMP names them (provider/model) and
+    # use that machine's login. The one of a single review, and of the first two
+    # of a full one ...
+    review_model: ReviewModel = "anthropic/claude-opus-5-6"
+    # ... and the second opinion of a full review, which never gets the brief.
+    review_second_model: ReviewModel = "openrouter/deepseek/deepseek-v4.1-flash-1214"
+    # The machine that runs them, by name. Unset: any that can.
+    review_machine: str | None = None
+    # Review every open pull request without being asked.
+    review_auto: bool = False
+    # Writes the brief a reviewer reads first: one of OpenRouter's models, by
+    # OpenRouter's own id. No brief unless openrouter_purposes names beacon.review.
+    review_brief_model: str = "deepseek/deepseek-v4.1-flash-1214"
 
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.
@@ -385,7 +385,6 @@ class Settings(BaseSettings):
         "ai_api_key",
         "phoenix_api_key",
         "phoenix_export_api_key",
-        "review_ai_api_key",
         "openrouter_api_key",
     )
     @classmethod
@@ -398,6 +397,27 @@ class Settings(BaseSettings):
     @classmethod
     def blank_openrouter_text_is_unset(cls, value: str | None) -> str | None:
         return None if value is None or not value.strip() else value.strip()
+
+    @field_validator("review_machine")
+    @classmethod
+    def blank_machine_is_any(cls, value: str | None) -> str | None:
+        return None if value is None or not value.strip() else value.strip()
+
+    @field_validator("review_model", "review_second_model", "review_brief_model")
+    @classmethod
+    def review_models_keep_their_guards(cls, value: str) -> str:
+        if "abliterat" in value.lower():
+            raise ValueError(f"{value} is an abliterated model, which Beacon is never pointed at")
+        return value
+
+    @field_validator("review_brief_model")
+    @classmethod
+    def brief_model_does_not_search(cls, value: str) -> str:
+        # OpenRouter's id, so its provider goes in front for the reviews' rule.
+        name = f"{OPENROUTER}/{value}"
+        if not re.fullmatch(REVIEW_MODEL, name) or searches_the_web(name):
+            raise ValueError("BEACON_REVIEW_BRIEF_MODEL is an OpenRouter model without web search")
+        return value
 
     @field_validator("openrouter_referer", "openrouter_title")
     @classmethod
@@ -461,7 +481,6 @@ class Settings(BaseSettings):
 
     @field_validator(
         "ai_base_url",
-        "review_ai_base_url",
         "openrouter_base_url",
         "github_api_url",
         "phoenix_url",
@@ -524,12 +543,6 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def review_ai_needs_a_model(self) -> Self:
-        if self.review_ai_base_url is not None and not (self.review_ai_model or "").strip():
-            raise ValueError("BEACON_REVIEW_AI_BASE_URL is set but BEACON_REVIEW_AI_MODEL is not")
-        return self
-
-    @model_validator(mode="after")
     def openrouter_is_all_or_nothing(self) -> Self:
         """Refused at start: half a setup would send text to a third party by
         accident of what was left out (no purposes, a name that is both local and
@@ -574,11 +587,10 @@ class Settings(BaseSettings):
                 f"BEACON_OPENROUTER_MODELS: {', '.join(both)} is also a local model; "
                 "a model name runs on exactly one endpoint"
             )
-        on_review = sorted(remote & set(self.review_local_model_list))
-        if on_review:
+        if self.review_brief_enabled and self.review_brief_model in self.local_model_list:
             raise ValueError(
-                f"BEACON_OPENROUTER_MODELS: {', '.join(on_review)} is also a model of the "
-                "review endpoint; a model name runs on exactly one endpoint"
+                f"BEACON_REVIEW_BRIEF_MODEL: {self.review_brief_model} is also a local model; "
+                "a model name runs on exactly one endpoint"
             )
         # A model that is not allowed for what it is used for would fail on every
         # call (the alert one-liner silently): refused at start instead.
@@ -655,40 +667,9 @@ class Settings(BaseSettings):
         return self.ai_base_url is not None
 
     @property
-    def review_ai_enabled(self) -> bool:
-        """A model review can run: the review endpoint is set up, or
-        OpenRouter is allowed for beacon.review."""
-        return bool(self.review_model_list)
-
-    @property
-    def review_local_model_list(self) -> list[str]:
-        """The models of the review endpoint (BEACON_REVIEW_AI_BASE_URL),
-        ``review_ai_model`` first; empty when it is not set up."""
-        if self.review_ai_base_url is None or self.review_ai_model is None:
-            return []
-        extra = [m.strip() for m in (self.review_ai_models or "").split(",") if m.strip()]
-        return list(dict.fromkeys([self.review_ai_model, *extra]))
-
-    @property
-    def review_remote_model_list(self) -> list[str]:
-        """The OpenRouter models a review may run on: all of them once
-        BEACON_OPENROUTER_PURPOSES allows beacon.review, else none."""
-        if CALLER_REVIEW not in self.openrouter_purpose_set:
-            return []
-        return self.openrouter_model_list
-
-    @property
-    def review_model_list(self) -> list[str]:
-        """The models a review may run on: the review endpoint's first, then
-        OpenRouter's (the two never share a name)."""
-        return [*self.review_local_model_list, *self.review_remote_model_list]
-
-    @property
-    def review_default_model(self) -> str | None:
-        """What a review runs on unless the reviewer role or the operator picks
-        another: ``review_ai_model``, else the first OpenRouter model."""
-        models = self.review_model_list
-        return models[0] if models else None
+    def review_brief_enabled(self) -> bool:
+        """OpenRouter may be sent a pull request to write the brief of its review."""
+        return CALLER_REVIEW in self.openrouter_purpose_set
 
     @property
     def openrouter_enabled(self) -> bool:
@@ -735,9 +716,11 @@ class Settings(BaseSettings):
 
     def endpoint_of(self, model: str) -> EndpointName:
         """Where ``model`` runs: ``openrouter`` if it is one of
-        ``BEACON_OPENROUTER_MODELS`` (and OpenRouter is set up), else the
-        local endpoint. Exactly one, whatever the model's name looks like."""
-        return OPENROUTER if model in self.openrouter_model_list else LOCAL
+        ``BEACON_OPENROUTER_MODELS`` (and OpenRouter is set up) or writes the
+        reviews' briefs, else the local endpoint. Exactly one, whatever the
+        model's name looks like."""
+        writes_briefs = self.review_brief_enabled and model == self.review_brief_model
+        return OPENROUTER if writes_briefs or model in self.openrouter_model_list else LOCAL
 
     def allows(self, model: str, purpose: str) -> bool:
         """``model`` may serve ``purpose``: a local model serves any, an

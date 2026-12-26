@@ -202,7 +202,9 @@ def test_an_answer_cut_off_while_thinking_is_an_error_and_its_thinking_is_no_ans
     with pytest.raises(ai_client.AiFailed):
         run(
             export_settings,
-            lambda client: client.complete_text(model=REMOTE, messages=USER, whole=True),
+            lambda client: client.complete_json(
+                model=REMOTE, messages=USER, schema={}, timeout_seconds=5, caller=CALLER_CHAT
+            ),
         )
 
     (span,) = posted(phoenix)

@@ -6,23 +6,15 @@ The review of one pull request is in ``reviews.py``.
 
 from collections import defaultdict
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict
 
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.params import UrlText
-from beacon.domain.reviews import (
-    UNKNOWN_REPO,
-    PrState,
-    ReviewEvent,
-    RunState,
-    RunStatus,
-    Verdict,
-    run_state,
-)
-from beacon.models import CodeReview, Pull, ReviewRun
+from beacon.domain.reviews import UNKNOWN_REPO, Diff, PrState, ReviewEvent
+from beacon.models import CodeReview, Pull
 from beacon.reviews import listing
 
 router = APIRouter(prefix="/pulls", tags=["pulls"], dependencies=[CurrentUser])
@@ -73,35 +65,55 @@ class PullReviewOut(BaseModel):
     """The newest review the operator submitted from Beacon."""
 
     event: ReviewEvent
-    # It is of an older commit than the pull request's head.
+    # It is of another head commit or base branch than the pull request has now.
     outdated: bool
     submitted_at: datetime | None
 
     @classmethod
-    def build(cls, review: CodeReview, head_sha: str) -> "PullReviewOut":
+    def build(cls, review: CodeReview, now: Diff) -> "PullReviewOut":
         return cls(
             event=ReviewEvent(review.event),
-            outdated=review.commit_sha != head_sha,
+            outdated=Diff(review.commit_sha, review.base_branch) != now,
             submitted_at=review.submitted_at,
         )
 
 
-class PullRunOut(BaseModel):
-    """The newest model run."""
+class PullReviewedOut(BaseModel):
+    """The newest reviews by Beacon's reviewers, over one diff."""
 
-    # "superseded": done, but it read an older commit than the head.
-    status: RunState
-    # None while the run is open, for a failed one, and when the model gave none.
-    verdict: Verdict | None
-    # Its findings.
-    comment_count: int
+    # reviewing: a run is on a machine or gets its brief written; waiting: for a
+    # machine; done: none is open and at least one finished; failed: all did.
+    state: Literal["reviewing", "waiting", "done", "failed"]
+    # How many were started, how many of them are not over, and how many failed.
+    # A failed one whose reviewer finished a later run is not counted. Only when
+    # all finished do no findings mean that none was found.
+    runs: int
+    open_runs: int
+    failed_runs: int
+    # They read another head commit or base branch than the pull request has now.
+    outdated: bool
+    # Findings of the finished ones that are not dismissed, and the high ones.
+    open: int
+    high: int
 
     @classmethod
-    def build(cls, run: ReviewRun, head_sha: str) -> "PullRunOut":
+    def build(cls, found: listing.Reviewed, now: Diff) -> "PullReviewedOut":
         return cls(
-            status=run_state(RunStatus(run.status), run.commit_sha, head_sha),
-            verdict=None if run.verdict is None else Verdict(run.verdict),
-            comment_count=run.comment_count,
+            state=(
+                "reviewing"
+                if found.running
+                else "waiting"
+                if found.waiting
+                else "done"
+                if found.done
+                else "failed"
+            ),
+            runs=found.running + found.waiting + found.done + found.failed,
+            open_runs=found.running + found.waiting,
+            failed_runs=found.failed,
+            outdated=found.diff != now,
+            open=found.open,
+            high=found.high,
         )
 
 
@@ -110,7 +122,7 @@ class PullSummary(PullOut):
     # open one is not counted then.
     readable: bool = True
     review: PullReviewOut | None = None
-    run: PullRunOut | None = None
+    reviewed: PullReviewedOut | None = None
 
 
 class PullCounts(BaseModel):
@@ -148,11 +160,11 @@ class PullsOut(BaseModel):
 
 
 def _summary(row: listing.ListedPull) -> PullSummary:
-    head = row.pull.head_sha
+    now = row.pull.diff
     out = PullSummary.model_validate(PullOut.build(row.pull, row.task_id), from_attributes=True)
     out.readable = row.readable
-    out.review = None if row.review is None else PullReviewOut.build(row.review, head)
-    out.run = None if row.run is None else PullRunOut.build(row.run, head)
+    out.review = None if row.review is None else PullReviewOut.build(row.review, now)
+    out.reviewed = None if row.reviewed is None else PullReviewedOut.build(row.reviewed, now)
     return out
 
 
@@ -166,7 +178,7 @@ async def list_pulls(
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> PullsOut:
     """The pull requests of every repository the GitHub App sees, newest
-    update first, each with its newest submitted review and model run.
+    update first, each with your newest review and how Beacon's stand.
     ``no_project`` keeps the ones of repositories no project owns."""
     rows, more = await listing.list_pulls(
         db, limit=limit, state=state, project_id=project_id, no_project=no_project

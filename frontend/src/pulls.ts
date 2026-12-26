@@ -56,10 +56,10 @@ export function projectChoices(counts: PullList["counts"], state: PullState, pro
 /** One line of a pull request's review: who says what, as a lamp and words. */
 export type ReviewMark = { tone: StatusTone; label: string };
 
-const OLDER = " · older commit";
+const OUTDATED = " · outdated";
 const findings = (n: number) => (n === 1 ? "1 finding" : `${n} findings`);
 
-/** Your newest review of it; null before the first. One of an older commit is grey: it no longer counts. */
+/** Your newest review of it; null before the first. One of another head commit or base branch is grey: it no longer counts. */
 export function yourMark(review: PullSummary["review"]): ReviewMark | null {
   if (!review) return null;
   const said = {
@@ -68,26 +68,37 @@ export function yourMark(review: PullSummary["review"]): ReviewMark | null {
     COMMENT: { tone: "idle", label: "commented" },
   } as const;
   const { tone, label } = said[review.event];
-  return review.outdated ? { tone: "idle", label: label + OLDER } : { tone, label };
+  return review.outdated ? { tone: "idle", label: label + OUTDATED } : { tone, label };
 }
 
-/** The model's newest run of it; null before the first. */
-export function modelMark(run: PullSummary["run"]): ReviewMark | null {
-  if (!run) return null;
-  switch (run.status) {
-    case "queued":
-      return { tone: "idle", label: "model queued" };
-    case "running":
-      return { tone: "working", label: "model reading" };
-    case "failed":
-      return { tone: "error", label: "model run failed" };
-  }
-  const tones = { merge: "done", changes: "error", unclear: "waiting" } as const;
-  const words = { merge: "model would merge", changes: "model would not merge", unclear: "model unsure" };
-  const said = run.verdict ? words[run.verdict] : "model done";
-  const label = `${said} · ${findings(run.comment_count)}`;
-  if (run.status === "superseded") return { tone: "idle", label: label + OLDER };
-  return { tone: run.verdict ? tones[run.verdict] : "idle", label };
+/**
+ * "2 of 3 reviews failed", or null when none did. It is said before anything the others found: what a
+ * failed one would have seen, nobody has seen.
+ */
+export const failedReviews = (failed: number, runs: number): string | null =>
+  failed === 0 ? null : `${failed} of ${runs} ${runs === 1 ? "review" : "reviews"} failed`;
+
+/** Who is left when some of `runs` reviews failed: "the third", "the other", "the others". */
+export const theRest = (left: number, runs: number) => (left > 1 ? "the others" : runs === 3 ? "the third" : "the other");
+
+/** How the newest review by Beacon's reviewers stands; null before the first. */
+export function reviewersMark(reviewed: PullSummary["reviewed"]): ReviewMark | null {
+  if (!reviewed) return null;
+  const { state, open, high, outdated, runs, failed_runs } = reviewed;
+  const failed = failedReviews(failed_runs, runs);
+  const first = (label: string) => (failed === null ? label : `${failed} · ${label}`);
+  if (state === "reviewing") return { tone: failed ? "waiting" : "working", label: first("reviewing") };
+  if (state === "waiting") return { tone: failed ? "waiting" : "idle", label: first("waiting for a machine") };
+  const found: ReviewMark =
+    state === "failed"
+      ? { tone: "error", label: "review failed" }
+      : high > 0
+        ? { tone: "error", label: `${high} high ${high === 1 ? "finding" : "findings"}` }
+        : open > 0
+          ? { tone: "waiting", label: findings(open) }
+          : { tone: failed ? "waiting" : "done", label: failed ? `nothing found by ${theRest(runs - failed_runs, runs)}` : "no findings" };
+  const said = state === "failed" ? found : { ...found, label: first(found.label) };
+  return outdated ? { tone: "idle", label: said.label + OUTDATED } : said;
 }
 
 /** "owner/name" of a normalised remote ("github.com/owner/name"); null: Beacon does not know which one. */
