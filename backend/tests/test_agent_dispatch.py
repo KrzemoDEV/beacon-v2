@@ -158,6 +158,12 @@ def test_refusals_before_anything_is_sent(server: LiveServer, agent_settings: Se
                     {"mode": "interactive", "cwd": "C:\\src"},
                     "cannot start interactive",
                 ),
+                (
+                    windows_id,
+                    AgentActionKind.REVIEW_PULL,
+                    {"run_id": "9d2f4b6a-1c3e-4a5b-8d7f-0e1a2b3c4d5e", "model": "vendor/model"},
+                    "does not run code reviews",
+                ),
             ]:
                 with pytest.raises(DispatchRefused, match=words):
                     await _dispatch(sessions, agent_settings, machine_id, kind, params)

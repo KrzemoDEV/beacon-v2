@@ -1262,7 +1262,39 @@ def test_downgrading_past_adr_drafts_fails_the_requests_waiting_for_one(
         run_migrations(settings.database_url, "head")
 
 
-# --- 0048: pull requests get a table of their own ----------------------------------------
+# --- 0049: code reviews on a machine ------------------------------------------------
+
+
+def test_downgrading_past_code_reviews_deletes_only_those_actions(settings: Settings) -> None:
+    def action(action_id: str, kind: str) -> None:
+        execute(
+            settings,
+            "INSERT INTO agent_actions (action_id, machine_id, kind, params, params_digest, "
+            "actor_kind, actor_id, state, created_at, expires_at) VALUES (:id, 'm-review', :kind, "
+            "'{}', '', 'human', 'cli', 'succeeded', now(), now())",
+            id=action_id,
+            kind=kind,
+        )
+
+    execute(
+        settings,
+        "INSERT INTO machines (machine_id, name, token_hash, enrolled_at) "
+        "VALUES ('m-review', 'studio', 'h', now())",
+    )
+    action("review", "review_pull")
+    action("listing", "list_sessions")
+    try:
+        run_migrations(settings.database_url, "0048", downgrade=True)
+
+        rows = fetch(settings, "SELECT action_id FROM agent_actions")
+        assert [r.action_id for r in rows] == ["listing"]
+        with pytest.raises(DBAPIError, match="ck_agent_actions_kind"):
+            action("review-again", "review_pull")
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+# --- 0050: pull requests get a table of their own ----------------------------------------
 
 
 def _reviewed_task(
@@ -1340,7 +1372,7 @@ PULLS_OF_TASKS = (
 def test_pull_requests_and_their_reviews_survive_the_move_to_their_own_table(
     settings: Settings,
 ) -> None:
-    run_migrations(settings.database_url, "0047", downgrade=True)
+    run_migrations(settings.database_url, "0049", downgrade=True)
     try:
         execute(
             settings,
@@ -1364,7 +1396,7 @@ def test_pull_requests_and_their_reviews_survive_the_move_to_their_own_table(
         reviews_before = fetch(settings, REVIEWS_OF_TASKS)
         assert len(reviews_before) == 3
 
-        run_migrations(settings.database_url, "0048")
+        run_migrations(settings.database_url, "0050")
 
         pulls = fetch(
             settings,
@@ -1399,7 +1431,7 @@ def test_pull_requests_and_their_reviews_survive_the_move_to_their_own_table(
             "VALUES ('byhand', 'byhand', 'abc', 'm', 'done', now())",
         )
 
-        run_migrations(settings.database_url, "0047", downgrade=True)
+        run_migrations(settings.database_url, "0049", downgrade=True)
 
         assert fetch(settings, PULLS_OF_TASKS) == tasks_before
         assert fetch(settings, REVIEWS_OF_TASKS) == reviews_before
@@ -1425,7 +1457,7 @@ def test_a_review_of_an_uncertain_repository_moves_to_a_stand_in_not_to_a_guess(
     """A queued task could be moved to another repository, so the number its
     old reviews name may be another pull request's there."""
     new = "github.com/acme/new"
-    run_migrations(settings.database_url, "0047", downgrade=True)
+    run_migrations(settings.database_url, "0049", downgrade=True)
     try:
         # Reviewed elsewhere as number 5, moved, now new#9; new#5 is another task's.
         _reviewed_task(settings, "collides", new, 9)
@@ -1460,7 +1492,7 @@ def test_a_review_of_an_uncertain_repository_moves_to_a_stand_in_not_to_a_guess(
         tasks_before = fetch(settings, PULLS_OF_TASKS)
         reviews_before = fetch(settings, REVIEWS_OF_TASKS)
 
-        run_migrations(settings.database_url, "0048")
+        run_migrations(settings.database_url, "0050")
 
         assert {
             row.run_id: (row.repo, row.number, row.state)
@@ -1487,7 +1519,7 @@ def test_a_review_of_an_uncertain_repository_moves_to_a_stand_in_not_to_a_guess(
             row.task_id: row.pr_number for row in tasks_before
         }
 
-        run_migrations(settings.database_url, "0047", downgrade=True)
+        run_migrations(settings.database_url, "0049", downgrade=True)
 
         assert fetch(settings, REVIEWS_OF_TASKS) == reviews_before
         links = [(row.task_id, row.pr_number, row.pr_url) for row in tasks_before]

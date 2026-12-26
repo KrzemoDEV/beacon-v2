@@ -366,7 +366,13 @@ async def _superseded(
     if kb_ref is None:
         return NO_SUPERSEDED_PAGE
     page = await db.get(KbPage, kb_ref)
-    if page is None or page.deleted_at is not None or not page.shared_body:
+    if (
+        page is None
+        # Its folder may have been linked to another project since.
+        or page.project_id != project_id
+        or page.deleted_at is not None
+        or not page.shared_body
+    ):
         return SUPERSEDED_NOT_SHARED
     header = f"| page {material.line(page.path)} — {material.line(page.title or '')}"
     body = material.quoted(material.outbound(page.shared_body, MAX_SUPERSEDED_CHARS))

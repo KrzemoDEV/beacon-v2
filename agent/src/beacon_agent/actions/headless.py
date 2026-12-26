@@ -121,11 +121,13 @@ class Headless:
                 proc = await procs.spawn(
                     argv,
                     cwd=Path(managed.cwd),
-                    stdin_text=text,
+                    stdin=text,
                     stdout=out,
                     stderr=err,
                     # Every run of a session started for a task, resumes too.
-                    env={TASK_SESSION_ENV: managed.session_id} if managed.for_task else None,
+                    env={**os.environ, TASK_SESSION_ENV: managed.session_id}
+                    if managed.for_task
+                    else None,
                 )
             except procs.SpawnError as exc:
                 raise ActionFailed("spawn_failed", f"cannot start claude: {exc}") from None

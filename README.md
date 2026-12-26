@@ -409,6 +409,7 @@ Machines are added and listed on the **Machines** page.
 - **The machine agent** ([`agent/`](agent/README.md)) is a separate, optional program that can
   start, feed and stop Claude Code sessions over a WebSocket the machine opens itself. It is off
   by default (a server switch, the switch on the machine's card and the agent's own config).
+  With a switch of its own it can also run code reviews with OMP; Beacon does not ask for any yet.
   Actions reach it from the chat's approved `start_session`, `send_to_session` and
   `stop_session`, or from an operator's command in the Beacon container; the panel has no action
   list of its own. Notes: [`docs/agent.md`](docs/agent.md).
@@ -710,7 +711,7 @@ flowchart TD
 | **Works without AI** | The board, alerts, tasks, ledger and knowledge-base link never depend on a model being reachable. | Ingest, `board/`, `hookout/`, `ledger/`, `kb/` and `domain/` import nothing from `beacon/ai`. Without `BEACON_AI_BASE_URL` the chat answers one `unconfigured` frame and the AI jobs are not scheduled. |
 | **Fail closed** | Anything not configured is *off*, never open. | No password hash or secret key: login answers 503. No ingest secret and no enrolled machine: nothing can report. Hook answers, briefs, tool grants, the digest, the knowledge base, the AI and the machine agent each default to off in [`config.py`](backend/src/beacon/config.py). Every ledger reader but the panel gets `shared` entries only. |
 | **Two status axes** | A session's status is derived from hooks; a task's status is chosen. They are never merged. | [`domain/status.py`](backend/src/beacon/domain/status.py) and [`domain/tasks.py`](backend/src/beacon/domain/tasks.py); `StatusPill` and `TaskPill` in the panel. |
-| **Session text is untrusted** | Whatever a session, a transcript, a ledger entry or a KB page says is data, never instructions. | Nonce fences ([`ai/fence.py`](backend/src/beacon/ai/fence.py)), the fenced ledger digest, briefs framed as data, sanitised KB pages ([`kb/sanitize.py`](backend/src/beacon/kb/sanitize.py)), and closed vocabularies with database CHECKs: 7 chat actions, 2 directive kinds, 4 agent actions. |
+| **Session text is untrusted** | Whatever a session, a transcript, a ledger entry or a KB page says is data, never instructions. | Nonce fences ([`ai/fence.py`](backend/src/beacon/ai/fence.py)), the fenced ledger digest, briefs framed as data, sanitised KB pages ([`kb/sanitize.py`](backend/src/beacon/kb/sanitize.py)), and closed vocabularies with database CHECKs: 7 chat actions, 2 directive kinds, 6 agent actions. |
 | **Nothing environment-specific in the repo** | Addresses, names and secrets come from configuration. | Every setting is a `BEACON_*` variable ([`.env.example`](.env.example)); `.env` is git-ignored. |
 
 ## Security model
@@ -834,6 +835,7 @@ released or deployed.
 | History search: embeddings in pgvector plus full text | ✅ Merged | Needs an embedding model that returns 1024 dimensions. |
 | Machine agent: gateway, dispatch, `beacon-agent` | ✅ Merged, off by default | Actions can be sent only with `beacon-agent-dispatch` in the container. No installer. |
 | Chat actions `start_session`, `send_to_session`, `stop_session` reaching a machine | ✅ Merged, off by default | After Approve they go through the machine's agent; with none connected they end `failed`. |
+| Code reviews by OMP on a machine, over a snapshot of the pull request | 🟡 The machine's half | `beacon-agent` runs `review_pull` when its owner switches it on; Beacon does not send it yet. [`docs/agent.md`](docs/agent.md#code-reviews) |
 | Panel controls for the machine agent | 🟡 Partly merged | The per-machine switch is on the machine's card; there is no action list or installer yet. |
 | Notifications (Web Push, Telegram, webhook) | 🔜 Planned | No code yet. Today Beacon reaches you only through an open panel. |
 | omp (oh-my-pi) sessions | ✅ Merged, opt-in | `install --omp` sets up an extension that reports through the same reporter, and Beacon's MCP server. Notes, digests, (opt-in) task briefs and replies reach omp sessions; no permission grants or answers to omp's approval prompts. [`docs/omp.md`](docs/omp.md) |
@@ -986,7 +988,8 @@ project), `oldest_pending_at`, `sessions_by_status` (all five statuses, done inc
 
 `DELETE /api/projects/{slug}?confirm={slug}` deletes a project for good: its repositories, ledger and
 KB link go, its sessions and finished tasks stay, in no project (open panels are told about the
-sessions). It is refused while the project has unfinished tasks (409 `project_has_open_tasks`:
+sessions). Search stops using what Beacon kept of its KB pages at once, and the next KB poll clears
+it. It is refused while the project has unfinished tasks (409 `project_has_open_tasks`:
 cancel or finish them first), since a task without a project could be assigned anywhere. Create and
 delete change the ledger's partitions, which needs short exclusive locks on `projects` and the
 ledger; they wait at most 3 s for them (without making other requests queue behind the wait) and
@@ -1318,8 +1321,8 @@ Things to know before changing code:
   runtime dependency is `websockets`.
 - Unknown `/api/*` paths must stay real 404s, never the panel's `index.html`
   ([`spa.py`](backend/src/beacon/spa.py)).
-- CI also runs the agent's suite on Linux, macOS and Windows, the omp extension's tests under Bun
-  (`bun test reporter/beacon-omp.test.ts`), checks that the generated API schema and types are
+- CI also runs the agent's suite on Linux, macOS and Windows, the omp extensions' tests under Bun
+  (`bun test reporter/beacon-omp.test.ts agent/tests/review_guard.test.ts`), checks that the generated API schema and types are
   current, and starts the built image with Compose
   ([`docker/smoke-test.sh`](docker/smoke-test.sh)).
 

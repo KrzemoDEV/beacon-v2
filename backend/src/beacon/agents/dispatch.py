@@ -150,6 +150,8 @@ async def dispatch(
             raise DispatchRefused(
                 f"{machine.name}'s agent cannot start a session for a task: update beacon-agent"
             )
+    if kind is AgentActionKind.REVIEW_PULL and not caps.get("review_pull"):
+        raise DispatchRefused(f"{machine.name}'s agent does not run code reviews")
 
     row = AgentAction(
         action_id=str(uuid.uuid4()),

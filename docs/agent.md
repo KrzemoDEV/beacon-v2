@@ -3,7 +3,7 @@
 `beacon-agent` is a small program that runs on a machine you have connected to Beacon. It opens one
 outbound WebSocket to Beacon and, when Beacon asks, lists, starts, feeds and stops Claude Code
 sessions on that machine. Beacon never opens a connection to a machine and holds no shell credential
-for any host: it can only send one of four typed actions down a socket the machine opened itself,
+for any host: it can only send one of six typed actions down a socket the machine opened itself,
 and the agent checks each one again against its own configuration before it does anything.
 
 Code: `agent/` (the agent: its own Python project, see [`agent/README.md`](../agent/README.md)),
@@ -18,6 +18,7 @@ The shared protocol fixtures are in `agent/protocol/`.
 | `BEACON_AGENT_ENABLED` (server) | `false` | Off: `/api/agent/ws` refuses every agent and nothing can be dispatched, whatever a machine's own switch says. |
 | A machine's agent switch | off | Off: that machine's agent is refused (HTTP 403) and nothing is dispatched to it. A newly enrolled machine only reports. |
 | The agent's `allowed_roots` | none | None configured: every `start_session` is refused on the machine itself. |
+| The agent's `reviews` | `false` | Off: every `review_pull` is refused on the machine itself (`not_allowed`). |
 | The agent's `allowed_tools` | none | A tool rule Beacon sends must be on this list, exactly; none listed: every start that asks for one is refused. |
 
 The per-machine switch is `PATCH /api/machines/{machine_id}/agent` with `{"enabled": true}`, for
@@ -115,6 +116,8 @@ for the machine, the proposal fails with "no machine agent connected" and nothin
 | `stop_session` | `session_id`, `grace_s` (0-30, default 10) | Headless: SIGINT to the run's group, SIGTERM after `grace_s`, SIGKILL 5 s later (Windows: Ctrl-Break, then terminate). Interactive: Escape, `/exit` and Enter, then `kill-session` after `grace_s`. |
 | `kill_session` | `session_id`, `started_before` (the session's last event), `tmux_target` (a pane id, `%12`) and/or `pid`, `grace_s` (0-30, default 10) | For a session a human started, when Beacon archives it (a session the agent started is stopped as `stop_session` would). Pane (macOS, Linux; the user's default tmux server): a claude or omp must run in it; Escape, `/exit` and Enter, then `kill-pane` if it is still there after `grace_s`. Otherwise the process: it must run claude or omp in a folder under `allowed_roots` (on Windows, where the folder cannot be read, it must be the configured `claude_path`/`omp_path` itself); SIGTERM to that process only, SIGKILL after `grace_s`. The process (or the agent in the pane) must have started before `started_before` (60 s of clock skew allowed), so a reused pid or pane is left alone. Anything else is `not_allowed`; a pane or process that is gone is `already_exited`. The reporter sends the pane and the pid with every event. |
 
+| `review_pull` | `run_id` (a UUID), `model` (OMP's id with its provider, `provider/model`), `max_minutes` (1-60, default 30) | Runs a code review with OMP over a snapshot of a pull request: see [Code reviews](#code-reviews). The result only says the review was started; its findings go to Beacon over HTTP. |
+
 **Watching a session.** The browser has no terminal into a machine: Beacon holds no shell
 credential for any host and the agent runs only the closed set of actions above, so nothing relays
 a terminal. A session Beacon started in tmux (`tmux_session` on `GET /api/sessions/{id}`, the
@@ -151,6 +154,94 @@ Only a person (the operator) may dispatch catch-all tool rules: a bare `Bash` or
 specifier made only of wildcards (`Bash(*)`), or a wildcard in the tool name. Anything acting for a
 person (the chat, a policy) is refused with 422. The agent's own `allowed_tools` applies to everyone.
 
+## Code reviews
+
+`review_pull` runs a fresh headless OMP over the files of a pull request. Beacon names a run, a model
+and a time limit, and nothing else: no path, prompt, flag or address. The rest of Beacon's side (the
+two routes below and the runs themselves) is not there yet, so nothing sends this action today.
+
+It is off until the machine's owner sets `reviews = true` in the agent's `config.toml`. The agent then
+reports the `review_pull` capability if the OMP at `omp_path` has every option a review needs (it does
+not need tmux; it is not offered on Windows). At most `max_reviews` run at once (default 2), counted
+apart from the sessions; over it the action is refused with `limit_reached`. The code goes to the
+provider of the model Beacon names, with the machine's own OMP login.
+
+1. The agent answers that the review was started. From here every outcome is the run's result.
+2. It fetches `GET <beacon_url>/api/agent/reviews/<run_id>/bundle` with the machine token: a gzipped
+   tar (layout below). A download that breaks off is tried again.
+3. It unpacks that into `reviews/<run_id>/` in the agent directory and runs OMP there.
+4. It sends `POST <beacon_url>/api/agent/reviews/<run_id>/result`, tries again for about a minute while
+   Beacon cannot be reached, and deletes the directory whatever happened.
+
+| In the bundle | What |
+|---|---|
+| `prompt.md` | What the reviewer is asked to do. |
+| `schema.json` | The JSON schema of the answer. |
+| `src/` | The repository at the pull request's head, and nothing of Beacon's. |
+| `review/` | Beacon's files about the pull request, without subdirectories: `diff.patch` (required), `PR.md`, ... |
+
+The reviewer finds `review/` and the prompt as `.review/` in the repository, in place of whatever the
+repository has under that name, so a pull request cannot pass its own files for Beacon's. These files
+are rewritten as clean UTF-8 (bad bytes replaced, control characters but tab and line feed dropped), so
+that one odd byte in a pull request cannot make its diff unreadable. A review in which the diff was
+never read successfully is reported as failed.
+
+```json
+{"findings": [{"title": "", "severity": "high", "file": "src/a.py", "line": 12, "failure": ""}],
+ "error": null, "seconds": 412, "cost_usd": 0.84,
+ "tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0},
+ "tool_calls": 57, "blocked_calls": 0}
+```
+
+Exactly one of `findings` and `error` is null. `error` is one sentence (out of time, no valid answer,
+the diff not read, the model's usage limit, a bad bundle, OMP failed, the agent stopped, a result that
+cannot be sent) without a path of the machine;
+the details are in the agent's log. `cost_usd` and `tokens` are null when no model answered.
+
+**The code is untrusted.** It can hold text that tells the reviewer what to do, and files that make a
+coding agent run programs. The worst it may cause is a wrong review:
+
+- The address is always the configured `beacon_url`, and a redirect is refused. The bundle is at most
+  100 MiB, unpacks to at most 1 GiB, 100,000 files and directories and 50 levels, in at most 5
+  minutes, and holds only plain files and directories: a link, a device or a path outside its
+  directory refuses the whole bundle, so whoever builds it has to leave links out. So do two paths
+  that are one on the machine's file system (`Auth.py` and `auth.py` on a Mac) and a name it cannot
+  hold; the error names the path.
+- OMP reads a lot from the directory it works in: `.env`, MCP servers, extensions, settings, context
+  files, rules, even its system prompt. Some of that runs commands, and some attaches any file it
+  names with `@`. So OMP is started from an empty directory and given the snapshot with `--cwd`; all
+  its discovery providers are switched off, whichever directory they look in, yours included; its
+  system prompt is the agent's ([`review_system.md`](../agent/src/beacon_agent/review_system.md)); and
+  it may load no MCP server. The agent also takes the top-level `.omp` and `.git` out of the snapshot.
+  What the pull request changes there is still in its diff.
+- OMP attaches files that a prompt mentions with `@`, so it is told one fixed sentence: to read
+  `.review/prompt.md`. What is read through a tool is not expanded.
+- The model has `read`, `grep` and `glob`. A guard extension
+  ([`review_guard.ts`](../agent/src/beacon_agent/review_guard.ts)) checks each call: only paths inside
+  the snapshot after following symlinks, and no `~`, `..`, `#`, `%`, query, URL, internal address or
+  archive member. `read` opens only UTF-8 text, and no file whose name makes OMP hand it to a media
+  tool, a converter or a database. A call the guard does not understand, or that OMP could understand
+  in two ways, is refused; a few oddly named files of a repository are therefore out of reach. It also
+  takes MCP tools out of every request, and lets OpenRouter use only hosts that do not keep or train
+  on the code. OMP ends when the guard does not load.
+- OMP does not get the agent's environment, only what a program needs (`PATH`, `HOME`, locale, proxy
+  and certificate settings), where OMP keeps your login, and the variables of the provider Beacon
+  named (`OPENROUTER_...` for `openrouter/...`). `review_env` in the config adds names, for a provider
+  of your own. OMP still reads its own `.env` files in your home directory.
+- The agent's own settings for OMP ([`review_settings.yml`](../agent/src/beacon_agent/review_settings.yml))
+  win over yours: no advisor, no memory, no fallback to another model. `--offline` keeps OMP's helper
+  requests with the review's provider. A model that searches the web (`:online`, or an OpenRouter
+  variant that is not known) is refused on both sides.
+
+This rests on how OMP behaves (19.8.6 when it was written), so
+[`tests/test_review_omp.py`](../agent/tests/test_review_omp.py) runs the real OMP with a fake model over
+a repository that tries all of it. CI has no OMP: run these tests after updating it.
+
+**Ending.** OMP is told the time limit and gets 15 seconds more; then its whole process group is
+killed. A review is never adopted: an agent that is stopped kills its reviews and reports them as
+failed. After a crash, the next start kills what still runs (its command line must name the run),
+deletes the files and reports the run as lost; until then OMP's own time limit holds.
+
 ## What the agent checks on its own
 
 Whatever Beacon sends, on the machine:
@@ -161,7 +252,8 @@ Whatever Beacon sends, on the machine:
   under one of the resolved `allowed_roots`.
 - Every tool rule must be on the machine's `allowed_tools` list, exactly, or the start (or a later
   resume) is refused with `invalid_params` and claude is never run.
-- At most `max_concurrent` sessions run (default 2); a start or resume is counted under a lock.
+- At most `max_concurrent` sessions run (default 2); a start or resume is counted under a lock. Code
+  reviews have a limit of their own (`max_reviews`).
 - `claude_path` and `omp_path` are absolute paths to executables (on Windows only a native `.exe`:
   `.cmd` and `.bat` shims are refused because `cmd.exe` re-parses their arguments).
 - Only sessions it started can be fed or stopped (`not_managed` otherwise). `kill_session` ends a
@@ -200,7 +292,7 @@ Error codes: `unsupported`, `invalid_params`, `not_found`, `not_managed`, `not_a
 
 `agent/protocol/examples/` holds one valid frame of each kind and `agent/protocol/invalid/` frames
 that must be refused (a skipping permission mode, a relative cwd, a flag as a tool rule, control
-characters in text, NUL, unknown types and fields, ...). Both test suites load the same files, so the
+characters in text, a prompt sent along with a review, NUL, unknown types and fields, ...). Both test suites load the same files, so the
 two implementations cannot drift apart: Beacon validates with Pydantic, the agent by hand (it has no
 dependency but `websockets`).
 
@@ -259,6 +351,7 @@ the panel must show it as text, and a model must only ever read it fenced (`UNTR
   machine.
 - No installer or service files: the agent is installed and run as a service by hand
   ([`agent/README.md`](../agent/README.md)).
+- Code reviews are not offered on Windows, where the agent cannot end everything OMP started.
 - Interactive sessions need tmux and are not offered on Windows. Stopping a headless run on
   Windows ends its main process, not processes it started.
 - Sessions run with the agent's own environment (Claude Code needs the user's).

@@ -286,7 +286,7 @@ the item (`?tab=knowledge&browse=pages&item=…`), so a link opens the same one;
   time with its zone; chunks whose source is at least that recent). Each page carries `total`, the
   number of chunks the filters match on all pages. A chunk that
   `search_history` would skip says why: its ledger entry was retracted, its session or machine is
-  quarantined, it is `private`, or its KB page is no longer shared.
+  quarantined, it is `private`, or its KB page is no longer shared or left this project.
   The view, the `skipped` filter and count, and the search build those conditions from the same
   SQL, so they always agree. Chunk text is session text and is shown as plain text.
 * **Search like the chat** (the search box above the memory list; `POST …/knowledge/memory/search`):
