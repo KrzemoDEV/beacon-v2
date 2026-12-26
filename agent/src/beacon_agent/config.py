@@ -8,6 +8,9 @@ Example::
     allowed_roots = ["/home/me/src"]           # empty: every start is refused
     allowed_tools = ["Read", "Edit", "Bash(npm test *)"]  # empty: any tool rule is refused
     max_concurrent = 2
+    reviews = true                              # optional: run code reviews here
+    max_reviews = 2                             # at once, beside the sessions
+    review_env = []                             # more variables a review's omp may see
     claude_path = "/home/me/.local/bin/claude"  # absolute: services get a tiny PATH
     tmux_path = "/usr/bin/tmux"                 # optional; no tmux, no interactive
     tmux_socket = ""                            # optional `tmux -L` name
@@ -42,6 +45,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 DEFAULT_MAX_CONCURRENT = 2
+DEFAULT_MAX_REVIEWS = 2
 TRUE = ("1", "true", "yes", "on")
 
 
@@ -75,6 +79,12 @@ class Config:
     # The tool rules a session may be started with (--allowedTools). A rule
     # Beacon sends must be one of these, exactly; empty: none is accepted.
     allowed_tools: tuple[str, ...] = ()
+    # Does this machine run code reviews (review_pull), and how many at once?
+    reviews: bool = False
+    max_reviews: int = DEFAULT_MAX_REVIEWS
+    # Names of variables of the agent's environment that a review's omp gets besides those of
+    # its model's provider (actions/review.py): the key of a provider of the user's own, say.
+    review_env: tuple[str, ...] = ()
     # How long an interactive session gets to draw its first screen before
     # the prompt is pasted in.
     interactive_ready_s: float = 15.0
@@ -94,6 +104,10 @@ class Config:
     @property
     def runs_dir(self) -> Path:
         return self.home / "runs"
+
+    @property
+    def reviews_dir(self) -> Path:
+        return self.home / "reviews"
 
     @property
     def state_file(self) -> Path:
@@ -173,6 +187,17 @@ def load(path: Path | None = None, *, env: dict[str, str] | None = None) -> Conf
     max_concurrent = raw.get("max_concurrent", DEFAULT_MAX_CONCURRENT)
     if type(max_concurrent) is not int or not 0 <= max_concurrent <= 64:
         raise ConfigError("max_concurrent must be an integer 0-64")
+    reviews = raw.get("reviews", False)
+    if not isinstance(reviews, bool):
+        raise ConfigError("reviews must be true or false")
+    max_reviews = raw.get("max_reviews", DEFAULT_MAX_REVIEWS)
+    if type(max_reviews) is not int or not 1 <= max_reviews <= 16:
+        raise ConfigError("max_reviews must be an integer 1-16")
+    review_env = raw.get("review_env", [])
+    if not isinstance(review_env, list) or not all(
+        isinstance(name, str) and name.strip() for name in review_env
+    ):
+        raise ConfigError("review_env must be a list of environment variable names")
     socket_name = raw.get("tmux_socket", "")
     if not isinstance(socket_name, str) or not all(c.isalnum() or c in "-_." for c in socket_name):
         raise ConfigError("tmux_socket may hold letters, digits and -_.")
@@ -199,6 +224,9 @@ def load(path: Path | None = None, *, env: dict[str, str] | None = None) -> Conf
         interactive_ready_s=float(ready),
         allow_insecure_http=insecure,
         allowed_tools=tuple(tools_raw),
+        reviews=reviews,
+        max_reviews=max_reviews,
+        review_env=tuple(review_env),
         extra={k: v for k, v in raw.items() if k not in KNOWN_KEYS},
     )
 
@@ -218,6 +246,9 @@ KNOWN_KEYS = frozenset(
         "interactive_ready_s",
         "allow_insecure_http",
         "allowed_tools",
+        "reviews",
+        "max_reviews",
+        "review_env",
     }
 )
 

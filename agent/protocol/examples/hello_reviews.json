@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "type": "hello",
+  "id": "0b8f6d5e-6c1a-4f53-9f0e-1a2b3c4d5e37",
+  "ts": "2026-11-28T12:00:00Z",
+  "data": {
+    "agent_version": "2.0.0",
+    "protocols": [
+      1
+    ],
+    "platform": "linux",
+    "capabilities": {
+      "headless": false,
+      "interactive": false,
+      "resume": false,
+      "omp": "19.8.6",
+      "preset_session_id": true,
+      "kill_session": true,
+      "review_pull": true
+    },
+    "max_concurrent": 2,
+    "managed": []
+  }
+}

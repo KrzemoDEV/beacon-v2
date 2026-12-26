@@ -1,4 +1,4 @@
-"""The executor the agent runs with: the four actions, wired to this
+"""The executor the agent runs with: the actions, wired to this
 machine's config and its registry of managed sessions.
 
 Capabilities are found out once, at start: ``claude --version`` and
@@ -21,6 +21,7 @@ from beacon_agent.actions.base import ActionFailed, Executor
 from beacon_agent.actions.headless import Headless
 from beacon_agent.actions.kill import Killer
 from beacon_agent.actions.listing import list_sessions_handler
+from beacon_agent.actions.review import Reviews
 from beacon_agent.actions.tmux import Tmux
 from beacon_agent.config import Config
 from beacon_agent.protocol import Action, KillSession, SendInput, StartSession, StopSession
@@ -50,6 +51,8 @@ class SessionExecutor(Executor):
         self.handlers["stop_session"] = self._stop
         self.killer = Killer(config)
         self.handlers["kill_session"] = self._kill
+        self.reviews = Reviews(config)
+        self.handlers["review_pull"] = self.reviews.start
 
     # --- capabilities ----------------------------------------------------------------
 
@@ -96,6 +99,9 @@ class SessionExecutor(Executor):
         # Sessions a human started can be ended by pid everywhere, by tmux pane where
         # there is tmux (actions/kill.py).
         caps["kill_session"] = True
+        # Said only when it is so: a Beacon from before reviews refuses a hello that names them.
+        if await self.reviews.detect():
+            caps["review_pull"] = True
         self.caps = caps
 
     async def _detect_omp(self) -> str | None:
@@ -130,10 +136,12 @@ class SessionExecutor(Executor):
         await self.detect()
         await self.headless.adopt()
         await self.tmux.adopt()
+        self.reviews.recover()
 
     async def close(self) -> None:
         await self.headless.close()
         await self.tmux.close()
+        await self.reviews.close()
 
     def managed(self) -> list[dict[str, Any]]:
         return [m.public() for m in self.registry.running()]

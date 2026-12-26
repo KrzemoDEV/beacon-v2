@@ -2,6 +2,7 @@
 
 The machine agent: it runs on a machine you connected to Beacon, opens one outbound WebSocket to
 Beacon and, when Beacon asks, lists, starts, feeds and stops Claude Code sessions on this machine.
+If you switch it on, it also runs code reviews of pull requests with OMP.
 It never listens on a port. How it fits into Beacon, the protocol and the safety model:
 [`docs/agent.md`](../docs/agent.md).
 
@@ -15,6 +16,8 @@ start in. `allowed_tools` decides which tool rules a session may be given.
 - The Beacon reporter installed on this machine (the agent uses its token, `~/.beacon/token`).
 - Claude Code, with `--session-id` (older versions get no headless sessions; `beacon-agent check`
   and the log say why).
+- For code reviews: a current OMP (macOS and Linux only), logged in to the providers whose models
+  Beacon may name. tmux is not needed.
 - For interactive sessions: tmux 3 or newer (macOS and Linux only).
 
 ## Install
@@ -34,7 +37,10 @@ allowed_roots = ["/home/<user>/src"]            # empty: every start is refused
 allowed_tools = ["Read", "Edit", "Bash(npm test *)"]  # empty: any tool rule is refused
 max_concurrent = 2
 claude_path = "/home/<user>/.local/bin/claude"  # absolute: services get a tiny PATH
-omp_path = ""                                   # optional absolute path to omp (interactive sessions only)
+omp_path = ""                                   # optional absolute path to omp (interactive sessions, reviews)
+reviews = false                                 # true: Beacon may run code reviews here, with omp_path
+max_reviews = 2                                 # how many at once, beside max_concurrent sessions
+review_env = []                                 # more environment variables a review's omp may see
 tmux_path = "/usr/bin/tmux"                     # optional; without it, no interactive sessions
 tmux_socket = ""                                # optional `tmux -L` server name
 ca_file = ""                                    # optional private CA bundle
@@ -53,6 +59,13 @@ reporter.
 Beacon sends must match an entry exactly, or the start is refused and claude never runs; with none
 listed, only starts without tool rules are accepted. Keep shell rules narrow (`Bash(npm test *)`):
 a bare `Bash` lets a session run any command without asking.
+
+`reviews = true` lets Beacon run code reviews on this machine: OMP reads a snapshot of a pull request in
+a private directory, with your OMP login and nothing but read, grep and glob inside that directory.
+Beacon chooses the model, so each review uses your plan or credit at that model's provider. OMP gets
+the environment variables of that provider only (`ANTHROPIC_...` for `anthropic/...`); if you defined a
+provider of your own whose key is in a variable, name the variable in `review_env`. How a review is
+kept inside: [`docs/agent.md`](../docs/agent.md#code-reviews).
 
 `beacon-agent check` reads the file and prints what the agent would do (the token itself is never
 printed).
@@ -81,7 +94,8 @@ after 1 to 2 minutes, doubling up to 30: run one agent per machine. A refusal (u
 reconnect` makes a waiting agent try at once, and `beacon-agent status` shows what it is doing.
 
 Headless runs are started in their own process group and write to files, so they keep going when the
-agent restarts; the next agent reports the ones that ended meanwhile.
+agent restarts; the next agent reports the ones that ended meanwhile. Code reviews end with the
+agent and are reported as failed.
 
 ## Files
 
@@ -95,6 +109,8 @@ every directory it creates, is readable by you only (see below):
 | `results.json` | the results of the last 1,000 action ids, so a repeated id is answered, not rerun |
 | `state.json` | the sessions this agent started |
 | `status.json` | what `beacon-agent status` prints |
+| `reviews/<run id>/` | a code review while it runs: the snapshot and OMP's output; deleted when it ends |
+| `reviews/<run id>.json` | marks a review Beacon has no result of yet; the next start reports it as lost |
 | `runs/<session id>.jsonl` | a headless run's output (stream-json); `.err` its stderr |
 
 How "you only" is enforced:
@@ -120,7 +136,12 @@ uv sync --python 3.11
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
 ```
 
-The tests use a fake Beacon (a WebSocket server on loopback) and a fake `claude`
-(`tests/fake_claude.py`), never the real one; the tmux tests run a private tmux server per test.
+The guard of the code reviews is an OMP extension with tests of its own, run with
+[Bun](https://bun.sh/): `bun test tests/review_guard.test.ts`. `tests/test_review_omp.py` runs the
+real `omp` (on `PATH`, or named in `BEACON_TEST_OMP`) with a fake model and an empty home, and is
+skipped without one; run it after an OMP update.
+
+The tests use a fake Beacon (servers on loopback) and a fake `claude` and `omp`
+(`tests/fake_claude.py`, `tests/fake_omp.py`), otherwise never the real ones; the tmux tests run a private tmux server per test.
 `protocol/examples/` and `protocol/invalid/` are the shared protocol fixtures: Beacon's suite loads
 them too. CI runs this suite on Linux, macOS and Windows.

@@ -1260,3 +1260,35 @@ def test_downgrading_past_adr_drafts_fails_the_requests_waiting_for_one(
         assert rows[0].done_at is not None and rows[2].done_at is None
     finally:
         run_migrations(settings.database_url, "head")
+
+
+# --- 0048: code reviews on a machine ------------------------------------------------
+
+
+def test_downgrading_past_code_reviews_deletes_only_those_actions(settings: Settings) -> None:
+    def action(action_id: str, kind: str) -> None:
+        execute(
+            settings,
+            "INSERT INTO agent_actions (action_id, machine_id, kind, params, params_digest, "
+            "actor_kind, actor_id, state, created_at, expires_at) VALUES (:id, 'm-review', :kind, "
+            "'{}', '', 'human', 'cli', 'succeeded', now(), now())",
+            id=action_id,
+            kind=kind,
+        )
+
+    execute(
+        settings,
+        "INSERT INTO machines (machine_id, name, token_hash, enrolled_at) "
+        "VALUES ('m-review', 'studio', 'h', now())",
+    )
+    action("review", "review_pull")
+    action("listing", "list_sessions")
+    try:
+        run_migrations(settings.database_url, "0047", downgrade=True)
+
+        rows = fetch(settings, "SELECT action_id FROM agent_actions")
+        assert [r.action_id for r in rows] == ["listing"]
+        with pytest.raises(DBAPIError, match="ck_agent_actions_kind"):
+            action("review-again", "review_pull")
+    finally:
+        run_migrations(settings.database_url, "head")
