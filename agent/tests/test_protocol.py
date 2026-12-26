@@ -203,3 +203,24 @@ def test_bad_tool_params_are_refused(extra: dict[str, object]) -> None:
     with pytest.raises(ProtocolError) as caught:
         protocol.parse_params("start_session", {"mode": "interactive", "cwd": "/w", **extra})
     assert caught.value.code == "invalid_params"
+
+
+@pytest.mark.parametrize(
+    "model", ["anthropic/claude-opus-5", "openrouter/vendor/model:high", "x/@cf/vendor/model[1m]"]
+)
+def test_a_review_names_a_run_a_model_and_a_time_limit(model: str) -> None:
+    run_id = "9d2f4b6a-1c3e-4a5b-8d7f-0e1a2b3c4d5e"
+    params = protocol.parse_params("review_pull", {"run_id": run_id, "model": model})
+    assert params == protocol.ReviewPull(run_id=run_id, model=model, max_minutes=30)
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["", "opus", "/opus", "a/", "a/-b", "-a/b", "a/b c", "a/b\n", "a/../b", None]
+    + ["openrouter/a/b:online", "openrouter/a/b:ONLINE", "openrouter/a/b:online:high"]
+    + ["openrouter/a/b:search", "nanogpt/a:online/deep"],
+)
+def test_a_review_model_is_never_a_flag_or_a_path(model: object) -> None:
+    run_id = "9d2f4b6a-1c3e-4a5b-8d7f-0e1a2b3c4d5e"
+    with pytest.raises(ProtocolError):
+        protocol.parse_params("review_pull", {"run_id": run_id, "model": model})

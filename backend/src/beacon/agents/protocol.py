@@ -81,6 +81,9 @@ PermissionMode = Literal["default", "acceptEdits", "plan"]
 # another flag, so neither may.
 TOOL_RULE = re.compile(r"[A-Za-z0-9_.*][A-Za-z0-9_.*\-]{0,99}(\([^\x00-\x1f\x7f]{0,180}\))?")
 MODEL = r"^[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,99}$"
+# A review's model as OMP names it: a provider and the provider's own id, which may have more
+# slashes ("openrouter/vendor/model").
+REVIEW_MODEL = r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,99}(/[A-Za-z0-9@][A-Za-z0-9._:@\-\[\]]{0,99}){1,4}$"
 # Control characters a prompt or typed text may not hold: all but tab,
 # newline and carriage return. NUL cannot be stored, and an escape character
 # could end a terminal's bracketed paste early and turn the rest of the text
@@ -226,12 +229,48 @@ class KillSessionParams(Model):
         return self
 
 
+# What may follow a ":" in an OpenRouter model: OMP's thinking levels and speeds, and the variants
+# that only choose a host. ":online" lets the model search the web, with words taken from the code.
+OPENROUTER_SUFFIXES = frozenset(
+    {
+        *("off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"),
+        *("fast", "ultrafast", "slow", "std"),
+        *("free", "nitro", "floor", "exacto", "extended", "thinking", "beta"),
+    }
+)
+
+
+def searches_the_web(model: str) -> bool:
+    """Does this model id ask for web search (or, on OpenRouter, for a variant not known)?"""
+    suffixes = {suffix.lower() for part in model.split("/") for suffix in part.split(":")[1:]}
+    if model.lower().startswith("openrouter/"):
+        return not suffixes <= OPENROUTER_SUFFIXES
+    return "online" in suffixes
+
+
+def _no_web_search(value: str) -> str:
+    if searches_the_web(value):
+        raise ValueError("a review's model may not search the web")
+    return value
+
+
+class ReviewPullParams(Model):
+    """A code review. The agent fetches the run's bundle (prompt, schema, snapshot) from the
+    Beacon it is configured for and decides itself how OMP runs: no path, prompt or flag is
+    ever sent along."""
+
+    run_id: Uuid
+    model: Annotated[str, Field(pattern=REVIEW_MODEL), AfterValidator(_no_web_search)]
+    max_minutes: Annotated[StrictInt, Field(ge=1, le=60)] = 30
+
+
 PARAMS: dict[AgentActionKind, type[Model]] = {
     AgentActionKind.LIST_SESSIONS: ListSessionsParams,
     AgentActionKind.START_SESSION: StartSessionParams,
     AgentActionKind.SEND_INPUT: SendInputParams,
     AgentActionKind.STOP_SESSION: StopSessionParams,
     AgentActionKind.KILL_SESSION: KillSessionParams,
+    AgentActionKind.REVIEW_PULL: ReviewPullParams,
 }
 
 
@@ -274,6 +313,9 @@ class Capabilities(Model):
     kill_session: StrictBool | None = None
     # The agent takes a ``session_id`` in ``start_session``.
     preset_session_id: StrictBool | None = None
+    # The machine runs code reviews (``review_pull``): its owner switched them on and its OMP
+    # has what they need.
+    review_pull: StrictBool | None = None
 
 
 class Managed(Model):

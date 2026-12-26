@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "type": "action",
+  "id": "0b8f6d5e-6c1a-4f53-9f0e-1a2b3c4d5e30",
+  "ts": "2026-12-26T12:00:00Z",
+  "data": {
+    "action_id": "6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b30",
+    "kind": "review_pull",
+    "expires_at": "2026-12-26T12:01:00Z",
+    "params": {
+      "run_id": "9d2f4b6a-1c3e-4a5b-8d7f-0e1a2b3c4d5e",
+      "model": "openrouter/vendor/model-1.5:high",
+      "max_minutes": 45
+    }
+  }
+}

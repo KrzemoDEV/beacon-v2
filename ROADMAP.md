@@ -179,6 +179,7 @@ These are the gaps between what exists on `main` and what the panel can do with 
 | Gap | Today | To do |
 |---|---|---|
 | **Action list for the agent** | The per-machine agent switch is on the machine's card (`PATCH /api/machines/{id}/agent`); actions come from the chat's approved actions or `beacon-agent-dispatch` in the container. | An action list in the Machines page. |
+| **Code reviews on a machine** | `beacon-agent` can review a pull request's snapshot with OMP (`review_pull`, off by default; [`docs/agent.md`](docs/agent.md#code-reviews)). | The bundle and result routes, the runs and the panel. |
 | **Agent installer** | The agent is installed and run as a service by hand ([`agent/README.md`](agent/README.md)). | An installer and service files. |
 | **Agent credential** | The agent logs in with the reporter's machine token. | A credential of its own. |
 | **Agent housekeeping** | `agent_actions` rows are kept forever. | A retention job. |
