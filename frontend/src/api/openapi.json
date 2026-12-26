@@ -1958,7 +1958,7 @@
         "type": "object"
       },
       "BriefOut": {
-        "description": "What the reviewers of the head commit are told beforehand. A model's\nwords over the description and the repository's rules: shown as text.",
+        "description": "What the reviewers of the present changes are told beforehand. A model's\nwords over the description and the repository's rules: shown as text.",
         "properties": {
           "content": {
             "anyOf": [
@@ -6550,6 +6550,12 @@
       "MergeIn": {
         "additionalProperties": false,
         "properties": {
+          "base_branch": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Base Branch",
+            "type": "string"
+          },
           "head_sha": {
             "maxLength": 64,
             "minLength": 1,
@@ -6558,7 +6564,8 @@
           }
         },
         "required": [
-          "head_sha"
+          "head_sha",
+          "base_branch"
         ],
         "title": "MergeIn",
         "type": "object"
@@ -7918,7 +7925,7 @@
         "type": "object"
       },
       "PullReviewedOut": {
-        "description": "The newest reviews by Beacon's reviewers, over one commit.",
+        "description": "The newest reviews by Beacon's reviewers, over one diff.",
         "properties": {
           "high": {
             "title": "High",
@@ -8849,6 +8856,17 @@
       "RunOut": {
         "description": "One reviewer over one commit, on one of the operator's machines.",
         "properties": {
+          "base_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Branch"
+          },
           "blocked_calls": {
             "anyOf": [
               {
@@ -8998,6 +9016,7 @@
         "required": [
           "run_id",
           "commit_sha",
+          "base_branch",
           "model",
           "brief",
           "status",
@@ -9015,7 +9034,7 @@
         "type": "object"
       },
       "RunState": {
-        "description": "How the API reports a run: its stored ``RunStatus``, or ``superseded``\nfor a done run that read an older commit than the pull request's head.\nComputed when shown, never stored.",
+        "description": "How the API reports a run: its stored ``RunStatus``, or ``superseded``\nfor a done run over other changes than the pull request's present ones.\nComputed when shown, never stored.",
         "enum": [
           "queued",
           "running",
@@ -10432,6 +10451,12 @@
       "SubmitIn": {
         "additionalProperties": false,
         "properties": {
+          "base_branch": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Base Branch",
+            "type": "string"
+          },
           "body": {
             "anyOf": [
               {
@@ -10466,7 +10491,8 @@
         },
         "required": [
           "event",
-          "head_sha"
+          "head_sha",
+          "base_branch"
         ],
         "title": "SubmitIn",
         "type": "object"
@@ -17782,7 +17808,7 @@
     },
     "/api/pulls/{pull_id}/review/merge": {
       "post": {
-        "description": "Merge the pull request the operator approved in Beacon; its task, if\nit has one, goes to done. 409 when the pull request is not open, its head\nis not the one the page showed, the newest review does not approve it, or\nits task is not in review; 502 when GitHub refuses (a conflict, branch\nprotection, a push in the last moment).",
+        "description": "Merge the pull request the operator approved in Beacon; its task, if\nit has one, goes to done. 409 when the pull request is not open, its head\nor base branch is not the one the page showed, the newest review does not\napprove it, or its task is not in review; 502 when GitHub refuses (a conflict, branch\nprotection, a push in the last moment).",
         "operationId": "merge_pull_api_pulls__pull_id__review_merge_post",
         "parameters": [
           {
@@ -17885,7 +17911,7 @@
     },
     "/api/pulls/{pull_id}/review/submit": {
       "post": {
-        "description": "Post the drafts of the head commit the page showed as one GitHub review.\nA refusal is stored (state failed, the drafts stay) and answered 502\nwith GitHub's reason; 409 while another submit of this one is in flight,\nwhen the head commit is another one by now, and for an approval while a\nreview has a high finding open (nothing is sent).",
+        "description": "Post the drafts of the head commit the page showed as one GitHub review.\nA refusal is stored (state failed, the drafts stay) and answered 502\nwith GitHub's reason; 409 while another submit of this one is in flight,\nwhen the head commit or the base branch is another one by now, and for an\napproval while a review has a high finding open (nothing is sent).",
         "operationId": "submit_review_api_pulls__pull_id__review_submit_post",
         "parameters": [
           {

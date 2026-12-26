@@ -27,6 +27,8 @@ request can meet: its reviews are kept, and Beacon shows it as one whose
 repository it does not know. The same goes for a pull request two tasks claim:
 one keeps it. Nothing the old schema allowed may stop the upgrade.
 
+``code_reviews`` gets ``base_branch``, the branch a review was for.
+
 ``tasks.pr_checked_at`` becomes ``pull_searched_at``: when GitHub was last asked
 for the branch's pull request, which is the only thing the task still tracks.
 
@@ -267,6 +269,9 @@ def upgrade() -> None:
         postgresql_where=sa.text("state = 'pending'"),
     )
 
+    # Not known for the reviews already here: it stays NULL.
+    op.add_column("code_reviews", sa.Column("base_branch", sa.Text(), nullable=True))
+
     op.execute("DROP TABLE carried")
     op.drop_index("ix_tasks_pr_sync", table_name="tasks")
     op.drop_constraint(op.f("ck_tasks_pr_state"), "tasks", type_="check")
@@ -299,6 +304,7 @@ def downgrade() -> None:
         postgresql_where=sa.text("work_branch IS NOT NULL"),
     )
 
+    op.drop_column("code_reviews", "base_branch")
     op.drop_index("uq_code_reviews_one_pending", table_name="code_reviews")
     # Two pull requests of one task may each have a review on its way, which
     # the old index (one per task) refuses: the earlier one's submit is given up.
@@ -317,7 +323,7 @@ def downgrade() -> None:
             f"UPDATE {table} r SET task_id = o.task_id, pr_number = o.number "
             f"FROM ({TASK_OF}) o WHERE o.pull_id = r.pull_id"
         )
-        # nosemgrep: sqlalchemy-execute-raw-query -- fixed table names, no input
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"DELETE FROM {table} WHERE task_id IS NULL")
         op.alter_column(table, "task_id", nullable=False)
         op.alter_column(table, "pr_number", nullable=False)

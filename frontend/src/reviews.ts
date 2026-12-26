@@ -282,10 +282,11 @@ export const RUN_TONE: Record<ReviewRun["status"], StatusTone> = {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** The runs over the pull request's head, in the order they were asked for. */
-export function headRuns(page: Pick<ReviewPage, "pr" | "runs">): ReviewRun[] {
+/** The runs over the pull request's present changes (its head against its base), in the order they were asked for. */
+export function currentRuns(page: Pick<ReviewPage, "pr" | "runs">): ReviewRun[] {
   // One without a `brief` read file by file, from before runs had findings: history only.
-  return page.runs.filter((r) => r.commit_sha === page.pr.head_sha && r.brief !== null).reverse();
+  const { head_sha, base_branch } = page.pr;
+  return page.runs.filter((r) => r.commit_sha === head_sha && r.base_branch === base_branch && r.brief !== null).reverse();
 }
 
 /** The model of a run without who serves it: "openrouter/deepseek/deepseek-v4" is "deepseek-v4". */
@@ -297,16 +298,16 @@ export function countFindings(findings: readonly ReviewFinding[]) {
   return { open: open.length, high: open.filter((f) => f.severity === "high").length };
 }
 
-/** The open findings of the head: what stands in the way, and what a request for changes can carry. */
+/** The open findings of the present changes: what stands in the way, and what a request for changes can carry. */
 export function liveFindings(page: Pick<ReviewPage, "findings" | "findings_outdated">): ReviewFinding[] {
   return page.findings_outdated ? [] : page.findings.filter((f) => f.state === "open");
 }
 
-/** How the reviews of the head stand, as the band's headline and one sentence. */
+/** How the reviews of the present changes stand, as the band's headline and one sentence. */
 export type ReviewStanding = { tone: StatusTone; title: string; text: string | null };
 
 export function standing(page: ReviewPage): ReviewStanding {
-  const runs = headRuns(page);
+  const runs = currentRuns(page);
   const open = runs.filter((r) => r.status === "queued" || r.status === "running");
   const done = runs.filter((r) => r.status === "done").length;
   const failed = runs.filter((r) => r.status === "failed").length;
@@ -346,8 +347,10 @@ export function standing(page: ReviewPage): ReviewStanding {
   if (failed > 0) {
     return { tone: "error", title: "The review failed", text: sentence(runs[runs.length - 1].error ?? "It stopped without saying why") };
   }
-  if (page.findings_outdated || page.runs.some((r) => r.status === "superseded")) {
-    return { tone: "waiting", title: "The newest commits are not reviewed", text: null };
+  const outdated = page.runs.find((r) => r.status === "superseded" && r.brief !== null);
+  if (outdated) {
+    const sameHead = outdated.commit_sha === page.pr.head_sha;
+    return { tone: "waiting", title: sameHead ? "Not reviewed against its new base branch" : "The newest commits are not reviewed", text: null };
   }
   return { tone: "idle", title: "Not reviewed yet", text: null };
 }

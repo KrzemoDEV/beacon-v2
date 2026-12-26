@@ -15,13 +15,13 @@ Nothing here commits.
 from datetime import datetime
 from typing import Final
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from beacon.clock import utcnow
 from beacon.domain.agents import AgentActionKind, AgentActionState
-from beacon.domain.reviews import FindingState, RunBrief, RunStatus, Severity
+from beacon.domain.reviews import Diff, FindingState, RunBrief, RunStatus, Severity
 from beacon.github import pulls
 from beacon.ingest.redaction import cut
 from beacon.models import AgentAction, Machine, Pull, ReviewFinding, ReviewRun
@@ -33,11 +33,27 @@ RUNS_JOB: Final = "review_runs"
 TRACE_JOB: Final = "review_run_trace"
 
 HEAD_MOVED: Final = "new commits were pushed while it was reviewed; review the new ones"
+BASE_MOVED: Final = (
+    "the pull request was sent to another base branch while it was reviewed; review it again"
+)
 MAX_ERROR_CHARS: Final = 1_000
 # The agent's refusals that say "not now"; any other says "not here".
 NOT_NOW: Final = frozenset({"busy", "limit_reached", "expired"})
 
 OPEN: Final = ReviewRun.status.in_([RunStatus.QUEUED.value, RunStatus.RUNNING.value])
+
+
+def over(diff: Diff) -> ColumnElement[bool]:
+    """The runs over ``diff``."""
+    return and_(ReviewRun.commit_sha == diff.head_sha, ReviewRun.base_branch == diff.base_branch)
+
+
+def moved(read: Diff, now: Diff) -> str | None:
+    """Why a run over ``read`` is about changes that are gone; None while the
+    pull request is still at them."""
+    if read.head_sha != now.head_sha:
+        return HEAD_MOVED
+    return None if read == now else BASE_MOVED
 
 
 async def locked(db: AsyncSession, run_id: str) -> ReviewRun | None:
@@ -96,16 +112,22 @@ async def on_action_final(db: AsyncSession, action: AgentAction) -> None:
 
 
 async def fail_moved(db: AsyncSession) -> None:
-    """Fail the open runs of a commit that is no longer the pull request's head."""
-    runs = await db.scalars(
-        select(ReviewRun)
+    """Fail the open runs over changes that are no longer the pull request's."""
+    rows = await db.execute(
+        select(ReviewRun, Pull)
         .join(Pull, Pull.pull_id == ReviewRun.pull_id)
-        .where(OPEN, Pull.head_sha != ReviewRun.commit_sha)
+        .where(
+            OPEN,
+            or_(
+                Pull.head_sha != ReviewRun.commit_sha,
+                Pull.base_branch != ReviewRun.base_branch,
+            ),
+        )
         .with_for_update(of=ReviewRun, skip_locked=True)
         .execution_options(populate_existing=True)
     )
-    for run in runs.all():
-        await fail(db, run, HEAD_MOVED)
+    for run, pull in rows.all():
+        await fail(db, run, moved(run.diff, pull.diff) or HEAD_MOVED)
 
 
 async def fail_overdue(db: AsyncSession, now: datetime, waited_since: datetime) -> None:
@@ -154,8 +176,8 @@ async def next_queued(db: AsyncSession, retry_before: datetime) -> list[str]:
     return list(ids)
 
 
-async def open_high(db: AsyncSession, pull_id: str, commit_sha: str) -> int:
-    """How many high findings of finished reviews of the commit are still open:
+async def open_high(db: AsyncSession, pull_id: str, diff: Diff) -> int:
+    """How many high findings of finished reviews of ``diff`` are still open:
     with any, the pull request is neither approved nor merged."""
     count = await db.scalar(
         select(func.count())
@@ -163,7 +185,7 @@ async def open_high(db: AsyncSession, pull_id: str, commit_sha: str) -> int:
         .join(ReviewRun, ReviewRun.run_id == ReviewFinding.run_id)
         .where(
             ReviewRun.pull_id == pull_id,
-            ReviewRun.commit_sha == commit_sha,
+            over(diff),
             ReviewRun.status == RunStatus.DONE.value,
             ReviewFinding.severity == Severity.HIGH.value,
             ReviewFinding.state == FindingState.OPEN.value,

@@ -265,6 +265,54 @@ def test_a_second_review_of_a_commit_uses_the_brief_there_is(
     assert queued_jobs(on, "review_brief") == []
 
 
+def test_a_brief_is_for_one_base_branch(
+    client: TestClient, on: Settings, model: FakeOpenAI, fake: FakeGitHub, pull: FakePull
+) -> None:
+    add_pull(on)
+    model.script.append(Reply(content=json.dumps(ANSWER)))
+    start(client)
+    write_brief(on)
+    fetch(on, "UPDATE review_runs SET status = 'failed' RETURNING 1")
+    # Another branch, with other rules.
+    release = "e" * 40
+    repo = fake.repo(SLUG)
+    repo.branches.add("release")
+    repo.heads["release"] = release
+    repo.tarballs[release] = repo_archive(
+        {"AGENTS.md": "- Releases take fixes only, no features.\n"}
+    )
+    pull.base = "release"
+    fetch(on, "UPDATE pull_requests SET base_branch = 'release' RETURNING 1")
+    assert shown(client)["brief"] is None
+
+    model.script.append(
+        Reply(
+            content=json.dumps(
+                {**ANSWER, "rules": [RULE, "Releases take fixes only, no features."]}
+            )
+        )
+    )
+    start(client)
+    assert shown(client)["runs"][0]["brief"] == "waiting"
+    write_brief(on)
+
+    body = shown(client)
+    assert body["runs"][0]["brief"] == "with"
+    assert [rule["file"] for rule in body["brief"]["content"]["rules"]] == ["AGENTS.md"]
+
+
+def test_a_brief_whose_pull_request_moved_meanwhile_is_not_kept(
+    client: TestClient, on: Settings, model: FakeOpenAI, pull: FakePull
+) -> None:
+    add_pull(on)
+    start(client)
+    pull.base = "release"
+    write_brief(on)
+
+    assert shown(client)["brief"]["error"] == brief.MOVED
+    assert model.chat_requests == []
+
+
 def test_the_call_for_a_brief_is_a_trace_beside_the_pull_requests_reviews(
     client: TestClient, on: Settings, model: FakeOpenAI, monkeypatch: pytest.MonkeyPatch
 ) -> None:

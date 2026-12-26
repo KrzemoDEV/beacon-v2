@@ -136,8 +136,8 @@ async def store(
     found = Counter(finding.severity for finding in result.findings or [])
     if result.error is not None:
         await run_rows.fail(db, run, result.error)
-    elif pull.head_sha != run.commit_sha:
-        await run_rows.fail(db, run, run_rows.HEAD_MOVED)
+    elif (gone := run_rows.moved(run.diff, pull.diff)) is not None:
+        await run_rows.fail(db, run, gone)
     else:
         db.add_all(
             ReviewFinding(

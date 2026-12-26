@@ -6,12 +6,13 @@ for changes takes the findings the operator left ticked along
 (``findings.py``). A refused review is stored as ``failed`` with GitHub's
 reason, and its drafts stay drafts.
 
-**No approval over an open high finding** of a finished review of that commit:
-it is fixed, or dismissed with a reason.
+**No approval over an open high finding** of a finished review of that diff: it is
+fixed, or dismissed with a reason.
 
-**Of the commit the operator saw.** The request names the head commit the page
-showed. When the author pushed since, nothing is claimed or sent: an approval
-must not land on code nobody read.
+**Of the diff the operator saw.** The request names the head commit and the base
+branch the page showed. When the author pushed since, or sent the pull request to
+another branch, nothing is claimed or sent: an approval must not land on code
+nobody read.
 
 **One submit at a time, without a lock across GitHub's answer.** Nothing may
 be held while GitHub answers, so the submit claims its turn in the database
@@ -47,6 +48,7 @@ from beacon.config import Settings
 from beacon.domain.reviews import (
     CommentSide,
     CommentState,
+    Diff,
     PrState,
     ReviewEvent,
     ReviewState,
@@ -65,15 +67,16 @@ from beacon.ids import new_id
 from beacon.models import CodeReview, ReviewComment, ReviewFinding
 from beacon.reviews import findings, run_rows
 from beacon.reviews.service import (
-    HEAD_MOVED,
     PULL_MERGED,
+    BaseBranch,
     CommentBody,
     CommitSha,
     PrRef,
     check_human,
-    from_github,
+    check_shown,
     pr_ref,
     read_pull,
+    read_with_files,
     refresh,
 )
 
@@ -85,7 +88,7 @@ STALE_PENDING_ERROR: Final = (
     "GitHub before submitting again"
 )
 OPEN_FINDINGS: Final = (
-    "a finished review of this commit has a high finding still open: "
+    "a finished review of these changes has a high finding still open: "
     "dismiss it with a reason, or request changes"
 )
 SUBMIT_IN_FLIGHT: Final = "a review of this pull request is being submitted; wait for it to finish"
@@ -97,6 +100,8 @@ class SubmitIn(BaseModel):
     event: ReviewEvent
     # The head commit the page showed: the one the verdict is about.
     head_sha: CommitSha
+    # The branch it was shown against.
+    base_branch: BaseBranch
     # The review's own text, sent as written. An approval needs none.
     body: CommentBody | None = None
     # The open findings that go with a request for changes.
@@ -142,21 +147,22 @@ async def submit(
     Raises:
         Unprocessable: a comment or a request for changes with nothing to say.
         Conflict: another submit of this one is in flight, the pull request is
-            merged or its head is not ``request.head_sha``, an approval meets an
+            merged or not what the request says was shown, an approval meets an
             open high finding, or a finding to send is not open (nothing is
             sent); or as ``page``.
         NotFound, BadGateway: as ``page`` (reading the pull request).
     """
     check_human(actor)
     ref = await pr_ref(db, settings, pull_id)
-    pull = await read_pull(client, ref)
+    files: list[PrFile] = []
+    if request.finding_ids:
+        # Which of them sit on a line of the diff.
+        pull, files = await read_with_files(client, ref)
+    else:
+        pull = await read_pull(client, ref)
     if pull.state is PrState.MERGED:
         raise Conflict(PULL_MERGED, code="pull_request_merged")
-    if pull.head_sha != request.head_sha:
-        raise Conflict(HEAD_MOVED, code="head_moved")
-    files = []
-    if request.finding_ids:
-        files = await from_github(client.pull_files(ref.repo, ref.number))
+    check_shown(pull, request.head_sha, request.base_branch)
     claim = await _claim(db, actor, ref, pull, request, files)
     try:
         outcome: SubmittedReview | GitHubError = await client.submit_review(
@@ -188,12 +194,11 @@ async def _claim(
             findings do not allow this one.
     """
     await _fail_stale_pending(db, ref.pull_id)
-    if request.event is ReviewEvent.APPROVE and await run_rows.open_high(
-        db, ref.pull_id, pull.head_sha
-    ):
+    shown = Diff(pull.head_sha, pull.base_ref)
+    if request.event is ReviewEvent.APPROVE and await run_rows.open_high(db, ref.pull_id, shown):
         raise Conflict(OPEN_FINDINGS, code="open_findings")
     drafts = await _current_drafts(db, ref, pull.head_sha)
-    found = await findings.to_send(db, ref.pull_id, pull.head_sha, request.finding_ids)
+    found = await findings.to_send(db, ref.pull_id, shown, request.finding_ids)
     if request.event is not ReviewEvent.APPROVE and not (request.body or drafts or found):
         raise Unprocessable(
             "a comment or a request for changes needs a text, a finding or at least one "
@@ -212,6 +217,7 @@ async def _claim(
             review_id=claim.review_id,
             pull_id=ref.pull_id,
             commit_sha=pull.head_sha,
+            base_branch=pull.base_ref,
             event=request.event.value,
             body=request.body,
             state=ReviewState.PENDING.value,

@@ -12,14 +12,14 @@ test("the reviewers' mark says how the newest review stands, the worst first", (
   expect(reviewersMark(reviewed({ open: 3, high: 1 }))).toEqual({ tone: "error", label: "1 high finding" });
   expect(reviewersMark(reviewed({ open: 2 }))).toEqual({ tone: "waiting", label: "2 findings" });
   expect(reviewersMark(reviewed({}))).toEqual({ tone: "done", label: "no findings" });
-  // They read older code: whatever they said, it is no green light for this head.
-  expect(reviewersMark(reviewed({ outdated: true }))).toEqual({ tone: "idle", label: "no findings · older commit" });
+  // They read other changes: whatever they said, it is no green light for this head.
+  expect(reviewersMark(reviewed({ outdated: true }))).toEqual({ tone: "idle", label: "no findings · outdated" });
 });
 
-test("your mark is your newest review, grey once it is of an older commit", () => {
+test("your mark is your newest review, grey once the changes are other ones", () => {
   expect(yourMark(null)).toBeNull();
   expect(yourMark({ event: "APPROVE", outdated: false, submitted_at: null })).toEqual({ tone: "done", label: "approved" });
-  expect(yourMark({ event: "APPROVE", outdated: true, submitted_at: null })).toEqual({ tone: "idle", label: "approved · older commit" });
+  expect(yourMark({ event: "APPROVE", outdated: true, submitted_at: null })).toEqual({ tone: "idle", label: "approved · outdated" });
   expect(yourMark({ event: "REQUEST_CHANGES", outdated: false, submitted_at: null })?.label).toBe("changes requested");
 });
 

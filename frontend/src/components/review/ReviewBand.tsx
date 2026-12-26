@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { ReviewFinding, ReviewKind, ReviewPage, ReviewRun } from "../../api/client";
-import { RUN_TONE, headRuns, sentence, shortModel, shortSha, standing } from "../../reviews";
+import { RUN_TONE, currentRuns, readableText, sentence, shortModel, shortSha, standing } from "../../reviews";
 import { ago, span } from "../../sessions";
 import { AlertIcon, ChevronRightIcon, SparkleIcon } from "../icons";
 import { Button, Callout, Lamp } from "../ui";
@@ -24,7 +24,7 @@ const BRIEFED = {
 } as const;
 
 /**
- * What is wrong with the change, as the page's main block: how the reviews of the head stand in one
+ * What is wrong with the change, as the page's main block: how the reviews of it stand in one
  * line, what they found, the worst first, and a line per reviewer. Low and dismissed findings are
  * folded. On the Files changed tab (`compact`) it is the one line, with the way back.
  */
@@ -63,7 +63,7 @@ export function ReviewBand({
     );
   }
 
-  const runs = headRuns(page);
+  const runs = currentRuns(page);
   const open = page.findings.filter((f) => f.state === "open");
   const first = open.filter((f) => f.severity !== "low");
   const low = open.filter((f) => f.severity === "low");
@@ -74,7 +74,7 @@ export function ReviewBand({
     ));
   // The headline already says what these wait for, or why the only one failed.
   const said = runs.every((r) => r.status === "queued") || runs.length === 1;
-  const readAt = page.runs.find((r) => r.run_id === page.findings[0]?.run_id)?.commit_sha;
+  const read = page.runs.find((r) => r.run_id === page.findings[0]?.run_id);
 
   return (
     <Callout
@@ -85,10 +85,12 @@ export function ReviewBand({
       actions={page.pr.state !== "merged" && <StartButtons start={start} explain={runs.length === 0} phone={phone} />}
     >
       {text && <p className="rc-standing">{text}</p>}
-      {page.findings_outdated && readAt && page.findings.length > 0 && (
+      {page.findings_outdated && read && (
         <p className="rc-note">
-          These findings are from {shortSha(readAt)}; the pull request is at {shortSha(page.pr.head_sha)} now. Review it again to see which
-          still hold.
+          {read.commit_sha !== page.pr.head_sha
+            ? `These findings are of ${shortSha(read.commit_sha)}; the pull request is at ${shortSha(page.pr.head_sha)} now.`
+            : `These findings are of the changes against ${readableText(read.base_branch ?? "another branch")}; the pull request goes into ${readableText(page.pr.base_branch)} now.`}{" "}
+          Review it again to see which still hold.
         </p>
       )}
       {page.findings.length > 0 && (
@@ -99,7 +101,7 @@ export function ReviewBand({
         </div>
       )}
       {runs.length > 0 && (
-        <ul className="rc-runs" aria-label="Reviews of this commit">
+        <ul className="rc-runs" aria-label="Reviews of these changes">
           {runs.map((run) => (
             <RunLine key={run.run_id} run={run} findings={page.findings} said={said} />
           ))}
@@ -109,7 +111,7 @@ export function ReviewBand({
   );
 }
 
-/** One reviewer of the head: its model, what it knew, and where it is or what came of it. */
+/** One reviewer of the present changes: its model, what it knew, and where it is or what came of it. */
 function RunLine({ run, findings, said }: { run: ReviewRun; findings: ReviewFinding[]; said: boolean }) {
   const count = findings.filter((f) => f.run_id === run.run_id).length;
   const state = {
@@ -117,7 +119,7 @@ function RunLine({ run, findings, said }: { run: ReviewRun; findings: ReviewFind
     running: `reading${run.machine ? ` on ${run.machine}` : ""}${run.started_at ? `, for ${ago(run.started_at)}` : ""}`,
     done: `${count === 0 ? "nothing found" : count === 1 ? "1 finding" : `${count} findings`}${run.seconds !== null ? ` in ${span(run.seconds)}` : ""}`,
     failed: said ? "failed" : `failed: ${run.error ?? "it did not say why"}`,
-    superseded: "older commit",
+    superseded: "outdated",
   }[run.status];
   return (
     <li>

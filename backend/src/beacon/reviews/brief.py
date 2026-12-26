@@ -43,7 +43,7 @@ from beacon.ai.material import Piece
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain import criteria
-from beacon.domain.reviews import BriefStatus, RunBrief, RunStatus
+from beacon.domain.reviews import BriefStatus, Diff, RunBrief, RunStatus
 from beacon.errors import DomainError
 from beacon.github import pulls
 from beacon.github.client import GitHubClient, GitHubError, PrFile, PullRequest
@@ -53,7 +53,7 @@ from beacon.ingest.redaction import cut
 from beacon.llm.export import Ending, Trace, tracing
 from beacon.models import Pull, PullBrief, ReviewRun, Task
 from beacon.reviews import run_rows
-from beacon.reviews.service import pr_ref, read_pull
+from beacon.reviews.service import pr_ref, read_with_files
 from beacon.text import visible_line
 from beacon.worker.jobs import enqueue
 from beacon.worker.registry import JobContext, handler
@@ -89,7 +89,7 @@ BRIEF_OFF: Final = "briefs are off (BEACON_OPENROUTER_PURPOSES does not name bea
 NOT_READABLE: Final = "the model's answer is not a brief"
 TIMED_OUT: Final = "the model did not answer in time"
 TOO_SMALL: Final = "the description does not fit the model's context"
-HEAD_MOVED: Final = "the pull request changed while the brief was written"
+MOVED: Final = "the pull request changed while the brief was written"
 LOST: Final = "writing the brief did not finish"
 
 FILES: Final = "changed files"
@@ -171,6 +171,11 @@ class _Payload(BaseModel):
 
     pull_id: str
     commit_sha: str
+    base_branch: str
+
+    @property
+    def key(self) -> tuple[str, str, str]:
+        return self.pull_id, self.commit_sha, self.base_branch
 
 
 class _Answer(BaseModel):
@@ -193,19 +198,21 @@ class _Material:
 
 
 async def request(db: AsyncSession, settings: Settings, pull: Pull) -> RunBrief:
-    """What a new run of the pull request's head has of a brief: the one there
+    """What a new run of the pull request has of a brief: the one there
     is, or one asked for now (the caller holds the pull request's lock and
     commits). An earlier failure is tried again."""
     if not settings.review_brief_enabled:
         return RunBrief.MISSING
-    key = (pull.pull_id, pull.head_sha)
+    key = (pull.pull_id, pull.head_sha, pull.base_branch)
     row = await db.get(PullBrief, key, with_for_update=True, populate_existing=True)
     if row is not None and row.status == BriefStatus.DONE.value:
         return RunBrief.WITH
     if row is not None and row.status == BriefStatus.OPEN.value:
         return RunBrief.WAITING
     if row is None:
-        row = PullBrief(pull_id=pull.pull_id, commit_sha=pull.head_sha)
+        row = PullBrief(
+            pull_id=pull.pull_id, commit_sha=pull.head_sha, base_branch=pull.base_branch
+        )
         db.add(row)
     row.status = BriefStatus.OPEN.value
     row.model = settings.review_brief_model
@@ -215,7 +222,7 @@ async def request(db: AsyncSession, settings: Settings, pull: Pull) -> RunBrief:
     await enqueue(
         db,
         JOB,
-        {"pull_id": pull.pull_id, "commit_sha": pull.head_sha},
+        {"pull_id": pull.pull_id, "commit_sha": pull.head_sha, "base_branch": pull.base_branch},
         max_attempts=JOB_ATTEMPTS,
     )
     return RunBrief.WAITING
@@ -225,7 +232,7 @@ async def request(db: AsyncSession, settings: Settings, pull: Pull) -> RunBrief:
 async def review_brief(ctx: JobContext) -> None:
     db, settings = ctx.db, ctx.settings
     job = _Payload.model_validate(ctx.payload)
-    row = await db.get(PullBrief, (job.pull_id, job.commit_sha))
+    row = await db.get(PullBrief, job.key)
     if row is None or row.status != BriefStatus.OPEN.value:
         return
     model, ai, began = row.model, shared_ai(settings), utcnow()
@@ -238,7 +245,7 @@ async def review_brief(ctx: JobContext) -> None:
     except (BriefFailed, DomainError, GitHubError, AiFailed, AiUnavailable) as exc:
         error = str(exc)
         log.warning("no brief for pull request %s: %s", job.pull_id, error)
-    await _finish(db, job.pull_id, job.commit_sha, brief, error)
+    await _finish(db, job.key, brief, error)
     ai.end_trace(trace, Ending(started_at=began, ended_at=utcnow(), error=error))
 
 
@@ -250,7 +257,12 @@ async def _trace(db: AsyncSession, job: _Payload, began: datetime) -> Trace:
         f"review-brief:{job.pull_id}:{began.isoformat()}",
         name=f"brief {session}",
         session=session,
-        metadata={"repo": pull.repo, "pr": pull.number, "commit": job.commit_sha},
+        metadata={
+            "repo": pull.repo,
+            "pr": pull.number,
+            "commit": job.commit_sha,
+            "base": job.base_branch,
+        },
     )
 
 
@@ -258,21 +270,20 @@ async def fail_lost(db: AsyncSession, now: datetime) -> None:
     """Give up on the briefs the worker lost, so the runs waiting for them go
     on (the caller commits)."""
     lost = await db.execute(
-        select(PullBrief.pull_id, PullBrief.commit_sha).where(
+        select(PullBrief.pull_id, PullBrief.commit_sha, PullBrief.base_branch).where(
             PullBrief.status == BriefStatus.OPEN.value, PullBrief.created_at <= now - STALE_AFTER
         )
     )
-    for pull_id, commit_sha in lost.all():
-        await _finish(db, pull_id, commit_sha, None, LOST)
+    for pull_id, commit_sha, base_branch in lost.all():
+        await _finish(db, (pull_id, commit_sha, base_branch), None, LOST)
 
 
 async def _finish(
-    db: AsyncSession, pull_id: str, commit_sha: str, brief: Brief | None, error: str | None
+    db: AsyncSession, key: tuple[str, str, str], brief: Brief | None, error: str | None
 ) -> None:
     """Store what came of it and let the runs that waited go (the caller commits)."""
-    row = await db.get(
-        PullBrief, (pull_id, commit_sha), with_for_update=True, populate_existing=True
-    )
+    pull_id, commit_sha, base_branch = key
+    row = await db.get(PullBrief, key, with_for_update=True, populate_existing=True)
     if row is None or row.status != BriefStatus.OPEN.value:
         return
     row.status = (BriefStatus.FAILED if brief is None else BriefStatus.DONE).value
@@ -283,7 +294,7 @@ async def _finish(
         update(ReviewRun)
         .where(
             ReviewRun.pull_id == pull_id,
-            ReviewRun.commit_sha == commit_sha,
+            run_rows.over(Diff(commit_sha, base_branch)),
             ReviewRun.status == RunStatus.QUEUED.value,
             ReviewRun.brief == RunBrief.WAITING.value,
         )
@@ -303,10 +314,9 @@ async def _read(
     GitHub answers."""
     acceptance = await db.scalar(select(Task.acceptance).where(Task.pull_id == job.pull_id))
     ref = await pr_ref(db, settings, job.pull_id)
-    pull = await read_pull(github, ref)
-    if pull.head_sha != job.commit_sha:
-        raise BriefFailed(HEAD_MOVED)
-    files = await github.pull_files(ref.repo, ref.number)
+    pull, files = await read_with_files(github, ref)
+    if (pull.head_sha, pull.base_ref) != (job.commit_sha, job.base_branch):
+        raise BriefFailed(MOVED)
     base = await github.branch_head(ref.repo, pull.base_ref)
     code = {} if base is None else (await snapshot(github, ref.repo, base)).files
     return _Material(

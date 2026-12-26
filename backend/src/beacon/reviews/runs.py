@@ -27,7 +27,7 @@ from beacon.auth.principals import SYSTEM, Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.agents import AgentActionKind
-from beacon.domain.reviews import UNKNOWN_REPO, PrState, RunBrief, RunStatus
+from beacon.domain.reviews import UNKNOWN_REPO, Diff, PrState, RunBrief, RunStatus
 from beacon.errors import Conflict, DomainError, ErrorCode, NotFound
 from beacon.github import pulls
 from beacon.models import (
@@ -131,6 +131,7 @@ async def _queue(
             run_id=str(uuid.uuid4()),
             pull_id=pull.pull_id,
             commit_sha=pull.head_sha,
+            base_branch=pull.base_branch,
             model=model,
             brief=with_brief.value,
             status=RunStatus.QUEUED.value,
@@ -146,7 +147,11 @@ async def _queue(
         actor,
         "review.start",
         target=pull.pull_id,
-        payload={"runs": [run.run_id for run in runs], "commit": pull.head_sha},
+        payload={
+            "runs": [run.run_id for run in runs],
+            "commit": pull.head_sha,
+            "base": pull.base_branch,
+        },
         detail=audit.detail(kind=kind.value, pr=pull.number, reviews=len(runs)),
     )
     await pulls.announce(db, [pull.pull_id])
@@ -158,10 +163,10 @@ async def _queue(
 
 
 async def start_due(db: AsyncSession, settings: Settings, now: datetime) -> None:
-    """Queue a single review of the pull requests nobody has reviewed at their
-    head, newest first; commits after each. Never one from a fork, whose code
-    and description anyone may write, and one attempt per head, whatever came
-    of it."""
+    """Queue a single review of the pull requests whose present changes nobody
+    has reviewed, newest first; commits after each. Never one from a fork, whose
+    code and description anyone may write, and one attempt per head commit and
+    base branch, whatever came of it."""
     waiting = await db.scalar(
         select(func.count())
         .select_from(ReviewRun)
@@ -170,7 +175,11 @@ async def start_due(db: AsyncSession, settings: Settings, now: datetime) -> None
     room = MAX_WAITING - (waiting or 0)
     if room <= 0 or await refusal(db, settings, PrState.OPEN, is_open=False) is not None:
         return
-    seen = exists().where(ReviewRun.pull_id == Pull.pull_id, ReviewRun.commit_sha == Pull.head_sha)
+    seen = exists().where(
+        ReviewRun.pull_id == Pull.pull_id,
+        ReviewRun.commit_sha == Pull.head_sha,
+        ReviewRun.base_branch == Pull.base_branch,
+    )
     due = (
         Pull.state == PrState.OPEN.value,
         Pull.draft.is_(False),
@@ -310,10 +319,11 @@ class Reviews:
 
     # Newest first, each with the name of the machine it was sent to.
     runs: list[tuple[ReviewRun, str | None]]
-    # Of the newest commit with a finished review: the head, when it has one.
+    # Of the newest changes with a finished review: the present ones, when they
+    # have one.
     findings: list[ReviewFinding]
-    findings_commit: str | None
-    # The brief of the head commit; None: nobody asked for one.
+    findings_outdated: bool
+    # The brief of the present changes; None: nobody asked for one.
     brief: PullBrief | None
     # Why no machine can take a run now.
     missing_machine: str | None
@@ -321,7 +331,8 @@ class Reviews:
     refusal: str | None
 
 
-async def reviews_of(db: AsyncSession, settings: Settings, pull: Pull, head_sha: str) -> Reviews:
+async def reviews_of(db: AsyncSession, settings: Settings, pull: Pull, now: Diff) -> Reviews:
+    """The reviews of ``pull``, judged against the changes shown (``now``)."""
     rows = await db.execute(
         select(ReviewRun, Machine.name)
         .outerjoin(Machine, Machine.machine_id == ReviewRun.machine_id)
@@ -333,21 +344,26 @@ async def reviews_of(db: AsyncSession, settings: Settings, pull: Pull, head_sha:
     found: list[tuple[ReviewRun, str | None]] = [(run, machine) for run, machine in rows]
     is_open = any(run.status in (RunStatus.QUEUED, RunStatus.RUNNING) for run, _ in found)
     refused = await refusal(db, settings, PrState(pull.state), is_open=is_open)
-    commit = await db.scalar(
-        select(ReviewRun.commit_sha)
-        .where(
-            ReviewRun.pull_id == pull.pull_id,
-            ReviewRun.status == RunStatus.DONE.value,
-            ReviewRun.brief.is_not(None),
+    row = (
+        await db.execute(
+            select(ReviewRun.commit_sha, ReviewRun.base_branch)
+            .where(
+                ReviewRun.pull_id == pull.pull_id,
+                ReviewRun.status == RunStatus.DONE.value,
+                ReviewRun.brief.is_not(None),
+            )
+            .order_by(run_rows.over(now).desc(), ReviewRun.created_at.desc())
+            .limit(1)
         )
-        .order_by((ReviewRun.commit_sha == head_sha).desc(), ReviewRun.created_at.desc())
-        .limit(1)
-    )
+    ).one_or_none()
+    read = None if row is None else Diff(*row)
     return Reviews(
         runs=found,
-        findings=[] if commit is None else await findings.of_commit(db, pull.pull_id, commit),
-        findings_commit=commit,
-        brief=await db.get(PullBrief, (pull.pull_id, head_sha), populate_existing=True),
+        findings=[] if read is None else await findings.of_diff(db, pull.pull_id, read),
+        findings_outdated=read is not None and read != now,
+        brief=await db.get(
+            PullBrief, (pull.pull_id, now.head_sha, now.base_branch), populate_existing=True
+        ),
         missing_machine=await missing_machine(db, settings),
         refusal=None if refused is None else refused[0],
     )

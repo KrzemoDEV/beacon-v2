@@ -57,7 +57,8 @@ def client(on: Settings, fake: FakeGitHub, pull: FakePull) -> Iterator[TestClien
 
 
 def submit(client: TestClient, event: str, **fields: Any) -> Any:
-    return client.post(f"{REVIEW_URL}/submit", json={"head_sha": HEAD, "event": event, **fields})
+    shown = {"head_sha": HEAD, "base_branch": "main"}
+    return client.post(f"{REVIEW_URL}/submit", json={**shown, "event": event, **fields})
 
 
 def dismiss(client: TestClient, finding_id: str, reason: str = "") -> Any:
@@ -96,11 +97,13 @@ def test_a_dismissal_can_be_taken_back(client: TestClient, on: Settings) -> None
     assert submit(client, "APPROVE").status_code == 409
 
 
-def test_findings_of_an_older_commit_or_an_unfinished_run_do_not_count(
+def test_findings_of_other_changes_or_an_unfinished_run_do_not_count(
     client: TestClient, on: Settings
 ) -> None:
     add_run(on, "older", commit_sha="0" * 40)
     add_finding(on, "f1", "older")
+    add_run(on, "elsewhere", base_branch="release")
+    add_finding(on, "f3", "elsewhere")
     add_run(on, "failed", status="failed")
     add_finding(on, "f2", "failed")
 
@@ -115,7 +118,7 @@ def test_a_high_finding_after_the_approval_stops_the_merge(
     add_finding(on, "f1", "r2")
 
     offered = client.get(REVIEW_URL).json()["merge"]
-    refused = client.post(f"{REVIEW_URL}/merge", json={"head_sha": HEAD})
+    refused = client.post(f"{REVIEW_URL}/merge", json={"head_sha": HEAD, "base_branch": "main"})
 
     assert (offered["available"], refused.status_code) == (False, 409)
     assert offered["reason"] == refused.json()["detail"]
@@ -164,7 +167,10 @@ def test_only_open_findings_go_and_only_with_a_request_for_changes(
     assert submit(client, "COMMENT", body="x", finding_ids=["f1"]).status_code == 422
     dismiss(client, "f1")
 
-    for finding_ids in (["f1"], ["unknown"]):
+    add_run(on, "elsewhere", base_branch="release")
+    add_finding(on, "f2", "elsewhere")
+
+    for finding_ids in (["f1"], ["f2"], ["unknown"]):
         refused = submit(client, "REQUEST_CHANGES", body="x", finding_ids=finding_ids)
         assert (refused.status_code, refused.json()["code"]) == (409, "findings_changed")
     assert fake.repo(SLUG).reviews == []

@@ -61,8 +61,9 @@ def add_review(settings: Settings, review_id: str, *, sha: str = HEAD, **fields:
     row = {"event": "APPROVE", "state": "submitted", "at": NOW, **fields}
     fetch(
         settings,
-        "INSERT INTO code_reviews (review_id, pull_id, commit_sha, event, state, actor_kind, "
-        "actor_id, created_at) VALUES (:id, :pull, :sha, :event, :state, 'human', 'owner', :at) "
+        "INSERT INTO code_reviews (review_id, pull_id, commit_sha, base_branch, event, state, "
+        "actor_kind, actor_id, created_at) "
+        "VALUES (:id, :pull, :sha, 'main', :event, :state, 'human', 'owner', :at) "
         "RETURNING 1",
         id=review_id,
         pull=PULL,
@@ -104,6 +105,11 @@ def test_a_pull_request_carries_your_newest_review(client: TestClient, gh: Setti
     (listed,) = pulls(client)["pulls"]
     assert (listed["review"]["event"], listed["review"]["outdated"]) == ("APPROVE", False)
 
+    # What it approved went into another branch.
+    fetch(gh, "UPDATE pull_requests SET base_branch = 'release' RETURNING 1")
+    assert pulls(client)["pulls"][0]["review"]["outdated"] is True
+
+    fetch(gh, "UPDATE pull_requests SET base_branch = 'main' RETURNING 1")
     add_pull(gh, "other", number=2, repo="github.com/acme/other")
     add_review(gh, "v4", sha=OLD_HEAD, at=NOW + timedelta(hours=2))
     by_id = {p["pull_id"]: p["review"] for p in pulls(client)["pulls"]}

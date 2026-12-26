@@ -2,7 +2,7 @@ import { useId } from "react";
 import { Link } from "react-router";
 import type { CodeReview, ReviewPage, ReviewRun } from "../../api/client";
 import { formatCompact, formatCost } from "../../llmFormat";
-import { RUN_TONE, safeHttpUrl, sentence, shortModel, shortSha } from "../../reviews";
+import { RUN_TONE, readableText, safeHttpUrl, sentence, shortModel, shortSha } from "../../reviews";
 import { ago, span } from "../../sessions";
 import { CheckSquareIcon, FileIcon, SparkleIcon } from "../icons";
 import { Card, SectionHeader, StatusPill } from "../ui";
@@ -64,16 +64,17 @@ export function RunsCard({ page }: { page: ReviewPage }) {
       <SectionHeader id={titleId} tone="review" title="Review runs" caption="On your machines, read only" icon={<SparkleIcon />} />
       <ul className="rc-rows">
         {page.runs.map((run) => (
-          <RunRow key={run.run_id} run={run} />
+          <RunRow key={run.run_id} page={page} run={run} />
         ))}
       </ul>
     </Card>
   );
 }
 
-function RunRow({ run }: { run: ReviewRun }) {
+function RunRow({ page, run }: { page: ReviewPage; run: ReviewRun }) {
+  const against = run.base_branch;
   const facts = [
-    `on ${shortSha(run.commit_sha)}`,
+    `on ${shortSha(run.commit_sha)}` + (against !== null && against !== page.pr.base_branch ? ` against ${readableText(against)}` : ""),
     run.machine,
     run.seconds !== null && span(run.seconds),
     formatCost(run.cost_usd),
@@ -84,7 +85,7 @@ function RunRow({ run }: { run: ReviewRun }) {
   return (
     <li className="rc-row">
       <div className="rc-row-head">
-        <StatusPill size="sm" tone={RUN_TONE[run.status]} label={run.status === "superseded" ? "older commit" : run.status} />
+        <StatusPill size="sm" tone={RUN_TONE[run.status]} label={run.status === "superseded" ? "outdated" : run.status} />
         <span className="rc-mono">{shortModel(run.model)}</span>
         <time className="rc-quiet rc-mono" dateTime={run.created_at}>
           {ago(run.created_at)} ago

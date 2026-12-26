@@ -30,6 +30,7 @@ from tests.board_helpers import (
     session_principal,
     task_row,
 )
+from tests.review_helpers import add_pull
 
 
 def _status(settings: Settings, task_id: str, status: TaskStatus, result: str | None = None) -> Any:
@@ -634,6 +635,30 @@ def test_the_repo_and_base_branch_can_change_while_the_task_is_queued(settings: 
 
     assert _branch(settings, task_id) == (OTHER_REPO, "develop", f"beacon/{task_id}")
     assert len(fetch(settings, "SELECT 1 FROM audit WHERE action = 'task.update'")) == 1
+
+
+@pytest.mark.parametrize(
+    ("fields", "keeps"),
+    [
+        ({"repo": OTHER_REPO}, False),
+        ({"project_id": None}, False),
+        ({"base_branch": "develop"}, True),
+        ({"title": "Renamed"}, True),
+    ],
+    ids=["repo", "project", "base-branch", "title"],
+)
+def test_a_task_that_leaves_its_repository_leaves_its_pull_request(
+    settings: Settings, fields: dict[str, Any], keeps: bool
+) -> None:
+    """Else the old one, once merged, would finish work done somewhere else."""
+    add_project(settings, repos=[REPO, OTHER_REPO])
+    task_id = create(settings, project_id="p1", repo=REPO)
+    add_pull(settings, "pull-1", repo=REPO)
+    fetch(settings, "UPDATE tasks SET pull_id = 'pull-1' RETURNING 1")
+
+    _patch(settings, task_id, **fields)
+
+    assert task_row(settings, task_id).pull_id == ("pull-1" if keeps else None)
 
 
 @pytest.mark.parametrize(

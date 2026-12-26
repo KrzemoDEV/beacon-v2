@@ -12,6 +12,7 @@ built from these names too: the models module must not import services.
 """
 
 import re
+from dataclasses import dataclass
 from enum import StrEnum
 
 # Every task branch starts with this, so Beacon's branches are easy to tell
@@ -100,7 +101,7 @@ class RunStatus(StrEnum):
 
 class RunState(StrEnum):
     """How the API reports a run: its stored ``RunStatus``, or ``superseded``
-    for a done run that read an older commit than the pull request's head.
+    for a done run over other changes than the pull request's present ones.
     Computed when shown, never stored."""
 
     QUEUED = "queued"
@@ -110,11 +111,21 @@ class RunState(StrEnum):
     SUPERSEDED = "superseded"
 
 
-def run_state(status: RunStatus, commit_sha: str, head_sha: str | None) -> RunState:
-    """``status`` as reported against ``head_sha`` (None: the head is not
-    known, so nothing is superseded). A failed run stays failed: it did not
-    finish a review that a newer commit could have outdated."""
-    if status is RunStatus.DONE and head_sha is not None and commit_sha != head_sha:
+@dataclass(frozen=True, slots=True)
+class Diff:
+    """What a review is of: a head commit against the branch it goes into.
+    When either moves, the changes are other ones."""
+
+    head_sha: str
+    # None: of a review from before it was kept; it is no pull request's now.
+    base_branch: str | None
+
+
+def run_state(status: RunStatus, read: Diff, now: Diff) -> RunState:
+    """``status`` of a run over ``read`` while the pull request is at ``now``.
+    A failed run stays failed: it did not finish a review that newer changes
+    could have outdated."""
+    if status is RunStatus.DONE and read != now:
         return RunState.SUPERSEDED
     return RunState(status.value)
 

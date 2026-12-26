@@ -24,12 +24,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon import audit
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
-from beacon.domain.reviews import CommentSide, FindingState, RunStatus, Severity
+from beacon.domain.reviews import CommentSide, Diff, FindingState, RunStatus, Severity
 from beacon.errors import Conflict, NotFound, Unprocessable
 from beacon.github import pulls
 from beacon.github.client import PrFile, ReviewCommentIn
 from beacon.github.sync import neutralise
 from beacon.models import ReviewFinding, ReviewRun
+from beacon.reviews import run_rows
 from beacon.reviews.service import check_human, commentable
 
 MAX_REASON_CHARS: Final = 2_000
@@ -64,14 +65,14 @@ class DismissIn(BaseModel):
     reason: Annotated[str, Field(max_length=MAX_REASON_CHARS), AfterValidator(_reason)] = ""
 
 
-async def of_commit(db: AsyncSession, pull_id: str, commit_sha: str) -> list[ReviewFinding]:
-    """The findings of the finished runs of one commit, the worst first."""
+async def of_diff(db: AsyncSession, pull_id: str, diff: Diff) -> list[ReviewFinding]:
+    """The findings of the finished runs over ``diff``, the worst first."""
     rows = await db.scalars(
         select(ReviewFinding)
         .join(ReviewRun, ReviewRun.run_id == ReviewFinding.run_id)
         .where(
             ReviewRun.pull_id == pull_id,
-            ReviewRun.commit_sha == commit_sha,
+            run_rows.over(diff),
             ReviewRun.status == RunStatus.DONE.value,
         )
         .order_by(*_ORDER)
@@ -152,12 +153,12 @@ async def _changed(
 
 
 async def to_send(
-    db: AsyncSession, pull_id: str, commit_sha: str, finding_ids: Collection[str]
+    db: AsyncSession, pull_id: str, diff: Diff, finding_ids: Collection[str]
 ) -> list[ReviewFinding]:
     """The findings the operator ticked, the worst first.
 
     Raises:
-        Conflict: one of them is dismissed, or not one of this commit's.
+        Conflict: one of them is dismissed, or not one of these changes'.
     """
     rows = await db.scalars(
         select(ReviewFinding)
@@ -166,7 +167,7 @@ async def to_send(
             ReviewFinding.finding_id.in_(finding_ids),
             ReviewFinding.state == FindingState.OPEN.value,
             ReviewRun.pull_id == pull_id,
-            ReviewRun.commit_sha == commit_sha,
+            run_rows.over(diff),
         )
         .order_by(*_ORDER)
     )

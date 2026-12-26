@@ -2,9 +2,10 @@
 
 **Approved here, on the head commit.** The merge is offered while the pull
 request is open (and no draft), the newest review the operator submitted from
-Beacon approves its current head, no finished review of that head has a high
-finding open (one may have ended after the approval), and its task, if it has one, is in
-``review``. The request names the head commit the page showed, and it goes to
+Beacon approves its current head for its current base branch, no finished review
+of that has a high finding open (one may have ended after the approval), and its
+task, if it has one, is in ``review``. The request names the head commit and the
+base branch the page showed, and the commit goes to
 GitHub with the merge: a push after the page was read is refused (409), by
 Beacon or, in the last moment, by GitHub, instead of merging unreviewed code.
 
@@ -32,11 +33,12 @@ from beacon.github.client import GitHubClient, PullRequest
 from beacon.models import CodeReview, Pull, Task
 from beacon.reviews import run_rows
 from beacon.reviews.service import (
-    HEAD_MOVED,
     PULL_MERGED,
+    BaseBranch,
     CommitSha,
     PrRef,
     check_human,
+    check_shown,
     from_github,
     pr_ref,
     read_pull,
@@ -48,6 +50,7 @@ PULL_DRAFT: Final = "the pull request is a draft: mark it ready for review on Gi
 NOT_IN_REVIEW: Final = "the task is not in review"
 NOT_APPROVED: Final = "approve the pull request in Beacon first"
 OLD_APPROVAL: Final = "the approval is for an older commit: review the new one first"
+OTHER_BASE: Final = "the approval is not for this base branch: review the changes again first"
 OPEN_FINDINGS: Final = "a review found a high finding since: dismiss it with a reason first"
 
 
@@ -56,6 +59,8 @@ class MergeIn(BaseModel):
 
     # The head commit the page showed: the one to merge.
     head_sha: CommitSha
+    # The branch the page showed: the one to merge into.
+    base_branch: BaseBranch
 
 
 def refusal(
@@ -63,7 +68,7 @@ def refusal(
 ) -> str | None:
     """Why the pull request cannot be merged from Beacon now; None when it can.
     ``approval`` is its newest submitted review, ``open_high`` how many high
-    findings of its head are open."""
+    findings of its current changes are open."""
     if pull.state == PrState.MERGED.value:
         return PULL_MERGED
     if pull.state == PrState.CLOSED.value:
@@ -76,6 +81,8 @@ def refusal(
         return NOT_APPROVED
     if approval.commit_sha != pull.head_sha:
         return OLD_APPROVAL
+    if approval.base_branch != pull.base_branch:
+        return OTHER_BASE
     if open_high:
         return OPEN_FINDINGS
     return None
@@ -108,7 +115,7 @@ async def merge(
     caller commits).
 
     Raises:
-        Conflict: the open pull request's head is not ``request.head_sha``, the
+        Conflict: the open pull request is not what the request says was shown, the
             merge is not offered now (``refusal``), or as ``pr_ref``.
         NotFound: no such pull request.
         BadGateway: GitHub failed or refused the merge.
@@ -121,12 +128,12 @@ async def merge(
         view.pull,
         view.task,
         await _newest_submitted(db, pull_id),
-        await run_rows.open_high(db, pull_id, view.pull.head_sha),
+        await run_rows.open_high(db, pull_id, view.pull.diff),
     )
     # What GitHub said is kept, and nothing is held while it merges.
     await db.commit()
-    if found.state is PrState.OPEN and found.head_sha != request.head_sha:
-        raise Conflict(HEAD_MOVED, code="head_moved")
+    if found.state is PrState.OPEN:
+        check_shown(found, request.head_sha, request.base_branch)
     if reason is not None:
         raise Conflict(reason, code="not_mergeable")
     await from_github(client.merge_pull(ref.repo, ref.number, head_sha=found.head_sha))
@@ -136,7 +143,7 @@ async def merge(
         actor,
         "review.merge",
         target=pull_id,
-        payload={"pr": ref.number, "head_sha": found.head_sha},
+        payload={"pr": ref.number, "head_sha": found.head_sha, "base": found.base_ref},
         # The repository's name as Beacon normalised it (project_repos).
         detail=audit.detail(repo=ref.repo, pr=ref.number),
     )

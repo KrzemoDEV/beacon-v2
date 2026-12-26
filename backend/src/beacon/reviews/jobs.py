@@ -89,6 +89,7 @@ async def review_run_trace(ctx: JobContext) -> None:
         error=run.error,
         metadata={
             "commit": run.commit_sha,
+            "base": run.base_branch,
             "model": run.model,
             "machine": machine,
             "status": run.status,

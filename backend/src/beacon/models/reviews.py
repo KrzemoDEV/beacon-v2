@@ -24,6 +24,7 @@ from beacon.domain.reviews import (
     CommentAuthor,
     CommentSide,
     CommentState,
+    Diff,
     FindingState,
     PrState,
     ReviewEvent,
@@ -104,6 +105,10 @@ class Pull(Base):
         CheckConstraint(f"state IN {sql_in([s.value for s in PrState])}", name="state"),
     )
 
+    @property
+    def diff(self) -> Diff:
+        return Diff(self.head_sha, self.base_branch)
+
 
 def _pull_key() -> Mapped[str]:
     """The pull request a row belongs to; the row goes with it."""
@@ -111,9 +116,9 @@ def _pull_key() -> Mapped[str]:
 
 
 class PullBrief(Base):
-    """What the reviewer of one head commit is told beforehand: the goal, the
-    criteria, the rules and the questions (``reviews/brief.py``). Written once
-    per commit and shared by its runs."""
+    """What the reviewer of one diff is told beforehand: the goal, the criteria,
+    the rules and the questions (``reviews/brief.py``). Written once per head
+    commit and base branch and shared by their runs."""
 
     __tablename__ = "pull_briefs"
 
@@ -121,6 +126,7 @@ class PullBrief(Base):
         Text, ForeignKey("pull_requests.pull_id", ondelete="CASCADE"), primary_key=True
     )
     commit_sha: Mapped[str] = mapped_column(Text, primary_key=True)
+    base_branch: Mapped[str] = mapped_column(Text, primary_key=True)
     status: Mapped[str] = mapped_column(Text)
     model: Mapped[str] = mapped_column(Text)
     # ``reviews.brief.Brief``, once it is done: a model's words over other
@@ -137,7 +143,7 @@ class PullBrief(Base):
 
 
 class ReviewRun(Base):
-    """One reviewer over one head commit: a model with the whole repository, on
+    """One reviewer over one diff: a model with the whole repository, on
     one of the operator's machines (docs/github.md). It reports findings; the
     operator decides."""
 
@@ -146,8 +152,10 @@ class ReviewRun(Base):
     # A UUID: the machine names its files after it.
     run_id: Mapped[str] = mapped_column(Text, primary_key=True)
     pull_id: Mapped[str] = _pull_key()
-    # The head commit it reads.
+    # The head commit it reads, and the branch the changes go into.
     commit_sha: Mapped[str] = mapped_column(Text)
+    # NULL for those from before migration 0051.
+    base_branch: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str] = mapped_column(Text)
     # RunBrief. NULL: a run of the review model that read file by file, from
     # before migration 0051: history only, its findings were not kept.
@@ -191,6 +199,10 @@ class ReviewRun(Base):
             f"brief IS NULL OR brief IN {sql_in([b.value for b in RunBrief])}", name="brief"
         ),
     )
+
+    @property
+    def diff(self) -> Diff:
+        return Diff(self.commit_sha, self.base_branch)
 
 
 class ReviewFinding(Base):
@@ -236,6 +248,9 @@ class CodeReview(Base):
     review_id: Mapped[str] = mapped_column(Text, primary_key=True)
     pull_id: Mapped[str] = _pull_key()
     commit_sha: Mapped[str] = mapped_column(Text)
+    # The branch the pull request was to go into: another one is another diff.
+    # NULL for reviews from before it was kept; such an approval merges nothing.
+    base_branch: Mapped[str | None] = mapped_column(Text)
     event: Mapped[str] = mapped_column(Text)
     body: Mapped[str | None] = mapped_column(Text)
     state: Mapped[str] = mapped_column(Text)

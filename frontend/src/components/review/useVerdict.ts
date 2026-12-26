@@ -4,6 +4,9 @@ import { ApiError, api, type ReviewEvent, type ReviewFinding, type ReviewPage } 
 import { countFindings, currentDrafts, isReviewing, liveFindings, useRefreshReview } from "../../reviews";
 import { useRefreshTasks } from "../../tasks";
 
+/** The author pushed (`head`, the new commit), or sent the pull request to another branch (`base`), or both. */
+export type Moved = { head: string | null; base: string | null };
+
 /** The verdict being written (what goes to GitHub with the drafts and findings) and the way to send it. */
 export type VerdictForm = {
   event: ReviewEvent;
@@ -24,10 +27,10 @@ export type VerdictForm = {
   shortSummary: string;
   /** A refusal worth showing; the two the page answers by itself (merged, one in flight) are not here. */
   error: string | null;
-  /** The commit the page shows now, when the author pushed since the operator began: nothing is sent until they say they read it. */
-  newHead: string | null;
-  /** They read it: the verdict is about the new commit. */
-  acceptHead: () => void;
+  /** What the page shows now that the operator did not begin with; null: nothing. Until they say they read it, nothing is sent. */
+  moved: Moved | null;
+  /** They read it: the verdict is about what the page shows now. */
+  acceptMove: () => void;
 };
 
 export const VERDICTS: { value: ReviewEvent; label: string; description: string }[] = [
@@ -51,17 +54,28 @@ export type MergeForm = {
 export function useMerge(pullId: string, page: ReviewPage): MergeForm {
   const refreshReview = useRefreshReview(pullId);
   const refreshTasks = useRefreshTasks();
+  const shown = shownDiff(page);
   const send = useMutation({
-    mutationFn: () => api.mergePull(pullId, { head_sha: page.pr.head_sha }),
+    mutationFn: (about: Diff) => api.mergePull(pullId, about),
     onSettled: () => Promise.all([refreshReview(), refreshTasks()]),
   });
   return {
     available: page.merge.available,
-    merge: () => send.mutate(),
+    merge: () => send.mutate(shown),
     pending: send.isPending,
-    error: send.error ? send.error.message : null,
+    error: send.error && !saidByMove(send.error, send.variables, shown) ? send.error.message : null,
   };
 }
+
+/** What a verdict and a merge are about: this commit against this branch. The server refuses when either is another one by now. */
+type Diff = Pick<ReviewPage["pr"], "head_sha" | "base_branch">;
+const shownDiff = ({ pr }: ReviewPage): Diff => ({ head_sha: pr.head_sha, base_branch: pr.base_branch });
+
+/** A refusal because the diff moved, once the page shows the new one: `VerdictForm.moved` tells it. */
+const saidByMove = (error: Error, sent: Diff | undefined, shown: Diff) =>
+  error instanceof ApiError &&
+  ((error.code === "head_moved" && shown.head_sha !== sent?.head_sha) ||
+    (error.code === "base_moved" && shown.base_branch !== sent?.base_branch));
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -73,16 +87,17 @@ const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
  * (or one another tab sent) blocks a second one; a pull request that was merged meanwhile (409
  * `pull_request_merged`) re-reads the page, which then shows the merged note instead of the bar.
  *
- * A verdict is about the commit the operator read. The page follows the author's pushes (a live frame, or a
- * submit refused with 409 `head_moved`), so the form remembers the commit it began with: when the page shows
- * another one, the text stays and Submit waits until the operator takes the new commit.
+ * A verdict is about the diff the operator read: a commit against a base branch. The page follows the author (a live
+ * frame, or a submit refused with 409 `head_moved` or `base_moved`), so the form remembers the two it began with:
+ * when the page shows another one, the text stays and Submit waits until the operator takes what it shows now.
  */
 export function useVerdict(pullId: string, page: ReviewPage): VerdictForm {
   const refresh = useRefreshReview(pullId);
   const [chosen, setEvent] = useState<ReviewEvent | null>(null);
   const [ticks, setTicks] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [body, setBody] = useState("");
-  const [head, setHead] = useState(page.pr.head_sha);
+  const shown = shownDiff(page);
+  const [read, setRead] = useState(shown);
   const live = liveFindings(page);
   const { high } = countFindings(live);
   const event = chosen ?? (high > 0 ? "REQUEST_CHANGES" : "COMMENT");
@@ -90,8 +105,8 @@ export function useVerdict(pullId: string, page: ReviewPage): VerdictForm {
   const ticked = (f: ReviewFinding) => ticks.get(f.finding_id) ?? (f.severity !== "low" && f.review_id === null);
   const found = event === "REQUEST_CHANGES" ? live.filter(ticked) : [];
   const send = useMutation({
-    mutationFn: (head_sha: string) =>
-      api.submitReview(pullId, { event, head_sha, body: body.trim() ? body : null, finding_ids: found.map((f) => f.finding_id) }),
+    mutationFn: (about: Diff) =>
+      api.submitReview(pullId, { event, ...about, body: body.trim() ? body : null, finding_ids: found.map((f) => f.finding_id) }),
     onSuccess: async () => {
       setBody("");
       setTicks(new Map());
@@ -111,11 +126,13 @@ export function useVerdict(pullId: string, page: ReviewPage): VerdictForm {
   const withIt = going.length > 0 ? `${going.join(" and ")} ${found.length + drafts.length === 1 ? "goes" : "go"} with it` : "No drafts go with it";
   const behind = outdated > 0 ? ` · ${outdated} outdated ${outdated === 1 ? "stays" : "stay"} behind` : "";
 
-  const newHead = page.pr.head_sha === head ? null : page.pr.head_sha;
+  const head = shown.head_sha === read.head_sha ? null : shown.head_sha;
+  const base = shown.base_branch === read.base_branch ? null : shown.base_branch;
+  const moved = head === null && base === null ? null : { head, base };
   const error = send.error;
   const answered =
     error instanceof ApiError &&
-    (error.code === "pull_request_merged" || error.code === "submit_in_flight" || (error.code === "head_moved" && page.pr.head_sha !== send.variables));
+    (error.code === "pull_request_merged" || error.code === "submit_in_flight" || saidByMove(error, send.variables, shown));
 
   return {
     event,
@@ -124,12 +141,14 @@ export function useVerdict(pullId: string, page: ReviewPage): VerdictForm {
     setBody,
     sends: (finding) => (event === "REQUEST_CHANGES" && live.includes(finding) ? ticked(finding) : undefined),
     setSends: (finding, value) => setTicks(new Map(ticks).set(finding.finding_id, value)),
-    submit: (onSent) => send.mutate(head, { onSuccess: onSent }),
+    submit: (onSent) => send.mutate(read, { onSuccess: onSent }),
     pending: send.isPending,
     blocked: inFlight
       ? "A review is being submitted to GitHub…"
-      : newHead !== null
-        ? "Read the new commits first."
+      : moved !== null
+        ? moved.head !== null
+          ? "Read the new commits first."
+          : "Read the changes against the new base branch first."
         : empty
           ? "Write a line first, or draft a comment: a verdict needs something to say."
           : event === "APPROVE" && high > 0
@@ -138,7 +157,7 @@ export function useVerdict(pullId: string, page: ReviewPage): VerdictForm {
     summary: withIt + behind + (isReviewing(page) ? " · a review is still going" : ""),
     shortSummary: withIt + behind.replace("stays behind", "stays").replace("stay behind", "stay"),
     error: error && !answered ? error.message : null,
-    newHead,
-    acceptHead: () => setHead(page.pr.head_sha),
+    moved,
+    acceptMove: () => setRead(shown),
   };
 }

@@ -572,11 +572,20 @@ def test_the_pulls_of_a_repository_that_left_wait_when_its_name_is_reused(
     poll(gh)
 
     assert stored(gh) == {(f"unknown/#{gone.id}", 1): "open", (REPO, 1): "open"}
+    # The old link would open the other repository's pull request.
+    assert {row.title: row.url for row in run_db(gh, _pulls)} == {
+        "old": "",
+        "new": f"https://{REPO}/pull/1",
+    }
 
     # Back under another name: found again by GitHub's id.
     fake.repos["acme/gizmos"] = gone
     poll(gh)
     assert stored(gh) == {(RENAMED, 1): "open", (REPO, 1): "open"}
+    assert {row.url for row in run_db(gh, _pulls)} == {
+        f"https://{RENAMED}/pull/1",
+        f"https://{REPO}/pull/1",
+    }
 
 
 def unreadable(settings: Settings) -> list[tuple[str, str]]:
@@ -734,6 +743,23 @@ def test_the_poll_opens_the_pull_of_a_pushed_branch(gh: Settings, fake: FakeGitH
     (opened,) = fake.repo(SLUG).pulls
     assert linked_number(gh) == opened.number
     assert audit_actions(gh) == [("task.pr_opened", "t1")]
+
+
+def test_a_pull_github_cannot_serve_does_not_stop_the_search_for_tasks(
+    gh: Settings, fake: FakeGitHub
+) -> None:
+    left = open_by_hand(fake)
+    poll(gh)
+    left.state = "closed"
+    add_task(gh)
+    fake.repo(SLUG).branches.add("beacon/t1")
+    fake.scripted.extend([installed(fake, SLUG), (200, [], {}), NO_ANSWER])
+
+    poll(gh)
+
+    assert linked_number(gh) is not None
+    # Its failure is still told.
+    assert unreadable(gh) == [(REPO, "GitHub answered HTTP 502")]
 
 
 def test_the_poll_takes_the_least_recently_searched_first(

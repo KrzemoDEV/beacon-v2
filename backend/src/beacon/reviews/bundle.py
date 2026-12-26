@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.domain.reviews import RunBrief, RunStatus
+from beacon.domain.reviews import Diff, RunBrief, RunStatus
 from beacon.errors import BadGateway, Conflict
 from beacon.github.client import (
     MAX_PR_FILES,
@@ -51,7 +51,7 @@ from beacon.models import Project, Pull, PullBrief, ReviewRun
 from beacon.reviews import prompt, run_rows
 from beacon.reviews.brief import Brief
 from beacon.reviews.results import NOT_RUNNING, own_run
-from beacon.reviews.service import from_github, pr_ref, read_pull
+from beacon.reviews.service import from_github, pr_ref, read_with_files
 from beacon.text import visible_line
 
 # The agent's limits (agent/src/beacon_agent/bundle.py). Not Final: tests lower them.
@@ -89,7 +89,7 @@ class _Told:
     """What the run's row and its project say, read before GitHub is asked."""
 
     pull_id: str
-    commit_sha: str
+    diff: Diff
     brief: str | None
     guidelines: str | None
 
@@ -102,7 +102,7 @@ async def build(
     Raises:
         Forbidden, NotFound: as ``results.own_run``.
         Conflict: the run is not running, or it just failed: the pull request
-            has other commits, or its code cannot be had.
+            has other changes, or its code cannot be had.
         BadGateway: GitHub does not answer; asking again may help.
     """
     run = await own_run(db, settings, machine, run_id)
@@ -114,16 +114,19 @@ async def build(
     await db.commit()
     try:
         ref = await pr_ref(db, settings, told.pull_id)
-        found = await read_pull(github, ref)
-        if found.head_sha != told.commit_sha:
-            raise Conflict(run_rows.HEAD_MOVED)
-        files = await from_github(github.pull_files(ref.repo, ref.number))
-        source = await from_github(repository(github, ref.repo, told.commit_sha))
+        found, files = await read_with_files(github, ref)
+        gone = run_rows.moved(told.diff, Diff(found.head_sha, found.base_ref))
+        if gone is not None:
+            raise Conflict(gone)
+        source = await from_github(repository(github, ref.repo, told.diff.head_sha))
         bundle = Bundle(own=_own_part(told, found, files), source=source)
         if bundle.size > MAX_BUNDLE_BYTES:
             raise Conflict(TOO_LARGE)
     except (BadGateway, Conflict) as exc:
-        if isinstance(exc.__cause__, GitHubUnavailable):
+        # Without a cause: the pull request changed while it was read.
+        if isinstance(exc, BadGateway) and (
+            exc.__cause__ is None or isinstance(exc.__cause__, GitHubUnavailable)
+        ):
             raise
         # Asking again would not help: the run says why, not the machine.
         await _fail(db, run_id, exc.message)
@@ -136,11 +139,11 @@ async def _told(db: AsyncSession, run: ReviewRun) -> _Told:
     project = None if pull.project_id is None else await db.get(Project, pull.project_id)
     brief = None
     if run.brief == RunBrief.WITH.value:
-        row = await db.get_one(PullBrief, (run.pull_id, run.commit_sha))
+        row = await db.get_one(PullBrief, (run.pull_id, run.commit_sha, run.base_branch))
         brief = Brief.model_validate(row.content).markdown()
     return _Told(
         pull_id=run.pull_id,
-        commit_sha=run.commit_sha,
+        diff=run.diff,
         brief=brief,
         guidelines=None if project is None else project.review_guidelines,
     )

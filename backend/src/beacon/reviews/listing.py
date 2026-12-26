@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.domain.reviews import (
     UNKNOWN_REPO,
+    Diff,
     FindingState,
     PrState,
     ReviewState,
@@ -36,9 +37,9 @@ _READABLE = and_(GitHubRepo.installed.is_not(False), Pull.repo.not_like(f"{UNKNO
 
 @dataclass(frozen=True, slots=True)
 class Reviewed:
-    """The runs over one commit of a pull request, the newest that has any."""
+    """The runs over one diff of a pull request, the newest that has any."""
 
-    commit_sha: str
+    diff: Diff
     # Runs on a machine, or waiting for the brief ...
     running: int
     # ... waiting for a machine, and done; the rest failed.
@@ -115,7 +116,7 @@ async def list_pulls(
 
 async def _reviewed(db: AsyncSession, pull_ids: Sequence[str]) -> dict[str, Reviewed]:
     newest = (
-        select(ReviewRun.pull_id, ReviewRun.commit_sha)
+        select(ReviewRun.pull_id, ReviewRun.commit_sha, ReviewRun.base_branch)
         .ext(distinct_on(ReviewRun.pull_id))
         # Not the ones that read file by file, whose findings were not kept.
         .where(ReviewRun.pull_id.in_(pull_ids), ReviewRun.brief.is_not(None))
@@ -131,6 +132,7 @@ async def _reviewed(db: AsyncSession, pull_ids: Sequence[str]) -> dict[str, Revi
         select(
             newest.c.pull_id,
             newest.c.commit_sha,
+            newest.c.base_branch,
             runs.filter(or_(ReviewRun.status == RunStatus.RUNNING.value, and_(queued, for_brief))),
             runs.filter(queued, ~for_brief),
             runs.filter(ReviewRun.status == RunStatus.DONE.value),
@@ -142,13 +144,17 @@ async def _reviewed(db: AsyncSession, pull_ids: Sequence[str]) -> dict[str, Revi
             and_(
                 ReviewRun.pull_id == newest.c.pull_id,
                 ReviewRun.commit_sha == newest.c.commit_sha,
+                ReviewRun.base_branch == newest.c.base_branch,
                 ReviewRun.brief.is_not(None),
             ),
         )
         .outerjoin(ReviewFinding, ReviewFinding.run_id == ReviewRun.run_id)
-        .group_by(newest.c.pull_id, newest.c.commit_sha)
+        .group_by(newest.c.pull_id, newest.c.commit_sha, newest.c.base_branch)
     )
-    return {pull_id: Reviewed(*counted) for pull_id, *counted in rows}
+    return {
+        pull_id: Reviewed(Diff(commit_sha, base_branch), *counted)
+        for pull_id, commit_sha, base_branch, *counted in rows
+    }
 
 
 async def count_pulls(db: AsyncSession) -> Sequence[tuple[str | None, PrState, int]]:

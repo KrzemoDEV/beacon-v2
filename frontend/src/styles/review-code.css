@@ -840,7 +840,7 @@ tr[data-kind="del"] .rc-code .rc-sign {
 .rc-bar-error {
   flex: 1 0 100%;
 }
-/* The author pushed meanwhile: above the form, so it is read before Submit. */
+/* The author changed the pull request meanwhile: above the form, so it is read before Submit. */
 .rc-bar-moved {
   flex: 1 0 100%;
   display: flex;
@@ -864,6 +864,9 @@ tr[data-kind="del"] .rc-code .rc-sign {
 }
 .rc-bar-moved strong {
   color: var(--color-ink);
+}
+.rc-bar-moved code {
+  overflow-wrap: anywhere;
 }
 .rc-bar-choice {
   display: inline-flex;

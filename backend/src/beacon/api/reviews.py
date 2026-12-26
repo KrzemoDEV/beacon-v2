@@ -21,6 +21,7 @@ from beacon.domain.reviews import (
     CommentAuthor,
     CommentSide,
     CommentState,
+    Diff,
     FindingState,
     ReviewEvent,
     ReviewState,
@@ -150,6 +151,8 @@ class RunOut(BaseModel):
 
     run_id: str
     commit_sha: str
+    # The branch the changes go into; None for one from before it was kept.
+    base_branch: str | None
     # As OMP names it, its provider first.
     model: str
     # What it has of the brief; None: a run of the review model that read file
@@ -176,11 +179,9 @@ class RunOut(BaseModel):
     finished_at: datetime | None
 
     @classmethod
-    def build(
-        cls, run: ReviewRun, machine: str | None, head_sha: str | None, missing: str | None
-    ) -> "RunOut":
+    def build(cls, run: ReviewRun, machine: str | None, now: Diff, missing: str | None) -> "RunOut":
         out = cls.model_validate(run)
-        out.status = run_state(RunStatus(run.status), run.commit_sha, head_sha)
+        out.status = run_state(RunStatus(run.status), run.diff, now)
         out.waits_for = runs.waits_for(run, missing)
         out.machine = machine if out.waits_for is None else None
         return out
@@ -210,7 +211,7 @@ class FindingOut(BaseModel):
 
 
 class BriefOut(BaseModel):
-    """What the reviewers of the head commit are told beforehand. A model's
+    """What the reviewers of the present changes are told beforehand. A model's
     words over the description and the repository's rules: shown as text."""
 
     # open: it is being written.
@@ -256,12 +257,12 @@ class ActivityOut(BaseModel):
     # Newest first, the last 20.
     reviews: list[ReviewOut]
     runs: list[RunOut]
-    # Of the finished runs of one commit, the worst first: the head, or, while
-    # it has none, the newest one that was reviewed.
+    # Of the finished runs over one diff, the worst first: the present one, or,
+    # while it has none, the newest that was reviewed.
     findings: list[FindingOut]
-    # They are of an older commit than the head.
+    # They are of another head commit or base branch than the pull request's now.
     findings_outdated: bool
-    # The brief of the head commit; None: nobody asked for one.
+    # The brief of the present changes; None: nobody asked for one.
     brief: BriefOut | None
     start: StartOut
 
@@ -289,18 +290,18 @@ def _comment_out(view: DraftView) -> CommentOut:
 
 
 def _held(
-    comments: list[ReviewComment], reviews: list[CodeReview], found: runs.Reviews, head: str
+    comments: list[ReviewComment], reviews: list[CodeReview], found: runs.Reviews, now: Diff
 ) -> dict[str, Any]:
-    """The fields of ``ActivityOut``, judged against the commit ``head``."""
+    """The fields of ``ActivityOut``, judged against the changes ``now``."""
     brief = found.brief
     return {
-        "comments": [CommentOut.build(c, head) for c in comments],
+        "comments": [CommentOut.build(c, now.head_sha) for c in comments],
         "reviews": [ReviewOut.model_validate(r) for r in reviews],
         "runs": [
-            RunOut.build(run, machine, head, found.missing_machine) for run, machine in found.runs
+            RunOut.build(run, machine, now, found.missing_machine) for run, machine in found.runs
         ],
         "findings": [FindingOut.model_validate(f) for f in found.findings],
-        "findings_outdated": found.findings_commit not in (None, head),
+        "findings_outdated": found.findings_outdated,
         "brief": None if brief is None else BriefOut.model_validate(brief, from_attributes=True),
         "start": StartOut(
             available=found.refusal is None,
@@ -319,19 +320,19 @@ async def get_review(
     GitHub fails."""
     page = await service.page(db, settings, github, pull_id)
     await db.commit()
-    head = page.head_sha
-    found = await runs.reviews_of(db, settings, page.pull, head)
+    now = Diff(page.head_sha, page.base_branch)
+    found = await runs.reviews_of(db, settings, page.pull, now)
     not_mergeable = merge.refusal(
         page.pull,
         page.task,
         merge.newest_submitted(page.reviews),
-        await run_rows.open_high(db, pull_id, head),
+        await run_rows.open_high(db, pull_id, now),
     )
     pull = PullOut.build(page.pull, None if page.task is None else page.task.task_id)
     # What was read with the files, not what the sync may have stored since.
-    pull.head_sha = head
+    pull.head_sha, pull.base_branch = page.head_sha, page.base_branch
     return ReviewPageOut(
-        **_held(page.comments, page.reviews, found, head),
+        **_held(page.comments, page.reviews, found, now),
         pr=pull,
         files=[FileOut.build(f) for f in page.files],
         files_cut=len(page.files) >= MAX_PR_FILES,
@@ -348,9 +349,9 @@ async def get_activity(pull_id: UrlText, db: Db, settings: SettingsDep) -> Activ
     Beacon last saw; the page's view refreshes it. 404 for an unknown pull
     request."""
     held = await service.activity(db, pull_id)
-    head = held.pull.head_sha
-    found = await runs.reviews_of(db, settings, held.pull, head)
-    return ActivityOut(**_held(held.comments, held.reviews, found, head))
+    now = held.pull.diff
+    found = await runs.reviews_of(db, settings, held.pull, now)
+    return ActivityOut(**_held(held.comments, held.reviews, found, now))
 
 
 @router.post("/{pull_id}/review/comments", status_code=status.HTTP_201_CREATED)
@@ -400,8 +401,8 @@ async def submit_review(
     """Post the drafts of the head commit the page showed as one GitHub review.
     A refusal is stored (state failed, the drafts stay) and answered 502
     with GitHub's reason; 409 while another submit of this one is in flight,
-    when the head commit is another one by now, and for an approval while a
-    review has a high finding open (nothing is sent)."""
+    when the head commit or the base branch is another one by now, and for an
+    approval while a review has a high finding open (nothing is sent)."""
     review: CodeReview = await submit.submit(db, actor, github, pull_id, body, settings=settings)
     await db.commit()
     if review.state == ReviewState.FAILED.value:
@@ -420,8 +421,8 @@ async def merge_pull(
 ) -> None:
     """Merge the pull request the operator approved in Beacon; its task, if
     it has one, goes to done. 409 when the pull request is not open, its head
-    is not the one the page showed, the newest review does not approve it, or
-    its task is not in review; 502 when GitHub refuses (a conflict, branch
+    or base branch is not the one the page showed, the newest review does not
+    approve it, or its task is not in review; 502 when GitHub refuses (a conflict, branch
     protection, a push in the last moment)."""
     await merge.merge(db, actor, github, pull_id, body, settings=settings)
     await db.commit()
@@ -451,8 +452,7 @@ async def start_review(
     started = await runs.start(db, actor, pull_id, body.kind, settings=settings)
     await db.commit()
     missing = await runs.missing_machine(db, settings)
-    # Just queued: not done, so nothing to judge against the head.
-    return [RunOut.build(run, None, None, missing) for run in started]
+    return [RunOut.build(run, None, run.diff, missing) for run in started]
 
 
 @router.post("/{pull_id}/review/findings/{finding_id}/dismiss")

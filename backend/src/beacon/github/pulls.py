@@ -228,10 +228,11 @@ async def _make_way(db: AsyncSession, repo: str, github_id: int | None) -> None:
     """GitHub gave the name ``repo`` to another repository: what is stored of
     the one that had it waits under a stand-in for its name, until the
     installation says what it is called now."""
+    # Without a link: it would open the other repository's pull request.
     # "#": no task's id or pull request's, which other stand-ins are made of.
     stand_in = f"{UNKNOWN_REPO}#{github_id}"
     moved = await db.scalars(
-        update(Pull).where(Pull.repo == repo).values(repo=stand_in).returning(Pull.pull_id)
+        update(Pull).where(Pull.repo == repo).values(repo=stand_in, url="").returning(Pull.pull_id)
     )
     if moved_ids := list(moved):
         await db.execute(

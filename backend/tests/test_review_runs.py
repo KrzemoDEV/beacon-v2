@@ -22,8 +22,10 @@ from beacon.agents.registry import Connection
 from beacon.ai import client as ai_client
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
+from beacon.errors import BadGateway
 from beacon.llm import export
 from beacon.reviews import bundle
+from beacon.reviews.service import KEEPS_MOVING
 from beacon.worker.registry import handlers, job_context
 from tests.board_helpers import fetch, run_db
 from tests.fakes.fake_phoenix import FakePhoenix
@@ -533,6 +535,61 @@ def test_findings_of_an_older_commit_stay_until_the_new_one_is_reviewed(
     assert (body["findings"], body["findings_outdated"]) == ([], False)
 
 
+def test_another_base_branch_fails_an_open_run_like_a_push(
+    client: TestClient, on: Settings, pull: FakePull, machine: Reviewer
+) -> None:
+    # Seen by the sync, by the bundle's own read, and with the result.
+    first = running(client, on)
+    fetch(on, "UPDATE pull_requests SET base_branch = 'release' RETURNING 1")
+    work(on, "review_runs")
+    assert "another base branch" in shown(client)["runs"][0]["error"]
+    assert post_result(client, machine, first, report([FOUND])) == 409
+
+    second = running(client, on)
+    response = client.get(f"/api/agent/reviews/{second}/bundle", headers=machine.headers)
+    assert response.status_code == 409
+    assert "another base branch" in shown(client)["runs"][0]["error"]
+
+    pull.base = "release"
+    third = running(client, on)
+    assert "`beacon/t1` into `release`" in bundle_of(client, machine, third)["review/PR.md"]
+    fetch(on, "UPDATE pull_requests SET base_branch = 'main' RETURNING 1")
+    assert post_result(client, machine, third, report([FOUND])) == 204
+    body = shown(client)
+    assert "another base branch" in body["runs"][0]["error"]
+    assert body["findings"] == []
+
+
+def test_a_review_against_another_base_branch_is_none_of_the_present_changes(
+    client: TestClient, on: Settings, machine: Reviewer
+) -> None:
+    run_id = running(client, on)
+    post_result(client, machine, run_id, report([FOUND]))
+    assert client.get("/api/pulls").json()["pulls"][0]["reviewed"]["outdated"] is False
+    fetch(on, "UPDATE pull_requests SET base_branch = 'release' RETURNING 1")
+
+    body = shown(client)
+    assert (body["runs"][0]["status"], body["findings_outdated"]) == ("superseded", True)
+    assert client.get("/api/pulls").json()["pulls"][0]["reviewed"]["outdated"] is True
+    add_run(on, "again", base_branch="release", created_at=datetime.now(UTC))
+    body = shown(client)
+    assert (body["findings"], body["findings_outdated"]) == ([], False)
+    listed = client.get("/api/pulls").json()["pulls"][0]["reviewed"]
+    assert (listed["outdated"], listed["open"]) == (False, 0)
+
+
+def test_a_pull_request_that_keeps_changing_is_worth_another_try(
+    client: TestClient, on: Settings, machine: Reviewer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def moving(*_: Any) -> Any:
+        raise BadGateway(KEEPS_MOVING)
+
+    run_id = running(client, on)
+    monkeypatch.setattr(bundle, "read_with_files", moving)
+    response = client.get(f"/api/agent/reviews/{run_id}/bundle", headers=machine.headers)
+    assert (response.status_code, shown(client)["runs"][0]["status"]) == (502, "running")
+
+
 # --- by themselves -------------------------------------------------------------------------
 
 
@@ -585,7 +642,9 @@ def test_automatic_reviews_take_what_is_quiet_and_nobodys_fork_or_draft(
     ]
 
 
-def test_automatic_reviews_never_take_a_head_twice(client: TestClient, auto: Settings) -> None:
+def test_automatic_reviews_never_take_the_same_changes_twice(
+    client: TestClient, auto: Settings
+) -> None:
     connect_reviewer(client, auto)
     fetch(auto, "DELETE FROM pull_requests RETURNING 1")
     add_pulls(auto, ("p", {}))
@@ -598,6 +657,13 @@ def test_automatic_reviews_never_take_a_head_twice(client: TestClient, auto: Set
     fetch(auto, "UPDATE pull_requests SET head_sha = :sha RETURNING 1", sha=NEW_HEAD)
     work(auto, "review_auto")
     assert reviewed(auto) == ["p", "p"]
+
+    # Against another branch it is another change.
+    fetch(auto, "UPDATE review_runs SET status = 'failed' RETURNING 1")
+    fetch(auto, "UPDATE pull_requests SET base_branch = 'release' RETURNING 1")
+    work(auto, "review_auto")
+    work(auto, "review_auto")
+    assert reviewed(auto) == ["p", "p", "p"]
 
 
 def test_a_backlog_is_reviewed_a_few_at_a_time(client: TestClient, auto: Settings) -> None:

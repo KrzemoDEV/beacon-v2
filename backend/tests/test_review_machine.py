@@ -72,7 +72,7 @@ def test_three_reviews_run_on_a_machine_and_a_high_finding_holds_the_approval_ba
         }
         assert len(findings) == 3
 
-        approve = {"event": "APPROVE", "head_sha": HEAD}
+        approve = {"event": "APPROVE", "head_sha": HEAD, "base_branch": "main"}
         refused = client.post(f"{REVIEW_URL}/submit", json=approve)
         assert (refused.status_code, refused.json()["code"]) == (409, "open_findings")
         for finding in findings:

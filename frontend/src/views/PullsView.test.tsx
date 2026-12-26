@@ -57,7 +57,7 @@ test("a row says what the pull request is and how its review stands, and opens t
   expect(within(first).getByRole("link")).toHaveAttribute("href", "/pulls/p7");
   expect(first).toHaveTextContent("example/demo #7");
   expect(first).toHaveTextContent("octocat");
-  for (const text of ["draft", "billing", "approved · older commit", "1 high finding"]) {
+  for (const text of ["draft", "billing", "approved · outdated", "1 high finding"]) {
     expect(within(first).getByText(text)).toBeInTheDocument();
   }
   expect(within(await row(/Bump a library/)).getByText("not reviewed")).toBeInTheDocument();

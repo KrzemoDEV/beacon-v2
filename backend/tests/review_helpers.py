@@ -313,6 +313,7 @@ def add_run(settings: Settings, run_id: str, *, pull_id: str = PULL, **fields: A
     async def go(db: AsyncSession) -> None:
         values: dict[str, Any] = {
             "commit_sha": HEAD,
+            "base_branch": "main",
             "model": "vendor/model",
             "brief": "without",
             "status": "done",

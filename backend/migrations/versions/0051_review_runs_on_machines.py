@@ -8,11 +8,12 @@ Until now a review model behind an API read a pull request file by file and
 drafted line comments. Now a run is one reviewer with the whole repository, on
 a machine whose agent takes ``review_pull`` (docs/github.md):
 
-* ``review_runs`` gains where it runs and what the machine reported, and loses
+* ``review_runs`` gains the base branch, where it runs and what the machine reported, and loses
   what only the file-by-file steps needed (their count, plan, summary, verdict
   and tallies);
 * ``review_findings`` holds what a run found, each open or dismissed;
-* ``pull_briefs`` holds what a reviewer is told beforehand, one per head commit.
+* ``pull_briefs`` holds what a reviewer is told beforehand, one per head
+  commit and base branch.
 
 **What is kept.** Every old run stays as history: its model, commit, status,
 error and dates, with ``brief`` NULL to tell it apart. One that was still open
@@ -88,6 +89,8 @@ def upgrade() -> None:
 
     for column in (
         sa.Column("brief", sa.Text(), nullable=True),
+        # Not known for the runs already here: it stays NULL.
+        sa.Column("base_branch", sa.Text(), nullable=True),
         sa.Column(
             "machine_id",
             sa.Text(),
@@ -178,6 +181,7 @@ def upgrade() -> None:
             primary_key=True,
         ),
         sa.Column("commit_sha", sa.Text(), primary_key=True),
+        sa.Column("base_branch", sa.Text(), primary_key=True),
         sa.Column("status", sa.Text(), nullable=False),
         sa.Column("model", sa.Text(), nullable=False),
         sa.Column("content", postgresql.JSONB(), nullable=True),
@@ -198,6 +202,7 @@ def downgrade() -> None:
     op.drop_constraint(op.f("ck_review_runs_brief"), "review_runs", type_="check")
     for name in (
         "brief",
+        "base_branch",
         "machine_id",
         "action_id",
         "deadline_at",

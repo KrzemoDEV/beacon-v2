@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.params import UrlText
-from beacon.domain.reviews import UNKNOWN_REPO, PrState, ReviewEvent
+from beacon.domain.reviews import UNKNOWN_REPO, Diff, PrState, ReviewEvent
 from beacon.models import CodeReview, Pull
 from beacon.reviews import listing
 
@@ -65,33 +65,33 @@ class PullReviewOut(BaseModel):
     """The newest review the operator submitted from Beacon."""
 
     event: ReviewEvent
-    # It is of an older commit than the pull request's head.
+    # It is of another head commit or base branch than the pull request has now.
     outdated: bool
     submitted_at: datetime | None
 
     @classmethod
-    def build(cls, review: CodeReview, head_sha: str) -> "PullReviewOut":
+    def build(cls, review: CodeReview, now: Diff) -> "PullReviewOut":
         return cls(
             event=ReviewEvent(review.event),
-            outdated=review.commit_sha != head_sha,
+            outdated=Diff(review.commit_sha, review.base_branch) != now,
             submitted_at=review.submitted_at,
         )
 
 
 class PullReviewedOut(BaseModel):
-    """The newest reviews by Beacon's reviewers, over one commit."""
+    """The newest reviews by Beacon's reviewers, over one diff."""
 
     # reviewing: a run is on a machine or gets its brief written; waiting: for a
     # machine; done: at least one finished and none is open; failed: all did.
     state: Literal["reviewing", "waiting", "done", "failed"]
-    # They read an older commit than the pull request's head.
+    # They read another head commit or base branch than the pull request has now.
     outdated: bool
     # Findings of the finished ones that are not dismissed, and the high ones.
     open: int
     high: int
 
     @classmethod
-    def build(cls, found: listing.Reviewed, head_sha: str) -> "PullReviewedOut":
+    def build(cls, found: listing.Reviewed, now: Diff) -> "PullReviewedOut":
         return cls(
             state=(
                 "reviewing"
@@ -102,7 +102,7 @@ class PullReviewedOut(BaseModel):
                 if found.done
                 else "failed"
             ),
-            outdated=found.commit_sha != head_sha,
+            outdated=found.diff != now,
             open=found.open,
             high=found.high,
         )
@@ -151,11 +151,11 @@ class PullsOut(BaseModel):
 
 
 def _summary(row: listing.ListedPull) -> PullSummary:
-    head = row.pull.head_sha
+    now = row.pull.diff
     out = PullSummary.model_validate(PullOut.build(row.pull, row.task_id), from_attributes=True)
     out.readable = row.readable
-    out.review = None if row.review is None else PullReviewOut.build(row.review, head)
-    out.reviewed = None if row.reviewed is None else PullReviewedOut.build(row.reviewed, head)
+    out.review = None if row.review is None else PullReviewOut.build(row.review, now)
+    out.reviewed = None if row.reviewed is None else PullReviewedOut.build(row.reviewed, now)
     return out
 
 

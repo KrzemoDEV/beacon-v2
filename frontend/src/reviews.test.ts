@@ -79,13 +79,13 @@ function comment(overrides: Partial<ReviewComment>): ReviewComment {
   };
 }
 
-const RUN = { run_id: "run-2", commit_sha: "h", brief: "with", status: "done", waits_for: null, error: null } as ReviewRun;
+const RUN = { run_id: "run-2", commit_sha: "h", base_branch: "main", brief: "with", status: "done", waits_for: null, error: null } as ReviewRun;
 const run = (overrides: Partial<ReviewRun>): ReviewRun => ({ ...RUN, ...overrides });
 const finding = (overrides: Partial<ReviewFinding> = {}) =>
   ({ finding_id: "f", run_id: "run-2", severity: "high", file: "a.py", line: 2, state: "open", ...overrides }) as ReviewFinding;
 const at = (runs: ReviewRun[], findings: ReviewFinding[] = [], findings_outdated = false) =>
   ({
-    pr: { head_sha: "h", url: "https://github.com/o/r/pull/7" },
+    pr: { head_sha: "h", base_branch: "main", url: "https://github.com/o/r/pull/7" },
     files: [{ ...FILES[0], commentable: { LEFT: [], RIGHT: [1, 2, 3] } }, FILES[1]],
     comments: [],
     runs,
@@ -114,6 +114,9 @@ test("a review of older code is no word about the head", () => {
   const older = run({ status: "superseded", commit_sha: "old" });
   expect(standing(at([older], [finding()], true)).title).toBe("The newest commits are not reviewed");
   expect(standing(at([older])).title).toBe("The newest commits are not reviewed");
+  // Against another branch the same commit is another change.
+  const elsewhere = run({ status: "superseded", base_branch: "release" });
+  expect(standing(at([elsewhere], [finding()], true)).title).toBe("Not reviewed against its new base branch");
   // Nor is one that read file by file, whose findings were not kept.
   expect(standing(at([run({ brief: null })])).title).toBe("Not reviewed yet");
 });

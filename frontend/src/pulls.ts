@@ -56,10 +56,10 @@ export function projectChoices(counts: PullList["counts"], state: PullState, pro
 /** One line of a pull request's review: who says what, as a lamp and words. */
 export type ReviewMark = { tone: StatusTone; label: string };
 
-const OLDER = " · older commit";
+const OUTDATED = " · outdated";
 const findings = (n: number) => (n === 1 ? "1 finding" : `${n} findings`);
 
-/** Your newest review of it; null before the first. One of an older commit is grey: it no longer counts. */
+/** Your newest review of it; null before the first. One of another head commit or base branch is grey: it no longer counts. */
 export function yourMark(review: PullSummary["review"]): ReviewMark | null {
   if (!review) return null;
   const said = {
@@ -68,7 +68,7 @@ export function yourMark(review: PullSummary["review"]): ReviewMark | null {
     COMMENT: { tone: "idle", label: "commented" },
   } as const;
   const { tone, label } = said[review.event];
-  return review.outdated ? { tone: "idle", label: label + OLDER } : { tone, label };
+  return review.outdated ? { tone: "idle", label: label + OUTDATED } : { tone, label };
 }
 
 /** How the newest review by Beacon's reviewers stands; null before the first. */
@@ -85,7 +85,7 @@ export function reviewersMark(reviewed: PullSummary["reviewed"]): ReviewMark | n
         : open > 0
           ? { tone: "waiting", label: findings(open) }
           : { tone: "done", label: "no findings" };
-  return outdated ? { tone: "idle", label: said.label + OLDER } : said;
+  return outdated ? { tone: "idle", label: said.label + OUTDATED } : said;
 }
 
 /** "owner/name" of a normalised remote ("github.com/owner/name"); null: Beacon does not know which one. */

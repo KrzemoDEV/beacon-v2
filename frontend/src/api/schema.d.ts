@@ -1692,8 +1692,8 @@ export interface paths {
          * Merge Pull
          * @description Merge the pull request the operator approved in Beacon; its task, if
          *     it has one, goes to done. 409 when the pull request is not open, its head
-         *     is not the one the page showed, the newest review does not approve it, or
-         *     its task is not in review; 502 when GitHub refuses (a conflict, branch
+         *     or base branch is not the one the page showed, the newest review does not
+         *     approve it, or its task is not in review; 502 when GitHub refuses (a conflict, branch
          *     protection, a push in the last moment).
          */
         post: operations["merge_pull_api_pulls__pull_id__review_merge_post"];
@@ -1740,8 +1740,8 @@ export interface paths {
          * @description Post the drafts of the head commit the page showed as one GitHub review.
          *     A refusal is stored (state failed, the drafts stay) and answered 502
          *     with GitHub's reason; 409 while another submit of this one is in flight,
-         *     when the head commit is another one by now, and for an approval while a
-         *     review has a high finding open (nothing is sent).
+         *     when the head commit or the base branch is another one by now, and for an
+         *     approval while a review has a high finding open (nothing is sent).
          */
         post: operations["submit_review_api_pulls__pull_id__review_submit_post"];
         delete?: never;
@@ -3103,7 +3103,7 @@ export interface components {
         };
         /**
          * BriefOut
-         * @description What the reviewers of the head commit are told beforehand. A model's
+         * @description What the reviewers of the present changes are told beforehand. A model's
          *     words over the description and the repository's rules: shown as text.
          */
         BriefOut: {
@@ -4502,6 +4502,8 @@ export interface components {
         };
         /** MergeIn */
         MergeIn: {
+            /** Base Branch */
+            base_branch: string;
             /** Head Sha */
             head_sha: string;
         };
@@ -4936,7 +4938,7 @@ export interface components {
         };
         /**
          * PullReviewedOut
-         * @description The newest reviews by Beacon's reviewers, over one commit.
+         * @description The newest reviews by Beacon's reviewers, over one diff.
          */
         PullReviewedOut: {
             /** High */
@@ -5228,6 +5230,8 @@ export interface components {
          * @description One reviewer over one commit, on one of the operator's machines.
          */
         RunOut: {
+            /** Base Branch */
+            base_branch: string | null;
             /** Blocked Calls */
             blocked_calls: number | null;
             brief: components["schemas"]["RunBrief"] | null;
@@ -5267,7 +5271,7 @@ export interface components {
         /**
          * RunState
          * @description How the API reports a run: its stored ``RunStatus``, or ``superseded``
-         *     for a done run that read an older commit than the pull request's head.
+         *     for a done run over other changes than the pull request's present ones.
          *     Computed when shown, never stored.
          * @enum {string}
          */
@@ -5686,6 +5690,8 @@ export interface components {
         };
         /** SubmitIn */
         SubmitIn: {
+            /** Base Branch */
+            base_branch: string;
             /** Body */
             body?: string | null;
             event: components["schemas"]["ReviewEvent"];
