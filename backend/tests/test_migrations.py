@@ -1262,7 +1262,7 @@ def test_downgrading_past_adr_drafts_fails_the_requests_waiting_for_one(
         run_migrations(settings.database_url, "head")
 
 
-# --- 0048: code reviews on a machine ------------------------------------------------
+# --- 0049: code reviews on a machine ------------------------------------------------
 
 
 def test_downgrading_past_code_reviews_deletes_only_those_actions(settings: Settings) -> None:
@@ -1284,7 +1284,7 @@ def test_downgrading_past_code_reviews_deletes_only_those_actions(settings: Sett
     action("review", "review_pull")
     action("listing", "list_sessions")
     try:
-        run_migrations(settings.database_url, "0047", downgrade=True)
+        run_migrations(settings.database_url, "0048", downgrade=True)
 
         rows = fetch(settings, "SELECT action_id FROM agent_actions")
         assert [r.action_id for r in rows] == ["listing"]
