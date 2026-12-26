@@ -985,7 +985,8 @@ project), `oldest_pending_at`, `sessions_by_status` (all five statuses, done inc
 
 `DELETE /api/projects/{slug}?confirm={slug}` deletes a project for good: its repositories, ledger and
 KB link go, its sessions and finished tasks stay, in no project (open panels are told about the
-sessions). It is refused while the project has unfinished tasks (409 `project_has_open_tasks`:
+sessions). Search stops using what Beacon kept of its KB pages at once, and the next KB poll clears
+it. It is refused while the project has unfinished tasks (409 `project_has_open_tasks`:
 cancel or finish them first), since a task without a project could be assigned anywhere. Create and
 delete change the ledger's partitions, which needs short exclusive locks on `projects` and the
 ledger; they wait at most 3 s for them (without making other requests queue behind the wait) and

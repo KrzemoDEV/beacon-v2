@@ -95,14 +95,23 @@ async def sync_state(db: AsyncSession) -> KbSyncState:
     return state
 
 
-def _set_shared(row: KbPage, text: str | None, now: datetime, *, asked: bool = False) -> None:
+def _set_shared(
+    row: KbPage, text: str | None, now: datetime, *, asked: bool = False, moved: bool = False
+) -> None:
     """Keep ``text`` as the page's shared text; a change (including clearing
     it) moves ``share_updated_at``, which ``embed_enqueue`` scans by.
+
+    ``moved``: the page joined another project. The same text then counts as
+    a change, because its chunks still carry the old project.
 
     ``asked``: the page is marked shared. Even when nothing of it is kept
     (a credential in it, a decision not accepted) the page is then marked as
     judged, so ``needs_share_pass`` does not read it again every minute."""
-    if row.shared_body != text or (asked and row.share_updated_at is None):
+    if (
+        row.shared_body != text
+        or (moved and text is not None)
+        or (asked and row.share_updated_at is None)
+    ):
         row.shared_body = text
         row.share_updated_at = now
 
@@ -118,8 +127,16 @@ def _needs_share_pass(row: KbPage) -> bool:
 
 
 def _metadata_only(row: KbPage, meta: PageMeta, project_id: str | None, now: datetime) -> None:
-    """Update a row whose body Beacon does not read."""
-    unlinked = row.project_id != project_id
+    """Update a row whose body Beacon does not read, or could not read when
+    the page changed projects."""
+    # Such a row holds nothing that was read. One that does lost its project
+    # without a poll noticing: deleting a project only sets ``project_id`` to
+    # NULL, which is also what the page's owner is now.
+    unlinked = (
+        row.project_id != project_id
+        or row.content_sha256 is not None
+        or row.shared_body is not None
+    )
     if (
         not unlinked
         and row.last_modified == meta.last_modified
@@ -178,6 +195,7 @@ def _index_page(
     if row is None:
         row = KbPage(path=meta.path)
         db.add(row)
+    moved = row.project_id != linked.project_id
     row.project_id = linked.project_id
     row.title = frontmatter.title_of(front, body, meta.path)
     row.front_matter = None if broken else front
@@ -195,7 +213,7 @@ def _index_page(
     shared = share.shared_text(front, body, kind=kind, status=row.status, broken=broken)
     if asked and shared is None:
         log.info("KB poll: %s is marked shared but its text is not kept", meta.path)
-    _set_shared(row, shared, now, asked=asked)
+    _set_shared(row, shared, now, asked=asked, moved=moved)
     return row
 
 
@@ -285,6 +303,12 @@ async def poll(db: AsyncSession, kb: KnowledgeBase, *, now: datetime) -> PollRep
                 _metadata_only(row, meta, owner, now)
             continue
         page = bodies.get(meta.path)
+        if page is None and row is not None and row.project_id != project_id:
+            # The listing alone says it changed projects: the old one's text
+            # goes now, however long the page stays unreadable. With nothing
+            # read of it any more, the next poll tries again.
+            _metadata_only(row, meta, project_id, now)
+            continue
         if page is None or not _needs_read(row, meta, project_id):
             continue  # unchanged, or not fetched (unreadable, or changed since)
         linked = by_id[project_id]
