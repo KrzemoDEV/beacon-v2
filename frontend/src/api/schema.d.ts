@@ -4,6 +4,49 @@
  */
 
 export interface paths {
+    "/api/agent/reviews/{run_id}/bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Bundle
+         * @description The run's bundle, a gzip'd tar. 404 for a run that was not sent to this
+         *     machine, 409 for one that is not running (any more), 502 while GitHub does
+         *     not answer.
+         */
+        get: operations["get_bundle_api_agent_reviews__run_id__bundle_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/reviews/{run_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Result
+         * @description What came of the run. The same report again is taken again (204); 404
+         *     and 409 as for the bundle.
+         */
+        post: operations["post_result_api_agent_reviews__run_id__result_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/status": {
         parameters: {
             query?: never;
@@ -1469,7 +1512,7 @@ export interface paths {
         /**
          * List Pulls
          * @description The pull requests of every repository the GitHub App sees, newest
-         *     update first, each with its newest submitted review and model run.
+         *     update first, each with your newest review and how Beacon's stand.
          *     ``no_project`` keeps the ones of repositories no project owns.
          */
         get: operations["list_pulls_api_pulls_get"];
@@ -1491,8 +1534,8 @@ export interface paths {
         /**
          * Get Review
          * @description The pull request's files, read live from GitHub, with Beacon's drafts,
-         *     submitted reviews and model runs. 409 when GitHub is off; 502 when GitHub
-         *     fails.
+         *     submitted reviews, runs and findings. 409 when GitHub is off; 502 when
+         *     GitHub fails.
          */
         get: operations["get_review_api_pulls__pull_id__review_get"];
         put?: never;
@@ -1512,11 +1555,11 @@ export interface paths {
         };
         /**
          * Get Activity
-         * @description The comments, submitted reviews and model runs, from
-         *     Beacon's database only: cheap enough to poll while a run is open (the
-         *     page reads GitHub on every view). A comment is ``outdated`` against the
-         *     head commit Beacon last saw; the page's view refreshes it. 404 for an
-         *     unknown pull request.
+         * @description The comments, submitted reviews, runs and findings, from Beacon's
+         *     database only: cheap enough to poll while a review is open (the page reads
+         *     GitHub on every view). A comment is ``outdated`` against the head commit
+         *     Beacon last saw; the page's view refreshes it. 404 for an unknown pull
+         *     request.
          */
         get: operations["get_activity_api_pulls__pull_id__review_activity_get"];
         put?: never;
@@ -1595,6 +1638,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pulls/{pull_id}/review/findings/{finding_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Finding
+         * @description Say that a finding does not hold, or is accepted. 422 for a high one
+         *     without a reason.
+         */
+        post: operations["dismiss_finding_api_pulls__pull_id__review_findings__finding_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pulls/{pull_id}/review/findings/{finding_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen Finding
+         * @description Take a dismissal back.
+         */
+        post: operations["reopen_finding_api_pulls__pull_id__review_findings__finding_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pulls/{pull_id}/review/merge": {
         parameters: {
             query?: never;
@@ -1619,7 +1703,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/pulls/{pull_id}/review/model-run": {
+    "/api/pulls/{pull_id}/review/runs": {
         parameters: {
             query?: never;
             header?: never;
@@ -1629,13 +1713,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start Model Run
-         * @description Queue a model review of the pull request: the review model drafts
-         *     comments, the operator decides what to submit. 409 when the review model
-         *     or GitHub is off, the pull request is merged, or a run is already open;
-         *     422 for a model the review endpoint does not offer.
+         * Start Review
+         * @description Start a review of the pull request's head on one of the operator's
+         *     machines. It waits while none is connected or none has room. 409 when
+         *     GitHub or the agents are off, the pull request is merged, or a review of it
+         *     is open.
          */
-        post: operations["start_model_run_api_pulls__pull_id__review_model_run_post"];
+        post: operations["start_review_api_pulls__pull_id__review_runs_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1655,8 +1739,9 @@ export interface paths {
          * Submit Review
          * @description Post the drafts of the head commit the page showed as one GitHub review.
          *     A refusal is stored (state failed, the drafts stay) and answered 502
-         *     with GitHub's reason; 409 while another submit of this one is in flight, and
-         *     when the head commit is another one by now (nothing is sent).
+         *     with GitHub's reason; 409 while another submit of this one is in flight,
+         *     when the head commit is another one by now, and for an approval while a
+         *     review has a high finding open (nothing is sent).
          */
         post: operations["submit_review_api_pulls__pull_id__review_submit_post"];
         delete?: never;
@@ -2440,15 +2525,21 @@ export interface components {
         /**
          * ActivityOut
          * @description What Beacon itself holds of the review, read from the database alone
-         *     (no call to GitHub): for polling while a model run is open.
+         *     (no call to GitHub): for polling while a review is open.
          */
         ActivityOut: {
+            brief: components["schemas"]["BriefOut"] | null;
             /** Comments */
             comments: components["schemas"]["CommentOut"][];
+            /** Findings */
+            findings: components["schemas"]["FindingOut"][];
+            /** Findings Outdated */
+            findings_outdated: boolean;
             /** Reviews */
             reviews: components["schemas"]["ReviewOut"][];
             /** Runs */
             runs: components["schemas"]["RunOut"][];
+            start: components["schemas"]["StartOut"];
         };
         /** AdrConsequences */
         AdrConsequences: {
@@ -2745,8 +2836,6 @@ export interface components {
         AiRoleOut: {
             /** Builtin */
             builtin: boolean;
-            /** Can Orchestrate */
-            can_orchestrate: boolean;
             /** Description */
             description: string;
             /** Effective Model */
@@ -2996,6 +3085,39 @@ export interface components {
             /** Configured */
             configured: boolean;
         };
+        /**
+         * Brief
+         * @description ``PullBrief.content``.
+         */
+        Brief: {
+            /** Criteria */
+            criteria: string[];
+            /** Goal */
+            goal: string;
+            /** Guessed */
+            guessed: boolean;
+            /** Questions */
+            questions: string[];
+            /** Rules */
+            rules: components["schemas"]["Rule"][];
+        };
+        /**
+         * BriefOut
+         * @description What the reviewers of the head commit are told beforehand. A model's
+         *     words over the description and the repository's rules: shown as text.
+         */
+        BriefOut: {
+            content: components["schemas"]["Brief"] | null;
+            /** Error */
+            error: string | null;
+            status: components["schemas"]["BriefStatus"];
+        };
+        /**
+         * BriefStatus
+         * @description The writing of a brief.
+         * @enum {string}
+         */
+        BriefStatus: "open" | "done" | "failed";
         /** ChoiceBlock */
         ChoiceBlock: {
             /**
@@ -3127,24 +3249,21 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** Evidence */
-            evidence: string | null;
             /** Line */
             line: number;
-            /** Outdated */
+            /**
+             * Outdated
+             * @default false
+             */
             outdated: boolean;
             /** Path */
             path: string;
             /** Review Id */
             review_id: string | null;
-            /** Run Id */
-            run_id: string | null;
             side: components["schemas"]["CommentSide"];
             state: components["schemas"]["CommentState"];
             /** Submitted At */
             submitted_at: string | null;
-            /** Title */
-            title: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -3363,6 +3482,14 @@ export interface components {
             shown: number;
             /** Title */
             title: string;
+        };
+        /** DismissIn */
+        DismissIn: {
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /** DraftEdit */
         DraftEdit: {
@@ -3672,6 +3799,50 @@ export interface components {
             /** Uri */
             uri: string;
         };
+        /** FindingIn */
+        FindingIn: {
+            /** Failure */
+            failure: string;
+            /** File */
+            file: string;
+            /** Line */
+            line: number;
+            severity: components["schemas"]["Severity"];
+            /** Title */
+            title: string;
+        };
+        /**
+         * FindingOut
+         * @description A defect a run reports. Title, file and failure are a model's words
+         *     about other people's code: shown as text.
+         */
+        FindingOut: {
+            /** Dismissed At */
+            dismissed_at: string | null;
+            /** Failure */
+            failure: string;
+            /** File */
+            file: string;
+            /** Finding Id */
+            finding_id: string;
+            /** Line */
+            line: number;
+            /** Reason */
+            reason: string | null;
+            /** Review Id */
+            review_id: string | null;
+            /** Run Id */
+            run_id: string;
+            severity: components["schemas"]["Severity"];
+            state: components["schemas"]["FindingState"];
+            /** Title */
+            title: string;
+        };
+        /**
+         * FindingState
+         * @enum {string}
+         */
+        FindingState: "open" | "dismissed";
         /** GenerateRequest */
         GenerateRequest: {
             /** Model */
@@ -4395,27 +4566,6 @@ export interface components {
          */
         MessageStatus: "pending" | "delivered" | "expired" | "cancelled";
         /**
-         * ModelReviewOut
-         * @description Whether a model review can be started now.
-         */
-        ModelReviewOut: {
-            /** Available */
-            available: boolean;
-            /** Model */
-            model: string | null;
-            /** Models */
-            models: string[];
-            /** Reason */
-            reason: string | null;
-            /** Remote Models */
-            remote_models: string[];
-        };
-        /** ModelRunIn */
-        ModelRunIn: {
-            /** Model */
-            model?: string | null;
-        };
-        /**
          * NoticeOutcome
          * @description How a proposal ended, as its chat notice (an ``action_result``
          *     message) says it.
@@ -4605,7 +4755,7 @@ export interface components {
          * @description Only the fields present in the body change. ``"kb_path": null``
          *     clears the path; leaving ``kb_path`` out keeps it. The same goes for
          *     ``stale_after_seconds`` (``null`` goes back to the server default) and
-         *     for ``review_guidelines`` (``null`` goes back to Beacon's built-in ones).
+         *     for ``review_guidelines`` (``null``: a reviewer is told nothing more).
          */
         ProjectPatch: {
             /** Kb Path */
@@ -4785,14 +4935,21 @@ export interface components {
             submitted_at: string | null;
         };
         /**
-         * PullRunOut
-         * @description The newest model run.
+         * PullReviewedOut
+         * @description The newest reviews by Beacon's reviewers, over one commit.
          */
-        PullRunOut: {
-            /** Comment Count */
-            comment_count: number;
-            status: components["schemas"]["RunState"];
-            verdict: components["schemas"]["Verdict"] | null;
+        PullReviewedOut: {
+            /** High */
+            high: number;
+            /** Open */
+            open: number;
+            /** Outdated */
+            outdated: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "reviewing" | "waiting" | "done" | "failed";
         };
         /** PullSummary */
         PullSummary: {
@@ -4829,7 +4986,7 @@ export interface components {
             /** Repo */
             repo: string | null;
             review?: components["schemas"]["PullReviewOut"] | null;
-            run?: components["schemas"]["PullRunOut"] | null;
+            reviewed?: components["schemas"]["PullReviewedOut"] | null;
             state: components["schemas"]["PrState"];
             /** Task Id */
             task_id?: string | null;
@@ -4928,6 +5085,25 @@ export interface components {
             action: "overwrite" | "detach" | "resume";
         };
         /**
+         * ResultIn
+         * @description Exactly one of ``findings`` and ``error`` is null.
+         */
+        ResultIn: {
+            /** Blocked Calls */
+            blocked_calls: number;
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Error */
+            error: string | null;
+            /** Findings */
+            findings: components["schemas"]["FindingIn"][] | null;
+            /** Seconds */
+            seconds: number;
+            tokens: components["schemas"]["TokensIn"] | null;
+            /** Tool Calls */
+            tool_calls: number;
+        };
+        /**
          * ReviewEvent
          * @description What a submitted review says (GitHub's own names).
          * @enum {string}
@@ -4946,6 +5122,11 @@ export interface components {
             /** Subject */
             subject: string;
         };
+        /**
+         * ReviewKind
+         * @enum {string}
+         */
+        ReviewKind: "single" | "full";
         /** ReviewOut */
         ReviewOut: {
             /** Body */
@@ -4972,6 +5153,7 @@ export interface components {
         };
         /** ReviewPageOut */
         ReviewPageOut: {
+            brief: components["schemas"]["BriefOut"] | null;
             /** Comments */
             comments: components["schemas"]["CommentOut"][];
             /** Consult Session Id */
@@ -4980,13 +5162,17 @@ export interface components {
             files: components["schemas"]["FileOut"][];
             /** Files Cut */
             files_cut: boolean;
+            /** Findings */
+            findings: components["schemas"]["FindingOut"][];
+            /** Findings Outdated */
+            findings_outdated: boolean;
             merge: components["schemas"]["MergeOut"];
-            model_review: components["schemas"]["ModelReviewOut"];
             pr: components["schemas"]["PullOut"];
             /** Reviews */
             reviews: components["schemas"]["ReviewOut"][];
             /** Runs */
             runs: components["schemas"]["RunOut"][];
+            start: components["schemas"]["StartOut"];
         };
         /**
          * ReviewState
@@ -5021,52 +5207,68 @@ export interface components {
             /** Orchestrator */
             orchestrator?: boolean | null;
         };
-        /** RunOut */
+        /**
+         * Rule
+         * @description A rule of the repository, quoted.
+         */
+        Rule: {
+            /** File */
+            file: string;
+            /** Quote */
+            quote: string;
+        };
+        /**
+         * RunBrief
+         * @description What a run has of the brief of its commit.
+         * @enum {string}
+         */
+        RunBrief: "without" | "waiting" | "with" | "missing";
+        /**
+         * RunOut
+         * @description One reviewer over one commit, on one of the operator's machines.
+         */
         RunOut: {
-            /** Comment Count */
-            comment_count: number;
+            /** Blocked Calls */
+            blocked_calls: number | null;
+            brief: components["schemas"]["RunBrief"] | null;
             /** Commit Sha */
             commit_sha: string;
+            /** Cost Usd */
+            cost_usd: number | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
-            /** Current Path */
-            current_path?: string | null;
             /** Error */
             error: string | null;
             /** Finished At */
             finished_at: string | null;
+            /** Machine */
+            machine?: string | null;
             /** Model */
             model: string;
-            /** Repeat Count */
-            repeat_count: number;
             /** Run Id */
             run_id: string;
-            /**
-             * Skipped
-             * @default []
-             */
-            skipped: components["schemas"]["SkippedFile"][];
+            /** Seconds */
+            seconds: number | null;
             /** Started At */
             started_at: string | null;
             status: components["schemas"]["RunState"];
-            /** Summary */
-            summary: string | null;
-            /** Units Done */
-            units_done: number;
-            /** Units Total */
-            units_total: number | null;
-            /** Unverified Count */
-            unverified_count: number;
-            verdict: components["schemas"]["Verdict"] | null;
+            /** Tokens */
+            tokens: {
+                [key: string]: number;
+            } | null;
+            /** Tool Calls */
+            tool_calls: number | null;
+            /** Waits For */
+            waits_for?: string | null;
         };
         /**
          * RunState
          * @description How the API reports a run: its stored ``RunStatus``, or ``superseded``
-         *     for a done run that read an older commit than the pull request's head
-         *     (its drafts are outdated). Computed when shown, never stored.
+         *     for a done run that read an older commit than the pull request's head.
+         *     Computed when shown, never stored.
          * @enum {string}
          */
         RunState: "queued" | "running" | "done" | "failed" | "superseded";
@@ -5281,6 +5483,12 @@ export interface components {
             /** Total */
             total: number;
         };
+        /**
+         * Severity
+         * @description How bad a finding is, in the reviewer's words (docs/github.md).
+         * @enum {string}
+         */
+        Severity: "high" | "medium" | "low";
         /** SharedPageOut */
         SharedPageOut: {
             /** Chars */
@@ -5299,16 +5507,6 @@ export interface components {
             status: string | null;
             /** Title */
             title: string | null;
-        };
-        /** SkippedFile */
-        SkippedFile: {
-            /** Path */
-            path: string;
-            /**
-             * Reason
-             * @enum {string}
-             */
-            reason: "no_diff" | "secret" | "too_large_for_model";
         };
         /**
          * Source
@@ -5423,6 +5621,22 @@ export interface components {
          * @enum {string}
          */
         SpecStatus: "queued" | "running" | "done" | "failed";
+        /** StartIn */
+        StartIn: {
+            kind: components["schemas"]["ReviewKind"];
+        };
+        /**
+         * StartOut
+         * @description Whether a review can be started now.
+         */
+        StartOut: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+            /** Waits For */
+            waits_for: string | null;
+        };
         /**
          * StartSessionIn
          * @description What the panel may ask for. The folder is not here: it is always the
@@ -5475,6 +5689,11 @@ export interface components {
             /** Body */
             body?: string | null;
             event: components["schemas"]["ReviewEvent"];
+            /**
+             * Finding Ids
+             * @default []
+             */
+            finding_ids: string[];
             /** Head Sha */
             head_sha: string;
         };
@@ -5783,6 +6002,17 @@ export interface components {
             /** Target */
             target: string;
         };
+        /** TokensIn */
+        TokensIn: {
+            /** Cache Read */
+            cache_read: number;
+            /** Cache Write */
+            cache_write: number;
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
+        };
         /** TranscriptTurn */
         TranscriptTurn: {
             /** Role */
@@ -5873,12 +6103,6 @@ export interface components {
             /** Error Type */
             type: string;
         };
-        /**
-         * Verdict
-         * @description What the review model says about merging the pull request.
-         * @enum {string}
-         */
-        Verdict: "merge" | "changes" | "unclear";
         /** WaitingReplies */
         WaitingReplies: {
             /** Message Ids */
@@ -5929,6 +6153,72 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_bundle_api_agent_reviews__run_id__bundle_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_result_api_agent_reviews__run_id__result_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResultIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     ai_status_api_ai_status_get: {
         parameters: {
             query?: {
@@ -8908,6 +9198,74 @@ export interface operations {
             };
         };
     };
+    dismiss_finding_api_pulls__pull_id__review_findings__finding_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_finding_api_pulls__pull_id__review_findings__finding_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     merge_pull_api_pulls__pull_id__review_merge_post: {
         parameters: {
             query?: never;
@@ -8941,7 +9299,7 @@ export interface operations {
             };
         };
     };
-    start_model_run_api_pulls__pull_id__review_model_run_post: {
+    start_review_api_pulls__pull_id__review_runs_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -8950,19 +9308,19 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
-                "application/json": components["schemas"]["ModelRunIn"] | null;
+                "application/json": components["schemas"]["StartIn"];
             };
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunOut"];
+                    "application/json": components["schemas"]["RunOut"][];
                 };
             };
             /** @description Validation Error */

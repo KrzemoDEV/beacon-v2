@@ -136,7 +136,7 @@ function RoleRow({ role }: { role: AiRole }) {
             ))}
           </select>
         )}
-        {!role.orchestrator && role.can_orchestrate && (
+        {!role.orchestrator && !fixed && (
           <Button
             size="sm"
             disabled={busy}

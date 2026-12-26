@@ -4,7 +4,6 @@ import { api, type ReviewComment as Comment, type ReviewPage } from "../../api/c
 import {
   kindOf,
   lineOf,
-  openRun,
   safeHttpUrl,
   shortSha,
   snippetOf,
@@ -17,14 +16,13 @@ import { ago } from "../../sessions";
 import { PencilIcon } from "../icons";
 import { Button, LinkButton, StatusPill, TextArea, type StatusTone } from "../ui";
 import { AskAgent } from "./AskAgent";
-import { CodeSnippet, QuotedCode } from "./CodeSnippet";
+import { CodeSnippet } from "./CodeSnippet";
 import { CodeIcon, LinkIcon } from "./icons";
 import { BodyText } from "./ReviewText";
 
 /** The author as a lamp and a word, never a colour alone: who wrote it and how far along it is. */
 const AUTHOR: Record<CommentKind, { tone: StatusTone; suffix: string }> = {
-  model: { tone: "review", suffix: "" },
-  yours: { tone: "idle", suffix: "" },
+  draft: { tone: "idle", suffix: "" },
   outdated: { tone: "waiting", suffix: " · outdated" },
   submitted: { tone: "done", suffix: " · submitted" },
 };
@@ -32,7 +30,7 @@ const AUTHOR: Record<CommentKind, { tone: StatusTone; suffix: string }> = {
 const EVENT_WORDS = { COMMENT: "comment", REQUEST_CHANGES: "request changes", APPROVE: "approval" } as const;
 
 /**
- * One comment of the review: the author as a lamp and a word (review model, you, outdated,
+ * One comment of the review: the author as a lamp and a word (you, outdated,
  * submitted), where it is, the code it points at (the diff's lines, verbatim), its text, and what
  * can be done: edit and discard a draft, jump to its line, ask the agent about it, or open a
  * submitted one on GitHub. Its edge says who wrote it.
@@ -44,7 +42,6 @@ export function ReviewComment({
   pullId,
   comment,
   page,
-  number,
   phone,
   inDiff = false,
   onShowInDiff,
@@ -53,8 +50,6 @@ export function ReviewComment({
   pullId: string;
   comment: Comment;
   page: ReviewPage;
-  /** The finding's number, when this is one of the findings in the band. */
-  number?: number;
   phone: boolean;
   inDiff?: boolean;
   onShowInDiff?: () => void;
@@ -93,14 +88,10 @@ export function ReviewComment({
   const kind = kindOf(comment);
   const file = page.files.find((f) => f.path === comment.path);
   const lines = kind === "outdated" || inDiff ? null : snippetOf(file, comment);
-  const evidence = comment.evidence?.trim() ?? "";
-  // The model's quote is shown when the diff does not already hold it (or cannot show the line).
-  const quoteNeeded =
-    !inDiff && evidence !== "" && !(lines ?? []).some((line) => line.text.includes(evidence.split("\n")[0].trim()));
   const place = `${readableText(comment.path)}, ${lineOf(comment)}`;
   const review = comment.review_id ? page.reviews.find((r) => r.review_id === comment.review_id) : undefined;
   const reviewUrl = safeHttpUrl(review?.github_url);
-  const fresh = comment.run_id !== null && comment.run_id === openRun(page.runs)?.run_id && kind === "model";
+  // A submitted one may be from when a model drafted comments.
   const author = comment.author_kind === "reviewer_model" ? "review model" : "you";
   const label = AUTHOR[kind];
   const editable = comment.state === "draft";
@@ -110,23 +101,16 @@ export function ReviewComment({
     <article
       id={`comment-${comment.comment_id}`}
       className="rc-comment"
-      data-by={comment.author_kind === "reviewer_model" ? "model" : "you"}
       data-kind={kind}
       tabIndex={-1}
       aria-label={`${author} comment on ${place}`}
     >
       <header className="rc-comment-head">
-        {number !== undefined && (
-          <span className="rc-num" title={`Finding ${number}`}>
-            <span className="visually-hidden">Finding </span>
-            {number}
-          </span>
-        )}
         <StatusPill size="sm" tone={label.tone} label={`${author}${label.suffix}`} />
         <span className="rc-meta">
           {kind === "submitted" && review && `in ${EVENT_WORDS[review.event]} · `}
           {kind === "outdated" && `on ${shortSha(comment.commit_sha)} · never sent · `}
-          {kind === "model" || kind === "yours" ? `${fresh ? "new" : "draft"} · ` : null}
+          {kind === "draft" && "draft · "}
           <time dateTime={comment.created_at}>{ago(comment.created_at)} ago</time>
         </span>
         <span className="rc-place" title={readableText(comment.path)}>
@@ -135,7 +119,6 @@ export function ReviewComment({
       </header>
 
       {lines && lines.length > 0 && <CodeSnippet lines={lines} label={`Code at ${place}`} phone={phone} />}
-      {quoteNeeded && <QuotedCode text={evidence} label={`Code quoted at ${place}`} phone={phone} />}
 
       {editing ? (
         <form

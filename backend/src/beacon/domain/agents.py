@@ -1,4 +1,4 @@
-"""The machine agent's closed vocabulary (PLAN-009, ADR-035): the six
+"""The machine agent's closed vocabulary (PLAN-009, ADR-035): the
 action kinds, the states an action goes through, the platforms.
 
 Here rather than in ``beacon/agents`` because the models build their CHECK

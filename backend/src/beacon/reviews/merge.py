@@ -2,7 +2,8 @@
 
 **Approved here, on the head commit.** The merge is offered while the pull
 request is open (and no draft), the newest review the operator submitted from
-Beacon approves its current head, and its task, if it has one, is in
+Beacon approves its current head, no finished review of that head has a high
+finding open (one may have ended after the approval), and its task, if it has one, is in
 ``review``. The request names the head commit the page showed, and it goes to
 GitHub with the merge: a push after the page was read is refused (409), by
 Beacon or, in the last moment, by GitHub, instead of merging unreviewed code.
@@ -29,6 +30,7 @@ from beacon.domain.tasks import TaskStatus
 from beacon.errors import BadGateway, Conflict
 from beacon.github.client import GitHubClient, PullRequest
 from beacon.models import CodeReview, Pull, Task
+from beacon.reviews import run_rows
 from beacon.reviews.service import (
     HEAD_MOVED,
     PULL_MERGED,
@@ -46,6 +48,7 @@ PULL_DRAFT: Final = "the pull request is a draft: mark it ready for review on Gi
 NOT_IN_REVIEW: Final = "the task is not in review"
 NOT_APPROVED: Final = "approve the pull request in Beacon first"
 OLD_APPROVAL: Final = "the approval is for an older commit: review the new one first"
+OPEN_FINDINGS: Final = "a review found a high finding since: dismiss it with a reason first"
 
 
 class MergeIn(BaseModel):
@@ -55,9 +58,12 @@ class MergeIn(BaseModel):
     head_sha: CommitSha
 
 
-def refusal(pull: Pull, task: Task | None, approval: CodeReview | None) -> str | None:
+def refusal(
+    pull: Pull, task: Task | None, approval: CodeReview | None, open_high: int
+) -> str | None:
     """Why the pull request cannot be merged from Beacon now; None when it can.
-    ``approval`` is its newest submitted review."""
+    ``approval`` is its newest submitted review, ``open_high`` how many high
+    findings of its head are open."""
     if pull.state == PrState.MERGED.value:
         return PULL_MERGED
     if pull.state == PrState.CLOSED.value:
@@ -70,6 +76,8 @@ def refusal(pull: Pull, task: Task | None, approval: CodeReview | None) -> str |
         return NOT_APPROVED
     if approval.commit_sha != pull.head_sha:
         return OLD_APPROVAL
+    if open_high:
+        return OPEN_FINDINGS
     return None
 
 
@@ -109,7 +117,12 @@ async def merge(
     ref = await pr_ref(db, settings, pull_id)
     found = await read_pull(client, ref)
     view = await refresh(db, ref, found)
-    reason = refusal(view.pull, view.task, await _newest_submitted(db, pull_id))
+    reason = refusal(
+        view.pull,
+        view.task,
+        await _newest_submitted(db, pull_id),
+        await run_rows.open_high(db, pull_id, view.pull.head_sha),
+    )
     # What GitHub said is kept, and nothing is held while it merges.
     await db.commit()
     if found.state is PrState.OPEN and found.head_sha != request.head_sha:

@@ -76,7 +76,9 @@ class CommentState(StrEnum):
 
 class CommentAuthor(StrEnum):
     HUMAN = "human"  # the operator
-    MODEL = "reviewer_model"  # a draft the review model suggested
+    # A model's comment that was submitted while a model drafted comments
+    # (before migration 0051); nothing writes one any more.
+    MODEL = "reviewer_model"
 
 
 class ReviewState(StrEnum):
@@ -88,18 +90,18 @@ class ReviewState(StrEnum):
 
 
 class RunStatus(StrEnum):
-    """A review model's run over one pull request."""
+    """A run: one reviewer over one head commit, on one of the operator's machines."""
 
-    QUEUED = "queued"
-    RUNNING = "running"
+    QUEUED = "queued"  # waiting for the brief, or for a machine
+    RUNNING = "running"  # sent to a machine
     DONE = "done"
     FAILED = "failed"
 
 
 class RunState(StrEnum):
     """How the API reports a run: its stored ``RunStatus``, or ``superseded``
-    for a done run that read an older commit than the pull request's head
-    (its drafts are outdated). Computed when shown, never stored."""
+    for a done run that read an older commit than the pull request's head.
+    Computed when shown, never stored."""
 
     QUEUED = "queued"
     RUNNING = "running"
@@ -117,25 +119,31 @@ def run_state(status: RunStatus, commit_sha: str, head_sha: str | None) -> RunSt
     return RunState(status.value)
 
 
-class Verdict(StrEnum):
-    """What the review model says about merging the pull request."""
+class RunBrief(StrEnum):
+    """What a run has of the brief of its commit."""
 
-    MERGE = "merge"  # it can be merged as it is
-    CHANGES = "changes"  # it needs changes first
-    UNCLEAR = "unclear"  # the model did not say, or could not tell
-
-
-# A finding's title, the review model's short name for one of its comments:
-# one line of at most this many characters (a CHECK holds the same bound).
-MAX_FINDING_TITLE = 80
-
-_SENTENCE_END = re.compile(r"^(.*?[.!?])(?:\s|$)")
+    WITHOUT = "without"  # it reviews without one on purpose
+    WAITING = "waiting"  # the brief is being written; the run is queued
+    WITH = "with"
+    MISSING = "missing"  # it should have had one, and none could be written
 
 
-def first_sentence(text: str) -> str:
-    """The first sentence of ``text`` on one line (up to a ".", "?" or "!"
-    followed by a space or the end), or all of it: the name of a finding the
-    model gave no title (it was drafted before titles existed)."""
-    flat = " ".join(text.split())
-    end = _SENTENCE_END.match(flat)
-    return end.group(1) if end else flat
+class BriefStatus(StrEnum):
+    """The writing of a brief."""
+
+    OPEN = "open"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class Severity(StrEnum):
+    """How bad a finding is, in the reviewer's words (docs/github.md)."""
+
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class FindingState(StrEnum):
+    OPEN = "open"
+    DISMISSED = "dismissed"  # by the operator, for a high one with a reason

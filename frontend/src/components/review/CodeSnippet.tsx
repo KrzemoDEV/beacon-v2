@@ -46,18 +46,3 @@ export function CodeSnippet({
     </div>
   );
 }
-
-/** A model's quote of the code its comment relies on, when the diff cannot show that line. Verbatim text. */
-export function QuotedCode({ text, label, phone }: { text: string; label: string; phone: boolean }) {
-  const lines = text.split("\n");
-  const indent = phone ? commonIndent(lines) : "";
-  return (
-    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-    <div className="rc-snippet" data-quote role="region" aria-label={label} tabIndex={0}>
-      <pre>
-        <code>{readableText(lines.map((line) => line.slice(indent.length)).join("\n"))}</code>
-      </pre>
-      {hasBidi(text) && <Tag tone="waiting">bidirectional control characters</Tag>}
-    </div>
-  );
-}

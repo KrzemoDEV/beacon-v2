@@ -25,7 +25,7 @@ function Guidelines({ text }: { text: string | null }) {
     return (
       <div className="proj-guidelines">
         <h3 className="proj-kicker">Review guidelines</h3>
-        <p className="proj-muted">None: reviews use the built-in guidelines.</p>
+        <p className="proj-muted">None: reviewers get Beacon's own instructions only.</p>
       </div>
     );
   }

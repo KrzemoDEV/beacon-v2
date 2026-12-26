@@ -1,313 +1,172 @@
-"""The row of a model review run and its drafts, as the steps of the run
-write them (``reviews/jobs.py`` makes the calls; this module the writes).
+"""The row of a run and how it moves (docs/github.md#a-run).
 
-While a run is open, its ``summary`` column holds ``Progress``: what each
-step leaves for the last one (the per-file summaries, the count of comments
-dropped for want of evidence, whether the repository was missing). The last
-step replaces it with the final summary; a failure, with the per-file
-summaries in words. The API does not show the column while the run is open.
+``queued`` (waiting for its brief or for a machine) -> ``running`` (sent to a
+machine) -> ``done`` or ``failed``. A machine that has no room, or never
+answered, puts it back to ``queued``. Every move is made here, with the row
+locked, and announced to open panels; a run that is over never moves again.
 
-Every write goes through ``running``: the row locked, and only while the
-run is still ``running``, so a step that finishes after the stale sweep gave
-up on its run changes nothing.
+Once a machine has fetched the bundle (``started_at``) only its report, a push
+or the deadline ends the run. The answer on the agent's socket says no more
+than that the review was started.
+
+Nothing here commits.
 """
 
-from collections import defaultdict
-from collections.abc import Iterable
-from dataclasses import dataclass
 from datetime import datetime
-from typing import Final, Self
+from typing import Final
 
-from pydantic import BaseModel, Field
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from beacon.clock import utcnow
-from beacon.domain.reviews import CommentAuthor, CommentSide, CommentState, RunStatus, Verdict
+from beacon.domain.agents import AgentActionKind, AgentActionState
+from beacon.domain.reviews import FindingState, RunBrief, RunStatus, Severity
 from beacon.github import pulls
-from beacon.github.client import ReviewCommentIn
-from beacon.ids import new_id
-from beacon.models import ReviewComment, ReviewRun
-from beacon.review_model.answer import ModelComment
-from beacon.review_model.context import Skipped, SkipReason
-from beacon.review_model.review import FinalReview, UnitReview
+from beacon.ingest.redaction import cut
+from beacon.models import AgentAction, Machine, Pull, ReviewFinding, ReviewRun
+from beacon.worker.jobs import enqueue
+from beacon.worker.registry import run_now
 
-# The run's summary names at most this many files the model did not read.
-MAX_SKIPPED_NAMED: Final = 20
-CONTEXT_MISSING: Final = (
-    "The repository could not be read from GitHub, so some files were reviewed from their "
-    "diff alone, without the code around them."
-)
-# A file whose answer was not the JSON asked for: its note for the last step.
-UNREADABLE_NOTE: Final = (
-    "The model's answer about this file could not be read, so it was not reviewed."
-)
+# The jobs (``reviews/jobs.py``) that send queued runs out and trace ended ones.
+RUNS_JOB: Final = "review_runs"
+TRACE_JOB: Final = "review_run_trace"
 
+HEAD_MOVED: Final = "new commits were pushed while it was reviewed; review the new ones"
+MAX_ERROR_CHARS: Final = 1_000
+# The agent's refusals that say "not now"; any other says "not here".
+NOT_NOW: Final = frozenset({"busy", "limit_reached", "expired"})
 
-class SkippedFile(BaseModel):
-    path: str
-    reason: SkipReason
-
-
-class Plan(BaseModel):
-    """The steps of a run, stored in ``ReviewRun.plan`` by its first step: the
-    files the steps read, in order, and the files the model will not read."""
-
-    planned: list[str]
-    skipped: list[SkippedFile]
-
-    @classmethod
-    def of(cls, run: ReviewRun) -> Self | None:
-        """The run's plan; None before its first step (and for old runs)."""
-        return None if run.plan is None else cls.model_validate(run.plan)
-
-    @classmethod
-    def build(cls, planned: list[str], skipped: list[Skipped]) -> Self:
-        return cls(
-            planned=planned, skipped=[SkippedFile(path=s.path, reason=s.reason) for s in skipped]
-        )
-
-    def current_path(self, units_done: int) -> str | None:
-        """The file the next step reads; None for the last step (the whole pull request)."""
-        return self.planned[units_done] if units_done < len(self.planned) else None
-
-
-class FileNote(BaseModel):
-    path: str
-    summary: str
-    # Comments dropped because their quotes were not in the material.
-    unverified: int = 0
-    # The model's answer about the file could not be read.
-    unreadable: bool = False
-
-
-class Progress(BaseModel):
-    """What the steps of a running run leave for its last one."""
-
-    files: list[FileNote] = Field(default_factory=list)
-    # True once a file was reviewed without the repository around it.
-    context_missing: bool = False
-
-    @classmethod
-    def of(cls, run: ReviewRun) -> Self:
-        return cls.model_validate_json(run.summary) if run.summary else cls()
-
-
-@dataclass(frozen=True, slots=True)
-class Drafted:
-    """The run's drafts as the consolidation is shown them, and the id of
-    each, in the same order (a duplicate is named by its position)."""
-
-    reviews: list[UnitReview]
-    comment_ids: list[str]
-    progress: Progress
+OPEN: Final = ReviewRun.status.in_([RunStatus.QUEUED.value, RunStatus.RUNNING.value])
 
 
 async def locked(db: AsyncSession, run_id: str) -> ReviewRun | None:
-    return await db.scalar(
+    return await db.get(ReviewRun, run_id, with_for_update=True, populate_existing=True)
+
+
+async def dispatch_soon(db: AsyncSession) -> None:
+    """Have the worker look at the queued runs now, not at its next round."""
+    await run_now(db, RUNS_JOB, now=utcnow())
+
+
+async def end(db: AsyncSession, run: ReviewRun, status: RunStatus, error: str | None) -> None:
+    """The open ``run`` (locked) is over, and its machine may take another."""
+    run.status = status.value
+    run.error = None if error is None else cut(error, MAX_ERROR_CHARS)
+    run.finished_at = utcnow()
+    await enqueue(db, TRACE_JOB, {"run_id": run.run_id})
+    await pulls.announce(db, [run.pull_id])
+    await dispatch_soon(db)
+
+
+async def fail(db: AsyncSession, run: ReviewRun, error: str) -> None:
+    await end(db, run, RunStatus.FAILED, error)
+
+
+async def on_action_final(db: AsyncSession, action: AgentAction) -> None:
+    """``action`` just became final: when it is a review the machine did not
+    take, its run waits again, or fails if no waiting will help."""
+    if (
+        action.kind != AgentActionKind.REVIEW_PULL.value
+        or action.state == AgentActionState.SUCCEEDED.value
+    ):
+        return
+    run = await db.scalar(
         select(ReviewRun)
-        .where(ReviewRun.run_id == run_id)
+        .where(
+            ReviewRun.action_id == action.action_id,
+            ReviewRun.status == RunStatus.RUNNING.value,
+        )
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-
-
-async def running(db: AsyncSession, run_id: str) -> ReviewRun | None:
-    """The run, locked, while it is still ``running``; None when the stale
-    sweep gave up on it meanwhile (the step's outcome is then dropped)."""
-    run = await locked(db, run_id)
-    if run is None or run.status != RunStatus.RUNNING.value:
-        return None
-    return run
-
-
-def record_file(
-    db: AsyncSession,
-    run: ReviewRun,
-    reviewed: UnitReview,
-    *,
-    context_missing: bool,
-    unreadable: bool = False,
-) -> None:
-    """One file's drafts and its note for the last step, and the step counted."""
-    _add_drafts(db, run, reviewed.comments, utcnow())
-    progress = Progress.of(run)
-    note = FileNote(
-        path=reviewed.path,
-        summary=reviewed.summary,
-        unverified=reviewed.dropped_unverified,
-        unreadable=unreadable,
-    )
-    progress.files.append(note)
-    progress.context_missing = progress.context_missing or context_missing
-    run.summary = progress.model_dump_json()
-    run.comment_count += len(reviewed.comments)
-    run.units_done += 1
-
-
-async def drafted(db: AsyncSession, run_id: str) -> Drafted:
-    """The run's drafts by file, in the order of its steps; then commits:
-    nothing stays open while the model answers."""
-    run = await db.get(ReviewRun, run_id, populate_existing=True)
-    rows = await db.scalars(
-        select(ReviewComment)
-        .where(ReviewComment.run_id == run_id, ReviewComment.state == CommentState.DRAFT.value)
-        .order_by(
-            ReviewComment.created_at,
-            ReviewComment.path,
-            ReviewComment.line,
-            ReviewComment.side,
-            ReviewComment.comment_id,
-        )
-    )
-    by_path: defaultdict[str, list[ReviewComment]] = defaultdict(list)
-    for row in rows:
-        by_path[row.path].append(row)
-    progress = Progress() if run is None else Progress.of(run)
-    reviews: list[UnitReview] = []
-    comment_ids: list[str] = []
-    for note in progress.files:
-        drafts = by_path.pop(note.path, [])
-        comments = [
-            ModelComment(
-                ReviewCommentIn(d.path, d.line, CommentSide(d.side), d.body),
-                d.evidence or "",
-                d.title,
-            )
-            for d in drafts
-        ]
-        reviews.append(UnitReview(note.path, note.summary, comments, note.unverified))
-        comment_ids.extend(d.comment_id for d in drafts)
-    await db.commit()
-    return Drafted(reviews, comment_ids, progress)
-
-
-async def complete(
-    db: AsyncSession, run_id: str, final: FinalReview, drafted: Drafted, skipped: list[SkippedFile]
-) -> None:
-    """The consolidation's outcome: duplicates discarded, comments across
-    files added, the final summary, the run ``done``. The drafts of earlier
-    runs that the operator never touched are discarded: this review
-    replaces them."""
-    run = await running(db, run_id)
-    if run is None:
+    # Fetched already: the machine works on it, whatever became of its answer.
+    if run is None or run.started_at is not None:
         return
-    now = utcnow()
-    duplicates = [drafted.comment_ids[position] for position in final.comments_to_drop]
-    repeats = 0
-    if duplicates:
-        discarded = await db.scalars(
-            update(ReviewComment)
-            # Only while still a draft: the operator may have acted on it.
-            .where(
-                ReviewComment.comment_id.in_(duplicates),
-                ReviewComment.state == CommentState.DRAFT.value,
-            )
-            .values(state=CommentState.DISCARDED.value, updated_at=now)
-            .returning(ReviewComment.comment_id)
-        )
-        # nosemgrep: len-all-count -- counts RETURNING rows
-        repeats = len(discarded.all())
-    # An edit moves ``updated_at``, so an edited draft is the operator's now
-    # and stays, as do their own drafts and anything already submitted.
-    await db.execute(
-        update(ReviewComment)
-        .where(
-            ReviewComment.pull_id == run.pull_id,
-            ReviewComment.author_kind == CommentAuthor.MODEL.value,
-            ReviewComment.run_id != run.run_id,
-            ReviewComment.state == CommentState.DRAFT.value,
-            ReviewComment.updated_at == ReviewComment.created_at,
-        )
-        .values(state=CommentState.DISCARDED.value, updated_at=now)
+    if action.error_code in NOT_NOW:
+        run.status = RunStatus.QUEUED.value
+        run.action_id = None
+        run.deadline_at = None
+        run.refused_at = utcnow()
+        await pulls.announce(db, [run.pull_id])
+        return
+    machine = await db.get(Machine, action.machine_id)
+    name = "the machine" if machine is None else machine.name
+    await fail(db, run, f"{name} did not take the review: {action.error_message}")
+
+
+async def fail_moved(db: AsyncSession) -> None:
+    """Fail the open runs of a commit that is no longer the pull request's head."""
+    runs = await db.scalars(
+        select(ReviewRun)
+        .join(Pull, Pull.pull_id == ReviewRun.pull_id)
+        .where(OPEN, Pull.head_sha != ReviewRun.commit_sha)
+        .with_for_update(of=ReviewRun, skip_locked=True)
+        .execution_options(populate_existing=True)
     )
-    _add_drafts(db, run, final.extra_comments, now)
-    await db.flush()
-    kept = await db.scalar(
+    for run in runs.all():
+        await fail(db, run, HEAD_MOVED)
+
+
+async def fail_overdue(db: AsyncSession, now: datetime, waited_since: datetime) -> None:
+    """Fail the runs whose machine did not report by their deadline, and those
+    that wait since before ``waited_since``."""
+    rows = await db.execute(
+        select(ReviewRun, Machine.name)
+        .outerjoin(Machine, Machine.machine_id == ReviewRun.machine_id)
+        .where(
+            or_(
+                (ReviewRun.status == RunStatus.RUNNING.value) & (ReviewRun.deadline_at <= now),
+                (ReviewRun.status == RunStatus.QUEUED.value)
+                & (ReviewRun.created_at <= waited_since),
+            )
+        )
+        .with_for_update(of=ReviewRun, skip_locked=True)
+        .execution_options(populate_existing=True)
+    )
+    for run, machine in rows.all():
+        if run.status == RunStatus.RUNNING.value:
+            await fail(db, run, f"{machine or 'the machine'} never reported a result")
+        else:
+            await fail(db, run, "no machine took it within 24 hours")
+
+
+async def next_queued(db: AsyncSession, retry_before: datetime) -> list[str]:
+    """The queued runs to send out now, oldest first: not waiting for a brief,
+    and not just refused, unless a run has ended on that machine since."""
+    ended = aliased(ReviewRun)
+    ids = await db.scalars(
+        select(ReviewRun.run_id)
+        .where(
+            ReviewRun.status == RunStatus.QUEUED.value,
+            ReviewRun.brief != RunBrief.WAITING.value,
+            or_(
+                ReviewRun.refused_at.is_(None),
+                ReviewRun.refused_at <= retry_before,
+                exists().where(
+                    ended.machine_id == ReviewRun.machine_id,
+                    ended.finished_at > ReviewRun.refused_at,
+                ),
+            ),
+        )
+        .order_by(ReviewRun.created_at, ReviewRun.run_id)
+    )
+    return list(ids)
+
+
+async def open_high(db: AsyncSession, pull_id: str, commit_sha: str) -> int:
+    """How many high findings of finished reviews of the commit are still open:
+    with any, the pull request is neither approved nor merged."""
+    count = await db.scalar(
         select(func.count())
-        .select_from(ReviewComment)
+        .select_from(ReviewFinding)
+        .join(ReviewRun, ReviewRun.run_id == ReviewFinding.run_id)
         .where(
-            ReviewComment.run_id == run.run_id,
-            ReviewComment.state != CommentState.DISCARDED.value,
+            ReviewRun.pull_id == pull_id,
+            ReviewRun.commit_sha == commit_sha,
+            ReviewRun.status == RunStatus.DONE.value,
+            ReviewFinding.severity == Severity.HIGH.value,
+            ReviewFinding.state == FindingState.OPEN.value,
         )
     )
-    run.comment_count = kept or 0
-    run.summary = summary(final, drafted.progress, [file.path for file in skipped])
-    verdict = final.verdict
-    # "Merge" cannot be said of a pull request with a file nobody read.
-    if verdict is Verdict.MERGE and any(note.unreadable for note in drafted.progress.files):
-        verdict = Verdict.UNCLEAR
-    run.verdict = None if verdict is None else verdict.value
-    run.unverified_count = _unverified(drafted.progress) + final.dropped_unverified
-    run.repeat_count = repeats
-    run.units_done += 1
-    run.status = RunStatus.DONE.value
-    run.finished_at = now
-    await pulls.announce(db, [run.pull_id])
-
-
-def summary(final: FinalReview, progress: Progress, skipped: list[str]) -> str:
-    """The model's overall summary, then plain sentences about what the
-    review could not do: files without the code around them, files not
-    reviewed. Comments dropped for want of evidence are a number of the run
-    (``unverified_count``), not a sentence."""
-    parts = [final.summary] if final.summary else []
-    if progress.context_missing:
-        parts.append(CONTEXT_MISSING)
-    if skipped:
-        parts.append(f"Not reviewed (no readable diff or no room for it): {_named(skipped)}.")
-    unreadable = [note.path for note in progress.files if note.unreadable]
-    if unreadable:
-        parts.append(f"Not reviewed (the model's answer could not be read): {_named(unreadable)}.")
-    return "\n\n".join(parts)
-
-
-def _named(paths: list[str]) -> str:
-    named = ", ".join(paths[:MAX_SKIPPED_NAMED])
-    more = len(paths) - MAX_SKIPPED_NAMED
-    return f"{named} and {more} more" if more > 0 else named
-
-
-async def fail(db: AsyncSession, run_id: str, error: str) -> None:
-    run = await running(db, run_id)
-    if run is None:
-        return
-    progress = Progress.of(run)
-    run.status = RunStatus.FAILED.value
-    run.error = error
-    run.finished_at = utcnow()
-    run.unverified_count = _unverified(progress)
-    # What was reviewed before the failure, readable; its drafts stay.
-    run.summary = "\n\n".join(f"{note.path}: {note.summary}" for note in progress.files) or None
-    await pulls.announce(db, [run.pull_id])
-
-
-def _unverified(progress: Progress) -> int:
-    """Comments the reviews of the files dropped for want of evidence."""
-    return sum(note.unverified for note in progress.files)
-
-
-def _add_drafts(
-    db: AsyncSession, run: ReviewRun, comments: Iterable[ModelComment], now: datetime
-) -> None:
-    for kept in comments:
-        comment = kept.comment
-        db.add(
-            ReviewComment(
-                comment_id=new_id(),
-                pull_id=run.pull_id,
-                # The pinned head: the code the model read.
-                commit_sha=run.commit_sha,
-                path=comment.path,
-                line=comment.line,
-                side=comment.side.value,
-                body=comment.body,
-                evidence=kept.evidence,
-                title=kept.title,
-                author_kind=CommentAuthor.MODEL.value,
-                run_id=run.run_id,
-                state=CommentState.DRAFT.value,
-                created_at=now,
-                updated_at=now,
-            )
-        )
+    return count or 0

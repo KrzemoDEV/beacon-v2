@@ -12,7 +12,17 @@ from beacon.config import Settings
 from tests.board_helpers import add_project, fetch
 from tests.conftest import enroll_machine
 from tests.fakes.github_server import FakeGitHub, make_key_pair
-from tests.review_helpers import HEAD, PULL, TASK, add_pull, add_task, github_on, panel
+from tests.review_helpers import (
+    HEAD,
+    PULL,
+    TASK,
+    add_finding,
+    add_pull,
+    add_run,
+    add_task,
+    github_on,
+    panel,
+)
 
 NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 OLD_HEAD = "0" * 40
@@ -45,20 +55,6 @@ def pulls(client: TestClient, query: str = "") -> dict[str, Any]:
 
 def ids(body: dict[str, Any]) -> list[str]:
     return [pull["pull_id"] for pull in body["pulls"]]
-
-
-def add_run(settings: Settings, run_id: str, *, sha: str = HEAD, **fields: Any) -> None:
-    row = {"status": "done", "verdict": None, "comments": 0, "at": NOW, **fields}
-    fetch(
-        settings,
-        "INSERT INTO review_runs (run_id, pull_id, commit_sha, model, status, verdict, "
-        "comment_count, created_at) VALUES (:id, :pull, :sha, 'm', :status, :verdict, :comments, "
-        ":at) RETURNING 1",
-        id=run_id,
-        pull=PULL,
-        sha=sha,
-        **row,
-    )
 
 
 def add_review(settings: Settings, review_id: str, *, sha: str = HEAD, **fields: Any) -> None:
@@ -96,34 +92,50 @@ def test_the_list_is_newest_update_first_and_filtered(client: TestClient, gh: Se
     ]
 
 
-def test_a_pull_request_carries_its_newest_review_and_model_run(
-    client: TestClient, gh: Settings
-) -> None:
+def test_a_pull_request_carries_your_newest_review(client: TestClient, gh: Settings) -> None:
     add_task(gh)
     (bare,) = pulls(client)["pulls"]
-    assert (bare["task_id"], bare["review"], bare["run"]) == (TASK, None, None)
+    assert (bare["task_id"], bare["review"], bare["reviewed"]) == (TASK, None, None)
 
-    add_run(gh, "r1", verdict="merge", at=NOW - timedelta(hours=1))
-    add_run(gh, "r2", verdict="changes", comments=3)
     add_review(gh, "v1", event="REQUEST_CHANGES", at=NOW - timedelta(hours=1))
     add_review(gh, "v2")
     # GitHub never took this one: it says nothing about the pull request.
     add_review(gh, "v3", event="COMMENT", state="failed", at=NOW + timedelta(hours=1))
     (listed,) = pulls(client)["pulls"]
-
-    assert listed["run"] == {"status": "done", "verdict": "changes", "comment_count": 3}
     assert (listed["review"]["event"], listed["review"]["outdated"]) == ("APPROVE", False)
 
+    add_pull(gh, "other", number=2, repo="github.com/acme/other")
+    add_review(gh, "v4", sha=OLD_HEAD, at=NOW + timedelta(hours=2))
+    by_id = {p["pull_id"]: p["review"] for p in pulls(client)["pulls"]}
+    assert (by_id[PULL]["outdated"], by_id["other"]) == (True, None)
 
-def test_a_review_and_a_run_of_an_older_commit_say_so(client: TestClient, gh: Settings) -> None:
+
+def test_a_pull_request_says_how_its_newest_reviews_stand(client: TestClient, gh: Settings) -> None:
+    def stands() -> dict[str, Any]:
+        (listed,) = pulls(client)["pulls"]
+        return dict(listed["reviewed"])
+
     add_pull(gh)
-    add_run(gh, "r1", sha=OLD_HEAD, verdict="merge")
-    add_review(gh, "v1", sha=OLD_HEAD)
+    # What read file by file left no findings behind: it says nothing.
+    add_run(gh, "old", brief=None, created_at=NOW)
+    assert pulls(client)["pulls"][0]["reviewed"] is None
 
-    (listed,) = pulls(client)["pulls"]
+    add_run(gh, "r0", commit_sha=OLD_HEAD, created_at=NOW)
+    add_finding(gh, "f0", "r0")
+    assert stands() == {"state": "done", "outdated": True, "open": 1, "high": 1}
 
-    assert listed["run"]["status"] == "superseded"
-    assert listed["review"]["outdated"] is True
+    # One commit's runs are taken together, the newest commit's only.
+    add_run(gh, "r1", status="failed", created_at=NOW + timedelta(hours=1))
+    assert stands() == {"state": "failed", "outdated": False, "open": 0, "high": 0}
+    add_run(gh, "r2", created_at=NOW + timedelta(hours=1))
+    add_finding(gh, "f1", "r2", severity="low")
+    add_finding(gh, "f2", "r2", severity="medium")
+    add_finding(gh, "f3", "r2", state="dismissed", reason="no")
+    assert stands() == {"state": "done", "outdated": False, "open": 2, "high": 0}
+    add_run(gh, "r3", status="queued", created_at=NOW + timedelta(hours=1))
+    assert stands()["state"] == "waiting"
+    add_run(gh, "r4", status="queued", brief="waiting", created_at=NOW + timedelta(hours=1))
+    assert stands()["state"] == "reviewing"
 
 
 def test_the_repositories_that_cannot_be_read_are_named(client: TestClient, gh: Settings) -> None:

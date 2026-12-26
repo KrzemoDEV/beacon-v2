@@ -8,35 +8,36 @@ login cookie; a machine's token is refused like no credential at all.
 """
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
-from beacon.ai import roles
 from beacon.api.deps import CurrentUser, Db, GitHubDep, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
 from beacon.api.pulls import PullOut
 from beacon.domain.reviews import (
+    BriefStatus,
     CommentAuthor,
     CommentSide,
     CommentState,
-    PrState,
+    FindingState,
     ReviewEvent,
     ReviewState,
+    RunBrief,
     RunState,
     RunStatus,
-    Verdict,
-    first_sentence,
+    Severity,
     run_state,
 )
 from beacon.errors import BadGateway
 from beacon.github.client import MAX_PR_FILES, PrFile
 from beacon.models import CodeReview, ReviewComment, ReviewRun
-from beacon.reviews import consult, drafts, jobs, merge, service, submit
+from beacon.reviews import consult, drafts, findings, merge, run_rows, runs, service, submit
+from beacon.reviews.brief import Brief
 from beacon.reviews.consult import ConsultIn
 from beacon.reviews.drafts import DraftEdit, DraftIn, DraftView
-from beacon.reviews.run_rows import Plan, SkippedFile
+from beacon.reviews.findings import DismissIn
 from beacon.reviews.submit import SubmitIn
 
 router = APIRouter(prefix="/pulls", tags=["reviews"], dependencies=[CurrentUser])
@@ -96,6 +97,8 @@ def _no_patch(file: PrFile) -> Literal["binary", "too_large"] | None:
 
 
 class CommentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     comment_id: str
     # The head commit the line refers to.
     commit_sha: str
@@ -104,12 +107,8 @@ class CommentOut(BaseModel):
     side: CommentSide
     # Shown as text (markdown source), never as HTML.
     body: str
-    # The model's quote of the code the comment relies on; None for the
-    # operator's drafts. Text, like the body.
-    evidence: str | None
+    # reviewer_model: a submitted comment from when a model drafted some.
     author_kind: CommentAuthor
-    # The model run that drafted it.
-    run_id: str | None
     state: CommentState
     # The review it was submitted with.
     review_id: str | None
@@ -118,38 +117,13 @@ class CommentOut(BaseModel):
     submitted_at: datetime | None
     # On a commit that is no longer the pull request's head: its line may
     # point at other code now, so it is never submitted.
-    outdated: bool
-    # The finding's short name: the review model's title, or, for a model
-    # draft from before titles, the first sentence of its body. None for the
-    # operator's own drafts. Text, like the body.
-    title: str | None
+    outdated: bool = False
 
     @classmethod
     def build(cls, row: ReviewComment, head_sha: str | None) -> "CommentOut":
-        return cls(
-            comment_id=row.comment_id,
-            commit_sha=row.commit_sha,
-            path=row.path,
-            line=row.line,
-            side=CommentSide(row.side),
-            body=row.body,
-            evidence=row.evidence,
-            author_kind=CommentAuthor(row.author_kind),
-            run_id=row.run_id,
-            state=CommentState(row.state),
-            review_id=row.review_id,
-            created_at=row.created_at,
-            updated_at=row.updated_at,
-            submitted_at=row.submitted_at,
-            outdated=row.commit_sha != head_sha,
-            title=_title(row),
-        )
-
-
-def _title(row: ReviewComment) -> str | None:
-    if row.title is not None:
-        return row.title
-    return first_sentence(row.body) if row.author_kind == CommentAuthor.MODEL.value else None
+        out = cls.model_validate(row)
+        out.outdated = row.commit_sha != head_sha
+        return out
 
 
 class ReviewOut(BaseModel):
@@ -170,82 +144,98 @@ class ReviewOut(BaseModel):
 
 
 class RunOut(BaseModel):
+    """One reviewer over one commit, on one of the operator's machines."""
+
     model_config = ConfigDict(from_attributes=True)
 
     run_id: str
-    # The head commit the model read (its drafts anchor to it).
     commit_sha: str
+    # As OMP names it, its provider first.
     model: str
+    # What it has of the brief; None: a run of the review model that read file
+    # by file, from before runs had findings: history only.
+    brief: RunBrief | None
     # The stored status, or "superseded" for a done run that read an older
-    # commit than the pull request's head (as far as the answer knows it).
+    # commit than the pull request's head.
     status: RunState
-    # The model's summary, shown as text; None while the run is open (the
-    # column then holds the steps' notes for the last one: reviews/jobs.py).
-    summary: str | None
-    # Whether the model would merge; None while the run is open, for a failed
-    # run, a run where the model was not called, and runs from before verdicts.
-    verdict: Verdict | None
+    # What a queued run waits for, in words.
+    waits_for: str | None = None
+    # Where it runs or ran; None while it waits.
+    machine: str | None = None
     error: str | None
-    comment_count: int
-    # Progress: one step per changed file the model reviews, plus one over
-    # the whole pull request. None until the run has read its files.
-    units_total: int | None
-    units_done: int
-    # The file the running step reads; None when the run is not running, has
-    # not read its files yet, or is on its last step (the whole pull request).
-    current_path: str | None = None
-    # The changed files the model does not read, and why; empty until the run
-    # has read its files.
-    skipped: list[SkippedFile] = []
-    # Comments dropped because their quotes were not in the code, and drafts
-    # the last step discarded as repeats.
-    unverified_count: int
-    repeat_count: int
+    # What the machine reported; None: nothing (yet).
+    seconds: int | None
+    cost_usd: float | None
+    tokens: dict[str, int] | None
+    tool_calls: int | None
+    # Calls the guard on the machine refused.
+    blocked_calls: int | None
     created_at: datetime
-    # When the run's latest step began.
+    # When its machine began.
     started_at: datetime | None
     finished_at: datetime | None
 
     @classmethod
-    def build(cls, run: ReviewRun, head_sha: str | None) -> "RunOut":
-        """``run`` as shown; ``head_sha`` is the pull request's head commit
-        the answer judges ``superseded`` against (None: not known)."""
+    def build(
+        cls, run: ReviewRun, machine: str | None, head_sha: str | None, missing: str | None
+    ) -> "RunOut":
         out = cls.model_validate(run)
-        stored = RunStatus(run.status)
-        out.status = run_state(stored, run.commit_sha, head_sha)
-        if stored in (RunStatus.QUEUED, RunStatus.RUNNING):
-            # The columns hold the steps' notes, and no verdict yet.
-            out.summary = None
-            out.verdict = None
-        plan = Plan.of(run)
-        if plan is not None:
-            out.skipped = plan.skipped
-            if stored is RunStatus.RUNNING:
-                out.current_path = plan.current_path(run.units_done)
+        out.status = run_state(RunStatus(run.status), run.commit_sha, head_sha)
+        out.waits_for = runs.waits_for(run, missing)
+        out.machine = machine if out.waits_for is None else None
         return out
 
 
-class ModelReviewOut(BaseModel):
-    """Whether a model review can be started now."""
+class FindingOut(BaseModel):
+    """A defect a run reports. Title, file and failure are a model's words
+    about other people's code: shown as text."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    finding_id: str
+    run_id: str
+    severity: Severity
+    title: str
+    file: str
+    # In the file as the run read it; 0: the whole file.
+    line: int
+    # The input or state, what happens and what should happen.
+    failure: str
+    state: FindingState
+    # Why the operator dismissed it.
+    reason: str | None
+    dismissed_at: datetime | None
+    # The last review it was sent to GitHub with.
+    review_id: str | None
+
+
+class BriefOut(BaseModel):
+    """What the reviewers of the head commit are told beforehand. A model's
+    words over the description and the repository's rules: shown as text."""
+
+    # open: it is being written.
+    status: BriefStatus
+    content: Brief | None
+    # Why there is none (status failed).
+    error: str | None
+
+
+class StartOut(BaseModel):
+    """Whether a review can be started now."""
 
     available: bool
     # Why not: the words a start would be refused with (409). None when available.
     reason: str | None
-    # The model a run starts with unless another is picked: the reviewer
-    # role's. None while the review model is off.
-    model: str | None
-    # The models a run may be started with: the review endpoint's, then
-    # OpenRouter's (once BEACON_OPENROUTER_PURPOSES allows beacon.review).
-    models: list[str]
-    # Of those, the ones on OpenRouter: the code is sent to a third party.
-    remote_models: list[str]
+    # Why it would have to wait for a machine; None when one is connected.
+    waits_for: str | None
 
 
-class ModelRunIn(BaseModel):
+class StartIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # One of ``ModelReviewOut.models``; left out: the reviewer role's model.
-    model: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    # single: one reviewer with the brief; full: that, the same one without
+    # it, and a second model without it.
+    kind: runs.ReviewKind
 
 
 class MergeOut(BaseModel):
@@ -256,33 +246,36 @@ class MergeOut(BaseModel):
     reason: str | None
 
 
-class ReviewPageOut(BaseModel):
-    pr: PullOut
-    files: list[FileOut]
-    # True when the pull request may have more files than Beacon reads.
-    files_cut: bool
+class ActivityOut(BaseModel):
+    """What Beacon itself holds of the review, read from the database alone
+    (no call to GitHub): for polling while a review is open."""
+
     # Drafts and submitted comments, oldest first; discarded ones are left out.
+    # ``outdated`` is judged against the head commit Beacon last saw.
     comments: list[CommentOut]
     # Newest first, the last 20.
     reviews: list[ReviewOut]
     runs: list[RunOut]
-    model_review: ModelReviewOut
+    # Of the finished runs of one commit, the worst first: the head, or, while
+    # it has none, the newest one that was reviewed.
+    findings: list[FindingOut]
+    # They are of an older commit than the head.
+    findings_outdated: bool
+    # The brief of the head commit; None: nobody asked for one.
+    brief: BriefOut | None
+    start: StartOut
+
+
+class ReviewPageOut(ActivityOut):
+    pr: PullOut
+    files: list[FileOut]
+    # True when the pull request may have more files than Beacon reads.
+    files_cut: bool
     # Merge is offered once the newest review approves the current head.
     merge: MergeOut
     # The session a question goes to (the last one that held the pull request's
     # task); None: no task, or nobody held it yet.
     consult_session_id: str | None
-
-
-class ActivityOut(BaseModel):
-    """What Beacon itself holds of the review, read from the database alone
-    (no call to GitHub): for polling while a model run is open."""
-
-    # Same lists as on the page; ``outdated`` is judged against the head
-    # commit Beacon last saw.
-    comments: list[CommentOut]
-    reviews: list[ReviewOut]
-    runs: list[RunOut]
 
 
 class ConsultOut(BaseModel):
@@ -295,58 +288,69 @@ def _comment_out(view: DraftView) -> CommentOut:
     return CommentOut.build(view.comment, view.head_sha)
 
 
+def _held(
+    comments: list[ReviewComment], reviews: list[CodeReview], found: runs.Reviews, head: str
+) -> dict[str, Any]:
+    """The fields of ``ActivityOut``, judged against the commit ``head``."""
+    brief = found.brief
+    return {
+        "comments": [CommentOut.build(c, head) for c in comments],
+        "reviews": [ReviewOut.model_validate(r) for r in reviews],
+        "runs": [
+            RunOut.build(run, machine, head, found.missing_machine) for run, machine in found.runs
+        ],
+        "findings": [FindingOut.model_validate(f) for f in found.findings],
+        "findings_outdated": found.findings_commit not in (None, head),
+        "brief": None if brief is None else BriefOut.model_validate(brief, from_attributes=True),
+        "start": StartOut(
+            available=found.refusal is None,
+            reason=found.refusal,
+            waits_for=found.missing_machine,
+        ),
+    }
+
+
 @router.get("/{pull_id}/review")
 async def get_review(
     pull_id: UrlText, db: Db, settings: SettingsDep, github: GitHubDep
 ) -> ReviewPageOut:
     """The pull request's files, read live from GitHub, with Beacon's drafts,
-    submitted reviews and model runs. 409 when GitHub is off; 502 when GitHub
-    fails."""
+    submitted reviews, runs and findings. 409 when GitHub is off; 502 when
+    GitHub fails."""
     page = await service.page(db, settings, github, pull_id)
     await db.commit()
     head = page.head_sha
-    reason = jobs.refusal(settings, PrState(page.pull.state), page.runs)
-    not_mergeable = merge.refusal(page.pull, page.task, merge.newest_submitted(page.reviews))
+    found = await runs.reviews_of(db, settings, page.pull, head)
+    not_mergeable = merge.refusal(
+        page.pull,
+        page.task,
+        merge.newest_submitted(page.reviews),
+        await run_rows.open_high(db, pull_id, head),
+    )
     pull = PullOut.build(page.pull, None if page.task is None else page.task.task_id)
     # What was read with the files, not what the sync may have stored since.
     pull.head_sha = head
     return ReviewPageOut(
+        **_held(page.comments, page.reviews, found, head),
         pr=pull,
         files=[FileOut.build(f) for f in page.files],
         files_cut=len(page.files) >= MAX_PR_FILES,
-        comments=[CommentOut.build(c, head) for c in page.comments],
-        reviews=[ReviewOut.model_validate(r) for r in page.reviews],
-        runs=[RunOut.build(r, head) for r in page.runs],
-        model_review=ModelReviewOut(
-            available=reason is None,
-            reason=reason,
-            model=(
-                await roles.model_for_role(db, settings, roles.REVIEWER)
-                if settings.review_ai_enabled
-                else None
-            ),
-            models=settings.review_model_list,
-            remote_models=settings.review_remote_model_list,
-        ),
         merge=MergeOut(available=not_mergeable is None, reason=not_mergeable),
         consult_session_id=page.consult_session_id,
     )
 
 
 @router.get("/{pull_id}/review/activity")
-async def get_activity(pull_id: UrlText, db: Db) -> ActivityOut:
-    """The comments, submitted reviews and model runs, from
-    Beacon's database only: cheap enough to poll while a run is open (the
-    page reads GitHub on every view). A comment is ``outdated`` against the
-    head commit Beacon last saw; the page's view refreshes it. 404 for an
-    unknown pull request."""
-    found = await service.activity(db, pull_id)
-    head = found.pull.head_sha
-    return ActivityOut(
-        comments=[CommentOut.build(c, head) for c in found.comments],
-        reviews=[ReviewOut.model_validate(r) for r in found.reviews],
-        runs=[RunOut.build(r, head) for r in found.runs],
-    )
+async def get_activity(pull_id: UrlText, db: Db, settings: SettingsDep) -> ActivityOut:
+    """The comments, submitted reviews, runs and findings, from Beacon's
+    database only: cheap enough to poll while a review is open (the page reads
+    GitHub on every view). A comment is ``outdated`` against the head commit
+    Beacon last saw; the page's view refreshes it. 404 for an unknown pull
+    request."""
+    held = await service.activity(db, pull_id)
+    head = held.pull.head_sha
+    found = await runs.reviews_of(db, settings, held.pull, head)
+    return ActivityOut(**_held(held.comments, held.reviews, found, head))
 
 
 @router.post("/{pull_id}/review/comments", status_code=status.HTTP_201_CREATED)
@@ -395,8 +399,9 @@ async def submit_review(
 ) -> ReviewOut:
     """Post the drafts of the head commit the page showed as one GitHub review.
     A refusal is stored (state failed, the drafts stay) and answered 502
-    with GitHub's reason; 409 while another submit of this one is in flight, and
-    when the head commit is another one by now (nothing is sent)."""
+    with GitHub's reason; 409 while another submit of this one is in flight,
+    when the head commit is another one by now, and for an approval while a
+    review has a high finding open (nothing is sent)."""
     review: CodeReview = await submit.submit(db, actor, github, pull_id, body, settings=settings)
     await db.commit()
     if review.state == ReviewState.FAILED.value:
@@ -435,20 +440,37 @@ async def ask_session(
     return ConsultOut(session_id=reply.session_id, message_id=reply.directive_id)
 
 
-@router.post("/{pull_id}/review/model-run", status_code=status.HTTP_201_CREATED)
-async def start_model_run(
-    pull_id: UrlText,
-    db: Db,
-    settings: SettingsDep,
-    actor: HumanPrincipal,
-    body: ModelRunIn | None = None,
-) -> RunOut:
-    """Queue a model review of the pull request: the review model drafts
-    comments, the operator decides what to submit. 409 when the review model
-    or GitHub is off, the pull request is merged, or a run is already open;
-    422 for a model the review endpoint does not offer."""
-    model = body.model if body is not None else None
-    run: ReviewRun = await jobs.start_run(db, actor, pull_id, settings=settings, model=model)
+@router.post("/{pull_id}/review/runs", status_code=status.HTTP_202_ACCEPTED)
+async def start_review(
+    pull_id: UrlText, body: StartIn, db: Db, settings: SettingsDep, actor: HumanPrincipal
+) -> list[RunOut]:
+    """Start a review of the pull request's head on one of the operator's
+    machines. It waits while none is connected or none has room. 409 when
+    GitHub or the agents are off, the pull request is merged, or a review of it
+    is open."""
+    started = await runs.start(db, actor, pull_id, body.kind, settings=settings)
     await db.commit()
+    missing = await runs.missing_machine(db, settings)
     # Just queued: not done, so nothing to judge against the head.
-    return RunOut.build(run, None)
+    return [RunOut.build(run, None, None, missing) for run in started]
+
+
+@router.post("/{pull_id}/review/findings/{finding_id}/dismiss")
+async def dismiss_finding(
+    pull_id: UrlText, finding_id: UrlText, body: DismissIn, db: Db, actor: HumanPrincipal
+) -> FindingOut:
+    """Say that a finding does not hold, or is accepted. 422 for a high one
+    without a reason."""
+    finding = await findings.dismiss(db, actor, pull_id, finding_id, body)
+    await db.commit()
+    return FindingOut.model_validate(finding)
+
+
+@router.post("/{pull_id}/review/findings/{finding_id}/reopen")
+async def reopen_finding(
+    pull_id: UrlText, finding_id: UrlText, db: Db, actor: HumanPrincipal
+) -> FindingOut:
+    """Take a dismissal back."""
+    finding = await findings.reopen(db, actor, pull_id, finding_id)
+    await db.commit()
+    return FindingOut.model_validate(finding)

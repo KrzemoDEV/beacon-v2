@@ -7,6 +7,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -19,15 +20,17 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from beacon.db import Base
 from beacon.domain.reviews import (
-    MAX_FINDING_TITLE,
+    BriefStatus,
     CommentAuthor,
     CommentSide,
     CommentState,
+    FindingState,
     PrState,
     ReviewEvent,
     ReviewState,
+    RunBrief,
     RunStatus,
-    Verdict,
+    Severity,
 )
 from beacon.models.base import ACTOR_KINDS_SQL, Timestamp, sql_in
 
@@ -55,7 +58,7 @@ class GitHubRepo(Base):
 class Pull(Base):
     """A pull request on GitHub, as the GitHub App last saw it. The one
     record of it: a task points here (``tasks.pull_id``), and its reviews,
-    comments and model runs belong to it. Rows stay when it is closed or merged.
+    comments and runs belong to it. Rows stay when it is closed or merged.
 
     The title, the author's name and the branch names are other people's text."""
 
@@ -107,48 +110,121 @@ def _pull_key() -> Mapped[str]:
     return mapped_column(Text, ForeignKey("pull_requests.pull_id", ondelete="CASCADE"))
 
 
+class PullBrief(Base):
+    """What the reviewer of one head commit is told beforehand: the goal, the
+    criteria, the rules and the questions (``reviews/brief.py``). Written once
+    per commit and shared by its runs."""
+
+    __tablename__ = "pull_briefs"
+
+    pull_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("pull_requests.pull_id", ondelete="CASCADE"), primary_key=True
+    )
+    commit_sha: Mapped[str] = mapped_column(Text, primary_key=True)
+    status: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    # ``reviews.brief.Brief``, once it is done: a model's words over other
+    # people's text, shown as text.
+    content: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    # When this writing was asked for: one that is lost is given up from here.
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    __table_args__ = (
+        CheckConstraint(f"status IN {sql_in([s.value for s in BriefStatus])}", name="status"),
+    )
+
+
 class ReviewRun(Base):
-    """One review model's pass over a pull request. It only drafts
-    comments; the operator decides what reaches GitHub."""
+    """One reviewer over one head commit: a model with the whole repository, on
+    one of the operator's machines (docs/github.md). It reports findings; the
+    operator decides."""
 
     __tablename__ = "review_runs"
 
+    # A UUID: the machine names its files after it.
     run_id: Mapped[str] = mapped_column(Text, primary_key=True)
     pull_id: Mapped[str] = _pull_key()
-    # The head commit the model read: its drafts anchor to this commit.
+    # The head commit it reads.
     commit_sha: Mapped[str] = mapped_column(Text)
     model: Mapped[str] = mapped_column(Text)
+    # RunBrief. NULL: a run of the review model that read file by file, from
+    # before migration 0051: history only, its findings were not kept.
+    brief: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text)
-    # The model's overall verdict, as data (never markup).
-    summary: Mapped[str | None] = mapped_column(Text)
-    # Whether to merge, in the model's words (domain/reviews.py Verdict); set
-    # by the last step. NULL: the run is open or failed, the model was not
-    # called, or the run is older than the column.
-    verdict: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
-    comment_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
-    # Progress: the run reviews one changed file per job, then the whole pull
-    # request once. units_total is set when the run knows its files.
-    units_total: Mapped[int | None] = mapped_column(Integer)
-    units_done: Mapped[int] = mapped_column(Integer, server_default=text("0"))
-    # The run's step plan, stored by its first step: {"planned": [paths, in
-    # the order of the steps], "skipped": [{"path", "reason"}]} (run_rows.Plan).
-    # NULL until then, and for runs older than the column.
-    plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
-    # Comments dropped because their quotes were not in the code, and drafts
-    # the last step discarded as repeats: shown as numbers on the review page.
-    unverified_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
-    repeat_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    # Where it was sent, with which action, and when Beacon gives up on it.
+    # Queued again after a refusal, it keeps the machine that refused.
+    machine_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("machines.machine_id", ondelete="SET NULL")
+    )
+    action_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("agent_actions.action_id", ondelete="SET NULL")
+    )
+    deadline_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # When a machine last had no room for it, or did not answer.
+    refused_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # What the machine reported. The digest tells a repeated report from another.
+    result_digest: Mapped[str | None] = mapped_column(Text)
+    seconds: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+    # {"input", "output", "cache_read", "cache_write"}; NULL: no model answered.
+    tokens: Mapped[dict[str, int] | None] = mapped_column(JSONB)
+    tool_calls: Mapped[int | None] = mapped_column(Integer)
+    blocked_calls: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(Timestamp)
+    # When its machine fetched the bundle.
     started_at: Mapped[datetime | None] = mapped_column(Timestamp)
     finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     __table_args__ = (
         Index("ix_review_runs_pull_created", "pull_id", "created_at"),
+        # The few that are not over: what the worker looks at every few seconds.
+        Index(
+            "ix_review_runs_open",
+            "created_at",
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
         CheckConstraint(f"status IN {sql_in([s.value for s in RunStatus])}", name="status"),
         CheckConstraint(
-            f"verdict IS NULL OR verdict IN {sql_in([v.value for v in Verdict])}", name="verdict"
+            f"brief IS NULL OR brief IN {sql_in([b.value for b in RunBrief])}", name="brief"
         ),
+    )
+
+
+class ReviewFinding(Base):
+    """One defect a run reports. A row of its own, not a comment: it may sit on
+    a line outside the diff, where GitHub takes none. The title, the file and
+    the failure are a model's words over untrusted code: shown as text."""
+
+    __tablename__ = "review_findings"
+
+    finding_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("review_runs.run_id", ondelete="CASCADE"), index=True
+    )
+    # Its place in the run's answer.
+    position: Mapped[int] = mapped_column(Integer)
+    severity: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    file: Mapped[str] = mapped_column(Text)
+    # In the file as the run read it; 0: the whole file.
+    line: Mapped[int] = mapped_column(Integer)
+    # The input or state, what happens and what should happen.
+    failure: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text)
+    # Why the operator dismissed it, and when.
+    reason: Mapped[str | None] = mapped_column(Text)
+    dismissed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # The last review it was sent to GitHub with.
+    review_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("code_reviews.review_id", ondelete="SET NULL")
+    )
+
+    __table_args__ = (
+        CheckConstraint(f"severity IN {sql_in([s.value for s in Severity])}", name="severity"),
+        CheckConstraint(f"state IN {sql_in([s.value for s in FindingState])}", name="state"),
     )
 
 
@@ -202,17 +278,6 @@ class ReviewComment(Base):
     side: Mapped[str] = mapped_column(Text)
     body: Mapped[str] = mapped_column(Text)
     author_kind: Mapped[str] = mapped_column(Text)
-    # The model run that drafted it (author_kind reviewer_model).
-    run_id: Mapped[str | None] = mapped_column(
-        Text, ForeignKey("review_runs.run_id", ondelete="SET NULL")
-    )
-    # The model's quote of the code the comment relies on (None for the
-    # operator's drafts): what the comment was kept for.
-    evidence: Mapped[str | None] = mapped_column(Text)
-    # The review model's short name for its finding, one line (None for the
-    # operator's drafts and for drafts from before titles: the API then names
-    # a finding by the first sentence of its body).
-    title: Mapped[str | None] = mapped_column(Text)
     state: Mapped[str] = mapped_column(Text)
     # The review it was submitted with.
     review_id: Mapped[str | None] = mapped_column(
@@ -230,8 +295,4 @@ class ReviewComment(Base):
             f"author_kind IN {sql_in([a.value for a in CommentAuthor])}", name="author_kind"
         ),
         CheckConstraint(f"state IN {sql_in([s.value for s in CommentState])}", name="state"),
-        CheckConstraint(
-            f"title IS NULL OR char_length(title) BETWEEN 1 AND {MAX_FINDING_TITLE}",
-            name="title_length",
-        ),
     )

@@ -409,7 +409,7 @@ Machines are added and listed on the **Machines** page.
 - **The machine agent** ([`agent/`](agent/README.md)) is a separate, optional program that can
   start, feed and stop Claude Code sessions over a WebSocket the machine opens itself. It is off
   by default (a server switch, the switch on the machine's card and the agent's own config).
-  With a switch of its own it can also run code reviews with OMP; Beacon does not ask for any yet.
+  With a switch of its own it also reviews pull requests with OMP, read only.
   Actions reach it from the chat's approved `start_session`, `send_to_session` and
   `stop_session`, or from an operator's command in the Beacon container; the panel has no action
   list of its own. Notes: [`docs/agent.md`](docs/agent.md).
@@ -835,7 +835,7 @@ released or deployed.
 | History search: embeddings in pgvector plus full text | ✅ Merged | Needs an embedding model that returns 1024 dimensions. |
 | Machine agent: gateway, dispatch, `beacon-agent` | ✅ Merged, off by default | Actions can be sent only with `beacon-agent-dispatch` in the container. No installer. |
 | Chat actions `start_session`, `send_to_session`, `stop_session` reaching a machine | ✅ Merged, off by default | After Approve they go through the machine's agent; with none connected they end `failed`. |
-| Code reviews by OMP on a machine, over a snapshot of the pull request | 🟡 The machine's half | `beacon-agent` runs `review_pull` when its owner switches it on; Beacon does not send it yet. [`docs/agent.md`](docs/agent.md#code-reviews) |
+| Code reviews by OMP on a machine, over a snapshot of the pull request | 🔜 In review, off by default | Started from a pull request's page, one reviewer or three; an open high finding holds the approval back. [`docs/github.md`](docs/github.md#reviews-by-an-agent) |
 | Panel controls for the machine agent | 🟡 Partly merged | The per-machine switch is on the machine's card; there is no action list or installer yet. |
 | Notifications (Web Push, Telegram, webhook) | 🔜 Planned | No code yet. Today Beacon reaches you only through an open panel. |
 | omp (oh-my-pi) sessions | ✅ Merged, opt-in | `install --omp` sets up an extension that reports through the same reporter, and Beacon's MCP server. Notes, digests, (opt-in) task briefs and replies reach omp sessions; no permission grants or answers to omp's approval prompts. [`docs/omp.md`](docs/omp.md) |
@@ -1021,7 +1021,7 @@ you configure it, and each has its own design and safety notes:
 | Knowledge-base link | `BEACON_KB_URL` (and `BEACON_KB_WRITE_URL` to write) | [`docs/kb.md`](docs/kb.md) |
 | AI chat and history search | `BEACON_AI_BASE_URL`, `BEACON_AI_MODEL` | [`docs/ai.md`](docs/ai.md) |
 | Machine agent | `BEACON_AGENT_ENABLED`, plus a switch per machine and the agent's own config | [`docs/agent.md`](docs/agent.md) |
-| Pull requests and their review | `BEACON_GITHUB_ENABLED` with a GitHub App; `BEACON_REVIEW_AI_BASE_URL` for the review model | [`docs/github.md`](docs/github.md) |
+| Pull requests and their review | `BEACON_GITHUB_ENABLED` with a GitHub App; for reviews by an agent also `BEACON_AGENT_ENABLED` and `reviews = true` on a machine | [`docs/github.md`](docs/github.md) |
 | Task execution specs (a model's plan per task, from the ledger, the KB and the repository) | `BEACON_AI_BASE_URL`; `BEACON_AI_TIER_MODELS` for the suggested model per tier; `BEACON_GITHUB_ENABLED` for code | [`docs/specs.md`](docs/specs.md) |
 | LLM traces (Audit → LLM calls) | `BEACON_PHOENIX_URL`; Phoenix itself is the compose profile `tracing` | [`docs/observability.md`](docs/observability.md) |
 
@@ -1213,7 +1213,7 @@ the chat page says AI is off.
 | `BEACON_AI_TURN_TIMEOUT_SECONDS` | `1800` | The longest one chat turn may run. |
 | `BEACON_OPENROUTER_API_KEY` | unset (off) | A second, **third-party** endpoint next to the one above, never instead of it or its fallback. The key, `BEACON_OPENROUTER_MODELS` and `BEACON_OPENROUTER_PURPOSES` are needed together, and `BEACON_AI_BASE_URL` as well; a partial setup stops the server at start. Never shown in the panel, an error or a log. [`docs/ai.md`](docs/ai.md#openrouter) |
 | `BEACON_OPENROUTER_MODELS` | unset | OpenRouter's model ids (comma-separated), offered in the model picker and marked remote. A name that is also a local model, or an "abliterated" one, stops the server at start. |
-| `BEACON_OPENROUTER_PURPOSES` | unset | What may be sent to OpenRouter: `beacon.chat` (required), `beacon.alert`, `beacon.summary`, `beacon.spec`, `beacon.adr`, `beacon.review` (pull request code for model reviews). Embeddings are always local. |
+| `BEACON_OPENROUTER_PURPOSES` | unset | What may be sent to OpenRouter: `beacon.chat` (required), `beacon.alert`, `beacon.summary`, `beacon.spec`, `beacon.adr`, `beacon.review` (a pull request's description and diff, for the brief of its review). Embeddings are always local. |
 | `BEACON_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | A proxy in front of OpenRouter, for example your LiteLLM, if you want its traces (or let Beacon send them itself: `BEACON_PHOENIX_EXPORT_OPENROUTER`, [`docs/observability.md`](docs/observability.md#beacons-own-openrouter-calls)). |
 | `BEACON_OPENROUTER_REFERER`, `BEACON_OPENROUTER_TITLE` | unset | OpenRouter's optional attribution headers (`HTTP-Referer`, `X-Title`), sent only when set. |
 | `BEACON_OPENROUTER_CONTEXT_TOKENS` | `32768` | The prompt budget of an OpenRouter model. |

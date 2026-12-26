@@ -42,7 +42,7 @@ import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Final
 
 import httpx2
 import openai
@@ -53,6 +53,7 @@ from pydantic import SecretStr
 from beacon.ai.endpoints import (
     CALLER_ALERT,
     CALLER_CHAT,
+    CALLER_REVIEW,
     CALLER_SEARCH,
     CALLER_SUMMARY,
     ENDPOINT_LABELS,
@@ -104,6 +105,11 @@ OFFLINE_STATUSES = frozenset({502, 503, 504})
 # An answer that stopped at max_tokens ({} is the limit); a model that thinks
 # first spends part of it before it writes.
 CUT_OFF = "the answer was cut off at {} tokens (max_tokens; thinking counts against it)"
+
+# A review's call holds a pull request's code: OpenRouter may route it only to
+# hosts that neither keep nor train on it and that honour every parameter.
+# Deliberately not a setting.
+PRIVATE_HOSTS: Final = {"data_collection": "deny", "zdr": True, "require_parameters": True}
 
 # Tests point these at the in-process fake servers; None means real HTTP.
 transport: httpx2.AsyncBaseTransport | None = None
@@ -446,7 +452,9 @@ class AiClient:
         reasoning_effort: str | None = None,
     ) -> str:
         """One non-streamed completion constrained to a JSON schema; its text
-        (the alert one-liners; an execution spec with ``caller=CALLER_SPEC``).
+        (the alert one-liners; an execution spec with ``caller=CALLER_SPEC``; the
+        brief of a review with ``caller=CALLER_REVIEW``, which OpenRouter may
+        only pass to ``PRIVATE_HOSTS``).
 
         ``reasoning_effort`` ("low", "medium", "high") is sent to OpenRouter
         only (its ``reasoning`` field): a model that thinks first spends its
@@ -454,9 +462,12 @@ class AiClient:
         answer. The local endpoint gets nothing it might reject.
         """
         endpoint = self.route(model, caller)
+        # Fields of OpenRouter's own.
         extra: dict[str, Any] = {}
-        if reasoning_effort is not None and endpoint == OPENROUTER:
-            extra["extra_body"] = {"reasoning": {"effort": reasoning_effort}}
+        if endpoint == OPENROUTER and reasoning_effort is not None:
+            extra["reasoning"] = {"effort": reasoning_effort}
+        if endpoint == OPENROUTER and caller == CALLER_REVIEW:
+            extra["provider"] = PRIVATE_HOSTS
         # The SDK's own per-request timeout, not asyncio's: it closes the
         # HTTP request cleanly.
         sdk = self.sdk(endpoint).with_options(timeout=timeout_seconds)
@@ -481,7 +492,7 @@ class AiClient:
                     "json_schema": {"name": "answer", "schema": schema, "strict": True},
                 },
                 user=caller,
-                **extra,
+                extra_body=extra or None,
             )
         except Exception as exc:
             raise self._failed_call(recording, exc, endpoint) from exc
@@ -499,43 +510,23 @@ class AiClient:
         return str(response.choices[0].message.content)
 
     async def complete_text(
-        self,
-        *,
-        model: str,
-        messages: list[dict[str, Any]],
-        max_tokens: int = 800,
-        caller: str = CALLER_SUMMARY,
-        timeout_seconds: float | None = None,
-        whole: bool = False,
-        reasoning_effort: str | None = None,
+        self, *, model: str, messages: list[dict[str, Any]], max_tokens: int = 800
     ) -> str:
-        """One non-streamed plain-text completion (the chat summariser; an
-        OpenRouter model review with ``caller=CALLER_REVIEW``).
-
-        ``whole``: an answer cut off at ``max_tokens`` is ``AiFailed``, not
-        returned (a review's JSON would be unfinished). ``reasoning_effort``:
-        as in ``complete_json``, sent to OpenRouter only."""
-        endpoint = self.route(model, caller)
-        extra: dict[str, Any] = {}
-        if reasoning_effort is not None and endpoint == OPENROUTER:
-            extra["extra_body"] = {"reasoning": {"effort": reasoning_effort}}
-        sdk = self.sdk(endpoint)
-        if timeout_seconds is not None:
-            sdk = sdk.with_options(timeout=timeout_seconds)
+        """One non-streamed plain-text completion (the chat summariser)."""
+        endpoint = self.route(model, CALLER_SUMMARY)
         recording = self._record(
             endpoint,
             model=model,
-            caller=caller,
+            caller=CALLER_SUMMARY,
             messages=messages,
-            invocation={"max_tokens": max_tokens, "reasoning_effort": reasoning_effort},
+            invocation={"max_tokens": max_tokens},
         )
         try:
-            response = await sdk.chat.completions.create(
+            response = await self.sdk(endpoint).chat.completions.create(
                 model=model,
                 messages=messages,  # type: ignore[arg-type]
                 max_tokens=max_tokens,
-                user=caller,
-                **extra,
+                user=CALLER_SUMMARY,
             )
         except Exception as exc:
             raise self._failed_call(recording, exc, endpoint) from exc
@@ -543,8 +534,6 @@ class AiClient:
             self._export(recording, cancelled=True)
             raise
         self._completed(recording, response)
-        if whole and response.choices and response.choices[0].finish_reason == "length":
-            raise AiFailed(CUT_OFF.format(max_tokens))
         if not response.choices or not response.choices[0].message.content:
             raise AiFailed(_no_text(response, endpoint))
         return str(response.choices[0].message.content)

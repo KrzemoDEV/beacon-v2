@@ -1,10 +1,10 @@
-import type { CodeReview, ReviewComment, ReviewFile, ReviewPage, ReviewRun } from "./api/client";
+import type { CodeReview, ReviewComment, ReviewFile, ReviewFinding, ReviewPage, ReviewRun } from "./api/client";
 import {
   commentSide,
   commonIndent,
+  fileCounts,
   filterCounts,
-  findingsOf,
-  finishedRun,
+  findingPlace,
   groupByFile,
   inFilter,
   isBusy,
@@ -12,9 +12,8 @@ import {
   mergeActivity,
   parsePatch,
   safeHttpUrl,
-  skipReason,
   snippetOf,
-  verdictLook,
+  standing,
 } from "./reviews";
 
 const PATCH = ["@@ -10,3 +10,4 @@ def f():", " keep", "-old", "+new", "+extra", "\\ No newline at end of file"].join("\n");
@@ -69,87 +68,83 @@ function comment(overrides: Partial<ReviewComment>): ReviewComment {
     line: 1,
     side: "RIGHT",
     body: "Body.",
-    evidence: null,
-    author_kind: "reviewer_model",
-    run_id: "run-2",
+    author_kind: "human",
     state: "draft",
     review_id: null,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     submitted_at: null,
     outdated: false,
-    title: null,
     ...overrides,
   };
 }
 
-const RUN = { run_id: "run-2", commit_sha: "h", status: "done" } as ReviewRun;
+const RUN = { run_id: "run-2", commit_sha: "h", brief: "with", status: "done", waits_for: null, error: null } as ReviewRun;
+const run = (overrides: Partial<ReviewRun>): ReviewRun => ({ ...RUN, ...overrides });
+const finding = (overrides: Partial<ReviewFinding> = {}) =>
+  ({ finding_id: "f", run_id: "run-2", severity: "high", file: "a.py", line: 2, state: "open", ...overrides }) as ReviewFinding;
+const at = (runs: ReviewRun[], findings: ReviewFinding[] = [], findings_outdated = false) =>
+  ({
+    pr: { head_sha: "h", url: "https://github.com/o/r/pull/7" },
+    files: [{ ...FILES[0], commentable: { LEFT: [], RIGHT: [1, 2, 3] } }, FILES[1]],
+    comments: [],
+    runs,
+    findings,
+    findings_outdated,
+  }) as unknown as ReviewPage;
 
-test("findings are the titles of the newest finished run's live model drafts, in file and line order", () => {
-  const page = {
-    files: [{ path: "b.py" }, { path: "a.py" }],
-    runs: [{ ...RUN, run_id: "run-3", status: "running" }, RUN],
-    comments: [
-      comment({ comment_id: "a9", path: "a.py", line: 9, body: "Nine. Rest.", title: "Ninth problem" }),
-      comment({ comment_id: "b2", path: "b.py", line: 2, body: "Two! Rest.", title: "Second problem" }),
-      comment({ comment_id: "a1", path: "a.py", line: 1, body: "One? Rest.", title: "First problem" }),
-      comment({ comment_id: "mine", author_kind: "human", run_id: null }),
-      comment({ comment_id: "old", outdated: true }),
-      comment({ comment_id: "other-run", run_id: "run-1" }),
-    ],
-  } as unknown as ReviewPage;
-  expect(findingsOf(page).map((f) => [f.number, f.comment.comment_id, f.text])).toEqual([
-    [1, "b2", "Second problem"],
-    [2, "a1", "First problem"],
-    [3, "a9", "Ninth problem"],
-  ]);
+test("the headline is the worst thing that is true of the head's reviews", () => {
+  const says = (page: ReviewPage) => [standing(page).tone, standing(page).title];
+  const waiting = run({ status: "queued", waits_for: "no connected machine runs reviews" });
+  expect(says(at([]))).toEqual(["idle", "Not reviewed yet"]);
+  expect(says(at([waiting]))).toEqual(["waiting", "Waiting for a machine"]);
+  expect(standing(at([waiting])).text).toContain("No connected machine runs reviews.");
+  // Waiting for its brief is Beacon at work, not a machine that is missing.
+  expect(says(at([run({ status: "queued", brief: "waiting" })]))).toEqual(["working", "Reviewing"]);
+  expect(says(at([run({ status: "running" }), RUN], [finding()]))).toEqual(["working", "Reviewing · 1 high so far"]);
+  expect(says(at([RUN], [finding(), finding({ severity: "low" })]))).toEqual(["error", "1 high finding open"]);
+  expect(says(at([RUN], [finding({ severity: "medium" })]))).toEqual(["waiting", "1 finding open, none high"]);
+  expect(says(at([RUN], [finding({ state: "dismissed" })]))).toEqual(["done", "No findings left"]);
+  expect(says(at([RUN]))).toEqual(["done", "No findings"]);
+  expect(standing(at([RUN, run({ status: "failed" })])).text).toContain("1 of 2 reviews failed.");
+  expect(says(at([run({ status: "failed", error: "omp ended" })]))).toEqual(["error", "The review failed"]);
 });
 
-test("there are no findings before a run has finished", () => {
-  const page = { files: FILES, runs: [{ ...RUN, status: "running" }], comments: [comment({})] } as unknown as ReviewPage;
-  expect(findingsOf(page)).toEqual([]);
+test("a review of older code is no word about the head", () => {
+  const older = run({ status: "superseded", commit_sha: "old" });
+  expect(standing(at([older], [finding()], true)).title).toBe("The newest commits are not reviewed");
+  expect(standing(at([older])).title).toBe("The newest commits are not reviewed");
+  // Nor is one that read file by file, whose findings were not kept.
+  expect(standing(at([run({ brief: null })])).title).toBe("Not reviewed yet");
 });
 
-test("a run the server reports superseded is still the newest finished one; a failed one is not", () => {
-  const superseded = { ...RUN, run_id: "run-3", status: "superseded" } as ReviewRun;
-  expect(finishedRun([{ ...RUN, run_id: "run-4", status: "failed" } as ReviewRun, superseded, RUN])).toBe(superseded);
-  expect(finishedRun([{ ...RUN, status: "running" } as ReviewRun])).toBeUndefined();
+test("a finding is read in the diff when the diff shows its line, else on GitHub at the commit it was found on", () => {
+  const place = (f: ReviewFinding, outdated = false) => findingPlace(at([RUN], [f], outdated), f);
+  expect(place(finding())).toEqual({ diff: { path: "a.py", line: "RIGHT:2" } });
+  expect(place(finding({ line: 0 }))).toEqual({ diff: { path: "a.py" } });
+  expect(place(finding({ line: 90 }))).toEqual({ href: "https://github.com/o/r/blob/h/a.py#L90" });
+  expect(place(finding({ file: "src/a b#.py", line: 0 }))).toEqual({ href: "https://github.com/o/r/blob/h/src/a%20b%23.py" });
+  expect(place(finding(), true)).toEqual({ href: "https://github.com/o/r/blob/h/a.py#L2" });
 });
 
-test("the verdict's colour comes from its structured value", () => {
-  expect(verdictLook("changes")).toEqual({ tone: "error", word: "would not merge" });
-  expect(verdictLook("merge")).toEqual({ tone: "done", word: "would merge" });
-  expect(verdictLook("unclear").tone).toBe("waiting");
-  expect(verdictLook(null).tone).toBe("idle");
+test("a file counts the open findings of the head and the current drafts", () => {
+  const page = { ...at([RUN], [finding(), finding({ state: "dismissed" })]), comments: [comment({}), comment({ outdated: true })] };
+  expect(fileCounts(page).get("a.py")).toEqual({ findings: 1, drafts: 1 });
+  expect(fileCounts({ ...page, findings_outdated: true }).get("a.py")).toEqual({ findings: 0, drafts: 1 });
 });
 
-test("a comment is one of four kinds, and each filter keeps what it names", () => {
-  const all = [
-    comment({ comment_id: "m" }),
-    comment({ comment_id: "y", author_kind: "human" }),
-    comment({ comment_id: "o", outdated: true }),
-    comment({ comment_id: "s", state: "submitted" }),
-  ];
-  expect(all.map(kindOf)).toEqual(["model", "yours", "outdated", "submitted"]);
-  expect(filterCounts(all)).toEqual({ all: 4, drafts: 2, model: 1, yours: 1, outdated: 1, submitted: 1, older: 2 });
+test("a comment is one of three kinds, and each filter keeps what it names", () => {
+  const all = [comment({ comment_id: "y" }), comment({ comment_id: "o", outdated: true }), comment({ comment_id: "s", state: "submitted" })];
+  expect(all.map(kindOf)).toEqual(["draft", "outdated", "submitted"]);
+  expect(filterCounts(all)).toEqual({ all: 3, drafts: 1, outdated: 1, submitted: 1, older: 2 });
   expect(all.filter((c) => inFilter(kindOf(c), "older")).map((c) => c.comment_id)).toEqual(["o", "s"]);
 });
 
-test("comments are grouped by file in the pull request's order, and a file of the running review comes first", () => {
-  const comments = [
-    comment({ comment_id: "1", path: "b.py", line: 5 }),
-    comment({ comment_id: "2", path: "a.py", line: 9, run_id: null, author_kind: "human" }),
-    comment({ comment_id: "3", path: "a.py", line: 2, run_id: null, author_kind: "human" }),
-  ];
-  const calm = groupByFile(comments, FILES, []);
-  expect(calm.map((g) => [g.path, g.comments.map((c) => c.comment_id)])).toEqual([
+test("comments are grouped by file in the pull request's order", () => {
+  const comments = [comment({ comment_id: "1", path: "b.py", line: 5 }), comment({ comment_id: "2", line: 9 }), comment({ comment_id: "3", line: 2 })];
+  expect(groupByFile(comments, FILES).map((g) => [g.path, g.comments.map((c) => c.comment_id)])).toEqual([
     ["a.py", ["3", "2"]],
     ["b.py", ["1"]],
-  ]);
-  const running = groupByFile(comments, FILES, [{ ...RUN, run_id: "run-2", status: "running" }]);
-  expect(running.map((g) => [g.path, g.fresh])).toEqual([
-    ["b.py", true],
-    ["a.py", false],
   ]);
 });
 
@@ -178,23 +173,14 @@ test("the indent every line shares is what a phone drops", () => {
   expect(commonIndent([])).toBe("");
 });
 
-test("a skipped file's reason uses what GitHub says about its diff", () => {
-  expect(skipReason("no_diff", { no_patch: "binary" } as ReviewFile)).toBe("binary");
-  expect(skipReason("no_diff", { no_patch: "too_large" } as ReviewFile)).toBe("diff too large for GitHub");
-  expect(skipReason("no_diff", undefined)).toBe("no diff");
-  expect(skipReason("secret", undefined)).toMatch(/secret/);
-});
-
 test("the poll is on while a run is open or a review is pending, and its answer is laid over the page", () => {
   expect(isBusy({ runs: [{ ...RUN, status: "queued" }], reviews: [] })).toBe(true);
   expect(isBusy({ runs: [RUN], reviews: [{ state: "pending" } as CodeReview] })).toBe(true);
   expect(isBusy({ runs: [RUN], reviews: [] })).toBe(false);
-  const merged = mergeActivity({ files: FILES, comments: [], reviews: [], runs: [] } as unknown as ReviewPage, {
-    comments: [comment({})],
-    reviews: [],
-    runs: [RUN],
-  });
-  expect(merged.files).toBe(FILES);
+  const read = { ...at([RUN], [finding()]), comments: [comment({})], reviews: [], brief: null, start: { available: true, reason: null, waits_for: null } };
+  const merged = mergeActivity(at([]), read);
+  expect(merged.files).toHaveLength(2);
   expect(merged.comments).toHaveLength(1);
   expect(merged.runs).toEqual([RUN]);
+  expect(merged.findings).toHaveLength(1);
 });

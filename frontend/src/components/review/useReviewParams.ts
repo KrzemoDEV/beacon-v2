@@ -2,16 +2,14 @@ import { useCallback } from "react";
 import { useNavigate, useSearchParams, type To } from "react-router";
 import { DESKTOP_FILTERS, PHONE_FILTERS, type CommentFilter } from "../../reviews";
 
-/** The page's tabs: a desktop has Model summary, a phone has Criteria (the side column has no room there). */
-export type ReviewTab = "comments" | "files" | "summary" | "criteria";
+/** The page's tabs. */
+export type ReviewTab = "comments" | "files";
 
-const DESKTOP_TABS: readonly ReviewTab[] = ["comments", "files", "summary"];
-const PHONE_TABS: readonly ReviewTab[] = ["comments", "files", "criteria"];
+export const REVIEW_TABS: readonly ReviewTab[] = ["comments", "files"];
 
 /** Where the page is (see `useReviewParams`) and the ways to move it. */
 export type ReviewParams = {
   tab: ReviewTab;
-  tabs: readonly ReviewTab[];
   filter: CommentFilter;
   filters: readonly CommentFilter[];
   /** The file the Files tab shows (a path), or null for the first. */
@@ -20,14 +18,13 @@ export type ReviewParams = {
   line: string | null;
   tabTo: (tab: ReviewTab) => To;
   openTab: (tab: ReviewTab) => void;
-  openComments: (show: CommentFilter | null) => void;
   setFilter: (filter: CommentFilter) => void;
   chooseFile: (path: string) => void;
   openInDiff: (path: string, lineKey?: string) => void;
 };
 
 /**
- * Where the page is, kept in the address (`?tab=files&file=src/app.py&line=RIGHT:12&show=model`): a
+ * Where the page is, kept in the address (`?tab=files&file=src/app.py&line=RIGHT:12&show=drafts`): a
  * link to a file or to a filter, and a reload that keeps its place. A value that is not one of the
  * allowed ones (a stale link, a desktop link opened on a phone) falls back to the default.
  */
@@ -35,9 +32,8 @@ export function useReviewParams(phone: boolean): ReviewParams {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const tabs = phone ? PHONE_TABS : DESKTOP_TABS;
   const rawTab = params.get("tab");
-  const tab = tabs.find((t) => t === rawTab) ?? "comments";
+  const tab = REVIEW_TABS.find((t) => t === rawTab) ?? "comments";
 
   const filters: readonly CommentFilter[] = phone ? PHONE_FILTERS : DESKTOP_FILTERS;
   const fallback: CommentFilter = phone ? "drafts" : "all";
@@ -100,21 +96,6 @@ export function useReviewParams(phone: boolean): ReviewParams {
 
   const openTab = useCallback((next: ReviewTab) => void navigate(tabTo(next)), [navigate, tabTo]);
 
-  /** The Comments tab, on the filter `show` when given (a finding leads to a comment the current filter hides). */
-  const openComments = useCallback(
-    (show: CommentFilter | null) => {
-      const updated = new URLSearchParams(params);
-      for (const name of ["tab", "file", "line"]) updated.delete(name);
-      if (show !== null) {
-        if (show === fallback) updated.delete("show");
-        else updated.set("show", show);
-      }
-      const search = updated.toString();
-      void navigate({ search: search ? `?${search}` : "" }, { replace: true });
-    },
-    [params, navigate, fallback],
-  );
-
-  return { tab, tabs, filter, filters, file, line, tabTo, openTab, openComments, setFilter, chooseFile, openInDiff };
+  return { tab, filter, filters, file, line, tabTo, openTab, setFilter, chooseFile, openInDiff };
 }
 

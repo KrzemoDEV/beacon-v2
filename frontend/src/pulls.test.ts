@@ -1,20 +1,19 @@
-import { countPulls, modelMark, projectChoices, yourMark } from "./pulls";
+import { countPulls, projectChoices, reviewersMark, yourMark } from "./pulls";
 import type { PullSummary } from "./api/client";
 
-type Run = NonNullable<PullSummary["run"]>;
-const run = (overrides: Partial<Run>): Run => ({ status: "done", verdict: null, comment_count: 0, ...overrides });
+type Reviewed = NonNullable<PullSummary["reviewed"]>;
+const reviewed = (overrides: Partial<Reviewed>): Reviewed => ({ state: "done", outdated: false, open: 0, high: 0, ...overrides });
 
-test("the model's mark says how its newest run stands, its verdict and its findings", () => {
-  expect(modelMark(null)).toBeNull();
-  expect(modelMark(run({ status: "running", comment_count: 2 }))).toEqual({ tone: "working", label: "model reading" });
-  expect(modelMark(run({ status: "failed" }))).toEqual({ tone: "error", label: "model run failed" });
-  expect(modelMark(run({ verdict: "changes", comment_count: 3 }))).toEqual({ tone: "error", label: "model would not merge · 3 findings" });
-  expect(modelMark(run({ verdict: "merge", comment_count: 1 }))).toEqual({ tone: "done", label: "model would merge · 1 finding" });
-  // It read older code: whatever it said, it is no green light for this head.
-  expect(modelMark(run({ status: "superseded", verdict: "merge" }))).toEqual({
-    tone: "idle",
-    label: "model would merge · 0 findings · older commit",
-  });
+test("the reviewers' mark says how the newest review stands, the worst first", () => {
+  expect(reviewersMark(null)).toBeNull();
+  expect(reviewersMark(reviewed({ state: "reviewing", open: 2 }))).toEqual({ tone: "working", label: "reviewing" });
+  expect(reviewersMark(reviewed({ state: "waiting" }))).toEqual({ tone: "idle", label: "waiting for a machine" });
+  expect(reviewersMark(reviewed({ state: "failed" }))).toEqual({ tone: "error", label: "review failed" });
+  expect(reviewersMark(reviewed({ open: 3, high: 1 }))).toEqual({ tone: "error", label: "1 high finding" });
+  expect(reviewersMark(reviewed({ open: 2 }))).toEqual({ tone: "waiting", label: "2 findings" });
+  expect(reviewersMark(reviewed({}))).toEqual({ tone: "done", label: "no findings" });
+  // They read older code: whatever they said, it is no green light for this head.
+  expect(reviewersMark(reviewed({ outdated: true }))).toEqual({ tone: "idle", label: "no findings · older commit" });
 });
 
 test("your mark is your newest review, grey once it is of an older commit", () => {

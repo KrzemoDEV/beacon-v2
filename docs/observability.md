@@ -184,9 +184,9 @@ It needs `BEACON_PHOENIX_URL` (the server refuses to start without it) and sends
 into `BEACON_PHOENIX_PROJECT`, so the calls appear in Audit → LLM calls next to the proxy's.
 `BEACON_PHOENIX_API_KEY` belongs to a read-only user and cannot write, hence the second key.
 
-* **One span per call** to an OpenRouter model, from the chat, the summaries, the alert one-liners
-  and execution specs, whichever purposes you allowed. Calls to the local endpoint are never sent
-  (your proxy traces those), nor are the review model's (`BEACON_REVIEW_AI_*`).
+* **One span per call** to an OpenRouter model, from the chat, the summaries, the alert one-liners,
+  execution specs and the briefs of code reviews, whichever purposes you allowed. Calls to the local
+  endpoint are never sent (your proxy traces those).
 * **What a span holds:** the model, `llm.provider` `openrouter`, the purpose as the caller
   (`beacon.chat`, ...), the request's messages, the answer and its tool calls, why it stopped,
   tokens (thinking and cached prompt apart), the cost OpenRouter charged (`llm.cost.total`, from
@@ -200,13 +200,13 @@ into `BEACON_PHOENIX_PROJECT`, so the calls appear in Audit → LLM calls next t
   | `upstream_provider`, `generation_id` | Who answered behind OpenRouter, and the call's id there. |
   | `system_prompt_sha` | Changes when the instructions change: compare two versions of a prompt. |
   | `text_cut_chars` | Characters missing from this span's texts. The model had them. |
-  | `repo`, `pr`, `run_id` | On a review's calls; `repo` as tasks name it (`github.com/<owner>/<name>`). |
+  | `repo`, `pr` | On a review and the call for its brief; `repo` as tasks name it (`github.com/<owner>/<name>`). |
 
-* **A review is one trace.** Every call of a model review hangs from one span named
-  `review <repo>#<pr>`, sent when the run ends: its status and error, the summary, and in
-  `metadata` the commit, model, verdict, number of comments and steps. The reviews of one pull request
-  share a session (`<repo>#<pr>`). A run the worker lost sends no such span; its calls are still
-  one trace.
+* **A code review is one trace**, sent when its run ends: a span named `review <repo>#<pr>` with its
+  status or error, how many findings of each severity it had, and in `metadata` the commit, model,
+  tokens, cost and tool calls. The calls themselves are made on the machine and are not in it, nor is
+  a word of the prompt, the code or the findings. The call that wrote the brief is a trace of its own,
+  `brief <repo>#<pr>`, in the same session (`<repo>#<pr>`) as the reviews of that pull request.
 * **Masked before it leaves:** every text goes through the same scanner as hook events before the
   span is built, and is cut at 32,000 characters. Unlike a proxy's spans, Phoenix never holds the
   original.

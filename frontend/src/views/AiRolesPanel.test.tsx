@@ -23,7 +23,6 @@ function role(overrides: Partial<AiRole>): AiRole {
     builtin: true,
     fixed: false,
     orchestrator: false,
-    can_orchestrate: true,
     model: null,
     effective_model: "fast",
     models: ["main", "strong"],
@@ -134,33 +133,6 @@ test("a custom role can be added, made orchestrator and deleted; the orchestrato
           model: null,
         }),
       }),
-    ),
-  );
-});
-
-test("the reviewer picks from the review endpoint's models and cannot be the orchestrator", async () => {
-  const reviewer = role({
-    role_id: "reviewer",
-    description: "Reviews pull requests.",
-    can_orchestrate: false,
-    effective_model: "review-small",
-    models: ["review-small", "review-big"],
-  });
-  const fetchMock = routes(
-    { roles: [orchestrator, reviewer], models: ["main"] },
-    {
-      "PATCH /api/settings/ai-roles/reviewer": () =>
-        json(200, { roles: [orchestrator, reviewer], models: ["main"] }),
-    },
-  );
-  renderWithProviders("/settings/ai");
-  const select = await screen.findByRole("combobox", { name: "Model for reviewer" });
-  expect(screen.queryByRole("button", { name: "Make orchestrator" })).not.toBeInTheDocument();
-  await userEvent.selectOptions(select, "review-big");
-  await waitFor(() =>
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings/ai-roles/reviewer",
-      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ model: "review-big" }) }),
     ),
   );
 });

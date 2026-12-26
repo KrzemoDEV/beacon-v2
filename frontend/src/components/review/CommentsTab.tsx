@@ -2,7 +2,6 @@ import { useId, useRef, type ReactNode } from "react";
 import type { ReviewComment as Comment, ReviewPage } from "../../api/client";
 import {
   filterCounts,
-  findingsOf,
   groupByFile,
   inFilter,
   kindOf,
@@ -21,8 +20,6 @@ import type { ReviewParams } from "./useReviewParams";
 const LABELS: Record<CommentFilter, string> = {
   all: "All",
   drafts: "Drafts",
-  model: "Model",
-  yours: "Yours",
   outdated: "Outdated",
   submitted: "Submitted",
   older: "Older",
@@ -44,9 +41,8 @@ export function PathLabel({ path }: { path: string }) {
 }
 
 /**
- * The comments of the review: a filter (all, the model's, yours, outdated, submitted; on a phone drafts,
- * model, yours, older), then the comments grouped by file in the order of the pull request, each as a
- * card. The numbered ones are the findings of the verdict band.
+ * Your comments: a filter (all, drafts, outdated, submitted; on a phone drafts and older), then the
+ * comments grouped by file in the order of the pull request, each as a card.
  */
 export function CommentsTab({
   pullId,
@@ -61,13 +57,12 @@ export function CommentsTab({
 }) {
   const region = useRef<HTMLElement>(null);
   const counts = filterCounts(page.comments);
-  const numbers = new Map(findingsOf(page).map((f) => [f.comment.comment_id, f.number]));
   const { filter, setFilter } = params;
   const shown = page.comments.filter((c) => inFilter(kindOf(c), filter));
-  const groups = groupByFile(shown, page.files, page.runs);
+  const groups = groupByFile(shown, page.files);
   // A phone's Drafts list ends with its older comments behind one line, instead of a tab for them.
   const folded = phone && filter === "drafts";
-  const older = folded ? groupByFile(page.comments.filter((c) => inFilter(kindOf(c), "older")), page.files, page.runs) : [];
+  const older = folded ? groupByFile(page.comments.filter((c) => inFilter(kindOf(c), "older")), page.files) : [];
 
   const items: SegmentedItem[] = params.filters.map((f) => ({
     value: f,
@@ -82,7 +77,6 @@ export function CommentsTab({
       pullId={pullId}
       comment={comment}
       page={page}
-      number={numbers.get(comment.comment_id)}
       phone={phone}
       onShowInDiff={() => params.openInDiff(comment.path, lineKey(comment.side, comment.line))}
       // The card that had the focus is gone: the list is where it goes.
@@ -104,8 +98,7 @@ export function CommentsTab({
             )
           }
         >
-          Run the model review, or open {phone ? "Files" : "Files changed"} and {phone ? "tap" : "point at"} a line to
-          draft one.
+          Open {phone ? "Files" : "Files changed"} and {phone ? "tap" : "point at"} a line to draft one.
         </EmptyState>
       ) : (
         <>
@@ -154,7 +147,6 @@ function Group({
           <PathLabel path={group.path} />
           <span className="rc-count">{group.comments.length}</span>
         </h3>
-        {group.fresh && <span className="rc-fresh">new from the running review</span>}
         <Button
           variant="ghost"
           size={phone ? "lg" : "sm"}

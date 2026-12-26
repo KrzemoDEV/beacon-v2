@@ -2,8 +2,9 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { ReviewFile, ReviewPage } from "../../api/client";
 import { AlertIcon, PlusIcon } from "../icons";
 import { Button, Tag } from "../ui";
-import { commentSide, commentsByLine, hasBidi, lineKey, parsePatch, readableText, type DiffLine } from "../../reviews";
+import { commentSide, commentsByLine, hasBidi, lineKey, liveFindings, parsePatch, readableText, type DiffLine } from "../../reviews";
 import { CommentComposer, describeLine, type LineTarget } from "./CommentComposer";
+import { FindingCard } from "./FindingCard";
 import { ReviewComment } from "./ReviewComment";
 
 const SIGN = { add: "+", del: "-", context: " ", hunk: "", note: "" } as const;
@@ -19,8 +20,8 @@ function keysOf(line: DiffLine): string[] {
 /**
  * One file's unified diff, line by line, as plain text that never wraps: the block scrolls sideways
  * inside its own box (a focusable region) and the page does not. A line GitHub accepts a comment
- * on has a button for a draft (a phone taps the line itself); drafts and submitted comments sit
- * under their line. `target` is a line to bring into view (`RIGHT:12`, from "Show in diff").
+ * on has a button for a draft (a phone taps the line itself); open findings, drafts and submitted
+ * comments sit under their line. `target` is a line to bring into view (`RIGHT:12`, from "Show in diff").
  */
 export function DiffView({
   pullId,
@@ -39,6 +40,7 @@ export function DiffView({
   const origin = useRef<HTMLElement | null>(null);
   const lines = useMemo(() => parsePatch(file.patch ?? ""), [file.patch]);
   const byLine = commentsByLine(page.comments, file.path);
+  const findings = liveFindings(page).filter((f) => f.file === file.path);
   const scroller = useRef<HTMLDivElement>(null);
 
   // "Show in diff" brings its line into view; the line stays marked until another is chosen.
@@ -78,13 +80,10 @@ export function DiffView({
             }
             const place = commentSide(line, file);
             const here = keysOf(line).flatMap((key) => byLine.get(key) ?? []);
+            const found = findings.filter((f) => line.kind !== "del" && f.line === line.newNo);
             const key = place ? lineKey(place.side, place.no) : undefined;
             const writing = open && place && open.side === place.side && open.no === place.no ? open : null;
-            const by = here.some((c) => c.author_kind === "reviewer_model")
-              ? "model"
-              : here.length > 0
-                ? "you"
-                : undefined;
+            const by = found.length > 0 ? "finding" : here.length > 0 ? "you" : undefined;
             const add =
               place &&
               (phone ? (
@@ -149,10 +148,20 @@ export function DiffView({
                     )}
                   </td>
                 </tr>
-                {place && (here.length > 0 || writing) && (
+                {place && (found.length > 0 || here.length > 0 || writing) && (
                   <tr className="rc-inline">
                     <td colSpan={phone ? 2 : 4}>
                       <div className="rc-inline-box">
+                        {found.map((finding) => (
+                          <FindingCard
+                            key={finding.finding_id}
+                            page={page}
+                            finding={finding}
+                            phone={phone}
+                            level={3}
+                            onGone={() => scroller.current?.focus()}
+                          />
+                        ))}
                         {here.map((comment) => (
                           <ReviewComment
                             key={comment.comment_id}

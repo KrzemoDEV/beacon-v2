@@ -10,12 +10,43 @@ from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.domain.reviews import UNKNOWN_REPO, PrState, ReviewState
-from beacon.models import CodeReview, GitHubRepo, ProjectRepo, Pull, ReviewRun, Task
+from beacon.domain.reviews import (
+    UNKNOWN_REPO,
+    FindingState,
+    PrState,
+    ReviewState,
+    RunBrief,
+    RunStatus,
+    Severity,
+)
+from beacon.models import (
+    CodeReview,
+    GitHubRepo,
+    ProjectRepo,
+    Pull,
+    ReviewFinding,
+    ReviewRun,
+    Task,
+)
 
 # Needs the pull request's ``GitHubRepo``, outer-joined: a repository the sync
 # has not met yet is readable for all anyone knows.
 _READABLE = and_(GitHubRepo.installed.is_not(False), Pull.repo.not_like(f"{UNKNOWN_REPO}%"))
+
+
+@dataclass(frozen=True, slots=True)
+class Reviewed:
+    """The runs over one commit of a pull request, the newest that has any."""
+
+    commit_sha: str
+    # Runs on a machine, or waiting for the brief ...
+    running: int
+    # ... waiting for a machine, and done; the rest failed.
+    waiting: int
+    done: int
+    # The findings of the done ones that are open, and how many are high.
+    open: int
+    high: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,9 +56,10 @@ class ListedPull:
     # Beacon cannot name, so nothing here can be done about it.
     readable: bool
     task_id: str | None
-    # The newest review the operator submitted, and the newest model run.
+    # The newest review the operator submitted, and how the newest one by
+    # Beacon's reviewers stands.
     review: CodeReview | None
-    run: ReviewRun | None
+    reviewed: Reviewed | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,18 +105,50 @@ async def list_pulls(
         .where(CodeReview.pull_id.in_(ids), CodeReview.state == ReviewState.SUBMITTED.value)
         .order_by(CodeReview.pull_id, CodeReview.created_at.desc(), CodeReview.review_id.desc())
     )
-    runs = await db.scalars(
-        select(ReviewRun)
-        .ext(distinct_on(ReviewRun.pull_id))
-        .where(ReviewRun.pull_id.in_(ids))
-        .order_by(ReviewRun.pull_id, ReviewRun.created_at.desc(), ReviewRun.run_id.desc())
-    )
     review_of = {review.pull_id: review for review in reviews}
-    run_of = {run.pull_id: run for run in runs}
+    reviewed = await _reviewed(db, ids)
     return [
-        ListedPull(pull, readable, task_id, review_of.get(pull.pull_id), run_of.get(pull.pull_id))
+        ListedPull(pull, readable, task_id, review_of.get(pull.pull_id), reviewed.get(pull.pull_id))
         for pull, readable, task_id in shown
     ], len(rows) > limit
+
+
+async def _reviewed(db: AsyncSession, pull_ids: Sequence[str]) -> dict[str, Reviewed]:
+    newest = (
+        select(ReviewRun.pull_id, ReviewRun.commit_sha)
+        .ext(distinct_on(ReviewRun.pull_id))
+        # Not the ones that read file by file, whose findings were not kept.
+        .where(ReviewRun.pull_id.in_(pull_ids), ReviewRun.brief.is_not(None))
+        .order_by(ReviewRun.pull_id, ReviewRun.created_at.desc(), ReviewRun.run_id.desc())
+        .subquery()
+    )
+    # A row per finding, or one for a run without any: runs are counted apart.
+    runs = func.count(ReviewRun.run_id.distinct())
+    queued = ReviewRun.status == RunStatus.QUEUED.value
+    for_brief = ReviewRun.brief == RunBrief.WAITING.value
+    is_open = ReviewFinding.state == FindingState.OPEN.value
+    rows = await db.execute(
+        select(
+            newest.c.pull_id,
+            newest.c.commit_sha,
+            runs.filter(or_(ReviewRun.status == RunStatus.RUNNING.value, and_(queued, for_brief))),
+            runs.filter(queued, ~for_brief),
+            runs.filter(ReviewRun.status == RunStatus.DONE.value),
+            func.count().filter(is_open),
+            func.count().filter(is_open, ReviewFinding.severity == Severity.HIGH.value),
+        )
+        .join(
+            ReviewRun,
+            and_(
+                ReviewRun.pull_id == newest.c.pull_id,
+                ReviewRun.commit_sha == newest.c.commit_sha,
+                ReviewRun.brief.is_not(None),
+            ),
+        )
+        .outerjoin(ReviewFinding, ReviewFinding.run_id == ReviewRun.run_id)
+        .group_by(newest.c.pull_id, newest.c.commit_sha)
+    )
+    return {pull_id: Reviewed(*counted) for pull_id, *counted in rows}
 
 
 async def count_pulls(db: AsyncSession) -> Sequence[tuple[str | None, PrState, int]]:

@@ -1,6 +1,6 @@
 /*
- * Code review of a task's pull request (/tasks/:taskId/review): the verdict band's findings, the
- * comment cards, the diff, the side cards and the verdict bar. Imported into the `views` layer by
+ * Code review of a pull request (/pulls/:pullId): what it must do, the findings, the comment cards,
+ * the diff, the side cards and the verdict bar. Imported into the `views` layer by
  * src/styles.css. The primitives (Callout, Card, DetailHeader, StatusPill, Button, tabs, ...) are
  * styled in ui.css; this file only lays them out and draws the parts that belong to this page.
  * Every class starts with `rc-`. A phone is `max-width: 860px`, the same number as useIsMobile.
@@ -64,57 +64,56 @@
   color: var(--color-ink-muted);
 }
 
-/* Inline code in the model's and the owner's text: the page's chip, a little smaller than the prose. */
-.rc-page :where(.rc-body, .rc-finding-body, .rc-criterion, .rc-summary, .rc-lead) code {
+/* Inline code in a model's and the owner's text: the page's chip, a little smaller than the prose. */
+.rc-page :where(.rc-body, .rc-goal, .rc-guessed, .rc-criterion) code {
   font-size: 0.88em;
 }
 
-/* --- The verdict band ---------------------------------------------------------------------- */
-.rc-lead {
-  margin: 0;
-  font-weight: 650;
+/* What it is for beside what is wrong with it: both on the first screen. */
+.rc-decide {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
 }
-.rc-stats {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 16px;
-  margin: 0;
+.rc-decide > :only-child {
+  grid-column: 1 / -1;
 }
-.rc-stats b {
-  color: var(--color-ink);
-  font-weight: 700;
-}
-.rc-note {
-  display: flex;
-  gap: 10px;
-  margin: 0;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-waiting) 12%, transparent);
+
+/* --- What it must do -------------------------------------------------------------------------- */
+.rc-goal {
+  font: 600 var(--text-md) / 1.5 var(--font-sans);
   color: var(--color-ink);
 }
-.rc-skipped {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
+.rc-guessed {
+  display: grid;
+  gap: 6px;
   margin: 0;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-waiting) 12%, transparent);
-  color: var(--color-ink);
+  padding: 0 0 0 1.2em;
+  font: 400 var(--text-base) / 1.5 var(--font-sans);
   overflow-wrap: anywhere;
 }
-.rc-skipped > .icon {
-  margin-top: 0.2em;
-  color: var(--color-waiting);
+.rc-ticks {
+  display: grid;
+  gap: 8px;
+}
+.rc-rule {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--color-line);
+  font: 400 var(--text-sm) / 1.5 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.rc-rule cite {
+  font: 400 var(--text-xs) / 1.4 var(--font-mono);
+  color: var(--color-ink-muted);
 }
 .rc-more > summary {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  font: 600 var(--text-base) / 1.2 var(--font-sans);
+  font: 600 var(--text-sm) / 1.2 var(--font-sans);
   color: var(--color-ink);
   cursor: pointer;
 }
@@ -124,125 +123,128 @@
 .rc-more[open] > summary .icon {
   transform: rotate(180deg);
 }
-.rc-summary {
+.rc-folded {
   display: grid;
   gap: 10px;
-  margin-top: 8px;
-  font: 400 var(--text-base) / 1.6 var(--font-sans);
-  color: var(--color-ink);
-}
-.rc-summary .rc-lead {
-  font-size: var(--text-md);
-}
-.rc-run-again {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
+  padding-top: 8px;
 }
 
+/* --- How the reviews stand and what they found ------------------------------------------------- */
+.rc-standing {
+  margin: 0;
+  font-weight: 400;
+}
+.rc-note {
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-waiting) 12%, transparent);
+  font-weight: 400;
+  color: var(--color-ink);
+}
+.rc-runs {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-ink);
+}
+.rc-runs > li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rc-runs > li > span:last-child {
+  min-width: 0;
+}
+.rc-runs b {
+  font: 600 var(--text-xs) / 1.45 var(--font-mono);
+}
+.rc-decide .ui-callout-actions > .rc-hint {
+  align-self: center;
+}
 .rc-findings {
   display: grid;
   gap: 8px;
-  margin: 14px 0 0;
-  padding: 0;
-  list-style: none;
+  margin-top: 14px;
 }
 .rc-finding {
+  --edge: var(--color-ink-muted);
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 8px 8px 12px;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 14px 8px;
+  border-left: 3px solid var(--edge);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-ground) 50%, transparent);
+  background: var(--color-surface);
   font-weight: 400;
 }
-.rc-num {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  min-width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--color-raised);
-  font: 700 var(--text-xs) / 1 var(--font-mono);
-  color: var(--color-ink);
+.rc-finding[data-severity="high"] {
+  --edge: var(--color-error);
 }
-.rc-finding-text {
-  display: grid;
-  gap: 2px;
+.rc-finding[data-severity="medium"] {
+  --edge: var(--color-waiting);
+}
+.rc-finding[data-state="dismissed"] {
+  --edge: var(--color-line);
+}
+.rc-finding-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   min-width: 0;
+}
+.rc-finding-title {
+  min-width: 0;
+  margin: 0;
+  font: 650 var(--text-md) / 1.4 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.rc-finding[data-state="dismissed"] .rc-finding-title {
+  font-weight: 500;
+  color: var(--color-ink-muted);
 }
 .rc-finding-place {
-  font: 400 var(--text-xs) / 1.3 var(--font-mono);
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-mono);
   color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
 }
-.rc-finding-body {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 500 var(--text-base) / 1.45 var(--font-sans);
-  color: var(--color-ink);
-}
-
-/* The run's steps as a bar of segments: one per file, one for the whole pull request. */
-.rc-progress {
-  display: grid;
-  gap: 8px;
-  font-weight: 400;
-}
-.rc-progress-line {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  font: 400 var(--text-sm) / 1.3 var(--font-sans);
-}
-.rc-progress-line strong {
-  font-weight: 700;
-  color: var(--color-ink);
-}
-.rc-progress-line .rc-mono {
-  color: var(--color-ink-muted);
-  font-size: var(--text-xs);
-}
-.rc-steps {
-  --rc-step: var(--color-working);
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+.rc-place-link {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-}
-.rc-steps > span {
-  height: 6px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--color-ink) 14%, transparent);
-}
-.rc-steps > [data-state="done"] {
-  background: var(--rc-step);
-}
-.rc-steps > [data-state="now"] {
-  background: color-mix(in srgb, var(--rc-step) 50%, transparent);
-}
-.rc-run-progress {
-  --rc-step: var(--color-done);
-  display: grid;
-  gap: 8px;
-}
-.rc-run-progress .rc-steps {
-  --rc-step: var(--color-done);
-}
-.rc-progress-path {
-  display: block;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: none;
-  font: 400 var(--text-xs) / 1.4 var(--font-mono);
-  color: var(--color-ink-muted);
+  font: inherit;
+  color: var(--color-ink);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
   overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.rc-place-link > .icon {
+  flex: none;
+}
+.rc-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 var(--text-sm) / 1.2 var(--font-sans);
+  cursor: pointer;
+}
+.rc-elsewhere {
+  display: grid;
+  gap: 8px;
+  padding: 0 18px 14px;
 }
 
 /* --- Tabs and columns ------------------------------------------------------------------------ */
@@ -255,11 +257,6 @@
 }
 .rc-tabs > .ui-underline-tabs {
   flex: none;
-}
-.rc-tabs-hint {
-  margin: 0;
-  font: 400 var(--text-sm) / 1.4 var(--font-sans);
-  color: var(--color-ink-muted);
 }
 .rc-columns {
   display: grid;
@@ -278,6 +275,7 @@
   min-width: 0;
 }
 @media (max-width: 1100px) {
+  .rc-decide,
   .rc-columns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -323,11 +321,6 @@
   font-weight: 700;
   overflow-wrap: anywhere;
 }
-.rc-fresh {
-  flex: none;
-  font: 500 var(--text-xs) / 1 var(--font-sans);
-  color: var(--color-working);
-}
 .rc-cards {
   display: grid;
   gap: 12px;
@@ -368,9 +361,6 @@
 .rc-comment:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
-}
-.rc-comment[data-by="model"] {
-  --edge: var(--color-review);
 }
 .rc-comment[data-kind="outdated"] {
   --edge: var(--color-waiting);
@@ -484,20 +474,13 @@ tr[data-kind="del"] > .rc-sign {
   white-space: pre;
   color: var(--color-ink);
 }
-.rc-code code,
-.rc-snippet pre code {
+.rc-code code {
   padding: 0;
   border: 0;
   border-radius: 0;
   background: none;
   font: inherit;
   color: inherit;
-}
-.rc-snippet pre {
-  margin: 0;
-  padding: 8px 18px;
-  font: 400 13px / 1.6 var(--font-mono);
-  color: var(--color-ink);
 }
 .rc-code .rc-sign {
   display: inline-block;
@@ -530,7 +513,7 @@ tr[data-kind="del"] .rc-code .rc-sign {
 .rc-diff tr[data-by] > td:first-child {
   box-shadow: inset 3px 0 0 var(--color-ink);
 }
-.rc-diff tr[data-by="model"] > td:first-child {
+.rc-diff tr[data-by="finding"] > td:first-child {
   box-shadow: inset 3px 0 0 var(--color-review);
 }
 .rc-diff tr[data-target] > td {
@@ -567,7 +550,7 @@ tr[data-kind="del"] .rc-code .rc-sign {
   padding: 10px 16px 12px 96px;
   white-space: normal;
 }
-.rc-inline-box .rc-comment {
+.rc-inline-box :where(.rc-comment, .rc-finding) {
   background: var(--color-surface);
   font-family: var(--font-sans);
 }
@@ -594,7 +577,7 @@ tr[data-kind="del"] .rc-code .rc-sign {
   vertical-align: middle;
   background: var(--color-ink);
 }
-.rc-legend > [data-by="model"]::before {
+.rc-legend > [data-by="finding"]::before {
   background: var(--color-review);
 }
 
@@ -676,7 +659,7 @@ tr[data-kind="del"] .rc-code .rc-sign {
   font: 600 var(--text-xs) / 1.3 var(--font-sans);
   color: var(--color-ink);
 }
-.rc-count-chip[data-by="model"] {
+.rc-count-chip[data-by="finding"] {
   background: color-mix(in srgb, var(--color-review) 22%, transparent);
   color: var(--color-review);
 }
@@ -900,6 +883,7 @@ tr[data-kind="del"] .rc-code .rc-sign {
   .rc-page {
     gap: 16px;
   }
+  .rc-decide,
   .rc-columns,
   .rc-files {
     grid-template-columns: minmax(0, 1fr);
@@ -908,32 +892,15 @@ tr[data-kind="del"] .rc-code .rc-sign {
   .rc-main {
     gap: 16px;
   }
-  .rc-finding {
-    grid-template-columns: 24px minmax(0, 1fr) auto;
-    padding: 6px 0 6px 12px;
-    align-items: start;
-  }
-  .rc-finding > .rc-num {
-    margin-top: 4px;
-  }
-  .rc-finding > .ui-button {
-    align-self: center;
-  }
-  .rc-finding-body {
-    display: -webkit-box;
-    white-space: normal;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+  .rc-place-link,
+  .rc-send {
+    min-height: 44px;
   }
   .rc-comment {
     padding: 12px 14px 6px;
   }
   .rc-snippet {
     margin: 0 -14px;
-  }
-  .rc-snippet pre {
-    padding-inline: 14px;
   }
   .rc-comment-actions {
     margin-left: -10px;

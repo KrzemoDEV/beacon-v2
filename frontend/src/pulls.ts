@@ -71,23 +71,21 @@ export function yourMark(review: PullSummary["review"]): ReviewMark | null {
   return review.outdated ? { tone: "idle", label: label + OLDER } : { tone, label };
 }
 
-/** The model's newest run of it; null before the first. */
-export function modelMark(run: PullSummary["run"]): ReviewMark | null {
-  if (!run) return null;
-  switch (run.status) {
-    case "queued":
-      return { tone: "idle", label: "model queued" };
-    case "running":
-      return { tone: "working", label: "model reading" };
-    case "failed":
-      return { tone: "error", label: "model run failed" };
-  }
-  const tones = { merge: "done", changes: "error", unclear: "waiting" } as const;
-  const words = { merge: "model would merge", changes: "model would not merge", unclear: "model unsure" };
-  const said = run.verdict ? words[run.verdict] : "model done";
-  const label = `${said} · ${findings(run.comment_count)}`;
-  if (run.status === "superseded") return { tone: "idle", label: label + OLDER };
-  return { tone: run.verdict ? tones[run.verdict] : "idle", label };
+/** How the newest review by Beacon's reviewers stands; null before the first. */
+export function reviewersMark(reviewed: PullSummary["reviewed"]): ReviewMark | null {
+  if (!reviewed) return null;
+  const { state, open, high, outdated } = reviewed;
+  if (state === "reviewing") return { tone: "working", label: "reviewing" };
+  if (state === "waiting") return { tone: "idle", label: "waiting for a machine" };
+  const said: ReviewMark =
+    state === "failed"
+      ? { tone: "error", label: "review failed" }
+      : high > 0
+        ? { tone: "error", label: `${high} high ${high === 1 ? "finding" : "findings"}` }
+        : open > 0
+          ? { tone: "waiting", label: findings(open) }
+          : { tone: "done", label: "no findings" };
+  return outdated ? { tone: "idle", label: said.label + OLDER } : said;
 }
 
 /** "owner/name" of a normalised remote ("github.com/owner/name"); null: Beacon does not know which one. */

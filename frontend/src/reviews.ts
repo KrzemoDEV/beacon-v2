@@ -6,6 +6,7 @@ import {
   type ReviewActivity,
   type ReviewComment,
   type ReviewFile,
+  type ReviewFinding,
   type ReviewPage,
   type ReviewRun,
 } from "./api/client";
@@ -17,23 +18,22 @@ const activityKey = (pullId: string) => [...reviewKey(pullId), "activity"] as co
 
 const ACTIVE_REFRESH_MS = 3_000;
 
-/** A model run that has not ended, or a review GitHub has not confirmed yet. */
+/** A run has not ended. */
+export const isReviewing = (page: Pick<ReviewPage, "runs">) => page.runs.some((r) => r.status === "queued" || r.status === "running");
+
+/** A run that has not ended, or a review GitHub has not confirmed yet. */
 export function isBusy(page: Pick<ReviewPage, "runs" | "reviews"> | undefined): boolean {
-  return Boolean(
-    page?.runs.some((r) => r.status === "queued" || r.status === "running") ||
-      page?.reviews.some((r) => r.state === "pending"),
-  );
+  return page !== undefined && (isReviewing(page) || page.reviews.some((r) => r.state === "pending"));
 }
 
-/** The page with the freshest comments, reviews and runs from the activity read. */
+/** The page with the freshest of what Beacon itself holds, from the activity read. */
 export function mergeActivity(page: ReviewPage, activity: ReviewActivity): ReviewPage {
-  return { ...page, comments: activity.comments, reviews: activity.reviews, runs: activity.runs };
+  return { ...page, ...activity };
 }
 
 /**
- * The review page. Reading it asks GitHub for the files, so while a model run or a submit is
- * under way (they end in the worker, with nothing on the stream for this page) only Beacon's own
- * database is polled (`/review/activity`) and laid over the page; when that read says the work
+ * The review page. Reading it asks GitHub for the files, so while a run or a submit is under way
+ * only Beacon's own database is polled (`/review/activity`) and laid over the page; when that read says the work
  * is over, the page itself is read again.
  */
 export function useReview(pullId: string) {
@@ -172,17 +172,18 @@ export function currentDrafts(comments: ReviewComment[]): ReviewComment[] {
   return comments.filter((c) => c.state === "draft" && !c.outdated);
 }
 
-export type DraftCount = { model: number; mine: number };
+export type FileCount = { findings: number; drafts: number };
 
-/** How many current drafts each file has, by who wrote them. */
-export function draftCounts(comments: ReviewComment[]): Map<string, DraftCount> {
-  const counts = new Map<string, DraftCount>();
-  for (const draft of currentDrafts(comments)) {
-    const count = counts.get(draft.path) ?? { model: 0, mine: 0 };
-    if (draft.author_kind === "reviewer_model") count.model += 1;
-    else count.mine += 1;
-    counts.set(draft.path, count);
-  }
+/** What waits on each file: open findings of the commit shown, and current drafts. */
+export function fileCounts(page: Pick<ReviewPage, "comments" | "findings" | "findings_outdated">): Map<string, FileCount> {
+  const counts = new Map<string, FileCount>();
+  const at = (path: string) => {
+    const count = counts.get(path) ?? { findings: 0, drafts: 0 };
+    counts.set(path, count);
+    return count;
+  };
+  for (const finding of liveFindings(page)) at(finding.file).findings += 1;
+  for (const draft of currentDrafts(page.comments)) at(draft.path).drafts += 1;
   return counts;
 }
 
@@ -211,32 +212,31 @@ export const shortSha = (sha: string) => sha.slice(0, 7);
 
 // --- Comments: who wrote them, which filter they are in, where they sit ---------------------
 
-/** What a comment is, for the filters and the author lamp: one of four, never two. */
-export type CommentKind = "model" | "yours" | "outdated" | "submitted";
+/** What a comment is, for the filters and the author lamp: one of three, never two. */
+export type CommentKind = "draft" | "outdated" | "submitted";
 
 export function kindOf(comment: ReviewComment): CommentKind {
   if (comment.state === "submitted") return "submitted";
-  if (comment.outdated) return "outdated";
-  return comment.author_kind === "reviewer_model" ? "model" : "yours";
+  return comment.outdated ? "outdated" : "draft";
 }
 
 /**
- * The comment filters. A desktop has All / Model / Yours / Outdated / Submitted; a phone's default
- * is Drafts (what the next submit sends) with Older (outdated and submitted) one tap away.
+ * The comment filters. A desktop has All / Drafts / Outdated / Submitted; a phone's default is
+ * Drafts (what the next submit sends) with Older (outdated and submitted) one tap away.
  */
-export type CommentFilter = "all" | "drafts" | "model" | "yours" | "outdated" | "submitted" | "older";
+export type CommentFilter = "all" | "drafts" | "outdated" | "submitted" | "older";
 
-export const DESKTOP_FILTERS = ["all", "model", "yours", "outdated", "submitted"] as const;
-export const PHONE_FILTERS = ["drafts", "model", "yours", "older"] as const;
+export const DESKTOP_FILTERS = ["all", "drafts", "outdated", "submitted"] as const;
+export const PHONE_FILTERS = ["drafts", "older"] as const;
 
 export function inFilter(kind: CommentKind, filter: CommentFilter): boolean {
   switch (filter) {
     case "all":
       return true;
     case "drafts":
-      return kind === "model" || kind === "yours";
+      return kind === "draft";
     case "older":
-      return kind === "outdated" || kind === "submitted";
+      return kind !== "draft";
     default:
       return kind === filter;
   }
@@ -248,53 +248,29 @@ export function filterCounts(comments: ReviewComment[]): Record<CommentFilter, n
   return {
     all: kinds.length,
     drafts: count("drafts"),
-    model: count("model"),
-    yours: count("yours"),
     outdated: count("outdated"),
     submitted: count("submitted"),
     older: count("older"),
   };
 }
 
-export type FileGroup = {
-  path: string;
-  comments: ReviewComment[];
-  /** Some of them come from the run that is still going. */
-  fresh: boolean;
-};
+export type FileGroup = { path: string; comments: ReviewComment[] };
 
-/** The id of the run that is queued or running, if any. */
-export function openRun(runs: ReviewRun[]): ReviewRun | undefined {
-  return runs.find((r) => r.status === "queued" || r.status === "running");
-}
-
-/**
- * Comments by file, in the order of the pull request's files and by line inside a file. A file that
- * holds comments of the running review comes first: new drafts arrive at the top.
- */
-export function groupByFile(comments: ReviewComment[], files: ReviewFile[], runs: ReviewRun[]): FileGroup[] {
+/** Comments by file, in the order of the pull request's files and by line inside a file. */
+export function groupByFile(comments: ReviewComment[], files: ReviewFile[]): FileGroup[] {
   const order = new Map(files.map((f, i) => [f.path, i]));
   const rank = (path: string) => order.get(path) ?? files.length;
-  const running = openRun(runs)?.run_id;
   const byPath = new Map<string, ReviewComment[]>();
   for (const comment of comments) byPath.set(comment.path, [...(byPath.get(comment.path) ?? []), comment]);
-  const groups = [...byPath.entries()].map(([path, list]) => ({
-    path,
-    comments: [...list].sort((a, b) => a.line - b.line || a.created_at.localeCompare(b.created_at)),
-    fresh: running !== undefined && list.some((c) => c.run_id === running),
-  }));
-  return groups.sort((a, b) => Number(b.fresh) - Number(a.fresh) || rank(a.path) - rank(b.path) || a.path.localeCompare(b.path));
+  return [...byPath.entries()]
+    .map(([path, list]) => ({
+      path,
+      comments: [...list].sort((a, b) => a.line - b.line || a.created_at.localeCompare(b.created_at)),
+    }))
+    .sort((a, b) => rank(a.path) - rank(b.path) || a.path.localeCompare(b.path));
 }
 
-// --- The model's run -------------------------------------------------------------------------
-
-/**
- * The newest finished run: done, or done on a commit older than the pull request's head (the server
- * reports that as "superseded"). A failed run is not finished.
- */
-export function finishedRun(runs: ReviewRun[]): ReviewRun | undefined {
-  return runs.find((r) => r.status === "done" || r.status === "superseded");
-}
+// --- Runs and what they found -----------------------------------------------------------------
 
 export const RUN_TONE: Record<ReviewRun["status"], StatusTone> = {
   queued: "idle",
@@ -304,75 +280,103 @@ export const RUN_TONE: Record<ReviewRun["status"], StatusTone> = {
   superseded: "idle",
 };
 
-/** The look of the verdict band: the model's structured verdict, or a plain "done" for an older run without one. */
-export function verdictLook(verdict: ReviewRun["verdict"]): { tone: StatusTone; word: string } {
-  switch (verdict) {
-    case "merge":
-      return { tone: "done", word: "would merge" };
-    case "changes":
-      return { tone: "error", word: "would not merge" };
-    case "unclear":
-      return { tone: "waiting", word: "no clear verdict" };
-    default:
-      return { tone: "idle", word: "done" };
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** The runs over the pull request's head, in the order they were asked for. */
+export function headRuns(page: Pick<ReviewPage, "pr" | "runs">): ReviewRun[] {
+  // One without a `brief` read file by file, from before runs had findings: history only.
+  return page.runs.filter((r) => r.commit_sha === page.pr.head_sha && r.brief !== null).reverse();
+}
+
+/** The model of a run without who serves it: "openrouter/deepseek/deepseek-v4" is "deepseek-v4". */
+export const shortModel = (model: string) => model.slice(model.lastIndexOf("/") + 1);
+
+/** How many of the findings shown are open, and how many of those are high. */
+export function countFindings(findings: readonly ReviewFinding[]) {
+  const open = findings.filter((f) => f.state === "open");
+  return { open: open.length, high: open.filter((f) => f.severity === "high").length };
+}
+
+/** The open findings of the head: what stands in the way, and what a request for changes can carry. */
+export function liveFindings(page: Pick<ReviewPage, "findings" | "findings_outdated">): ReviewFinding[] {
+  return page.findings_outdated ? [] : page.findings.filter((f) => f.state === "open");
+}
+
+/** How the reviews of the head stand, as the band's headline and one sentence. */
+export type ReviewStanding = { tone: StatusTone; title: string; text: string | null };
+
+export function standing(page: ReviewPage): ReviewStanding {
+  const runs = headRuns(page);
+  const open = runs.filter((r) => r.status === "queued" || r.status === "running");
+  const done = runs.filter((r) => r.status === "done").length;
+  const failed = runs.filter((r) => r.status === "failed").length;
+  const found = countFindings(liveFindings(page));
+  const worst = found.high > 0 ? `${found.high} high` : plural(found.open, "finding");
+  if (open.length > 0) {
+    const waits = open.every((r) => r.status === "queued" && r.brief !== "waiting");
+    const soFar = found.open > 0 ? ` · ${worst} so far` : "";
+    return {
+      tone: waits ? "waiting" : "working",
+      title: (waits ? "Waiting for a machine" : "Reviewing") + soFar,
+      text: waits
+        ? // Said once for all of them, when it is the same.
+          `${sentence(open[0].waits_for ?? "")} It starts by itself, and gives up after a day.`
+        : "It reads the whole repository; a review takes some minutes. This page follows it.",
+    };
   }
-}
-
-/** A run's summary as paragraphs: the first is the model's verdict, the rest its reasons. */
-export function summaryParts(run: ReviewRun): { lead: string; rest: string[] } {
-  const [lead = "", ...rest] = (run.summary ?? "").split(/\n{2,}/).map((part) => part.trim()).filter(Boolean);
-  return { lead, rest };
-}
-
-/** The files the model read: one step each, then one for the whole pull request. */
-export function filesRead(run: ReviewRun): number | null {
-  return run.units_total === null ? null : Math.max(0, run.units_total - 1);
-}
-
-/** Seconds a finished run took, or null while it runs. */
-export function tookSeconds(run: ReviewRun): number | null {
-  if (run.finished_at === null) return null;
-  return Math.max(0, Math.round((Date.parse(run.finished_at) - Date.parse(run.created_at)) / 1000));
-}
-
-/** Why the model did not read a file, in words; `file` says whether GitHub showed a diff at all. */
-export function skipReason(reason: "no_diff" | "secret" | "too_large_for_model", file: ReviewFile | undefined): string {
-  switch (reason) {
-    case "no_diff":
-      if (file?.no_patch === "binary") return "binary";
-      if (file?.no_patch === "too_large") return "diff too large for GitHub";
-      return "no diff";
-    case "secret":
-      return "looks like it holds a secret";
-    case "too_large_for_model":
-      return "too large for the model";
+  if (done > 0) {
+    const missing = failed > 0 ? ` ${failed} of ${runs.length} reviews failed.` : "";
+    if (found.high > 0) {
+      return {
+        tone: "error",
+        title: `${plural(found.high, "high finding")} open`,
+        text: `Approving waits until each is fixed, or dismissed with a reason.${missing}`,
+      };
+    }
+    if (found.open > 0) {
+      return { tone: "waiting", title: `${plural(found.open, "finding")} open, none high`, text: `None of them blocks an approval.${missing}` };
+    }
+    const dismissed = page.findings.length;
+    return {
+      tone: "done",
+      title: dismissed > 0 ? "No findings left" : "No findings",
+      text: (dismissed > 0 ? `You dismissed ${dismissed === 1 ? "the one there was" : `all ${dismissed}`}.` : "The review found nothing wrong.") + missing,
+    };
   }
+  if (failed > 0) {
+    return { tone: "error", title: "The review failed", text: sentence(runs[runs.length - 1].error ?? "It stopped without saying why") };
+  }
+  if (page.findings_outdated || page.runs.some((r) => r.status === "superseded")) {
+    return { tone: "waiting", title: "The newest commits are not reviewed", text: null };
+  }
+  return { tone: "idle", title: "Not reviewed yet", text: null };
 }
 
-// --- Findings: the verdict band's numbered list ------------------------------------------------
-
-export type Finding = {
-  /** 1-based, in file and line order; the comment's card carries the same number. */
-  number: number;
-  comment: ReviewComment;
-  /** The comment's title as the server gives it (the model's, or the first sentence of an older draft). */
-  text: string;
-};
-
-/**
- * The newest finished run's model drafts that are still there (not discarded, not outdated), in
- * the order of the pull request's files and by line, named by their titles.
- */
-export function findingsOf(page: ReviewPage): Finding[] {
-  const run = finishedRun(page.runs);
-  if (!run) return [];
-  const mine = page.comments.filter(
-    (c) => c.run_id === run.run_id && c.author_kind === "reviewer_model" && c.state !== "discarded" && !c.outdated,
-  );
-  const ordered = groupByFile(mine, page.files, []).flatMap((g) => g.comments);
-  // A model draft always has a title from the server; "" only satisfies the type.
-  return ordered.map((comment, i) => ({ number: i + 1, comment, text: comment.title ?? "" }));
+/** `text` as a sentence of its own: a capital first, a full stop last. */
+export function sentence(text: string): string {
+  const said = text.trim();
+  return said && said[0].toUpperCase() + said.slice(1) + (/[.!?]$/.test(said) ? "" : ".");
 }
+
+/** "src/app/cart.py:4"; without a number for a finding about the whole file. */
+export const placeOf = (finding: ReviewFinding) => finding.file + (finding.line > 0 ? `:${finding.line}` : "");
+
+/** Where a finding is read: its line in the diff, its file's diff, or the file on GitHub. */
+export type FindingPlace = { diff: { path: string; line?: string } } | { href: string } | null;
+
+export function findingPlace(page: ReviewPage, finding: ReviewFinding): FindingPlace {
+  const file = page.findings_outdated ? undefined : page.files.find((f) => f.path === finding.file);
+  if (file?.patch && inDiff(file, finding)) return { diff: { path: file.path, line: lineKey("RIGHT", finding.line) } };
+  if (file?.patch && finding.line === 0) return { diff: { path: file.path } };
+  const repository = safeHttpUrl(page.pr.url.replace(/\/pull\/\d+$/, ""));
+  const commit = page.runs.find((r) => r.run_id === finding.run_id)?.commit_sha;
+  if (repository === null || commit === undefined) return null;
+  const path = finding.file.split("/").map(encodeURIComponent).join("/");
+  return { href: `${repository}/blob/${commit}/${path}${finding.line > 0 ? `#L${finding.line}` : ""}` };
+}
+
+/** True when the diff of `file` shows the finding's line. */
+export const inDiff = (file: ReviewFile, finding: ReviewFinding) => file.commentable.RIGHT.includes(finding.line);
 
 // --- Code shown beside a comment ---------------------------------------------------------------
 

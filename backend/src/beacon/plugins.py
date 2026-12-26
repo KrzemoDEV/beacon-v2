@@ -38,6 +38,7 @@ MODULES: tuple[str, ...] = (
     "beacon.retrieval.embed_job",
     "beacon.retrieval.enqueue",
     "beacon.retrieval.mcp_tools",
+    "beacon.reviews.brief",
     "beacon.reviews.jobs",
     "beacon.sessions.sweep",
     "beacon.specs.jobs",

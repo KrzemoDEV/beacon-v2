@@ -29,14 +29,15 @@ CALLER_SEARCH: Final = "beacon.search"
 CALLER_KB_INDEX: Final = "beacon.kb-index"
 CALLER_SPEC: Final = "beacon.spec"
 CALLER_ADR: Final = "beacon.adr"
-# A model review of a pull request: its diffs and the code around them.
+# The brief of a pull request's review: its description, its diff and the
+# repository's rules.
 CALLER_REVIEW: Final = "beacon.review"
 
 # The purposes OpenRouter may be allowed for (BEACON_OPENROUTER_PURPOSES).
 # Embeddings (beacon.search, beacon.kb-index) are not among them: they read the
 # whole history, and the vectors of two models cannot share one index.
-# beacon.review sends a pull request's code: allowed, the OpenRouter models
-# join the review endpoint's (BEACON_REVIEW_AI_*) in the review's model list.
+# beacon.review sends a pull request's diff to BEACON_REVIEW_BRIEF_MODEL, only to
+# hosts that neither keep nor train on it (``client.PRIVATE_HOSTS``).
 REMOTE_PURPOSES: Final = frozenset(
     {CALLER_CHAT, CALLER_ALERT, CALLER_SUMMARY, CALLER_SPEC, CALLER_ADR, CALLER_REVIEW}
 )

@@ -1111,7 +1111,7 @@ def test_a_database_stamped_before_the_verdict_columns_existed_is_repaired(
         # Already there (a database that went through the real 0030): a no-op,
         # and the downgrade leaves the columns to 0030's own downgrade.
         run_migrations(settings.database_url, "0038", downgrade=True)
-        run_migrations(settings.database_url, "head")
+        run_migrations(settings.database_url, "0050")
         (row,) = fetch(settings, "SELECT verdict FROM review_runs")
         assert row.verdict == "merge"
     finally:
@@ -1525,5 +1525,68 @@ def test_a_review_of_an_uncertain_repository_moves_to_a_stand_in_not_to_a_guess(
         links = [(row.task_id, row.pr_number, row.pr_url) for row in tasks_before]
         after = fetch(settings, PULLS_OF_TASKS)
         assert [(row.task_id, row.pr_number, row.pr_url) for row in after] == links
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+# --- 0051: reviews run on the operator's machines ----------------------------------------
+
+
+def test_reviews_of_the_old_model_stay_as_history_and_its_drafts_do_not(
+    settings: Settings,
+) -> None:
+    add_comment = (
+        "INSERT INTO review_comments (comment_id, pull_id, commit_sha, path, line, side, body, "
+        "author_kind, run_id, title, evidence, state, created_at, updated_at) VALUES "
+        "(:id, 'p', 'abc', 'a.py', 1, 'RIGHT', 'Why?', :author, 'done', 'T', 'x = 1', :state, "
+        "now() - interval '1 hour', now() - :edited * interval '1 hour')"
+    )
+    try:
+        run_migrations(settings.database_url, "0050", downgrade=True)
+        execute(
+            settings,
+            "INSERT INTO pull_requests (pull_id, repo, number, title, url, state, draft, "
+            "from_fork, base_branch, head_branch, head_sha, created_at, updated_at, checked_at) "
+            "VALUES ('p', 'github.com/acme/widgets', 1, 't', 'u', 'open', false, false, 'main', "
+            "'x', 'abc', now(), now(), now())",
+        )
+        for run_id, status in (("done", "done"), ("open", "running")):
+            execute(
+                settings,
+                "INSERT INTO review_runs (run_id, pull_id, commit_sha, model, status, verdict, "
+                "created_at) VALUES (:id, 'p', 'abc', 'old', :status, 'merge', now())",
+                id=run_id,
+                status=status,
+            )
+        model = "reviewer_model"
+        execute(settings, add_comment, id="untouched", author=model, state="draft", edited=1)
+        execute(settings, add_comment, id="edited", author=model, state="draft", edited=0)
+        execute(settings, add_comment, id="sent", author=model, state="submitted", edited=1)
+        execute(settings, add_comment, id="mine", author="human", state="draft", edited=1)
+        execute(
+            settings,
+            "INSERT INTO jobs (kind, run_after, created_at) "
+            "VALUES ('review_model_run', now(), now())",
+        )
+
+        run_migrations(settings.database_url, "0051")
+
+        runs = fetch(settings, "SELECT run_id, status, brief, error FROM review_runs ORDER BY 1")
+        assert [(r.run_id, r.status, r.brief) for r in runs] == [
+            ("done", "done", None),
+            ("open", "failed", None),
+        ]
+        assert "start a new one" in runs[1].error
+        comments = fetch(settings, "SELECT comment_id, state, author_kind FROM review_comments")
+        assert {c.comment_id: (c.state, c.author_kind) for c in comments} == {
+            "untouched": ("discarded", model),
+            "edited": ("draft", "human"),
+            "sent": ("submitted", model),
+            "mine": ("draft", "human"),
+        }
+        assert fetch(settings, "SELECT 1 FROM jobs WHERE kind = 'review_model_run'") == []
+
+        run_migrations(settings.database_url, "0050", downgrade=True)
+        assert len(fetch(settings, "SELECT verdict FROM review_runs")) == 2
     finally:
         run_migrations(settings.database_url, "head")

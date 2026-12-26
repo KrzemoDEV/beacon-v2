@@ -208,7 +208,7 @@ export function pull(overrides: Partial<PullSummary> = {}): PullSummary {
     task_id: null,
     readable: true,
     review: null,
-    run: null,
+    reviewed: null,
     ...overrides,
   };
 }
