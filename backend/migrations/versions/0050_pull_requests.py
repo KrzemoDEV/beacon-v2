@@ -323,7 +323,7 @@ def downgrade() -> None:
             f"UPDATE {table} r SET task_id = o.task_id, pr_number = o.number "
             f"FROM ({TASK_OF}) o WHERE o.pull_id = r.pull_id"
         )
-        # nosemgrep: sqlalchemy-execute-raw-query -- fixed table names, no input
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"DELETE FROM {table} WHERE task_id IS NULL")
         op.alter_column(table, "task_id", nullable=False)
         op.alter_column(table, "pr_number", nullable=False)
