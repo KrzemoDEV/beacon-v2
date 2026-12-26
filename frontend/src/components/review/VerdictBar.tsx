@@ -1,17 +1,51 @@
 import { useId, useRef, useEffect, useState } from "react";
 import type { ReviewEvent, ReviewPage } from "../../api/client";
-import { safeHttpUrl } from "../../reviews";
+import { readableText, safeHttpUrl } from "../../reviews";
 import { ago } from "../../sessions";
 import { SendIcon } from "../sessions/icons";
 import { BottomSheet, Button, ChoiceGroup, ChoiceRow, Lamp, LinkButton, SegmentedTabs, TextArea, TextField, type SegmentedItem } from "../ui";
 import { ChevronUpIcon, LinkIcon, PullRequestIcon } from "./icons";
-import { VERDICTS, type MergeForm, type VerdictForm } from "./useVerdict";
+import { VERDICTS, type MergeForm, type Moved, type VerdictForm } from "./useVerdict";
 
 const TONES = { COMMENT: "idle", REQUEST_CHANGES: "error", APPROVE: "done" } as const;
 
 const ITEMS: SegmentedItem[] = VERDICTS.map((v) => ({ value: v.value, label: v.label, tone: TONES[v.value] }));
 
 const EVENT_NOTE = { COMMENT: "You commented", REQUEST_CHANGES: "You requested changes", APPROVE: "You approved it" } as const;
+
+/** What changed, as a sentence. */
+function movedTitle({ head, base }: Moved): string {
+  if (base === null) return "New commits were pushed while you were reading.";
+  if (head === null) return "The base branch changed while you were reading.";
+  return "New commits were pushed and the base branch changed while you were reading.";
+}
+
+/** The author changed the pull request while the operator was reading: what happened, and the way on. */
+function MovedNotice({ form }: { form: VerdictForm }) {
+  if (form.moved === null) return null;
+  const { head, base } = form.moved;
+  return (
+    <div role="alert" className="rc-bar-moved">
+      <p>
+        <strong>{movedTitle(form.moved)}</strong> Nothing was sent and your text is kept.{" "}
+        {head !== null && (
+          <>
+            The page now shows <code>{head.slice(0, 7)}</code>.{" "}
+          </>
+        )}
+        {base !== null && (
+          <>
+            It now goes into <code>{readableText(base)}</code>, so the changes may be different.{" "}
+          </>
+        )}
+        Read what changed first.
+      </p>
+      <Button type="button" variant="secondary" onClick={form.acceptMove}>
+        I have read it
+      </Button>
+    </div>
+  );
+}
 
 /**
  * The page's one yellow action. On a desktop a bar pinned to the bottom: the verdict (three
@@ -29,6 +63,7 @@ export function VerdictBar({ form, merge }: { form: VerdictForm; merge: MergeFor
         form.submit();
       }}
     >
+      <MovedNotice form={form} />
       <SegmentedTabs label="Verdict" items={ITEMS} value={form.event} onChange={(v) => form.setEvent(v as ReviewEvent)} />
       <div className="rc-bar-field">
         <TextField
@@ -53,7 +88,7 @@ export function VerdictBar({ form, merge }: { form: VerdictForm; merge: MergeFor
       >
         Submit review
       </Button>
-      {merge.available && (
+      {merge.available && form.moved === null && (
         <Button type="button" variant="primary" icon={<PullRequestIcon />} loading={merge.pending} onClick={merge.merge}>
           Merge
         </Button>
@@ -89,7 +124,7 @@ export function PhoneVerdictBar({ form, merge }: { form: VerdictForm; merge: Mer
           <span>{chosen.label}</span>
           <ChevronUpIcon />
         </button>
-        {merge.available ? (
+        {merge.available && form.moved === null ? (
           <Button variant="primary" size="lg" icon={<PullRequestIcon />} loading={merge.pending} onClick={merge.merge}>
             Merge
           </Button>
@@ -98,7 +133,7 @@ export function PhoneVerdictBar({ form, merge }: { form: VerdictForm; merge: Mer
             Submit
           </Button>
         )}
-        <p className="rc-bar-hint">{merge.error ?? form.shortSummary}</p>
+        <p className="rc-bar-hint">{form.moved !== null ? movedTitle(form.moved) : (merge.error ?? form.shortSummary)}</p>
       </div>
       <BottomSheet
         open={open}
@@ -127,6 +162,7 @@ export function PhoneVerdictBar({ form, merge }: { form: VerdictForm; merge: Mer
         }
       >
         <div className="rc-sheet">
+          <MovedNotice form={form} />
           <ChoiceGroup label="Verdict" value={form.event} onChange={(v) => form.setEvent(v as ReviewEvent)}>
             {VERDICTS.map((v) => (
               <ChoiceRow key={v.value} value={v.value} label={v.label} description={v.description} tone={TONES[v.value]} />

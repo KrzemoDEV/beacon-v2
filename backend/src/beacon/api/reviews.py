@@ -1,4 +1,4 @@
-"""The review page of a task's pull request, for the panel (the human
+"""The review page of a pull request, for the panel (the human
 principal only).
 
 The routes are thin: the rules, the GitHub calls and the audit rows live in
@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from beacon.ai import roles
 from beacon.api.deps import CurrentUser, Db, GitHubDep, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
+from beacon.api.pulls import PullOut
 from beacon.domain.reviews import (
     CommentAuthor,
     CommentSide,
@@ -30,7 +31,7 @@ from beacon.domain.reviews import (
     run_state,
 )
 from beacon.errors import BadGateway
-from beacon.github.client import MAX_PR_FILES, PrFile, PullRequest
+from beacon.github.client import MAX_PR_FILES, PrFile
 from beacon.models import CodeReview, ReviewComment, ReviewRun
 from beacon.reviews import consult, drafts, jobs, merge, service, submit
 from beacon.reviews.consult import ConsultIn
@@ -38,26 +39,7 @@ from beacon.reviews.drafts import DraftEdit, DraftIn, DraftView
 from beacon.reviews.run_rows import Plan, SkippedFile
 from beacon.reviews.submit import SubmitIn
 
-router = APIRouter(prefix="/tasks", tags=["reviews"], dependencies=[CurrentUser])
-
-
-class PullOut(BaseModel):
-    number: int
-    url: str
-    state: PrState
-    head_sha: str
-    # When it was merged; None unless the state is merged.
-    merged_at: datetime | None
-
-    @classmethod
-    def build(cls, pull: PullRequest) -> "PullOut":
-        return cls(
-            number=pull.number,
-            url=pull.url,
-            state=pull.state,
-            head_sha=pull.head_sha,
-            merged_at=pull.merged_at,
-        )
+router = APIRouter(prefix="/pulls", tags=["reviews"], dependencies=[CurrentUser])
 
 
 class CommentableLines(BaseModel):
@@ -115,7 +97,6 @@ def _no_patch(file: PrFile) -> Literal["binary", "too_large"] | None:
 
 class CommentOut(BaseModel):
     comment_id: str
-    pr_number: int
     # The head commit the line refers to.
     commit_sha: str
     path: str
@@ -147,7 +128,6 @@ class CommentOut(BaseModel):
     def build(cls, row: ReviewComment, head_sha: str | None) -> "CommentOut":
         return cls(
             comment_id=row.comment_id,
-            pr_number=row.pr_number,
             commit_sha=row.commit_sha,
             path=row.path,
             line=row.line,
@@ -176,11 +156,10 @@ class ReviewOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     review_id: str
-    pr_number: int
     commit_sha: str
     event: ReviewEvent
     body: str | None
-    # pending: on its way to GitHub (one per task at a time).
+    # pending: on its way to GitHub (one per pull request at a time).
     state: ReviewState
     github_review_id: int | None
     github_url: str | None
@@ -194,7 +173,6 @@ class RunOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     run_id: str
-    pr_number: int
     # The head commit the model read (its drafts anchor to it).
     commit_sha: str
     model: str
@@ -279,10 +257,6 @@ class MergeOut(BaseModel):
 
 
 class ReviewPageOut(BaseModel):
-    task_id: str
-    repo: str | None
-    base_branch: str | None
-    work_branch: str | None
     pr: PullOut
     files: list[FileOut]
     # True when the pull request may have more files than Beacon reads.
@@ -295,7 +269,8 @@ class ReviewPageOut(BaseModel):
     model_review: ModelReviewOut
     # Merge is offered once the newest review approves the current head.
     merge: MergeOut
-    # The session a question goes to (the last one that held the task).
+    # The session a question goes to (the last one that held the pull request's
+    # task); None: no task, or nobody held it yet.
     consult_session_id: str | None
 
 
@@ -304,7 +279,7 @@ class ActivityOut(BaseModel):
     (no call to GitHub): for polling while a model run is open."""
 
     # Same lists as on the page; ``outdated`` is judged against the head
-    # commit the task last saw.
+    # commit Beacon last saw.
     comments: list[CommentOut]
     reviews: list[ReviewOut]
     runs: list[RunOut]
@@ -320,24 +295,23 @@ def _comment_out(view: DraftView) -> CommentOut:
     return CommentOut.build(view.comment, view.head_sha)
 
 
-@router.get("/{task_id}/review")
+@router.get("/{pull_id}/review")
 async def get_review(
-    task_id: UrlText, db: Db, settings: SettingsDep, github: GitHubDep
+    pull_id: UrlText, db: Db, settings: SettingsDep, github: GitHubDep
 ) -> ReviewPageOut:
     """The pull request's files, read live from GitHub, with Beacon's drafts,
-    submitted reviews and model runs. 409 when GitHub is off or the task has
-    no pull request yet; 502 when GitHub fails."""
-    page = await service.page(db, settings, github, task_id)
+    submitted reviews and model runs. 409 when GitHub is off; 502 when GitHub
+    fails."""
+    page = await service.page(db, settings, github, pull_id)
     await db.commit()
-    head = page.pull.head_sha
-    reason = jobs.refusal(settings, page.pull.state, page.runs)
-    not_mergeable = merge.refusal(page.task.status, page.pull, merge.newest_submitted(page.reviews))
+    head = page.head_sha
+    reason = jobs.refusal(settings, PrState(page.pull.state), page.runs)
+    not_mergeable = merge.refusal(page.pull, page.task, merge.newest_submitted(page.reviews))
+    pull = PullOut.build(page.pull, None if page.task is None else page.task.task_id)
+    # What was read with the files, not what the sync may have stored since.
+    pull.head_sha, pull.base_branch = head, page.base_branch
     return ReviewPageOut(
-        task_id=page.task.task_id,
-        repo=page.task.repo,
-        base_branch=page.task.base_branch,
-        work_branch=page.task.work_branch,
-        pr=PullOut.build(page.pull),
+        pr=pull,
         files=[FileOut.build(f) for f in page.files],
         files_cut=len(page.files) >= MAX_PR_FILES,
         comments=[CommentOut.build(c, head) for c in page.comments],
@@ -359,15 +333,15 @@ async def get_review(
     )
 
 
-@router.get("/{task_id}/review/activity")
-async def get_activity(task_id: UrlText, db: Db) -> ActivityOut:
-    """The comments, submitted reviews and model runs of the task, from
+@router.get("/{pull_id}/review/activity")
+async def get_activity(pull_id: UrlText, db: Db) -> ActivityOut:
+    """The comments, submitted reviews and model runs, from
     Beacon's database only: cheap enough to poll while a run is open (the
     page reads GitHub on every view). A comment is ``outdated`` against the
-    head commit the task last saw; the page's view refreshes it. 404 for an
-    unknown task."""
-    found = await service.activity(db, task_id)
-    head = found.task.pr_head_sha
+    head commit Beacon last saw; the page's view refreshes it. 404 for an
+    unknown pull request."""
+    found = await service.activity(db, pull_id)
+    head = found.pull.head_sha
     return ActivityOut(
         comments=[CommentOut.build(c, head) for c in found.comments],
         reviews=[ReviewOut.model_validate(r) for r in found.reviews],
@@ -375,9 +349,9 @@ async def get_activity(task_id: UrlText, db: Db) -> ActivityOut:
     )
 
 
-@router.post("/{task_id}/review/comments", status_code=status.HTTP_201_CREATED)
+@router.post("/{pull_id}/review/comments", status_code=status.HTTP_201_CREATED)
 async def add_draft(
-    task_id: UrlText,
+    pull_id: UrlText,
     body: DraftIn,
     db: Db,
     settings: SettingsDep,
@@ -386,77 +360,85 @@ async def add_draft(
 ) -> CommentOut:
     """A draft on the pull request's current head commit. 422 when GitHub
     would refuse the line (not in the file's diff, or not on that side)."""
-    view = await drafts.add_draft(db, actor, github, task_id, body, settings=settings)
+    view = await drafts.add_draft(db, actor, github, pull_id, body, settings=settings)
     await db.commit()
     return _comment_out(view)
 
 
-@router.patch("/{task_id}/review/comments/{comment_id}")
+@router.patch("/{pull_id}/review/comments/{comment_id}")
 async def edit_draft(
-    task_id: UrlText, comment_id: UrlText, body: DraftEdit, db: Db, actor: HumanPrincipal
+    pull_id: UrlText, comment_id: UrlText, body: DraftEdit, db: Db, actor: HumanPrincipal
 ) -> CommentOut:
     """Change a draft's text; 409 for a submitted or discarded comment."""
-    view = await drafts.edit_draft(db, actor, task_id, comment_id, body.body)
+    view = await drafts.edit_draft(db, actor, pull_id, comment_id, body.body)
     await db.commit()
     return _comment_out(view)
 
 
-@router.delete("/{task_id}/review/comments/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{pull_id}/review/comments/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def discard_draft(
-    task_id: UrlText, comment_id: UrlText, db: Db, actor: HumanPrincipal
+    pull_id: UrlText, comment_id: UrlText, db: Db, actor: HumanPrincipal
 ) -> None:
     """Discard a draft; 409 for a submitted or discarded comment."""
-    await drafts.discard_draft(db, actor, task_id, comment_id)
+    await drafts.discard_draft(db, actor, pull_id, comment_id)
     await db.commit()
 
 
-@router.post("/{task_id}/review/submit")
+@router.post("/{pull_id}/review/submit")
 async def submit_review(
-    task_id: UrlText,
+    pull_id: UrlText,
     body: SubmitIn,
     db: Db,
     settings: SettingsDep,
     github: GitHubDep,
     actor: HumanPrincipal,
 ) -> ReviewOut:
-    """Post the drafts of the current head commit as one GitHub review.
+    """Post the drafts of the head commit the page showed as one GitHub review.
     A refusal is stored (state failed, the drafts stay) and answered 502
-    with GitHub's reason; 409 while another submit of the task is in flight."""
-    review: CodeReview = await submit.submit(db, actor, github, task_id, body, settings=settings)
+    with GitHub's reason; 409 while another submit of this one is in flight, and
+    when the head commit or the base branch is another one by now (nothing is
+    sent)."""
+    review: CodeReview = await submit.submit(db, actor, github, pull_id, body, settings=settings)
     await db.commit()
     if review.state == ReviewState.FAILED.value:
         raise BadGateway(review.error or "GitHub refused the review")
     return ReviewOut.model_validate(review)
 
 
-@router.post("/{task_id}/review/merge", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/{pull_id}/review/merge", status_code=status.HTTP_204_NO_CONTENT)
 async def merge_pull(
-    task_id: UrlText, db: Db, settings: SettingsDep, github: GitHubDep, actor: HumanPrincipal
+    pull_id: UrlText,
+    body: merge.MergeIn,
+    db: Db,
+    settings: SettingsDep,
+    github: GitHubDep,
+    actor: HumanPrincipal,
 ) -> None:
-    """Merge the pull request the operator approved in Beacon; the task goes
-    to done. 409 when the task is not in review, the pull request is not open,
-    or the newest review does not approve its current head; 502 when GitHub
-    refuses (a push since the page was read, a conflict, branch protection)."""
-    await merge.merge(db, actor, github, task_id, settings=settings)
+    """Merge the pull request the operator approved in Beacon; its task, if
+    it has one, goes to done. 409 when the pull request is not open, its head
+    or base branch is not the one the page showed, the newest review does not
+    approve it, or its task is not in review; 502 when GitHub refuses (a conflict, branch
+    protection, a push in the last moment)."""
+    await merge.merge(db, actor, github, pull_id, body, settings=settings)
     await db.commit()
 
 
-@router.post("/{task_id}/review/consult", status_code=status.HTTP_201_CREATED)
+@router.post("/{pull_id}/review/consult", status_code=status.HTTP_201_CREATED)
 async def ask_session(
-    task_id: UrlText, body: ConsultIn, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    pull_id: UrlText, body: ConsultIn, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> ConsultOut:
-    """Ask the session that last held the task about a file (and a line),
-    or, without a path, about the whole pull request: an operator reply,
-    delivered with the session's next hook. 409 when no session ever held the
-    task or replies are switched off."""
-    reply = await consult.consult(db, actor, task_id, body, settings=settings)
+    """Ask the session that last held the pull request's task about a file (and
+    a line), or, without a path, about the whole pull request: an operator
+    reply, delivered with the session's next hook. 409 when there is no task,
+    no session ever held it or replies are switched off."""
+    reply = await consult.consult(db, actor, pull_id, body, settings=settings)
     await db.commit()
     return ConsultOut(session_id=reply.session_id, message_id=reply.directive_id)
 
 
-@router.post("/{task_id}/review/model-run", status_code=status.HTTP_201_CREATED)
+@router.post("/{pull_id}/review/model-run", status_code=status.HTTP_201_CREATED)
 async def start_model_run(
-    task_id: UrlText,
+    pull_id: UrlText,
     db: Db,
     settings: SettingsDep,
     actor: HumanPrincipal,
@@ -464,10 +446,10 @@ async def start_model_run(
 ) -> RunOut:
     """Queue a model review of the pull request: the review model drafts
     comments, the operator decides what to submit. 409 when the review model
-    or GitHub is off, there is no pull request, or a run is already open;
+    or GitHub is off, the pull request is merged, or a run is already open;
     422 for a model the review endpoint does not offer."""
     model = body.model if body is not None else None
-    run: ReviewRun = await jobs.start_run(db, actor, task_id, settings=settings, model=model)
+    run: ReviewRun = await jobs.start_run(db, actor, pull_id, settings=settings, model=model)
     await db.commit()
     # Just queued: not done, so nothing to judge against the head.
     return RunOut.build(run, None)

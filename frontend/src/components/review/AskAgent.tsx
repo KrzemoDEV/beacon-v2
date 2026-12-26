@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import { api } from "../../api/client";
+import { api, type ReviewPage } from "../../api/client";
 import { readableText, useRefreshReview } from "../../reviews";
 import { useIsMobile } from "../../useIsMobile";
 import { ChatIcon } from "../icons";
@@ -17,20 +17,19 @@ export type AskTarget = { path: string; line: number | null };
  * under its button on a desktop, a sheet on a phone. The answer comes in the session, not here, so
  * what the sheet shows after sending is where it went.
  *
- * `sessionId` is the session that last held the task; without one nobody can be asked and the
- * button says so instead of opening something that cannot work.
+ * It needs a session that held the pull request's task. A pull request without a task never has one,
+ * so it is not offered there; a task no session has held yet has a button that says so instead of
+ * opening something that cannot work.
  */
 export function AskAgent({
-  taskId,
-  sessionId,
+  page,
   target,
   variant = "ghost",
   block = false,
   label = "Ask the agent",
   desktopSize = "sm",
 }: {
-  taskId: string;
-  sessionId: string | null;
+  page: ReviewPage;
   target?: AskTarget;
   variant?: ButtonVariant;
   block?: boolean;
@@ -42,7 +41,8 @@ export function AskAgent({
   const reasonId = useId();
   const size = phone ? "lg" : desktopSize;
 
-  if (sessionId === null) {
+  if (page.pr.task_id === null) return null;
+  if (page.consult_session_id === null) {
     return (
       <>
         <Button variant={variant} size={size} block={block} icon={<ChatIcon />} aria-disabled aria-describedby={reasonId}>
@@ -65,7 +65,7 @@ export function AskAgent({
         </Button>
       )}
     >
-      {({ close }) => <Question taskId={taskId} target={target} onClose={close} />}
+      {({ close }) => <Question pullId={page.pr.pull_id} target={target} onClose={close} />}
     </ResponsiveOverlay>
   );
 }
@@ -75,20 +75,20 @@ function placeOf({ path, line }: AskTarget): string {
 }
 
 function Question({
-  taskId,
+  pullId,
   target,
   onClose,
 }: {
-  taskId: string;
+  pullId: string;
   target: AskTarget | undefined;
   onClose: () => void;
 }) {
   const phone = useIsMobile();
-  const refresh = useRefreshReview(taskId);
+  const refresh = useRefreshReview(pullId);
   const [question, setQuestion] = useState("");
   const send = useMutation({
     // Without a target the question is about the whole pull request: no path, no line.
-    mutationFn: () => api.consult(taskId, target ? { path: target.path, line: target.line, question } : { question }),
+    mutationFn: () => api.consult(pullId, target ? { path: target.path, line: target.line, question } : { question }),
     onSuccess: refresh,
   });
 

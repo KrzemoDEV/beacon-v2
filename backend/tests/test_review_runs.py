@@ -1,4 +1,4 @@
-"""Model reviews of a task's pull request: ``POST .../review/model-run``
+"""Model reviews of a pull request: ``POST .../review/model-run``
 queues a run, and the chain of ``review_model_run`` jobs reviews one changed
 file per step, then the whole pull request. Never a real model or GitHub:
 the fake servers."""
@@ -34,8 +34,8 @@ from tests.review_helpers import (
     APP_SOURCE,
     HEAD,
     REVIEW_MODEL,
+    REVIEW_URL,
     SLUG,
-    TASK,
     add_project,
     add_task,
     audit_actions,
@@ -46,7 +46,7 @@ from tests.review_helpers import (
     review_ai_on,
 )
 
-URL = f"/api/tasks/{TASK}/review/model-run"
+URL = f"{REVIEW_URL}/model-run"
 GUIDELINES = "Every public function has a docstring."
 UTIL_PATCH = "@@ -0,0 +1,2 @@\n+def shout(text):\n+    return text.upper()"
 UTIL_SOURCE = "def shout(text):\n    return text.upper()\n"
@@ -198,9 +198,7 @@ def test_a_model_run_is_queued_with_its_first_step(client: TestClient, on: Setti
     assert (row.run_id, row.status) == (run["run_id"], "queued")
     assert queued_steps(on) == [{"run_id": run["run_id"], "step": 0}]
     assert "review.model_run" in audit_actions(on)
-    assert [r["run_id"] for r in client.get(f"/api/tasks/{TASK}/review").json()["runs"]] == [
-        run["run_id"]
-    ]
+    assert [r["run_id"] for r in client.get(REVIEW_URL).json()["runs"]] == [run["run_id"]]
 
 
 BIG = "review-big"
@@ -238,7 +236,7 @@ def test_a_run_keeps_the_reviewer_role_model_it_started_with(
 ) -> None:
     client, settings = two_models
     assert client.patch("/api/settings/ai-roles/reviewer", json={"model": BIG}).status_code == 200
-    assert client.get(f"/api/tasks/{TASK}/review").json()["model_review"]["model"] == BIG
+    assert client.get(REVIEW_URL).json()["model_review"]["model"] == BIG
     run = start(client)
     # Changed back while the run is queued: the run still asks the model it started with.
     client.patch("/api/settings/ai-roles/reviewer", json={"model": None})
@@ -292,7 +290,7 @@ def test_a_run_on_an_openrouter_model_sends_the_review_there_and_nowhere_else(
     settings = with_openrouter(on, "beacon.chat,beacon.review")
     add_task(settings, project_id=add_project(settings, GUIDELINES))
     with panel(settings, fake) as client:
-        offered = client.get(f"/api/tasks/{TASK}/review").json()["model_review"]
+        offered = client.get(REVIEW_URL).json()["model_review"]
         response = client.post(URL, json={"model": REMOTE})
     assert (offered["models"], offered["remote_models"]) == ([REVIEW_MODEL, REMOTE], [REMOTE])
     assert response.status_code == 201, response.text
@@ -361,9 +359,7 @@ def test_an_openrouter_model_is_refused_unless_beacon_review_is_allowed(
     settings = with_openrouter(on, "beacon.chat")
     add_task(settings, project_id=add_project(settings, GUIDELINES))
     with panel(settings, fake) as client:
-        assert client.get(f"/api/tasks/{TASK}/review").json()["model_review"]["models"] == [
-            REVIEW_MODEL
-        ]
+        assert client.get(REVIEW_URL).json()["model_review"]["models"] == [REVIEW_MODEL]
         response = client.post(URL, json={"model": REMOTE})
 
     assert (response.status_code, response.json()["code"]) == (422, "unknown_model")
@@ -434,14 +430,11 @@ def test_with_the_review_model_off_a_run_is_409(
     assert fetch(gh, "SELECT count(*) FROM jobs")[0][0] == 0
 
 
-def test_without_a_pull_request_a_run_is_409(on: Settings, fake: FakeGitHub) -> None:
-    add_task(on, pr_number=None)
-
+def test_a_run_of_an_unknown_pull_request_is_404(on: Settings, fake: FakeGitHub) -> None:
     with panel(on, fake) as client:
         response = client.post(URL)
 
-    assert response.status_code == 409
-    assert response.json()["code"] == "no_pull_request"
+    assert response.status_code == 404
     assert run_rows(on) == []
 
 
@@ -478,7 +471,7 @@ def test_the_first_step_pins_the_run_reviews_one_file_and_queues_the_next(
         )
     ]
     assert queued_steps(on)[1] == {"run_id": run["run_id"], "step": 1}
-    page_run = client.get(f"/api/tasks/{TASK}/review").json()["runs"][0]
+    page_run = client.get(REVIEW_URL).json()["runs"][0]
     assert (page_run["units_total"], page_run["units_done"]) == (3, 1)
     # The steps' notes for the last one are not a summary to show.
     assert page_run["summary"] is None
@@ -516,7 +509,7 @@ def test_the_chain_reviews_each_file_then_consolidates_the_pull_request(
     ]
     assert {d.commit_sha for d in draft_rows(on)} == {HEAD}
     assert [step["step"] for step in queued_steps(on)] == [0, 1, 2]
-    # Each call read the guidelines of the task's project; each file came
+    # Each call read the guidelines of the repository's project; each file came
     # with the code around it.
     systems = [request["messages"][0]["content"] for request in fake_model.chat_requests]
     assert len(systems) == 3
@@ -524,7 +517,7 @@ def test_the_chain_reviews_each_file_then_consolidates_the_pull_request(
     first_user = fake_model.chat_requests[0]["messages"][1]["content"]
     assert "=== file after the change: src/app.py ===" in first_user
     assert "\n3| import logging\n" in first_user
-    page = client.get(f"/api/tasks/{TASK}/review").json()
+    page = client.get(REVIEW_URL).json()
     assert page["runs"][0]["summary"] == row.summary
     assert (page["runs"][0]["unverified_count"], page["runs"][0]["repeat_count"]) == (1, 1)
     assert [(c["body"], c["evidence"]) for c in page["comments"]] == [
@@ -543,9 +536,9 @@ def test_a_findings_title_is_stored_and_an_untitled_one_falls_back_to_its_first_
     fake_model.script.extend([answer("app.", [titled, untitled]), answer("Fine.", [])])
     run_chain(on)
     own = {"path": "src/app.py", "line": 10, "side": "RIGHT", "body": "Why hello? Explain."}
-    assert client.post(f"/api/tasks/{TASK}/review/comments", json=own).status_code == 201
+    assert client.post(f"{REVIEW_URL}/comments", json=own).status_code == 201
 
-    page = client.get(f"/api/tasks/{TASK}/review").json()
+    page = client.get(REVIEW_URL).json()
 
     assert sorted((c["line"], c["title"]) for c in page["comments"]) == [
         # The operator's own draft is not a finding: no title.
@@ -562,7 +555,7 @@ def test_a_findings_title_is_stored_and_an_untitled_one_falls_back_to_its_first_
 
 
 def run_status_in_activity(client: TestClient) -> str:
-    status: str = client.get(f"/api/tasks/{TASK}/review/activity").json()["runs"][0]["status"]
+    status: str = client.get(f"{REVIEW_URL}/activity").json()["runs"][0]["status"]
     return status
 
 
@@ -576,8 +569,8 @@ def test_a_done_run_on_a_commit_older_than_the_head_is_reported_superseded(
 
     pull.head_sha = "c" * 40
 
-    # The page reads the head from GitHub (and stores it on the task); the
-    # activity judges against the head the task last saw.
+    # The page reads the head from GitHub (and stores it); the activity
+    # judges against the head Beacon last saw.
     assert run_page(client)["status"] == "superseded"
     assert run_status_in_activity(client) == "superseded"
     # Reported, never stored.
@@ -608,10 +601,8 @@ def test_a_finished_run_replaces_the_untouched_drafts_of_earlier_runs(
     run_step(on, 1)
     assert [row.status for row in run_rows(on)] == ["failed"]
     # The operator rewrites one of them and writes one of their own.
-    url = f"/api/tasks/{TASK}/review/comments"
-    (rewritten,) = [
-        c for c in client.get(f"/api/tasks/{TASK}/review").json()["comments"] if c["line"] == 12
-    ]
+    url = f"{REVIEW_URL}/comments"
+    (rewritten,) = [c for c in client.get(REVIEW_URL).json()["comments"] if c["line"] == 12]
     assert client.patch(f"{url}/{rewritten['comment_id']}", json={"body": "Use LOG."}).is_success
     own = {"path": "src/app.py", "line": 10, "side": "RIGHT", "body": "Why hello?"}
     assert client.post(url, json=own).status_code == 201
@@ -635,7 +626,7 @@ def test_a_finished_run_replaces_the_untouched_drafts_of_earlier_runs(
 def test_a_pull_request_merged_since_the_last_poll_fails_the_run_before_any_model_call(
     client: TestClient, on: Settings, fake_model: FakeOpenAI, pull: FakePull
 ) -> None:
-    run = start(client)  # the task still stores the pull request as open
+    run = start(client)  # Beacon still holds the pull request as open
     pull.merged = True
 
     run_step(on, 0)
@@ -725,7 +716,7 @@ def test_with_no_file_the_model_can_read_the_run_is_done_in_one_step(
 
 
 def run_page(client: TestClient) -> dict[str, Any]:
-    run: dict[str, Any] = client.get(f"/api/tasks/{TASK}/review").json()["runs"][0]
+    run: dict[str, Any] = client.get(REVIEW_URL).json()["runs"][0]
     return run
 
 

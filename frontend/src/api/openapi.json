@@ -2316,10 +2316,6 @@
             "title": "Path",
             "type": "string"
           },
-          "pr_number": {
-            "title": "Pr Number",
-            "type": "integer"
-          },
           "review_id": {
             "anyOf": [
               {
@@ -2379,7 +2375,6 @@
         },
         "required": [
           "comment_id",
-          "pr_number",
           "commit_sha",
           "path",
           "line",
@@ -6333,6 +6328,29 @@
         "title": "MemorySearchOut",
         "type": "object"
       },
+      "MergeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "base_branch": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Base Branch",
+            "type": "string"
+          },
+          "head_sha": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Head Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "head_sha",
+          "base_branch"
+        ],
+        "title": "MergeIn",
+        "type": "object"
+      },
       "MergeOut": {
         "description": "Whether the pull request can be merged from Beacon now.",
         "properties": {
@@ -7565,8 +7583,76 @@
         "title": "ProvenanceOut",
         "type": "object"
       },
-      "PullOut": {
+      "PullCounts": {
         "properties": {
+          "closed": {
+            "default": 0,
+            "title": "Closed",
+            "type": "integer"
+          },
+          "merged": {
+            "default": 0,
+            "title": "Merged",
+            "type": "integer"
+          },
+          "open": {
+            "default": 0,
+            "title": "Open",
+            "type": "integer"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "PullCounts",
+        "type": "object"
+      },
+      "PullOut": {
+        "description": "A pull request as Beacon last read it. The title, the author and the\nbranch names are other people's text: shown as text.",
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          },
+          "base_branch": {
+            "title": "Base Branch",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "draft": {
+            "title": "Draft",
+            "type": "boolean"
+          },
+          "from_fork": {
+            "title": "From Fork",
+            "type": "boolean"
+          },
+          "head_branch": {
+            "title": "Head Branch",
+            "type": "string"
+          },
           "head_sha": {
             "title": "Head Sha",
             "type": "string"
@@ -7587,8 +7673,54 @@
             "title": "Number",
             "type": "integer"
           },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "pull_id": {
+            "title": "Pull Id",
+            "type": "string"
+          },
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo"
+          },
           "state": {
             "$ref": "#/components/schemas/PrState"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
           },
           "url": {
             "title": "Url",
@@ -7596,13 +7728,293 @@
           }
         },
         "required": [
+          "pull_id",
+          "repo",
           "number",
+          "project_id",
+          "title",
+          "author",
           "url",
           "state",
+          "draft",
+          "from_fork",
+          "base_branch",
+          "head_branch",
           "head_sha",
+          "created_at",
+          "updated_at",
           "merged_at"
         ],
         "title": "PullOut",
+        "type": "object"
+      },
+      "PullReviewOut": {
+        "description": "The newest review the operator submitted from Beacon.",
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/ReviewEvent"
+          },
+          "outdated": {
+            "title": "Outdated",
+            "type": "boolean"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          }
+        },
+        "required": [
+          "event",
+          "outdated",
+          "submitted_at"
+        ],
+        "title": "PullReviewOut",
+        "type": "object"
+      },
+      "PullRunOut": {
+        "description": "The newest model run.",
+        "properties": {
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Verdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "verdict",
+          "comment_count"
+        ],
+        "title": "PullRunOut",
+        "type": "object"
+      },
+      "PullSummary": {
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          },
+          "base_branch": {
+            "title": "Base Branch",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "draft": {
+            "title": "Draft",
+            "type": "boolean"
+          },
+          "from_fork": {
+            "title": "From Fork",
+            "type": "boolean"
+          },
+          "head_branch": {
+            "title": "Head Branch",
+            "type": "string"
+          },
+          "head_sha": {
+            "title": "Head Sha",
+            "type": "string"
+          },
+          "merged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged At"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "pull_id": {
+            "title": "Pull Id",
+            "type": "string"
+          },
+          "readable": {
+            "default": true,
+            "title": "Readable",
+            "type": "boolean"
+          },
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PullReviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PullRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/PrState"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pull_id",
+          "repo",
+          "number",
+          "project_id",
+          "title",
+          "author",
+          "url",
+          "state",
+          "draft",
+          "from_fork",
+          "base_branch",
+          "head_branch",
+          "head_sha",
+          "created_at",
+          "updated_at",
+          "merged_at"
+        ],
+        "title": "PullSummary",
+        "type": "object"
+      },
+      "PullsOut": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/PullCounts"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "github_enabled": {
+            "title": "Github Enabled",
+            "type": "boolean"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "pulls": {
+            "items": {
+              "$ref": "#/components/schemas/PullSummary"
+            },
+            "title": "Pulls",
+            "type": "array"
+          },
+          "unreachable": {
+            "items": {
+              "$ref": "#/components/schemas/UnreachableRepo"
+            },
+            "title": "Unreachable",
+            "type": "array"
+          }
+        },
+        "required": [
+          "github_enabled",
+          "pulls",
+          "more",
+          "counts",
+          "checked_at",
+          "unreachable"
+        ],
+        "title": "PullsOut",
         "type": "object"
       },
       "QuarantineIn": {
@@ -7932,10 +8344,6 @@
             ],
             "title": "Github Url"
           },
-          "pr_number": {
-            "title": "Pr Number",
-            "type": "integer"
-          },
           "review_id": {
             "title": "Review Id",
             "type": "string"
@@ -7958,7 +8366,6 @@
         },
         "required": [
           "review_id",
-          "pr_number",
           "commit_sha",
           "event",
           "body",
@@ -7974,17 +8381,6 @@
       },
       "ReviewPageOut": {
         "properties": {
-          "base_branch": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Base Branch"
-          },
           "comments": {
             "items": {
               "$ref": "#/components/schemas/CommentOut"
@@ -8023,17 +8419,6 @@
           "pr": {
             "$ref": "#/components/schemas/PullOut"
           },
-          "repo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Repo"
-          },
           "reviews": {
             "items": {
               "$ref": "#/components/schemas/ReviewOut"
@@ -8047,28 +8432,9 @@
             },
             "title": "Runs",
             "type": "array"
-          },
-          "task_id": {
-            "title": "Task Id",
-            "type": "string"
-          },
-          "work_branch": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Work Branch"
           }
         },
         "required": [
-          "task_id",
-          "repo",
-          "base_branch",
-          "work_branch",
           "pr",
           "files",
           "files_cut",
@@ -8243,10 +8609,6 @@
             "title": "Model",
             "type": "string"
           },
-          "pr_number": {
-            "title": "Pr Number",
-            "type": "integer"
-          },
           "repeat_count": {
             "title": "Repeat Count",
             "type": "integer"
@@ -8321,7 +8683,6 @@
         },
         "required": [
           "run_id",
-          "pr_number",
           "commit_sha",
           "model",
           "status",
@@ -9720,6 +10081,12 @@
       "SubmitIn": {
         "additionalProperties": false,
         "properties": {
+          "base_branch": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Base Branch",
+            "type": "string"
+          },
           "body": {
             "anyOf": [
               {
@@ -9735,10 +10102,18 @@
           },
           "event": {
             "$ref": "#/components/schemas/ReviewEvent"
+          },
+          "head_sha": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Head Sha",
+            "type": "string"
           }
         },
         "required": [
-          "event"
+          "event",
+          "head_sha",
+          "base_branch"
         ],
         "title": "SubmitIn",
         "type": "object"
@@ -9958,6 +10333,17 @@
             ],
             "title": "Project Id"
           },
+          "pull_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull Id"
+          },
           "repo": {
             "anyOf": [
               {
@@ -10085,6 +10471,7 @@
           "repo",
           "base_branch",
           "work_branch",
+          "pull_id",
           "pr_number",
           "pr_url",
           "pr_state",
@@ -10688,6 +11075,17 @@
             ],
             "title": "Project Id"
           },
+          "pull_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull Id"
+          },
           "repo": {
             "anyOf": [
               {
@@ -10784,6 +11182,7 @@
           "repo",
           "base_branch",
           "work_branch",
+          "pull_id",
           "pr_number",
           "pr_url",
           "pr_state",
@@ -11121,6 +11520,36 @@
           "example_cwd"
         ],
         "title": "UnassignedRepo",
+        "type": "object"
+      },
+      "UnreachableRepo": {
+        "properties": {
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "repo": {
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "project_id",
+          "reason"
+        ],
+        "title": "UnreachableRepo",
         "type": "object"
       },
       "ValidationError": {
@@ -16361,6 +16790,551 @@
         ]
       }
     },
+    "/api/pulls": {
+      "get": {
+        "description": "The pull requests of every repository the GitHub App sees, newest\nupdate first, each with its newest submitted review and model run.\n``no_project`` keeps the ones of repositories no project owns.",
+        "operationId": "list_pulls_api_pulls_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PrState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "no_project",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "No Project",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Pulls",
+        "tags": [
+          "pulls"
+        ]
+      }
+    },
+    "/api/pulls/{pull_id}/review": {
+      "get": {
+        "description": "The pull request's files, read live from GitHub, with Beacon's drafts,\nsubmitted reviews and model runs. 409 when GitHub is off; 502 when GitHub\nfails.",
+        "operationId": "get_review_api_pulls__pull_id__review_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pull_id",
+            "required": true,
+            "schema": {
+              "title": "Pull Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Review",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/pulls/{pull_id}/review/activity": {
+      "get": {
+        "description": "The comments, submitted reviews and model runs, from\nBeacon's database only: cheap enough to poll while a run is open (the\npage reads GitHub on every view). A comment is ``outdated`` against the\nhead commit Beacon last saw; the page's view refreshes it. 404 for an\nunknown pull request.",
+        "operationId": "get_activity_api_pulls__pull_id__review_activity_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pull_id",
+            "required": true,
+            "schema": {
+              "title": "Pull Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Activity",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/pulls/{pull_id}/review/comments": {
+      "post": {
+        "description": "A draft on the pull request's current head commit. 422 when GitHub\nwould refuse the line (not in the file's diff, or not on that side).",
+        "operationId": "add_draft_api_pulls__pull_id__review_comments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pull_id",
+            "required": true,
+            "schema": {
+              "title": "Pull Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Draft",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/pulls/{pull_id}/review/comments/{comment_id}": {
+      "delete": {
+        "description": "Discard a draft; 409 for a submitted or discarded comment.",
+        "operationId": "discard_draft_api_pulls__pull_id__review_comments__comment_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pull_id",
+            "required": true,
+            "schema": {
+              "title": "Pull Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "title": "Comment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard Draft",
+        "tags": [
+          "reviews"
+        ]
+      },
+      "patch": {
+        "description": "Change a draft's text; 409 for a submitted or discarded comment.",
+        "operationId": "edit_draft_api_pulls__pull_id__review_comments__comment_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pull_id",
+            "required": true,
+            "schema": {
+              "title": "Pull Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "title": "Comment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Draft",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/pulls/{pull_id}/review/consult": {
+      "post": {
+        "description": "Ask the session that last held the pull request's task about a file (and\na line), or, without a path, about the whole pull request: an operator\nreply, delivered with the session's next hook. 409 when there is no task,\nno session ever held it or replies are switched off.",
+        "operationId": "ask_session_api_pulls__pull_id__review_consult_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pull_id",
+            "required": true,
+            "schema": {
+              "title": "Pull Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsultIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask Session",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/pulls/{pull_id}/review/merge": {
+      "post": {
+        "description": "Merge the pull request the operator approved in Beacon; its task, if\nit has one, goes to done. 409 when the pull request is not open, its head\nor base branch is not the one the page showed, the newest review does not\napprove it, or its task is not in review; 502 when GitHub refuses (a conflict, branch\nprotection, a push in the last moment).",
+        "operationId": "merge_pull_api_pulls__pull_id__review_merge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pull_id",
+            "required": true,
+            "schema": {
+              "title": "Pull Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Merge Pull",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/pulls/{pull_id}/review/model-run": {
+      "post": {
+        "description": "Queue a model review of the pull request: the review model drafts\ncomments, the operator decides what to submit. 409 when the review model\nor GitHub is off, the pull request is merged, or a run is already open;\n422 for a model the review endpoint does not offer.",
+        "operationId": "start_model_run_api_pulls__pull_id__review_model_run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pull_id",
+            "required": true,
+            "schema": {
+              "title": "Pull Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ModelRunIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Model Run",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/pulls/{pull_id}/review/submit": {
+      "post": {
+        "description": "Post the drafts of the head commit the page showed as one GitHub review.\nA refusal is stored (state failed, the drafts stay) and answered 502\nwith GitHub's reason; 409 while another submit of this one is in flight, and\nwhen the head commit or the base branch is another one by now (nothing is\nsent).",
+        "operationId": "submit_review_api_pulls__pull_id__review_submit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pull_id",
+            "required": true,
+            "schema": {
+              "title": "Pull Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Review",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
     "/api/repos/unassigned": {
       "get": {
         "description": "Remotes that sent events while no project owned them, most recent first.\nA repo a project owns now is left out (its row stays, in case the project\nlets it go again).",
@@ -17434,7 +18408,7 @@
     },
     "/api/tasks": {
       "get": {
-        "description": "The board's order: live work before finished work, each newest\ncreated first, then most urgent first. ``created_from`` (inclusive) and\n``created_to`` (exclusive) keep the tasks created in that window. Five\nqueries in total, however many tasks there are (never one per task).",
+        "description": "The board's order: live work before finished work, each newest\ncreated first, then most urgent first. ``created_from`` (inclusive) and\n``created_to`` (exclusive) keep the tasks created in that window. Six\nqueries in total, however many tasks there are (never one per task).",
         "operationId": "list_tasks_api_tasks_get",
         "parameters": [
           {
@@ -17680,7 +18654,7 @@
     },
     "/api/tasks/{task_id}": {
       "delete": {
-        "description": "Delete the task with its attempts, grants, specs and review records\n(the audit log keeps its history). 409 while a session holds it\n(``task_held``), a model review of it is open (``run_open``), a review is\non its way to GitHub (``submit_in_flight``), or another task depends on\nit (``task_has_dependents``).",
+        "description": "Delete the task with its attempts, grants and specs (the audit log\nkeeps its history, and its pull request keeps its reviews). 409 while a\nsession holds it (``task_held``) or another task depends on it\n(``task_has_dependents``).",
         "operationId": "delete_task_api_tasks__task_id__delete",
         "parameters": [
           {
@@ -18102,452 +19076,6 @@
         "summary": "Release Task",
         "tags": [
           "tasks"
-        ]
-      }
-    },
-    "/api/tasks/{task_id}/review": {
-      "get": {
-        "description": "The pull request's files, read live from GitHub, with Beacon's drafts,\nsubmitted reviews and model runs. 409 when GitHub is off or the task has\nno pull request yet; 502 when GitHub fails.",
-        "operationId": "get_review_api_tasks__task_id__review_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReviewPageOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Review",
-        "tags": [
-          "reviews"
-        ]
-      }
-    },
-    "/api/tasks/{task_id}/review/activity": {
-      "get": {
-        "description": "The comments, submitted reviews and model runs of the task, from\nBeacon's database only: cheap enough to poll while a run is open (the\npage reads GitHub on every view). A comment is ``outdated`` against the\nhead commit the task last saw; the page's view refreshes it. 404 for an\nunknown task.",
-        "operationId": "get_activity_api_tasks__task_id__review_activity_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActivityOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Activity",
-        "tags": [
-          "reviews"
-        ]
-      }
-    },
-    "/api/tasks/{task_id}/review/comments": {
-      "post": {
-        "description": "A draft on the pull request's current head commit. 422 when GitHub\nwould refuse the line (not in the file's diff, or not on that side).",
-        "operationId": "add_draft_api_tasks__task_id__review_comments_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DraftIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CommentOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Add Draft",
-        "tags": [
-          "reviews"
-        ]
-      }
-    },
-    "/api/tasks/{task_id}/review/comments/{comment_id}": {
-      "delete": {
-        "description": "Discard a draft; 409 for a submitted or discarded comment.",
-        "operationId": "discard_draft_api_tasks__task_id__review_comments__comment_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "comment_id",
-            "required": true,
-            "schema": {
-              "title": "Comment Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Discard Draft",
-        "tags": [
-          "reviews"
-        ]
-      },
-      "patch": {
-        "description": "Change a draft's text; 409 for a submitted or discarded comment.",
-        "operationId": "edit_draft_api_tasks__task_id__review_comments__comment_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "comment_id",
-            "required": true,
-            "schema": {
-              "title": "Comment Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DraftEdit"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CommentOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Edit Draft",
-        "tags": [
-          "reviews"
-        ]
-      }
-    },
-    "/api/tasks/{task_id}/review/consult": {
-      "post": {
-        "description": "Ask the session that last held the task about a file (and a line),\nor, without a path, about the whole pull request: an operator reply,\ndelivered with the session's next hook. 409 when no session ever held the\ntask or replies are switched off.",
-        "operationId": "ask_session_api_tasks__task_id__review_consult_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConsultIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsultOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Ask Session",
-        "tags": [
-          "reviews"
-        ]
-      }
-    },
-    "/api/tasks/{task_id}/review/merge": {
-      "post": {
-        "description": "Merge the pull request the operator approved in Beacon; the task goes\nto done. 409 when the task is not in review, the pull request is not open,\nor the newest review does not approve its current head; 502 when GitHub\nrefuses (a push since the page was read, a conflict, branch protection).",
-        "operationId": "merge_pull_api_tasks__task_id__review_merge_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Merge Pull",
-        "tags": [
-          "reviews"
-        ]
-      }
-    },
-    "/api/tasks/{task_id}/review/model-run": {
-      "post": {
-        "description": "Queue a model review of the pull request: the review model drafts\ncomments, the operator decides what to submit. 409 when the review model\nor GitHub is off, there is no pull request, or a run is already open;\n422 for a model the review endpoint does not offer.",
-        "operationId": "start_model_run_api_tasks__task_id__review_model_run_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/ModelRunIn"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Start Model Run",
-        "tags": [
-          "reviews"
-        ]
-      }
-    },
-    "/api/tasks/{task_id}/review/submit": {
-      "post": {
-        "description": "Post the drafts of the current head commit as one GitHub review.\nA refusal is stored (state failed, the drafts stay) and answered 502\nwith GitHub's reason; 409 while another submit of the task is in flight.",
-        "operationId": "submit_review_api_tasks__task_id__review_submit_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SubmitIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReviewOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Submit Review",
-        "tags": [
-          "reviews"
         ]
       }
     },

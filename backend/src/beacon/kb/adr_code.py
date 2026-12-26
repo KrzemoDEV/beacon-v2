@@ -49,7 +49,7 @@ from beacon.github.client import (
     PullRequest,
 )
 from beacon.ledger.queries import Entry
-from beacon.models import Assignment, ProjectRepo, Task
+from beacon.models import Assignment, ProjectRepo, Pull, Task
 
 log = logging.getLogger(__name__)
 
@@ -190,8 +190,9 @@ async def _held_task(
         return None
     row = (
         await db.execute(
-            select(Task.task_id, Task.title, Task.brief, Task.result, Task.repo, Task.pr_number)
+            select(Task.task_id, Task.title, Task.brief, Task.result, Task.repo, Pull.number)
             .join(Assignment, Assignment.task_id == Task.task_id)
+            .outerjoin(Pull, Pull.pull_id == Task.pull_id)
             .where(
                 Assignment.session_id == session_id,
                 Assignment.claimed_at <= recorded_at,
@@ -209,7 +210,7 @@ async def _held_task(
         brief=row.brief,
         result=row.result,
         repo=row.repo,
-        pr_number=row.pr_number,
+        pr_number=row.number,
     )
 
 

@@ -64,7 +64,6 @@ const FILES = [
 function comment(overrides: Partial<ReviewComment>): ReviewComment {
   return {
     comment_id: "c",
-    pr_number: 1,
     commit_sha: "h",
     path: "a.py",
     line: 1,

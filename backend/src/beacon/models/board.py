@@ -10,7 +10,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from beacon.db import Base
 from beacon.domain.directives import DirectiveKind
-from beacon.domain.reviews import PrState
 from beacon.domain.tasks import AssignmentOutcome, TaskStartOutcome, TaskStatus
 from beacon.models.base import ACTOR_KINDS_SQL, Timestamp, sql_in, task_status
 from beacon.specs.content import OPEN_STATUSES, SpecStatus
@@ -66,24 +65,21 @@ class Task(Base):
     repo: Mapped[str | None] = mapped_column(Text)
     base_branch: Mapped[str | None] = mapped_column(Text)
     work_branch: Mapped[str | None] = mapped_column(Text)
-    # The pull request of work_branch, as the GitHub App last saw it.
-    pr_number: Mapped[int | None] = mapped_column(Integer)
-    pr_url: Mapped[str | None] = mapped_column(Text)
-    pr_state: Mapped[str | None] = mapped_column(Text)
-    pr_head_sha: Mapped[str | None] = mapped_column(Text)
-    pr_checked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # The pull request of work_branch (models/reviews.py Pull).
+    pull_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("pull_requests.pull_id", ondelete="SET NULL")
+    )
+    # When GitHub was last asked for the branch's pull request: the sync asks
+    # for the least recently searched tasks first.
+    pull_searched_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     __table_args__ = (
         # The board's order: best work first, then FIFO.
         Index("ix_tasks_board", "status", text("priority DESC"), "created_at"),
         # A project's tasks: the project page and its Knowledge tab's counts.
         Index("ix_tasks_project_id", "project_id"),
-        # The pull-request sync's scan: tasks with a branch, least recently checked first.
-        Index(
-            "ix_tasks_pr_sync",
-            "pr_checked_at",
-            postgresql_where=text("work_branch IS NOT NULL"),
-        ),
+        # A pull request is one task's at most: its branch names the task.
+        Index("uq_tasks_pull_id", "pull_id", unique=True),
         CheckConstraint("max_attempts >= 1", name="max_attempts_positive"),
         CheckConstraint("attempts >= 0", name="attempts_not_negative"),
         CheckConstraint(f"created_by_kind IN {ACTOR_KINDS_SQL}", name="created_by_kind"),
@@ -91,10 +87,6 @@ class Task(Base):
             "(repo IS NULL AND base_branch IS NULL AND work_branch IS NULL)"
             " OR (repo IS NOT NULL AND base_branch IS NOT NULL AND work_branch IS NOT NULL)",
             name="branch_fields_together",
-        ),
-        CheckConstraint(
-            f"pr_state IS NULL OR pr_state IN {sql_in([s.value for s in PrState])}",
-            name="pr_state",
         ),
     )
 

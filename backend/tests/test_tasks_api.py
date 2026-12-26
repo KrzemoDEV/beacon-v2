@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from beacon.config import Settings
 from tests.board_helpers import add_project, add_session, assign, create, fetch
 from tests.conftest import enroll_machine, post_event
+from tests.review_helpers import PULL, add_pull
 from tests.test_bus import Bench, run
 
 BRIEF = {"title": "Fix the flaky test", "brief": "Find out why test_x fails, and fix it."}
@@ -207,6 +208,7 @@ def test_a_task_shows_its_branch_and_no_pull_request_yet(
         "repo": REPO,
         "base_branch": "develop",
         "work_branch": f"beacon/{created['task_id']}",
+        "pull_id": None,
         "pr_number": None,
         "pr_url": None,
         "pr_state": None,
@@ -223,22 +225,26 @@ def test_a_task_shows_the_pull_request_the_sync_stored(
     add_project(settings, repos=[REPO])
     task_id = create(settings, project_id="p1")
     url = f"https://{REPO}/pull/7"
+    add_pull(settings, repo=REPO, number=7, head_sha="abc123")
     fetch(
         settings,
-        "UPDATE tasks SET pr_number = 7, pr_url = :url, pr_state = 'open', "
-        "pr_head_sha = 'abc123' WHERE task_id = :t RETURNING task_id",
-        url=url,
+        "UPDATE tasks SET pull_id = :p WHERE task_id = :t RETURNING task_id",
+        p=PULL,
         t=task_id,
     )
 
     task = user_client.get(f"/api/tasks/{task_id}").json()
+    [listed] = user_client.get("/api/tasks").json()
 
-    assert (task["pr_number"], task["pr_url"], task["pr_state"], task["pr_head_sha"]) == (
-        7,
-        url,
-        "open",
-        "abc123",
-    )
+    shown = {
+        "pull_id": PULL,
+        "pr_number": 7,
+        "pr_url": url,
+        "pr_state": "open",
+        "pr_head_sha": "abc123",
+    }
+    assert {name: task[name] for name in shown} == shown
+    assert {name: listed[name] for name in shown} == shown
 
 
 def test_a_task_without_a_repository_shows_no_branch(user_client: TestClient) -> None:

@@ -10,12 +10,10 @@ import {
   type ReviewRun,
 } from "./api/client";
 import type { StatusTone } from "./components/ui";
-import { taskKey } from "./tasks";
+import { pullPagesKey } from "./pulls";
 
-// The review page sits under the task's key, so a `task` frame from the stream
-// (which invalidates ["tasks"]) also re-reads the page.
-export const reviewKey = (taskId: string) => [...taskKey(taskId), "review"] as const;
-const activityKey = (taskId: string) => [...reviewKey(taskId), "activity"] as const;
+export const reviewKey = (pullId: string) => [...pullPagesKey, pullId] as const;
+const activityKey = (pullId: string) => [...reviewKey(pullId), "activity"] as const;
 
 const ACTIVE_REFRESH_MS = 3_000;
 
@@ -38,9 +36,9 @@ export function mergeActivity(page: ReviewPage, activity: ReviewActivity): Revie
  * database is polled (`/review/activity`) and laid over the page; when that read says the work
  * is over, the page itself is read again.
  */
-export function useReview(taskId: string) {
+export function useReview(pullId: string) {
   const queryClient = useQueryClient();
-  const page = useQuery({ queryKey: reviewKey(taskId), queryFn: () => api.review(taskId) });
+  const page = useQuery({ queryKey: reviewKey(pullId), queryFn: () => api.review(pullId) });
   const busy = isBusy(page.data);
   // The page is asked to be read again once per end of work, not on every poll while that read is
   // slow (a refetch in flight is cancelled by the next invalidation, so GitHub would be asked forever).
@@ -53,15 +51,15 @@ export function useReview(taskId: string) {
     if (busy) reread.current = false;
   }, [busy]);
   const activity = useQuery({
-    queryKey: activityKey(taskId),
+    queryKey: activityKey(pullId),
     queryFn: async () => {
-      const read = await api.reviewActivity(taskId);
+      const read = await api.reviewActivity(pullId);
       if (isBusy(read)) {
         reread.current = false;
       } else if (!reread.current) {
         reread.current = true;
         // exact: the page only; the activity key lives under it.
-        void queryClient.invalidateQueries({ queryKey: reviewKey(taskId), exact: true });
+        void queryClient.invalidateQueries({ queryKey: reviewKey(pullId), exact: true });
       }
       return read;
     },
@@ -78,11 +76,11 @@ export function useReview(taskId: string) {
 }
 
 /** After any review write: the page itself (drafts, reviews and runs come with it) and the audit log. */
-export function useRefreshReview(taskId: string) {
+export function useRefreshReview(pullId: string) {
   const queryClient = useQueryClient();
   return () =>
     Promise.all([
-      queryClient.invalidateQueries({ queryKey: reviewKey(taskId) }),
+      queryClient.invalidateQueries({ queryKey: reviewKey(pullId) }),
       queryClient.invalidateQueries({ queryKey: ["audit"] }),
     ]);
 }

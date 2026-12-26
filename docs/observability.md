@@ -200,7 +200,7 @@ into `BEACON_PHOENIX_PROJECT`, so the calls appear in Audit → LLM calls next t
   | `upstream_provider`, `generation_id` | Who answered behind OpenRouter, and the call's id there. |
   | `system_prompt_sha` | Changes when the instructions change: compare two versions of a prompt. |
   | `text_cut_chars` | Characters missing from this span's texts. The model had them. |
-  | `repo`, `pr`, `task_id`, `run_id` | On a review's calls; `repo` as tasks name it (`github.com/<owner>/<name>`). |
+  | `repo`, `pr`, `run_id` | On a review's calls; `repo` as tasks name it (`github.com/<owner>/<name>`). |
 
 * **A review is one trace.** Every call of a model review hangs from one span named
   `review <repo>#<pr>`, sent when the run ends: its status and error, the summary, and in

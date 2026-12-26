@@ -20,6 +20,12 @@ it with a redirect to a signed download URL, and exactly that one redirect is
 followed, to an allowed https host only, without the token unless the target
 is the API itself.
 
+**What is polled is asked for conditionally.** The installation's
+repositories and each one's open pull requests are read every couple of
+minutes and rarely change. Each page is kept here with the ``ETag`` GitHub
+gave it and asked for with ``If-None-Match``; GitHub does not count its 304
+("not modified") against the App's hourly limit.
+
 **Failures never carry a secret.** ``GitHubError.message`` is a sentence of
 ours (plus GitHub's own short ``message`` for a 422, which says what it
 refused); the token, the JWT and the key never appear in it or in a log.
@@ -29,6 +35,7 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
@@ -55,6 +62,11 @@ MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 # 300, already more than anyone reviews line by line.
 MAX_PR_FILES: Final = 300
 FILES_PER_PAGE: Final = 100
+# What the sync reads: the repositories the App's installation sees, and the
+# open pull requests of each, both in pages of 100.
+MAX_REPOS: Final = 1000
+MAX_OPEN_PULLS: Final = 1000
+LIST_PER_PAGE: Final = 100
 # GitHub lists up to 250 commits of a pull request; Beacon reads them all, in
 # pages of 100. A comparison answers in one page: up to 250 commits and,
 # GitHub's own cap, 300 files.
@@ -74,6 +86,7 @@ API_VERSION: Final = "2022-11-28"
 # How much of GitHub's explanation of a refused request is passed on.
 MAX_GITHUB_MESSAGE_CHARS: Final = 300
 HTTP_FOUND: Final = 302
+HTTP_NOT_MODIFIED: Final = 304
 HTTP_UNPROCESSABLE: Final = 422
 HTTP_TOO_MANY_REQUESTS: Final = 429
 
@@ -99,11 +112,26 @@ class GitHubUnavailable(GitHubError):
     asked for was wrong, and the same call may work later."""
 
 
+class GitHubUnanswered(GitHubUnavailable):
+    """One request got no usable answer (HTTP 5xx, a timeout, no connection).
+    GitHub may be down, or it may be this one request: another may work now."""
+
+
 # --- what callers get and give -------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
+class Repository:
+    # GitHub's id: it stays when the repository is renamed or transferred.
+    github_id: int
+    # A normalised remote (``github.com/owner/name``).
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
 class PullRequest:
+    # GitHub's id of the repository it is in.
+    repo_id: int
     number: int
     url: str
     state: PrState
@@ -111,6 +139,16 @@ class PullRequest:
     head_ref: str
     base_ref: str
     title: str
+    # The author's login; None when the account is gone.
+    author: str | None
+    draft: bool
+    # The head branch is in another repository (or in one that is gone), so
+    # its name is whatever that repository's owner chose.
+    from_fork: bool
+    created_at: datetime
+    updated_at: datetime
+    # When it was closed, merged or not; None while it is open.
+    closed_at: datetime | None
     # When it was merged; None unless the state is MERGED.
     merged_at: datetime | None
     # The description as its author wrote it ("" when there is none):
@@ -167,9 +205,30 @@ class _Token(BaseModel):
     expires_at: AwareDatetime
 
 
-class _Ref(BaseModel):
+class _Repo(BaseModel):
+    id: int
+    full_name: str
+
+
+class _Repos(BaseModel):
+    repositories: list[_Repo]
+
+
+class _User(BaseModel):
+    login: str
+
+
+class _Base(BaseModel):
     ref: str
     sha: str
+    repo: _Repo
+
+
+class _Head(BaseModel):
+    ref: str
+    sha: str
+    # None: the fork the pull request came from was deleted.
+    repo: _Repo | None
 
 
 class _GitObject(BaseModel):
@@ -188,9 +247,14 @@ class _Pull(BaseModel):
     state: Literal["open", "closed"]
     title: str
     body: str | None = None
+    user: _User | None = None
+    draft: bool = False
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    closed_at: AwareDatetime | None = None
     merged_at: AwareDatetime | None = None
-    head: _Ref
-    base: _Ref
+    head: _Head
+    base: _Base
 
 
 class _CommitDetail(BaseModel):
@@ -261,6 +325,17 @@ def _number(number: int) -> int:
     return number
 
 
+@dataclass(frozen=True, slots=True)
+class _Answer:
+    """GitHub's answer to one request: its parsed JSON (None without a body)
+    and its ``ETag``."""
+
+    body: object
+    etag: str | None = None
+    # A 304: the copy the request named is still current, and there is no body.
+    not_modified: bool = False
+
+
 class GitHubClient:
     """One per process (``app.state.github``, or ``shared()`` in the worker).
 
@@ -279,6 +354,8 @@ class GitHubClient:
         # One token purchase at a time: concurrent calls wait for it instead
         # of each buying their own.
         self._token_lock = asyncio.Lock()
+        # Page of a polled list -> (its ETag, what it held), see _read_page.
+        self._pages: dict[tuple[str, int], tuple[str, list[Any]]] = {}
 
     @property
     def configured(self) -> bool:
@@ -291,20 +368,43 @@ class GitHubClient:
 
     # --- the API -----------------------------------------------------------------------
 
+    async def installation_repos(self) -> list[Repository]:
+        """The repositories the App's installation sees, at most ``MAX_REPOS``."""
+        host = self.settings.github_host
+
+        def repos(answer: object) -> list[Repository]:
+            return [
+                Repository(github_id=r.id, name=f"{host}/{r.full_name}".lower())
+                for r in _parse(_Repos, answer).repositories
+            ]
+
+        return await self._read_list("/installation/repositories", {}, repos, MAX_REPOS)
+
+    async def open_pulls(self, repo: str) -> list[PullRequest]:
+        """The open pull requests of ``repo``, newest first, at most
+        ``MAX_OPEN_PULLS``."""
+        owner, name = repo_slug(repo, self.settings)
+
+        def pulls(answer: object) -> list[PullRequest]:
+            return [self._pull(item) for item in _parse_list(_Pull, answer)]
+
+        path = f"/repos/{owner}/{name}/pulls"
+        return await self._read_list(path, {"state": "open"}, pulls, MAX_OPEN_PULLS)
+
     async def find_pull(self, repo: str, head_branch: str) -> PullRequest | None:
-        """The newest pull request from ``head_branch`` of ``repo``, in any
-        state (open, closed or merged), or None."""
+        """The newest pull request from ``head_branch`` of ``repo`` itself (not
+        of a fork), in any state (open, closed or merged), or None."""
         owner, name = repo_slug(repo, self.settings)
         params = {
             "head": f"{owner}:{_branch(head_branch)}",
             "state": "all",
             "sort": "created",
             "direction": "desc",
-            "per_page": "1",
         }
         answer = await self._api("GET", f"/repos/{owner}/{name}/pulls", params=params)
-        pulls = _parse_list(_Pull, answer)
-        return self._pull(pulls[0]) if pulls else None
+        # ``head`` names the branch's owner, who may have a fork here too.
+        pulls = (self._pull(pull) for pull in _parse_list(_Pull, answer))
+        return next((pull for pull in pulls if not pull.from_fork), None)
 
     async def get_pull(self, repo: str, number: int) -> PullRequest:
         owner, name = repo_slug(repo, self.settings)
@@ -489,6 +589,7 @@ class GitHubClient:
         else:
             state = PrState.CLOSED
         return PullRequest(
+            repo_id=pull.base.repo.id,
             number=pull.number,
             url=self._html_url(pull.html_url),
             state=state,
@@ -496,6 +597,12 @@ class GitHubClient:
             head_ref=pull.head.ref,
             base_ref=pull.base.ref,
             title=pull.title,
+            author=pull.user.login if pull.user is not None else None,
+            draft=pull.draft,
+            from_fork=pull.head.repo is None or pull.head.repo.id != pull.base.repo.id,
+            created_at=pull.created_at,
+            updated_at=pull.updated_at,
+            closed_at=pull.closed_at,
             merged_at=pull.merged_at,
             body=pull.body or "",
         )
@@ -556,9 +663,47 @@ class GitHubClient:
         body: dict[str, Any] | None = None,
     ) -> object:
         """An API call with the installation token; GitHub's parsed JSON."""
+        return (await self._authorised(method, path, params=params, body=body)).body
+
+    async def _read_list[T](
+        self, path: str, params: dict[str, str], parse: Callable[[object], list[T]], limit: int
+    ) -> list[T]:
+        """Every page of a polled list, at most ``limit`` items. A page GitHub
+        says is unchanged costs none of the hourly limit and is not parsed again."""
+        items: list[T] = []
+        for page in range(1, limit // LIST_PER_PAGE + 1):
+            batch = await self._read_page(path, params, page, parse)
+            items.extend(batch)
+            if len(batch) < LIST_PER_PAGE:
+                return items
+        log.info("%s: only the first %s are read", path, len(items))
+        return items
+
+    async def _read_page[T](
+        self, path: str, params: dict[str, str], page: int, parse: Callable[[object], list[T]]
+    ) -> list[T]:
+        etag, held = self._pages.get((path, page), (None, []))
+        query = {**params, "per_page": str(LIST_PER_PAGE), "page": str(page)}
+        answer = await self._authorised("GET", path, params=query, etag=etag)
+        if answer.not_modified:
+            return held
+        items = parse(answer.body)
+        if answer.etag is not None:
+            self._pages[path, page] = (answer.etag, items)
+        return items
+
+    async def _authorised(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str] | None = None,
+        body: dict[str, Any] | None = None,
+        etag: str | None = None,
+    ) -> _Answer:
         token = await self._installation_token()
         try:
-            return await self._send(method, path, token=token, params=params, body=body)
+            return await self._send(method, path, token=token, params=params, body=body, etag=etag)
         except GitHubError as exc:
             if exc.status == 401:
                 # GitHub no longer takes the token (revoked, or its clock
@@ -574,8 +719,11 @@ class GitHubClient:
         token: str,
         params: dict[str, str] | None = None,
         body: dict[str, Any] | None = None,
-    ) -> object:
+        etag: str | None = None,
+    ) -> _Answer:
         headers = _bearer(token)
+        if etag is not None:
+            headers["If-None-Match"] = etag
         try:
             async with (
                 asyncio.timeout(REQUEST_TIMEOUT_SECONDS),
@@ -583,6 +731,9 @@ class GitHubClient:
                     method, path, params=params, json=body, headers=headers
                 ) as response,
             ):
+                # First: the HTTP client counts every 3xx as a redirect.
+                if etag is not None and response.status_code == HTTP_NOT_MODIFIED:
+                    return _Answer(None, not_modified=True)
                 if response.is_redirect:
                     raise GitHubError(
                         f"GitHub answered with a redirect (HTTP {response.status_code}), "
@@ -597,9 +748,9 @@ class GitHubClient:
         if not response.is_success:
             raise _refusal(response.status_code, response.headers, raw)
         if not raw:
-            return None
+            return _Answer(None)
         try:
-            return json.loads(raw)
+            return _Answer(json.loads(raw), response.headers.get("etag"))
         except ValueError:  # JSONDecodeError and bad UTF-8 are both ValueErrors
             raise GitHubError("GitHub's answer is not JSON") from None
 
@@ -637,9 +788,10 @@ class GitHubClient:
         path = f"/app/installations/{int(installation)}/access_tokens"
         app_jwt = await self._app_jwt(now)
         try:
-            answer = _parse(_Token, await self._send("POST", path, token=app_jwt))
-        except GitHubUnavailable:
-            raise
+            answer = _parse(_Token, (await self._send("POST", path, token=app_jwt)).body)
+        except GitHubUnavailable as exc:
+            # Not ``GitHubUnanswered``: without a token no other request works either.
+            raise GitHubUnavailable(exc.message, status=exc.status) from None
         except GitHubError as exc:
             # A refused JWT is a configuration problem (wrong App id, key or
             # installation), not something the caller did.
@@ -704,17 +856,19 @@ def _unreachable(exc: Exception) -> GitHubUnavailable:
     """A transport failure as a sentence (the class, never its text: some
     carry the URL)."""
     if isinstance(exc, httpx2.TimeoutException | TimeoutError):
-        return GitHubUnavailable("GitHub did not answer in time")
-    return GitHubUnavailable("cannot reach GitHub")
+        return GitHubUnanswered("GitHub did not answer in time")
+    return GitHubUnanswered("cannot reach GitHub")
 
 
 def _refusal(status: int, headers: httpx2.Headers, raw: bytes) -> GitHubError:
+    # The hourly limit answers 403 with none remaining, the one against bursts
+    # 403 with the seconds to wait.
     if status == HTTP_TOO_MANY_REQUESTS or (
-        status == 403 and headers.get("x-ratelimit-remaining") == "0"
+        status == 403 and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers)
     ):
         return GitHubUnavailable("GitHub's rate limit is used up; try again later", status=status)
     if status >= 500:
-        return GitHubUnavailable(f"GitHub answered HTTP {status}", status=status)
+        return GitHubUnanswered(f"GitHub answered HTTP {status}", status=status)
     if status == 401:
         return GitHubError("GitHub refused the App's token (HTTP 401)", status=status)
     if status == 403:

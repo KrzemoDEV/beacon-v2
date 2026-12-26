@@ -5,7 +5,11 @@ the way GitHub does (checked against GitHub's REST documentation):
 
 * ``POST /app/installations/{id}/access_tokens``: the App's JWT (RS256, signed
   with the test's throwaway key) in exchange for an installation token;
-* ``GET /repos/{owner}/{repo}/pulls?head=owner:branch&state=all``: newest first;
+* ``GET /installation/repositories?per_page=&page=``: every repository of the
+  fake but the ``hidden`` ones (the App is not installed there);
+* ``GET /repos/{owner}/{repo}/pulls?head=owner:branch&state=&per_page=&page=``:
+  newest first; like the list of repositories, with an ``ETag``, and a 304 for
+  a request that names it (``If-None-Match``);
 * ``GET|POST /repos/{owner}/{repo}/pulls[/{number}]``;
 * ``GET /repos/{owner}/{repo}/pulls/{number}/files?per_page=&page=``;
 * ``POST /repos/{owner}/{repo}/pulls/{number}/reviews``;
@@ -26,7 +30,10 @@ requests for any host, so ``Recorded.host`` tells where the client went.
 """
 
 import asyncio
+import hashlib
+import json
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -52,6 +59,8 @@ CODELOAD_HOST = "codeload.github.com"
 DOWNLOAD_TOKEN = "signed-download-token"
 # The commit at the tip of a branch the test gave no head of its own.
 DEFAULT_HEAD = "f" * 40
+# When a pull request merged through the API was merged, by GitHub's clock.
+MERGED_AT = "2026-02-03T04:05:06Z"
 
 
 def make_key_pair() -> tuple[bytes, bytes]:
@@ -91,6 +100,13 @@ class FakePull:
     head_sha: str
     state: str = "open"  # GitHub's: "open" or "closed"
     merged: bool = False
+    author: str | None = "octocat"
+    draft: bool = False
+    created_at: str = "2026-01-01T00:00:00Z"
+    updated_at: str = "2026-01-01T00:00:00Z"
+    merged_at: str = "2026-01-01T00:00:00Z"
+    # "owner/name" of the fork the head branch is in; None: the repository itself.
+    fork: str | None = None
 
 
 @dataclass
@@ -105,6 +121,8 @@ class FakeFile:
 
 @dataclass
 class FakeRepo:
+    # GitHub's, which a rename does not change.
+    id: int = 0
     branches: set[str] = field(default_factory=set)
     pulls: list[FakePull] = field(default_factory=list)
     files: dict[int, list[FakeFile]] = field(default_factory=dict)
@@ -128,6 +146,8 @@ class Recorded:
     query: dict[str, str]
     body: Any
     authorization: str | None
+    # What GitHub answered with (None: the answer was down or scripted).
+    status: int | None = None
 
 
 @dataclass
@@ -135,6 +155,9 @@ class FakeGitHub:
     public_key: bytes
     # "owner/name" -> its state.
     repos: dict[str, FakeRepo] = field(default_factory=dict)
+    # What happens on GitHub just before it answers with a pull request's files.
+    before_files: deque[Callable[[], None]] = field(default_factory=deque)
+    _ids: int = 0
     # How long an installation token lives.
     token_lifetime: timedelta = timedelta(hours=1)
     # token -> expiry.
@@ -143,6 +166,8 @@ class FakeGitHub:
     jwt_claims: list[dict[str, Any]] = field(default_factory=list)
     requests: list[Recorded] = field(default_factory=list)
     down: bool = False
+    # Repositories the App is not installed on: "owner/name".
+    hidden: set[str] = field(default_factory=set)
     # Raw answers for the next repository requests, in order: (status, JSON
     # body, headers). Token exchanges go through, so a test need not count them.
     scripted: deque[tuple[int, Any, dict[str, str]]] = field(default_factory=deque)
@@ -157,6 +182,7 @@ class FakeGitHub:
                     self._access_token,
                     methods=["POST"],
                 ),
+                Route("/installation/repositories", self._repositories, methods=["GET"]),
                 Route("/repos/{owner}/{repo}/pulls", self._pulls, methods=["GET", "POST"]),
                 Route("/repos/{owner}/{repo}/pulls/{number:int}", self._pull, methods=["GET"]),
                 Route(
@@ -198,7 +224,13 @@ class FakeGitHub:
     # --- test setup -----------------------------------------------------------------
 
     def repo(self, slug: str) -> FakeRepo:
-        return self.repos.setdefault(slug, FakeRepo())
+        if slug not in self.repos:
+            self._ids += 1
+            self.repos[slug] = FakeRepo(id=self._ids)
+        return self.repos[slug]
+
+    def rename(self, old: str, new: str) -> None:
+        self.repos[new] = self.repos.pop(old)
 
     def add_pull(
         self, slug: str, *, head: str, base: str = "main", title: str = "work", **kw: Any
@@ -289,7 +321,9 @@ class FakeGitHub:
         )
 
     def _repo_or_none(self, request: Request) -> FakeRepo | None:
-        return self.repos.get(f"{request.path_params['owner']}/{request.path_params['repo']}")
+        # Like GitHub, whatever the case of the name.
+        slug = f"{request.path_params['owner']}/{request.path_params['repo']}".lower()
+        return next((repo for name, repo in self.repos.items() if name.lower() == slug), None)
 
     async def _guard(self, request: Request) -> tuple[Response | None, FakeRepo | None]:
         if (answer := await self._record(request)) is not None:
@@ -297,22 +331,52 @@ class FakeGitHub:
         if not self._authorised(request):
             return JSONResponse({"message": "Bad credentials"}, status_code=401), None
         repo = self._repo_or_none(request)
-        if repo is None:
+        slug = f"{request.path_params['owner']}/{request.path_params['repo']}"
+        if repo is None or slug in self.hidden:
             return JSONResponse({"message": "Not Found"}, status_code=404), None
         return None, repo
+
+    async def _repositories(self, request: Request) -> Response:
+        if (answer := await self._record(request)) is not None:
+            return answer
+        if not self._authorised(request):
+            return JSONResponse({"message": "Bad credentials"}, status_code=401)
+        names = sorted(set(self.repos) - self.hidden)
+        chunk = [{"id": self.repos[name].id, "full_name": name} for name in _page(names, request)]
+        return self._tagged(request, {"total_count": len(names), "repositories": chunk})
+
+    def _tagged(self, request: Request, body: Any) -> Response:
+        """``body`` with its ETag, or a 304 when the request names that one."""
+        etag = f'W/"{hashlib.sha256(json.dumps(body).encode()).hexdigest()}"'
+        same = request.headers.get("if-none-match") == etag
+        self.requests[-1].status = 304 if same else 200
+        if same:
+            return Response(status_code=304, headers={"etag": etag})
+        return JSONResponse(body, headers={"etag": etag})
 
     def _pull_json(self, request: Request, pull: FakePull) -> dict[str, Any]:
         owner, name = request.path_params["owner"], request.path_params["repo"]
         state = "closed" if pull.merged else pull.state
+        here = next(r for n, r in self.repos.items() if n.lower() == f"{owner}/{name}".lower())
+        repo = {"id": here.id, "full_name": f"{owner}/{name}"}
         return {
             "number": pull.number,
             "html_url": f"{HTML_HOST}/{owner}/{name}/pull/{pull.number}",
             "state": state,
             "title": pull.title,
             "body": pull.body,
-            "merged_at": "2026-01-01T00:00:00Z" if pull.merged else None,
-            "head": {"ref": pull.head, "sha": pull.head_sha, "label": f"{owner}:{pull.head}"},
-            "base": {"ref": pull.base, "sha": "0" * 40},
+            "user": None if pull.author is None else {"login": pull.author},
+            "draft": pull.draft,
+            "created_at": pull.created_at,
+            "updated_at": pull.updated_at,
+            "closed_at": None if state == "open" else pull.merged_at,
+            "merged_at": pull.merged_at if pull.merged else None,
+            "head": {
+                "ref": pull.head,
+                "sha": pull.head_sha,
+                "repo": {"id": 10_000 + here.id, "full_name": pull.fork} if pull.fork else repo,
+            },
+            "base": {"ref": pull.base, "sha": "0" * 40, "repo": repo},
         }
 
     async def _pulls(self, request: Request) -> Response:
@@ -324,13 +388,12 @@ class FakeGitHub:
         owner = request.path_params["owner"]
         head = request.query_params.get("head")
         state = request.query_params.get("state", "open")
-        per_page = int(request.query_params.get("per_page", "30"))
         pulls = sorted(repo.pulls, key=lambda p: p.number, reverse=True)
         if head is not None:
-            pulls = [p for p in pulls if f"{owner}:{p.head}" == head]
+            pulls = [p for p in pulls if f"{(p.fork or owner).split('/')[0]}:{p.head}" == head]
         if state != "all":
             pulls = [p for p in pulls if ("closed" if p.merged else p.state) == state]
-        return JSONResponse([self._pull_json(request, p) for p in pulls[:per_page]])
+        return self._tagged(request, [self._pull_json(request, p) for p in _page(pulls, request)])
 
     async def _open(self, request: Request, repo: FakeRepo) -> Response:
         body = self.requests[-1].body or {}
@@ -363,11 +426,10 @@ class FakeGitHub:
         answer, repo = await self._guard(request)
         if repo is None:
             return answer or Response(status_code=500)
+        if self.before_files:
+            self.before_files.popleft()()
         files = repo.files.get(request.path_params["number"], [])
-        per_page = min(int(request.query_params.get("per_page", "30")), 100)
-        page = int(request.query_params.get("page", "1"))
-        chunk = files[(page - 1) * per_page : page * per_page]
-        return JSONResponse([_file_json(f) for f in chunk])
+        return JSONResponse([_file_json(f) for f in _page(files, request)])
 
     async def _commits(self, request: Request) -> Response:
         answer, repo = await self._guard(request)
@@ -430,7 +492,7 @@ class FakeGitHub:
                 {"message": "Head branch was modified. Review and try the merge again."},
                 status_code=409,
             )
-        pull.merged = True
+        pull.merged, pull.merged_at, pull.updated_at = True, MERGED_AT, MERGED_AT
         return JSONResponse({"sha": "f" * 40, "merged": True, "message": "Merged"})
 
     async def _branch(self, request: Request) -> Response:
@@ -471,6 +533,12 @@ class FakeGitHub:
         if archive is None:
             return Response(status_code=404)
         return Response(archive, media_type="application/x-gzip")
+
+
+def _page[T](items: list[T], request: Request) -> list[T]:
+    per_page = min(int(request.query_params.get("per_page", "30")), 100)
+    page = int(request.query_params.get("page", "1"))
+    return items[(page - 1) * per_page : page * per_page]
 
 
 def _file_json(f: FakeFile) -> dict[str, Any]:

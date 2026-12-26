@@ -416,8 +416,9 @@ Machines are added and listed on the **Machines** page.
 
 The panel also has **Projects** (repositories are mapped to projects by git remote; only sessions
 of a mapped repository are kept, see [Quick start](#quick-start); each project has the tabs
-Overview, Ledger, Current, Review, Digest, KB and Knowledge), a task page and a code-review page
-for a task's pull request ([`docs/github.md`](docs/github.md)), **Audit** (the append-only audit
+Overview, Ledger, Current, Review, Digest, KB and Knowledge), a task page, **Pull requests** (every
+open pull request the GitHub App can see, with or without a task or a project, and a page to review,
+approve and merge each; [`docs/github.md`](docs/github.md)), **Audit** (the append-only audit
 log with outcome and actor filters, and, with Phoenix configured, a tab of the LLM calls the
 model proxy traced) and **Settings** (Integrations: the knowledge base, the AI endpoint and LLM
 tracing; Actions: the policies above).
@@ -425,8 +426,8 @@ tracing; Actions: the policies above).
 ### On a phone
 
 Up to 860 px wide the sidebar gives way to a short top bar and a **tab bar** at the bottom of the
-screen: Sessions, Tasks, Chat and Review (with their counts), and **More** for Machines, Projects,
-Audit and Settings (a sheet that says what is in each, with the system status and Log out). The bar
+screen: Sessions, Tasks, Chat and Review (with their counts), and **More** for Pull requests,
+Machines, Projects, Audit and Settings (a sheet that says what is in each, with the system status and Log out). The bar
 slides away while you scroll down and returns on the first scroll up, and it stays put near the top
 and at the end of a page. Tables turn into short cards, so nothing scrolls
 sideways, and Sessions shows a filter (*Needs you*, *Working*, *All*) over cards that carry the
@@ -1020,7 +1021,7 @@ you configure it, and each has its own design and safety notes:
 | Knowledge-base link | `BEACON_KB_URL` (and `BEACON_KB_WRITE_URL` to write) | [`docs/kb.md`](docs/kb.md) |
 | AI chat and history search | `BEACON_AI_BASE_URL`, `BEACON_AI_MODEL` | [`docs/ai.md`](docs/ai.md) |
 | Machine agent | `BEACON_AGENT_ENABLED`, plus a switch per machine and the agent's own config | [`docs/agent.md`](docs/agent.md) |
-| Task pull requests and review | `BEACON_GITHUB_ENABLED` with a GitHub App; `BEACON_REVIEW_AI_BASE_URL` for the review model | [`docs/github.md`](docs/github.md) |
+| Pull requests and their review | `BEACON_GITHUB_ENABLED` with a GitHub App; `BEACON_REVIEW_AI_BASE_URL` for the review model | [`docs/github.md`](docs/github.md) |
 | Task execution specs (a model's plan per task, from the ledger, the KB and the repository) | `BEACON_AI_BASE_URL`; `BEACON_AI_TIER_MODELS` for the suggested model per tier; `BEACON_GITHUB_ENABLED` for code | [`docs/specs.md`](docs/specs.md) |
 | LLM traces (Audit → LLM calls) | `BEACON_PHOENIX_URL`; Phoenix itself is the compose profile `tracing` | [`docs/observability.md`](docs/observability.md) |
 

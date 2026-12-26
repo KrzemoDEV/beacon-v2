@@ -5,7 +5,9 @@ import type { SessionStats } from "../../api/sessions";
 import { chatKey } from "../../chat";
 import { kbKey } from "../../kb";
 import { ledgerHealthKey, ledgerKey } from "../../ledger";
+import { pullListKey, pullPagesKey } from "../../pulls";
 import { machinesKey, projectSessionsRootKey } from "../../queries";
+import { reviewKey } from "../../reviews";
 import { sessionMessagesKey } from "../../sessionMessages";
 import { archivedSessionsKey, sessionKey, writeSessionStats, writeSessionUpdate } from "../../sessionQueries";
 import { retryDelayMs } from "./autoRetry";
@@ -82,7 +84,19 @@ export function usePanelStream(
       });
       // A task changed (from the panel, a session's report or the worker's lease sweep). The frame
       // names only the task, so re-read the board, the counts and any open task: every ["tasks", ...].
-      source.addEventListener("task", invalidate(tasksKey));
+      // The review page shows its task's state too (it can be merged while the task is in review).
+      source.addEventListener("task", () => {
+        void queryClient.invalidateQueries({ queryKey: tasksKey });
+        void queryClient.invalidateQueries({ queryKey: pullPagesKey });
+      });
+      // Pull requests changed (the sync, a review, a model run). The frame names them, or `null` when
+      // there are too many: re-read the list, and only the pages it concerns (each read asks GitHub).
+      source.addEventListener("pull", (event) => {
+        const { pull_ids } = dataOf(event) as { pull_ids: string[] | null };
+        void queryClient.invalidateQueries({ queryKey: pullListKey });
+        if (pull_ids === null) void queryClient.invalidateQueries({ queryKey: pullPagesKey });
+        else for (const id of pull_ids) void queryClient.invalidateQueries({ queryKey: reviewKey(id) });
+      });
       // A ledger changed. The frame carries ids only (entries are untrusted
       // text), so re-read every ledger query: lists, review queue, health.
       source.addEventListener("ledger", invalidate(ledgerKey));

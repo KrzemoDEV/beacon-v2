@@ -1,11 +1,12 @@
-"""The review page's API: a task's pull request, its line-comment drafts, the
-submitted review, and questions to the session that did the work. GitHub is
+"""The review page's API: a pull request with or without a task, its
+line-comment drafts, the submitted review, the merge, and questions to the
+session that did the work. GitHub is
 the fake GitHub API, never the real one."""
 
 import asyncio
 import contextlib
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,24 +18,27 @@ from beacon.auth.principals import OWNER
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.domain.reviews import CommentSide, ReviewEvent, work_branch
-from beacon.errors import Conflict, NotFound
+from beacon.errors import Conflict
 from beacon.github.client import GitHubClient, SubmittedReview
 from beacon.reviews import drafts, submit
-from beacon.reviews import jobs as review_jobs
 from beacon.reviews.drafts import DraftIn
 from beacon.reviews.submit import PENDING_STALE_AFTER, STALE_PENDING_ERROR, SubmitIn
 from tests.board_helpers import fetch, race_a_delete
-from tests.conftest import enroll_machine
-from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, make_key_pair
+from tests.conftest import enroll_machine, live_stream
+from tests.fakes.github_server import MERGED_AT, FakeFile, FakeGitHub, FakePull, make_key_pair
 from tests.review_helpers import (
     HEAD,
+    PULL,
     REVIEW_MODEL,
+    REVIEW_URL,
     SLUG,
     TASK,
     add_assignment,
+    add_pull,
     add_task,
     audit_actions,
     draft,
+    get_pull,
     get_task,
     github_on,
     open_pull,
@@ -42,8 +46,11 @@ from tests.review_helpers import (
     review_ai_on,
 )
 
-URL = f"/api/tasks/{TASK}/review"
+URL = REVIEW_URL
 NEW_HEAD = "b" * 40
+# What the page showed: a verdict and a merge name it.
+SHOWN = {"head_sha": HEAD, "base_branch": "main"}
+SHOWN_NEW = {**SHOWN, "head_sha": NEW_HEAD}
 
 
 @pytest.fixture
@@ -83,9 +90,11 @@ def pull_json(pull: FakePull) -> dict[str, Any]:
         "state": "open",
         "title": pull.title,
         "body": "",
+        "created_at": pull.created_at,
+        "updated_at": pull.updated_at,
         "merged_at": None,
-        "head": {"ref": pull.head, "sha": pull.head_sha},
-        "base": {"ref": pull.base, "sha": "0" * 40},
+        "head": {"ref": pull.head, "sha": pull.head_sha, "repo": {"id": 1, "full_name": SLUG}},
+        "base": {"ref": pull.base, "sha": "0" * 40, "repo": {"id": 1, "full_name": SLUG}},
     }
 
 
@@ -115,17 +124,23 @@ def test_the_review_shows_the_files_and_their_commentable_lines(
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["task_id"] == TASK
-    assert (body["repo"], body["base_branch"], body["work_branch"]) == (
-        "github.com/acme/widgets",
-        "main",
-        work_branch(TASK),
-    )
     assert body["pr"] == {
+        "pull_id": PULL,
+        "task_id": TASK,
+        "repo": "github.com/acme/widgets",
         "number": pull.number,
+        "project_id": None,
+        "title": "work",
+        "author": "octocat",
         "url": f"https://github.com/{SLUG}/pull/{pull.number}",
         "state": "open",
+        "draft": False,
+        "from_fork": False,
+        "base_branch": "main",
+        "head_branch": work_branch(TASK),
         "head_sha": HEAD,
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
         "merged_at": None,
     }
     app_py, logo = body["files"]
@@ -138,14 +153,18 @@ def test_the_review_shows_the_files_and_their_commentable_lines(
     assert body["consult_session_id"] is None
 
 
-def test_viewing_refreshes_the_tasks_head_commit(
+def test_viewing_stores_what_github_says_now(
     client: TestClient, gh: Settings, pull: FakePull
 ) -> None:
     pull.head_sha = NEW_HEAD
+    pull.title = "Renamed"
 
     assert client.get(URL).json()["pr"]["head_sha"] == NEW_HEAD
 
-    assert get_task(gh).pr_head_sha == NEW_HEAD
+    stored = get_pull(gh)
+    assert (stored.head_sha, stored.title) == (NEW_HEAD, "Renamed")
+    # The task shows its pull request's head, from the same row.
+    assert client.get(f"/api/tasks/{TASK}").json()["pr_head_sha"] == NEW_HEAD
 
 
 def test_with_github_off_the_review_is_409(
@@ -162,30 +181,10 @@ def test_with_github_off_the_review_is_409(
     assert fake.api_requests() == []
 
 
-def test_without_a_pull_request_the_review_is_409(gh: Settings, fake: FakeGitHub) -> None:
-    add_task(gh, pr_number=None)
-
-    with panel(gh, fake) as client:
-        response = client.get(URL)
-
-    assert response.status_code == 409
-    assert response.json()["code"] == "no_pull_request"
-    assert "no pull request yet" in response.json()["detail"]
-
-
-def test_a_task_without_a_branch_has_no_review_page(gh: Settings, fake: FakeGitHub) -> None:
-    add_task(gh)
-    fetch(gh, "UPDATE tasks SET repo = NULL, base_branch = NULL, work_branch = NULL RETURNING 1")
-
-    with panel(gh, fake) as client:
-        response = client.get(URL)
-
-    assert response.status_code == 409
-    assert response.json()["code"] == "no_branch"
-
-
-def test_an_unknown_task_is_404(client: TestClient) -> None:
-    assert client.get("/api/tasks/nope/review").status_code == 404
+def test_an_unknown_pull_request_is_404(client: TestClient) -> None:
+    assert client.get("/api/pulls/nope/review").status_code == 404
+    # The review is the pull request's, not the task's.
+    assert client.get(f"/api/tasks/{TASK}/review").status_code == 404
 
 
 def test_github_failing_is_502_with_its_message(client: TestClient, fake: FakeGitHub) -> None:
@@ -265,6 +264,15 @@ def test_a_draft_can_be_edited_and_discarded(client: TestClient, gh: Settings) -
     assert [row.state for row in comment_rows(gh)] == ["discarded"]
 
 
+def test_open_panels_are_told_which_pull_request_changed(client: TestClient) -> None:
+    with live_stream(client) as next_message:
+        draft(client)
+
+        frames = [next_message()]
+        while frames[-1] != {"type": "pull", "pull_ids": [PULL]}:
+            frames.append(next_message())
+
+
 def test_a_discarded_comment_cannot_be_edited(client: TestClient) -> None:
     created = draft(client)
     comment_url = f"{URL}/comments/{created['comment_id']}"
@@ -320,11 +328,11 @@ def test_a_file_without_a_patch_says_why(
 def add_run(settings: Settings, run_id: str, status: str, *, progress_ago: timedelta) -> None:
     fetch(
         settings,
-        "INSERT INTO review_runs (run_id, task_id, pr_number, commit_sha, model, status, "
-        "created_at, started_at) VALUES (:id, :task, 1, :sha, 'm', :status, "
+        "INSERT INTO review_runs (run_id, pull_id, commit_sha, model, status, "
+        "created_at, started_at) VALUES (:id, :pull, :sha, 'm', :status, "
         "now() - CAST(:ago AS interval), now() - CAST(:ago AS interval)) RETURNING 1",
         id=run_id,
-        task=TASK,
+        pull=PULL,
         sha=HEAD,
         status=status,
         ago=progress_ago,
@@ -336,7 +344,10 @@ def test_the_activity_is_read_without_a_call_to_github(
 ) -> None:
     current = draft(client, 11, body="Stays current.")
     add_run(gh, "r1", "running", progress_ago=timedelta(minutes=1))
-    client.post(f"{URL}/submit", json={"event": "COMMENT", "body": "Sent."})
+    client.post(
+        f"{URL}/submit",
+        json={**SHOWN, "event": "COMMENT", "body": "Sent."},
+    )
     made_before = len(fake.requests)
 
     response = client.get(f"{URL}/activity")
@@ -359,7 +370,7 @@ def test_the_activity_marks_a_draft_outdated_against_the_stored_head(
     assert client.get(f"{URL}/activity").json()["comments"][0]["outdated"] is False
 
     # The poll (or a page view) stores the new head; the activity needs no GitHub for it.
-    fetch(gh, "UPDATE tasks SET pr_head_sha = :sha RETURNING 1", sha=NEW_HEAD)
+    fetch(gh, "UPDATE pull_requests SET head_sha = :sha RETURNING 1", sha=NEW_HEAD)
     made_before = len(fake.requests)
     (comment,) = client.get(f"{URL}/activity").json()["comments"]
 
@@ -367,21 +378,8 @@ def test_the_activity_marks_a_draft_outdated_against_the_stored_head(
     assert len(fake.requests) == made_before
 
 
-def test_the_activity_of_a_task_without_a_pull_request_is_empty(
-    gh: Settings, fake: FakeGitHub
-) -> None:
-    add_task(gh, pr_number=None)
-
-    with panel(gh, fake) as client:
-        response = client.get(f"{URL}/activity")
-
-    assert response.status_code == 200
-    assert response.json() == {"comments": [], "reviews": [], "runs": []}
-    assert fake.requests == []
-
-
-def test_the_activity_of_an_unknown_task_is_404(client: TestClient) -> None:
-    assert client.get("/api/tasks/nope/review/activity").status_code == 404
+def test_the_activity_of_an_unknown_pull_request_is_404(client: TestClient) -> None:
+    assert client.get("/api/pulls/nope/review/activity").status_code == 404
 
 
 # --- can a model review be started? ----------------------------------------------------
@@ -454,7 +452,7 @@ def test_a_merged_pull_request_takes_no_model_run_and_says_so_before_the_click(
     modelled: TestClient, gh: Settings, pull: FakePull
 ) -> None:
     pull.merged = True
-    page = model_review(modelled)  # the view also stores the merge on the task
+    page = model_review(modelled)  # the view also stores the merge
 
     response = modelled.post(f"{URL}/model-run")
 
@@ -471,7 +469,7 @@ def test_a_merged_pull_request_takes_no_submit_and_nothing_is_sent(
     created = draft(client)
     pull.merged = True
 
-    response = client.post(f"{URL}/submit", json={"event": "APPROVE"})
+    response = client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
 
     assert (response.status_code, response.json()["code"]) == (409, "pull_request_merged")
     assert fake.repo(SLUG).reviews == []
@@ -484,9 +482,44 @@ def test_a_closed_unmerged_pull_request_can_still_be_reviewed(
 ) -> None:
     pull.state = "closed"
 
-    response = client.post(f"{URL}/submit", json={"event": "APPROVE"})
+    response = client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
 
     assert response.status_code == 200, response.text
+
+
+def test_a_push_while_the_page_is_read_shows_the_new_commit_with_its_files(
+    client: TestClient, fake: FakeGitHub, pull: FakePull
+) -> None:
+    def push() -> None:
+        pull.head_sha = NEW_HEAD
+        fake.repo(SLUG).files[pull.number] = [FakeFile("new.py")]
+
+    fake.before_files.append(push)
+
+    body = client.get(URL).json()
+
+    assert body["pr"]["head_sha"] == NEW_HEAD
+    assert [f["path"] for f in body["files"]] == ["new.py"]
+
+
+def test_a_pull_request_that_keeps_moving_is_not_shown(
+    client: TestClient, fake: FakeGitHub, pull: FakePull
+) -> None:
+    """Files of one commit under the name of another would be approved unread."""
+
+    def push() -> None:
+        pull.head_sha = NEW_HEAD
+
+    def retarget() -> None:
+        pull.base = "release"
+
+    fake.before_files.extend([push, retarget])
+
+    response = client.get(URL)
+
+    assert response.status_code == 502
+    assert "changed while" in response.json()["detail"]
+    assert client.get(URL).json()["pr"]["base_branch"] == "release"
 
 
 # --- submitting ----------------------------------------------------------------------
@@ -501,7 +534,13 @@ def test_submit_posts_the_current_heads_drafts_as_one_review(
     second = draft(client, 11, "LEFT", body="Keep the old print?")
 
     response = client.post(
-        f"{URL}/submit", json={"event": "REQUEST_CHANGES", "body": "Two things, @team."}
+        f"{URL}/submit",
+        json={
+            "base_branch": "main",
+            "head_sha": NEW_HEAD,
+            "event": "REQUEST_CHANGES",
+            "body": "Two things, @team.",
+        },
     )
 
     assert response.status_code == 200, response.text
@@ -535,7 +574,7 @@ def test_submit_posts_the_current_heads_drafts_as_one_review(
 
 def test_a_submitted_comment_cannot_be_edited(client: TestClient) -> None:
     created = draft(client)
-    client.post(f"{URL}/submit", json={"event": "COMMENT"})
+    client.post(f"{URL}/submit", json={**SHOWN, "event": "COMMENT"})
 
     response = client.patch(f"{URL}/comments/{created['comment_id']}", json={"body": "later"})
 
@@ -553,17 +592,44 @@ def test_mentions_in_a_model_draft_are_made_inert(
         id=created["comment_id"],
     )
 
-    assert client.post(f"{URL}/submit", json={"event": "COMMENT"}).status_code == 200
+    assert client.post(f"{URL}/submit", json={**SHOWN, "event": "COMMENT"}).status_code == 200
 
     (sent,) = fake.repo(SLUG).reviews[0]["comments"]
     assert sent["body"] == "Ask @\u200dalice about #\u200d12."
+
+
+def test_a_push_after_the_page_was_read_stops_the_submit(
+    client: TestClient, gh: Settings, fake: FakeGitHub, pull: FakePull
+) -> None:
+    """The verdict is about the code the operator saw, not what replaced it."""
+    created = draft(client)
+    shown = client.get(URL).json()["pr"]["head_sha"]
+    pull.head_sha = NEW_HEAD
+
+    response = client.post(f"{URL}/submit", json={**SHOWN, "head_sha": shown, "event": "APPROVE"})
+
+    assert (response.status_code, response.json()["code"]) == (409, "head_moved")
+    assert fake.repo(SLUG).reviews == []
+    assert review_rows(gh) == []
+    assert [(c.comment_id, c.state) for c in comment_rows(gh)] == [(created["comment_id"], "draft")]
+    # Read again, it can be approved.
+    shown = client.get(URL).json()["pr"]["head_sha"]
+    response = client.post(f"{URL}/submit", json={**SHOWN, "head_sha": shown, "event": "APPROVE"})
+    assert response.status_code == 200, response.text
+    assert fake.repo(SLUG).reviews[0]["commit_id"] == NEW_HEAD
+
+
+def test_a_verdict_must_name_the_commit_it_is_about(client: TestClient, fake: FakeGitHub) -> None:
+    assert client.post(f"{URL}/submit", json={"event": "APPROVE"}).status_code == 422
+    assert client.post(f"{URL}/merge").status_code == 422
+    assert fake.repo(SLUG).reviews == []
 
 
 @pytest.mark.parametrize("event", ["COMMENT", "REQUEST_CHANGES"])
 def test_an_empty_review_that_github_needs_text_for_is_422(
     client: TestClient, gh: Settings, fake: FakeGitHub, event: str
 ) -> None:
-    response = client.post(f"{URL}/submit", json={"event": event})
+    response = client.post(f"{URL}/submit", json={**SHOWN, "event": event})
 
     assert response.status_code == 422
     assert fake.repo(SLUG).reviews == []
@@ -571,7 +637,7 @@ def test_an_empty_review_that_github_needs_text_for_is_422(
 
 
 def test_an_approval_needs_no_text(client: TestClient, fake: FakeGitHub) -> None:
-    response = client.post(f"{URL}/submit", json={"event": "APPROVE"})
+    response = client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
 
     assert response.status_code == 200, response.text
     assert fake.repo(SLUG).reviews[0]["event"] == "APPROVE"
@@ -589,7 +655,10 @@ def test_a_refused_review_is_stored_as_failed_and_the_drafts_stay(
         ]
     )
 
-    response = client.post(f"{URL}/submit", json={"event": "COMMENT", "body": "See inline."})
+    response = client.post(
+        f"{URL}/submit",
+        json={**SHOWN, "event": "COMMENT", "body": "See inline."},
+    )
 
     assert response.status_code == 502
     assert "line could not be resolved" in response.json()["detail"]
@@ -607,10 +676,10 @@ def add_pending(settings: Settings, *, ago: timedelta) -> None:
     """A review some other submit is sending (or was, when it died)."""
     fetch(
         settings,
-        "INSERT INTO code_reviews (review_id, task_id, pr_number, commit_sha, event, state, "
-        "actor_kind, actor_id, created_at) VALUES ('r-other', :task, 1, :sha, 'COMMENT', "
+        "INSERT INTO code_reviews (review_id, pull_id, commit_sha, event, state, "
+        "actor_kind, actor_id, created_at) VALUES ('r-other', :pull, :sha, 'COMMENT', "
         "'pending', 'human', 'owner', now() - CAST(:ago AS interval)) RETURNING 1",
-        task=TASK,
+        pull=PULL,
         sha=HEAD,
         ago=ago,
     )
@@ -622,7 +691,7 @@ def test_a_submit_while_another_is_in_flight_is_409_and_sends_nothing(
     created = draft(client)
     add_pending(gh, ago=timedelta(seconds=5))
 
-    response = client.post(f"{URL}/submit", json={"event": "COMMENT"})
+    response = client.post(f"{URL}/submit", json={**SHOWN, "event": "COMMENT"})
 
     assert response.status_code == 409
     assert response.json()["code"] == "submit_in_flight"
@@ -640,7 +709,7 @@ def test_a_pending_review_of_a_dead_submit_does_not_block_the_next(
     draft(client)
     add_pending(gh, ago=PENDING_STALE_AFTER + timedelta(minutes=1))
 
-    response = client.post(f"{URL}/submit", json={"event": "COMMENT"})
+    response = client.post(f"{URL}/submit", json={**SHOWN, "event": "COMMENT"})
 
     assert response.status_code == 200, response.text
     assert len(fake.repo(SLUG).reviews) == 1
@@ -657,7 +726,7 @@ def test_two_submits_at_once_post_one_review(
     draft(client)
     github = GitHubClient(gh, transport=fake.transport())
     send = github.submit_review
-    request = SubmitIn(event=ReviewEvent.COMMENT)
+    request = SubmitIn(event=ReviewEvent.COMMENT, head_sha=HEAD, base_branch="main")
 
     async def race() -> list[str]:
         refused = asyncio.Event()
@@ -677,7 +746,7 @@ def test_two_submits_at_once_post_one_review(
         async def one() -> str:
             async with sessions() as db:
                 try:
-                    review = await submit.submit(db, OWNER, github, TASK, request, settings=gh)
+                    review = await submit.submit(db, OWNER, github, PULL, request, settings=gh)
                 except Conflict:
                     refused.set()
                     return "refused"
@@ -697,7 +766,7 @@ def test_two_submits_at_once_post_one_review(
     assert [row.state for row in review_rows(gh)] == ["submitted"]
 
 
-def test_a_draft_added_while_its_task_is_deleted_is_a_404_not_a_500(
+def test_a_draft_added_while_the_task_is_deleted_stays_on_the_pull_request(
     client: TestClient, gh: Settings, fake: FakeGitHub
 ) -> None:
     github = GitHubClient(gh, transport=fake.transport())
@@ -705,28 +774,16 @@ def test_a_draft_added_while_its_task_is_deleted_is_a_404_not_a_500(
 
     async def add(db: AsyncSession) -> None:
         try:
-            await drafts.add_draft(db, OWNER, github, TASK, body, settings=gh)
+            await drafts.add_draft(db, OWNER, github, PULL, body, settings=gh)
         finally:
             await github.close()
 
     raised = race_a_delete(gh, TASK, add)
 
-    assert isinstance(raised, NotFound), raised
-    assert comment_rows(gh) == []
-
-
-def test_a_model_review_started_while_its_task_is_deleted_is_a_404_not_a_500(
-    client: TestClient, gh: Settings
-) -> None:
-    on = review_ai_on(gh)
-
-    async def start(db: AsyncSession) -> None:
-        await review_jobs.start_run(db, OWNER, TASK, settings=on)
-
-    raised = race_a_delete(on, TASK, start)
-
-    assert isinstance(raised, NotFound), raised
-    assert fetch(gh, "SELECT 1 FROM review_runs") == []
+    assert raised is None, raised
+    page = client.get(URL).json()
+    assert page["pr"]["task_id"] is None
+    assert [c["body"] for c in page["comments"]] == ["Why?"]
 
 
 # --- consulting the session -------------------------------------------------------------
@@ -814,17 +871,6 @@ def test_a_question_without_a_session_is_409(client: TestClient, gh: Settings) -
     assert fetch(gh, "SELECT count(*) FROM directives")[0][0] == 0
 
 
-def test_a_question_about_a_task_without_a_branch_is_no_branch(
-    client: TestClient, gh: Settings
-) -> None:
-    fetch(gh, "UPDATE tasks SET repo = NULL, base_branch = NULL, work_branch = NULL RETURNING 1")
-
-    response = client.post(f"{URL}/consult", json={"path": "src/app.py", "question": "Why?"})
-
-    assert response.status_code == 409
-    assert response.json()["code"] == "no_branch"
-
-
 # --- who may do it, and the record -------------------------------------------------------
 
 
@@ -839,7 +885,7 @@ def test_every_route_needs_the_panel_login(client: TestClient) -> None:
         ("POST", f"{URL}/comments", new_draft),
         ("PATCH", comment_url, {"body": "x"}),
         ("DELETE", comment_url, None),
-        ("POST", f"{URL}/submit", {"event": "APPROVE"}),
+        ("POST", f"{URL}/submit", {**SHOWN, "event": "APPROVE"}),
         ("POST", f"{URL}/consult", {"path": "src/app.py", "question": "x"}),
         ("POST", f"{URL}/model-run", None),
         ("GET", f"{URL}/activity", None),
@@ -858,7 +904,9 @@ def test_a_cross_origin_submit_is_refused_and_sends_nothing(
     draft(client)
 
     response = client.post(
-        f"{URL}/submit", json={"event": "COMMENT"}, headers={"Origin": "http://evil.example"}
+        f"{URL}/submit",
+        json={**SHOWN, "event": "COMMENT"},
+        headers={"Origin": "http://evil.example"},
     )
 
     assert response.status_code == 403
@@ -871,7 +919,7 @@ def test_every_write_is_audited(client: TestClient, gh: Settings) -> None:
     client.patch(f"{URL}/comments/{created['comment_id']}", json={"body": "Better."})
     second = draft(client, 12)
     client.delete(f"{URL}/comments/{second['comment_id']}")
-    client.post(f"{URL}/submit", json={"event": "COMMENT"})
+    client.post(f"{URL}/submit", json={**SHOWN, "event": "COMMENT"})
     client.post(f"{URL}/consult", json={"path": "src/app.py", "question": "Why?"})
 
     review_actions = [a for a in audit_actions(gh) if a.startswith("review.")]
@@ -893,17 +941,17 @@ def test_an_approved_pull_request_is_merged_and_the_task_is_done(
     client: TestClient, gh: Settings, fake: FakeGitHub, pull: FakePull
 ) -> None:
     assert client.get(URL).json()["merge"]["available"] is False
-    assert client.post(f"{URL}/submit", json={"event": "APPROVE"}).status_code == 200
+    assert client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"}).status_code == 200
     assert client.get(URL).json()["merge"] == {"available": True, "reason": None}
 
-    response = client.post(f"{URL}/merge")
+    response = client.post(f"{URL}/merge", json=SHOWN)
 
     assert response.status_code == 204, response.text
     assert pull.merged is True
     merges = [r for r in fake.api_requests() if r.method == "PUT"]
     assert [r.body for r in merges] == [{"sha": HEAD}]
     task = get_task(gh)
-    assert (task.status, task.pr_state) == ("done", "merged")
+    assert (task.status, get_pull(gh).state) == ("done", "merged")
     assert "review.merge" in audit_actions(gh)
 
 
@@ -911,10 +959,13 @@ def test_an_approved_pull_request_is_merged_and_the_task_is_done(
 def test_a_pull_request_without_an_approval_is_not_merged(
     client: TestClient, gh: Settings, fake: FakeGitHub, pull: FakePull, event: str
 ) -> None:
-    client.post(f"{URL}/submit", json={"event": "APPROVE"})
-    client.post(f"{URL}/submit", json={"event": event, "body": "Wait."})
+    client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
+    client.post(
+        f"{URL}/submit",
+        json={**SHOWN, "event": event, "body": "Wait."},
+    )
 
-    response = client.post(f"{URL}/merge")
+    response = client.post(f"{URL}/merge", json=SHOWN)
 
     assert (response.status_code, response.json()["code"]) == (409, "not_mergeable")
     assert pull.merged is False
@@ -924,15 +975,100 @@ def test_a_pull_request_without_an_approval_is_not_merged(
 def test_an_approval_of_an_older_head_does_not_merge(
     client: TestClient, gh: Settings, pull: FakePull
 ) -> None:
-    client.post(f"{URL}/submit", json={"event": "APPROVE"})
+    client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
     pull.head_sha = NEW_HEAD
 
     page = client.get(URL).json()["merge"]
-    response = client.post(f"{URL}/merge")
+    response = client.post(f"{URL}/merge", json=SHOWN_NEW)
 
     assert page["available"] is False
     assert (response.status_code, response.json()["detail"]) == (409, page["reason"])
     assert pull.merged is False
+
+
+def test_a_push_after_the_page_was_read_stops_the_merge(
+    client: TestClient, gh: Settings, fake: FakeGitHub, pull: FakePull
+) -> None:
+    """Even one that was approved meanwhile, in another tab."""
+    pull.head_sha = NEW_HEAD
+    client.post(f"{URL}/submit", json={**SHOWN_NEW, "event": "APPROVE"})
+
+    response = client.post(f"{URL}/merge", json=SHOWN)
+
+    assert (response.status_code, response.json()["code"]) == (409, "head_moved")
+    assert pull.merged is False
+    assert get_task(gh).status == "review"
+
+
+def test_a_pull_request_sent_to_another_branch_after_the_page_was_read_takes_no_verdict(
+    client: TestClient, gh: Settings, fake: FakeGitHub, pull: FakePull
+) -> None:
+    """The head is the same and the diff is not: it is against another branch."""
+    shown = client.get(URL).json()["pr"]
+    pull.base = "release"
+
+    verdict = {k: shown[k] for k in ("head_sha", "base_branch")}
+    response = client.post(f"{URL}/submit", json={**verdict, "event": "APPROVE"})
+
+    assert (response.status_code, response.json()["code"]) == (409, "base_moved")
+    assert fake.repo(SLUG).reviews == []
+    assert review_rows(gh) == []
+
+
+def test_an_approval_for_one_base_branch_does_not_merge_into_another(
+    client: TestClient, gh: Settings, pull: FakePull
+) -> None:
+    client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
+    pull.base = "release"
+
+    old_page = client.post(f"{URL}/merge", json=SHOWN)
+    offered = client.get(URL).json()["merge"]
+    new_page = client.post(f"{URL}/merge", json={"base_branch": "release", "head_sha": HEAD})
+
+    assert (old_page.status_code, old_page.json()["code"]) == (409, "base_moved")
+    assert offered["available"] is False
+    assert "base branch" in offered["reason"]
+    assert (new_page.status_code, new_page.json()["detail"]) == (409, offered["reason"])
+    assert pull.merged is False
+
+
+def test_an_approval_from_before_base_branches_were_kept_does_not_merge(
+    client: TestClient, gh: Settings, pull: FakePull
+) -> None:
+    client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
+    fetch(gh, "UPDATE code_reviews SET base_branch = NULL RETURNING 1")
+
+    response = client.post(f"{URL}/merge", json=SHOWN)
+
+    assert (response.status_code, response.json()["code"]) == (409, "not_mergeable")
+    assert pull.merged is False
+
+
+def test_a_merge_keeps_githubs_clock(client: TestClient, gh: Settings) -> None:
+    client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
+
+    assert client.post(f"{URL}/merge", json=SHOWN).status_code == 204
+
+    row = get_pull(gh)
+    merged_at = datetime.fromisoformat(MERGED_AT)
+    assert (row.merged_at, row.closed_at, row.updated_at) == (merged_at, merged_at, merged_at)
+
+
+def test_a_merge_counts_when_github_does_not_answer_afterwards(
+    client: TestClient, gh: Settings, fake: FakeGitHub, pull: FakePull
+) -> None:
+    client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
+    fake.scripted.extend(
+        [
+            (200, pull_json(pull), {}),
+            (200, {"merged": True, "message": "Merged", "sha": "f" * 40}, {}),
+            (502, {}, {}),
+        ]
+    )
+
+    assert client.post(f"{URL}/merge", json=SHOWN).status_code == 204
+
+    assert (get_task(gh).status, get_pull(gh).state) == ("done", "merged")
 
 
 def test_viewing_a_merged_pull_request_moves_the_task_to_done(
@@ -944,3 +1080,106 @@ def test_viewing_a_merged_pull_request_moves_the_task_to_done(
 
     assert page["merge"]["available"] is False
     assert get_task(gh).status == "done"
+
+
+def test_a_draft_pull_request_is_not_merged(client: TestClient, pull: FakePull) -> None:
+    client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
+    pull.draft = True
+
+    response = client.post(f"{URL}/merge", json=SHOWN)
+
+    assert (response.status_code, response.json()["code"]) == (409, "not_mergeable")
+    assert response.json()["detail"] == client.get(URL).json()["merge"]["reason"]
+    assert pull.merged is False
+
+
+def test_an_approved_pull_request_waits_for_its_task_to_be_in_review(
+    client: TestClient, gh: Settings, pull: FakePull
+) -> None:
+    client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
+    fetch(gh, "UPDATE tasks SET status = 'in_progress' RETURNING 1")
+
+    response = client.post(f"{URL}/merge", json=SHOWN)
+
+    assert (response.status_code, response.json()["detail"]) == (409, "the task is not in review")
+    assert pull.merged is False
+
+
+def test_a_pull_request_of_an_unknown_repository_says_so(
+    gh: Settings, fake: FakeGitHub, client: TestClient
+) -> None:
+    add_pull(gh, "stray", repo="unknown/t9", number=5, state="closed", url="")
+    fake.requests.clear()
+
+    for method, path, body in (
+        ("GET", "", None),
+        ("POST", "/submit", {**SHOWN, "event": "APPROVE"}),
+        ("POST", "/merge", SHOWN),
+    ):
+        response = client.request(method, f"/api/pulls/stray/review{path}", json=body)
+        assert (response.status_code, response.json()["code"]) == (409, "repository_unknown")
+    assert fake.requests == []
+
+
+def test_a_name_github_gave_to_another_repository_is_not_reviewed(
+    client: TestClient, gh: Settings, fake: FakeGitHub
+) -> None:
+    fetch(
+        gh,
+        "INSERT INTO github_repos (repo, github_id, installed) "
+        "VALUES ('github.com/acme/widgets', 999, true) RETURNING 1",
+    )
+
+    response = client.post(f"{URL}/submit", json={**SHOWN, "event": "APPROVE"})
+
+    assert response.status_code == 502
+    assert "another repository" in response.json()["detail"]
+    assert fake.repo(SLUG).reviews == []
+
+
+# --- a pull request without a task ----------------------------------------------------------
+
+
+@pytest.fixture
+def by_hand(gh: Settings, fake: FakeGitHub) -> Iterator[TestClient]:
+    """The panel with a pull request somebody opened by hand, from a branch of
+    any name, in a repository without a project."""
+    pull = open_pull(fake)
+    pull.head = "fix/Greeting"
+    add_pull(gh, head_branch="fix/Greeting")
+    with panel(gh, fake) as client:
+        yield client
+
+
+def test_a_pull_request_without_a_task_is_read_commented_approved_and_merged(
+    by_hand: TestClient, gh: Settings, fake: FakeGitHub
+) -> None:
+    page = by_hand.get(URL).json()
+    assert (page["pr"]["task_id"], page["pr"]["head_branch"]) == (None, "fix/Greeting")
+    assert [f["path"] for f in page["files"]] == ["src/app.py", "logo.png"]
+
+    draft(by_hand, 12, body="Print once.")
+    assert by_hand.post(f"{URL}/merge", json=SHOWN).status_code == 409  # not approved yet
+    submitted = by_hand.post(
+        f"{URL}/submit",
+        json={**SHOWN, "event": "APPROVE", "body": "Good."},
+    )
+    assert submitted.status_code == 200, submitted.text
+    assert by_hand.get(URL).json()["merge"] == {"available": True, "reason": None}
+    merged = by_hand.post(f"{URL}/merge", json=SHOWN)
+
+    assert merged.status_code == 204, merged.text
+    (sent,) = fake.repo(SLUG).reviews
+    assert (sent["event"], [c["body"] for c in sent["comments"]]) == ("APPROVE", ["Print once."])
+    assert fake.repo(SLUG).pulls[0].merged is True
+    assert by_hand.get(URL).json()["pr"]["state"] == "merged"
+    assert get_pull(gh).merged_at is not None
+
+
+def test_a_pull_request_without_a_task_has_nobody_to_ask(by_hand: TestClient, gh: Settings) -> None:
+    assert by_hand.get(URL).json()["consult_session_id"] is None
+
+    response = by_hand.post(f"{URL}/consult", json={"question": "Why?"})
+
+    assert response.status_code == 409
+    assert fetch(gh, "SELECT count(*) FROM directives")[0][0] == 0

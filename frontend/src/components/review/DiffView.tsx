@@ -23,13 +23,13 @@ function keysOf(line: DiffLine): string[] {
  * under their line. `target` is a line to bring into view (`RIGHT:12`, from "Show in diff").
  */
 export function DiffView({
-  taskId,
+  pullId,
   page,
   file,
   phone,
   target,
 }: {
-  taskId: string;
+  pullId: string;
   page: ReviewPage;
   file: ReviewFile;
   phone: boolean;
@@ -156,7 +156,7 @@ export function DiffView({
                         {here.map((comment) => (
                           <ReviewComment
                             key={comment.comment_id}
-                            taskId={taskId}
+                            pullId={pullId}
                             comment={comment}
                             page={page}
                             phone={phone}
@@ -166,10 +166,10 @@ export function DiffView({
                         ))}
                         {writing && (
                           <CommentComposer
-                            taskId={taskId}
+                            pullId={pullId}
                             file={file}
                             target={place}
-                            sessionId={page.consult_session_id}
+                            page={page}
                             phone={phone}
                             onClose={close}
                           />

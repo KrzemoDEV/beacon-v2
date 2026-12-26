@@ -69,12 +69,12 @@ export function FileItem({
  * list in a sheet, with Previous and Next under it.
  */
 export function FilesTab({
-  taskId,
+  pullId,
   page,
   params,
   phone,
 }: {
-  taskId: string;
+  pullId: string;
   page: ReviewPage;
   params: ReviewParams;
   phone: boolean;
@@ -172,7 +172,7 @@ export function FilesTab({
           </p>
         </Card>
       )}
-      <FilePane taskId={taskId} page={page} file={file} params={params} phone={phone} pager={phone ? null : pager} />
+      <FilePane pullId={pullId} page={page} file={file} params={params} phone={phone} pager={phone ? null : pager} />
       {page.files_cut && (
         <p className="rc-quiet">The pull request has more files than are listed here; open it on GitHub for the rest.</p>
       )}
@@ -181,14 +181,14 @@ export function FilesTab({
 }
 
 function FilePane({
-  taskId,
+  pullId,
   page,
   file,
   params,
   phone,
   pager,
 }: {
-  taskId: string;
+  pullId: string;
   page: ReviewPage;
   file: ReviewFile;
   params: ReviewParams;
@@ -213,8 +213,7 @@ function FilePane({
           <Stat file={file} />
           <span className="rc-grow" />
           <AskAgent
-            taskId={taskId}
-            sessionId={page.consult_session_id}
+            page={page}
             target={{ path: file.path, line: null }}
           />
           {filesLink && (
@@ -234,14 +233,13 @@ function FilePane({
               ? "Tap a line to comment. Lines scroll sideways."
               : "Point at a line and press + to draft a comment. Comments sit under their lines; outdated drafts stay in the Comments tab."}
           </p>
-          <DiffView key={file.path} taskId={taskId} page={page} file={file} phone={phone} target={params.file === file.path ? params.line : null} />
+          <DiffView key={file.path} pullId={pullId} page={page} file={file} phone={phone} target={params.file === file.path ? params.line : null} />
         </>
       )}
-      {phone && (
+      {phone && page.pr.task_id !== null && (
         <div className="rc-pane-foot">
           <AskAgent
-            taskId={taskId}
-            sessionId={page.consult_session_id}
+            page={page}
             target={{ path: file.path, line: null }}
             variant="secondary"
             block

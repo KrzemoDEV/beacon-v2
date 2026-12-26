@@ -2,10 +2,10 @@
 
 Every task of a project with a repository works on its own branch,
 ``beacon/<task_id>``, cut from the task's ``base_branch``; the agent pushes it
-and opens a pull request (the Beacon GitHub App opens one if it did not), and
-the operator reviews the pull request on the task's review page. Drafts of
-review comments live in Beacon until the operator submits them to GitHub as
-one review.
+and opens a pull request (the Beacon GitHub App opens one if it did not). The
+operator reviews it, like every other pull request the App can see, on its
+review page. Drafts of review comments live in Beacon until the operator
+submits them to GitHub as one review.
 
 Here, apart from the services, because the database's CHECK constraints are
 built from these names too: the models module must not import services.
@@ -36,6 +36,13 @@ def valid_branch(name: str) -> bool:
 def work_branch(task_id: str) -> str:
     """The branch a task's work lands on."""
     return f"{WORK_BRANCH_PREFIX}{task_id}"
+
+
+# The repository of a pull request Beacon has records of and cannot name: one
+# from before pull requests had their own table whose task had moved to
+# another repository, or one whose name GitHub gave to another repository. No
+# normalised remote looks like it, so it never meets a real pull request.
+UNKNOWN_REPO = "unknown/"
 
 
 class PrState(StrEnum):
@@ -73,7 +80,7 @@ class CommentAuthor(StrEnum):
 
 
 class ReviewState(StrEnum):
-    # Claimed before the call to GitHub: at most one per task at a time (a
+    # Claimed before the call to GitHub: at most one per pull request at a time (a
     # partial unique index), so two clicks never post two reviews.
     PENDING = "pending"
     SUBMITTED = "submitted"

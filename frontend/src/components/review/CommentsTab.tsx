@@ -49,12 +49,12 @@ export function PathLabel({ path }: { path: string }) {
  * card. The numbered ones are the findings of the verdict band.
  */
 export function CommentsTab({
-  taskId,
+  pullId,
   page,
   params,
   phone,
 }: {
-  taskId: string;
+  pullId: string;
   page: ReviewPage;
   params: ReviewParams;
   phone: boolean;
@@ -79,7 +79,7 @@ export function CommentsTab({
   const card = (comment: Comment) => (
     <ReviewComment
       key={comment.comment_id}
-      taskId={taskId}
+      pullId={pullId}
       comment={comment}
       page={page}
       number={numbers.get(comment.comment_id)}
