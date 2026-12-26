@@ -269,9 +269,11 @@ Everything else of the KB stays out, and Beacon keeps no text of it: no front ma
 `80-Agents/` pages. An ADR counts only while it is `accepted`: a superseded or rejected decision is
 never offered as guidance. Of a shared page Beacon keeps the head, at most 8,000 characters, in
 `kb_pages.shared_body`, and **a page with something that looks like a credential in it is not kept
-at all** (the log says which page, never what matched). Remove the mark, delete the page, unlink
-the project or let the ADR leave force, and the text and its chunks go with the next poll and
-`embed_enqueue`; search checks the page again meanwhile, so it stops being offered at once.
+at all** (the log says which page, never what matched). Remove the mark, delete the page, unlink or
+delete the project or let the ADR leave force, and the text and its chunks go with the next poll and
+`embed_enqueue`; search checks the page again meanwhile, so it stops being offered at once. Link
+the page's folder to another project, and its chunks are cut again for that project the same way:
+from the next poll on, sessions of the old project are no longer offered them.
 
 **How it reaches a task.** `kb.poll` keeps the text; `embed_enqueue` chunks it (kind `kb_page`,
 windows of at most 650 characters, each headed with project, path and title) and the backlog embeds
