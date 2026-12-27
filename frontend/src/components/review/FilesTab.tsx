@@ -11,13 +11,13 @@ import { PathLabel } from "./CommentsTab";
 import type { ReviewParams } from "./useReviewParams";
 
 /** What a file's row says besides its name: how it changed, and why there is no diff. */
-export function fileNote(file: ReviewFile): string | null {
+function fileNote(file: ReviewFile): string | null {
   const bits = [file.status !== "modified" ? file.status : null, file.no_patch === "binary" ? "binary" : null, file.no_patch === "too_large" ? "too large" : null];
   return bits.filter(Boolean).join(" · ") || null;
 }
 
 /** "+14 −1": signs as well as colours. */
-export function Stat({ file }: { file: ReviewFile }) {
+function Stat({ file }: { file: ReviewFile }) {
   if (file.no_patch === "binary") return null;
   return (
     <span className="rc-stat">
@@ -251,7 +251,7 @@ function FilePane({
               ? "Tap a line to comment. Lines scroll sideways."
               : "Point at a line and press + to draft a comment. Findings and comments sit under their lines; outdated drafts stay in the Comments tab."}
           </p>
-          <DiffView key={file.path} pullId={pullId} page={page} file={file} phone={phone} target={params.file === file.path ? params.line : null} />
+          <DiffView key={file.path} pullId={pullId} page={page} file={file} phone={phone} target={params.file === file.path ? params.line : null} visit={params.visit} />
         </>
       )}
       {phone && page.pr.task_id !== null && (

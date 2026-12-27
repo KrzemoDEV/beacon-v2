@@ -10,7 +10,7 @@ import { LinkIcon, PullRequestIcon } from "./icons";
 const PR_TONE = { open: "working", merged: "done", closed: "idle" } as const;
 
 /** "+108 −3": the lines the pull request adds and removes, with a sign as well as a colour. */
-export function Changes({ page }: { page: ReviewPage }) {
+function Changes({ page }: { page: ReviewPage }) {
   const added = page.files.reduce((sum, f) => sum + f.additions, 0);
   const removed = page.files.reduce((sum, f) => sum + f.deletions, 0);
   return (

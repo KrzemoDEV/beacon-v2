@@ -127,11 +127,14 @@ test("a partly failed set of reviews never looks clean: the headline says it fir
 
 test("a review of older code is no word about the head", () => {
   const older = run({ status: "superseded", commit_sha: "old" });
-  expect(standing(at([older], [finding()], true)).title).toBe("The newest commits are not reviewed");
-  expect(standing(at([older])).title).toBe("The newest commits are not reviewed");
+  expect(standing(at([older], [finding()], true)).title).toBe("Outdated");
+  expect(standing(at([older])).text).toMatch(/^The review read old; the pull request is at /);
   // Against another branch the same commit is another change.
   const elsewhere = run({ status: "superseded", base_branch: "release" });
-  expect(standing(at([elsewhere], [finding()], true)).title).toBe("Not reviewed against its new base branch");
+  expect(standing(at([elsewhere], [finding()], true))).toMatchObject({
+    title: "Outdated",
+    text: expect.stringMatching(/^The review read the changes against release; /) as string,
+  });
   // Nor is one that read file by file, whose findings were not kept.
   expect(standing(at([run({ brief: null })])).title).toBe("Not reviewed yet");
 });

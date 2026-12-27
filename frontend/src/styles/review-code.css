@@ -69,29 +69,54 @@
   font-size: 0.88em;
 }
 
-/* What it is for beside what is wrong with it: both on the first screen. */
-.rc-decide {
-  display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-.rc-decide > :only-child {
-  grid-column: 1 / -1;
-}
-
 /* --- What it must do -------------------------------------------------------------------------- */
+.rc-purpose .ui-section-header {
+  padding-bottom: 10px;
+}
+.rc-purpose .ui-section-header-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+.rc-purpose .ui-section-header-caption {
+  margin: 0;
+}
+/* A line of at most 100 characters: the card is wider than the eye follows. */
 .rc-goal {
-  font: 600 var(--text-md) / 1.5 var(--font-sans);
+  max-width: 100ch;
+  font: 600 var(--text-md) / 1.55 var(--font-sans);
+  text-wrap: pretty;
   color: var(--color-ink);
+}
+/* A chip moves to the next line whole; only one longer than a line breaks inside. */
+.rc-page :where(.rc-goal, .rc-guessed, .rc-criterion, .rc-finding .rc-body) :not(pre) > code {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .rc-guessed {
   display: grid;
-  gap: 6px;
+  gap: 10px 40px;
   margin: 0;
   padding: 0 0 0 1.2em;
   font: 400 var(--text-base) / 1.5 var(--font-sans);
+  text-wrap: pretty;
   overflow-wrap: anywhere;
+}
+.rc-guessed > li::marker {
+  color: var(--color-ink-muted);
+}
+.rc-purpose > .rc-goal + :is(.rc-guessed, .rc-ticks) {
+  margin-top: 6px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-line);
+}
+@media (min-width: 1101px) {
+  .rc-guessed,
+  .rc-criteria {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .rc-ticks {
   display: grid;
@@ -130,12 +155,68 @@
 }
 
 /* --- How the reviews stand and what they found ------------------------------------------------- */
+/* A Callout laid out wide: its headline, sentence and buttons on one line, the rest under them. */
+.rc-band {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 20px;
+  padding: 14px 16px 14px 20px;
+}
+.rc-band > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.rc-band-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.rc-band-words {
+  display: contents;
+}
+.rc-band .ui-callout-title {
+  line-height: 1.4;
+}
 .rc-standing {
   margin: 0;
-  font-weight: 400;
+  min-width: 0;
+  font: 600 var(--text-md) / 1.4 var(--font-sans);
+  text-wrap: pretty;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.rc-band-actions {
+  display: flex;
+  gap: 8px;
+}
+@media (min-width: 861px) {
+  .rc-band-head:has(+ .rc-band-actions) {
+    grid-column: 1;
+  }
+  .rc-band-head + .rc-band-actions {
+    grid-column: 2;
+    align-items: center;
+  }
+  .rc-band-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  /* The sentence is beside the title while it has room to be read, else under it. */
+  .rc-band-words {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+  }
+  .rc-standing {
+    flex: 1 1 340px;
+  }
+  .rc-band > :is(.rc-hint, .rc-error, .rc-runs) {
+    padding-left: 40px;
+  }
 }
 .rc-note {
-  margin: 10px 0 0;
+  margin: 0;
   padding: 10px 14px;
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--color-waiting) 12%, transparent);
@@ -143,9 +224,10 @@
   color: var(--color-ink);
 }
 .rc-runs {
-  display: grid;
-  gap: 4px;
-  margin: 10px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  margin: 0;
   padding: 0;
   list-style: none;
   font: 400 var(--text-sm) / 1.45 var(--font-sans);
@@ -164,13 +246,11 @@
 .rc-runs b {
   font: 600 var(--text-xs) / 1.45 var(--font-mono);
 }
-.rc-decide .ui-callout-actions > .rc-hint {
-  align-self: center;
-}
 .rc-findings {
+  /* A finding lays itself out by the room it has: here, or under its line in the diff. */
+  container-type: inline-size;
   display: grid;
   gap: 8px;
-  margin-top: 14px;
 }
 .rc-finding {
   --edge: var(--color-ink-muted);
@@ -241,6 +321,36 @@
   font: 500 var(--text-sm) / 1.2 var(--font-sans);
   cursor: pointer;
 }
+.rc-finding .rc-body {
+  max-width: 84ch;
+  text-wrap: pretty;
+}
+/* With room: its place and what to do with it at the end of the lines they belong to. */
+@container (min-width: 720px) {
+  .rc-finding {
+    grid-template-columns: minmax(0, 1fr) fit-content(45%);
+    column-gap: 20px;
+  }
+  .rc-finding > * {
+    grid-column: 1 / -1;
+  }
+  .rc-finding > :is(.rc-finding-head, .rc-body) {
+    grid-column: 1;
+  }
+  .rc-finding > .rc-finding-place {
+    grid-column: 2;
+    justify-self: end;
+    text-align: right;
+  }
+  .rc-finding > .rc-body + .rc-actions {
+    grid-column: 2;
+    align-self: end;
+    justify-content: flex-end;
+  }
+  .rc-finding > .rc-body + .rc-actions > .rc-grow {
+    flex: none;
+  }
+}
 .rc-elsewhere {
   display: grid;
   gap: 8px;
@@ -275,7 +385,6 @@
   min-width: 0;
 }
 @media (max-width: 1100px) {
-  .rc-decide,
   .rc-columns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -609,6 +718,8 @@ tr[data-kind="del"] .rc-code .rc-sign {
 .rc-file,
 .rc-filepick {
   display: grid;
+  /* A button centres its content; a full-width column keeps the names at the edge. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   width: 100%;
   box-sizing: border-box;
@@ -721,24 +832,22 @@ tr[data-kind="del"] .rc-code .rc-sign {
   margin-bottom: 0;
 }
 .rc-criteria,
-.rc-rows,
-.rc-sidefiles {
+.rc-rows {
   display: grid;
   gap: 8px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
-.rc-sidefiles {
-  gap: 14px;
+.rc-criteria {
+  gap: 4px 40px;
 }
 .rc-criterion label {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--color-raised);
-  font: 400 var(--text-base) / 1.45 var(--font-sans);
+  padding: 6px 0;
+  font: 400 var(--text-base) / 1.5 var(--font-sans);
   cursor: pointer;
 }
 .rc-check {
@@ -749,16 +858,8 @@ tr[data-kind="del"] .rc-code .rc-sign {
   accent-color: var(--color-done);
 }
 .rc-session-tick {
-  font-size: var(--text-xs);
-}
-.rc-sidefile {
-  display: grid;
-  gap: 2px;
-  color: inherit;
-  text-decoration: none;
-}
-.rc-sidefile:hover .rc-name {
-  text-decoration: underline;
+  display: block;
+  font-size: var(--text-sm);
 }
 .rc-row {
   display: grid;
@@ -886,7 +987,6 @@ tr[data-kind="del"] .rc-code .rc-sign {
   .rc-page {
     gap: 16px;
   }
-  .rc-decide,
   .rc-columns,
   .rc-files {
     grid-template-columns: minmax(0, 1fr);
@@ -896,8 +996,18 @@ tr[data-kind="del"] .rc-code .rc-sign {
     gap: 16px;
   }
   .rc-place-link,
-  .rc-send {
+  .rc-send,
+  .rc-criterion label {
     min-height: 44px;
+  }
+  .rc-standing {
+    flex: 1 0 100%;
+  }
+  .rc-band-actions > * {
+    flex: 1;
+  }
+  .rc-runs {
+    display: grid;
   }
   .rc-comment {
     padding: 12px 14px 6px;

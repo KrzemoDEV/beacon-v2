@@ -379,41 +379,6 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-/* Compact: one row, the title, the body cut to a line, the quiet extra and the actions. */
-.ui-callout[data-compact] {
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 14px 10px 20px;
-}
-.ui-callout[data-compact]::before {
-  top: 10px;
-  bottom: 10px;
-}
-.ui-callout[data-compact] .ui-callout-icon {
-  display: none;
-}
-.ui-callout[data-compact] .ui-callout-body {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 600 var(--text-base) / 1.4 var(--font-sans);
-}
-.ui-callout[data-compact] .ui-callout-extra {
-  font: 500 var(--text-xs) / 1 var(--font-mono);
-  white-space: nowrap;
-}
-/* Phone: the body takes its own line under the title and the actions. */
-@media (max-width: 860px) {
-  .ui-callout[data-compact] {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-  .ui-callout[data-compact] .ui-callout-body {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    white-space: normal;
-  }
-}
 
 /* --- Card, SectionHeader ---------------------------------------------------- */
 .ui-card {

@@ -303,6 +303,14 @@ export function liveFindings(page: Pick<ReviewPage, "findings" | "findings_outda
   return page.findings_outdated ? [] : page.findings.filter((f) => f.state === "open");
 }
 
+/** What `run` read, and what the pull request is now: why its findings may not hold any more. */
+export function changedSince(page: ReviewPage, run: ReviewRun): string {
+  const { head_sha, base_branch } = page.pr;
+  return run.commit_sha !== head_sha
+    ? `The review read ${shortSha(run.commit_sha)}; the pull request is at ${shortSha(head_sha)} now.`
+    : `The review read the changes against ${readableText(run.base_branch ?? "another branch")}; the pull request goes into ${readableText(base_branch)} now.`;
+}
+
 /** How the reviews of the present changes stand, as the band's headline and one sentence. */
 export type ReviewStanding = { tone: StatusTone; title: string; text: string | null };
 
@@ -324,7 +332,9 @@ export function standing(page: ReviewPage): ReviewStanding {
       text: waits
         ? // Said once for all of them, when it is the same.
           `${sentence(open[0].waits_for ?? "")} It starts by itself, and gives up after a day.`
-        : "It reads the whole repository; a review takes some minutes. This page follows it.",
+        : open.length < runs.length
+          ? `${runs.length - open.length} of ${runs.length} ended. This page follows the rest.`
+          : "It reads the whole repository; a review takes some minutes. This page follows it.",
     };
   }
   if (done > 0) {
@@ -363,10 +373,16 @@ export function standing(page: ReviewPage): ReviewStanding {
   }
   const outdated = page.runs.find((r) => r.status === "superseded" && r.brief !== null);
   if (outdated) {
-    const sameHead = outdated.commit_sha === page.pr.head_sha;
-    return { tone: "waiting", title: sameHead ? "Not reviewed against its new base branch" : "The newest commits are not reviewed", text: null };
+    return { tone: "idle", title: "Outdated", text: `${changedSince(page, outdated)} Review it again to see what still holds.` };
   }
-  return { tone: "idle", title: "Not reviewed yet", text: null };
+  return {
+    tone: "idle",
+    title: "Not reviewed yet",
+    text:
+      page.pr.state === "merged"
+        ? null
+        : "On your machine, read only. Three reviews: one that knows the goal, one that does not, one by a second model.",
+  };
 }
 
 /** `text` as a sentence of its own: a capital first, a full stop last. */
