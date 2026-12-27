@@ -163,11 +163,28 @@ export function useTurn({
     try {
       await chatApi.send(target, text);
       await rereadConversation(queryClient, target);
+      watchFailed(target);
     } catch (error) {
       setFailure({ conversationId: target, turnId: null, text: messageOf(error) });
     } finally {
-      setSent(null);
+      // A message sent meanwhile in another conversation is still on its way.
+      setSent((current) => (current?.conversationId === target ? null : current));
     }
+  }
+
+  /**
+   * A turn can fail before the conversation is read for the first time, so it is never seen as open.
+   * Watch it anyway: why it failed is told by its events.
+   */
+  function watchFailed(conversationId: string) {
+    const stored = queryClient.getQueryData<ConversationDetail>(conversationKey(conversationId));
+    const failed = stored?.answering === false ? stored.turn : null;
+    if (failed?.status !== "error") return;
+    setWatched((current) =>
+      current === null || (current.over && current.turnId !== failed.turn_id)
+        ? { conversationId, turnId: failed.turn_id, startSeq: failed.start_seq, live: EMPTY_LIVE, over: false }
+        : current,
+    );
   }
 
   const stored = conversation?.messages ?? [];

@@ -320,6 +320,51 @@ test("a turn the model failed still shows the red callout", async () => {
   expect(await screen.findByRole("button", { name: "Send" })).toBeInTheDocument();
 });
 
+test("a turn that failed before it was watched still says why", async () => {
+  const server = turnServer();
+  const post = server.routes[`POST ${C1}/messages`]!;
+  openConversation(detail(), {
+    ...server.routes,
+    [`POST ${C1}/messages`]: (init?: RequestInit) => {
+      const accepted = post(init);
+      server.finish({ turn: turn({ status: "error", error_kind: "ai_failed", error: "connection refused" }) }, [
+        "error",
+        { kind: "ai_failed", detail: "connection refused" },
+      ]);
+      return accepted;
+    },
+  });
+  renderWithProviders("/chat/c1");
+  await userEvent.type(await screen.findByRole("textbox", { name: "Message" }), "hi");
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("ai_failed: connection refused")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Send" })).toBeInTheDocument();
+});
+
+test("a send that ends does not drop the message on its way in another conversation", async () => {
+  const held: ((response: Response) => void)[] = [];
+  const hold = () => new Promise<Response>((resolve) => held.push(resolve));
+  const second = detail({ conversation_id: "c2", title: "Plan the migration" });
+  openConversation(detail(), {
+    "GET /api/chat/conversations": () =>
+      json(200, [summary(), summary({ conversation_id: "c2", title: "Plan the migration" })]),
+    "GET /api/chat/conversations/c2": () => json(200, second),
+    [`POST ${C1}/messages`]: hold,
+    "POST /api/chat/conversations/c2/messages": hold,
+  });
+  renderWithProviders("/chat/c1");
+  await userEvent.type(await screen.findByRole("textbox", { name: "Message" }), "first");
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  await userEvent.click(screen.getByRole("link", { name: /Plan the migration/ }));
+  await userEvent.type(await screen.findByRole("textbox", { name: "Message" }), "second");
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  await act(async () => {
+    held[0]!(new Response(sseBlock(1, "status", { state: "queued", detail: null }), { status: 200 }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(screen.getByText("second")).toBeInTheDocument();
+});
+
 // --- The list and the notice ------------------------------------------------------------------------
 
 test("the list says which conversations are answering and which wait", async () => {
