@@ -128,7 +128,7 @@ def _upsert_session(
     event_at = min(event.timestamp, now + MAX_CLOCK_SKEW)
     # A prompt or a final answer with something to say is the session's newest
     # "turn"; every other event (a tool call, a notification) is not.
-    turn_kind = turn_kind_for(event.hook_event_name)
+    turn_kind = turn_kind_for(event.hook_event_name, event.message)
     is_turn = turn_kind is not None and bool(event.message and event.message.strip())
     session_values: dict[str, Any] = {
         "session_id": event.session_id,

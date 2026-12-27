@@ -501,6 +501,43 @@ test("a long reply is cut until Show more is pressed", async () => {
   expect(screen.getByText(/line 8/)).toBeInTheDocument();
 });
 
+test("an answered form is listed as questions and choices, not as JSON", async () => {
+  const hostile = "<img src=x> **bold**";
+  serve({
+    messages: [
+      sessionMessage({
+        text: 'User answers:\n{\n  "store": "pg",\n  "also": []\n}',
+        answers: [
+          { question: hostile, answer: ["Postgres", "SQLite"] },
+          { question: "Also in this change", answer: [] },
+        ],
+      }),
+    ],
+  });
+  const { container } = renderWithProviders("/sessions/s1");
+
+  const item = within(await screen.findByRole("list", { name: /^Replies sent/ })).getByRole("listitem");
+  expect(within(item).getAllByRole("term").map((el) => el.textContent)).toEqual([hostile, "Also in this change"]);
+  expect(within(item).getAllByRole("definition").map((el) => el.textContent)).toEqual(["Postgres", "SQLite", "Nothing chosen"]);
+  expect(item).not.toHaveTextContent("User answers");
+  expect(within(item).getByRole("button", { name: "Cancel reply: Postgres, SQLite" })).toBeInTheDocument();
+  expect(container.querySelector("img, strong")).toBeNull();
+});
+
+test("a long form's answers are cut to four until asked for", async () => {
+  const answers = Array.from({ length: 6 }, (_, i) => ({ question: `Question ${i + 1}`, answer: ["Yes"] }));
+  serve({ messages: [sessionMessage({ answers })] });
+  renderWithProviders("/sessions/s1");
+  const user = userEvent.setup();
+
+  const list = within(await screen.findByRole("list", { name: /^Replies sent/ }));
+  expect(list.getAllByRole("term")).toHaveLength(4);
+  await user.click(list.getByRole("button", { name: "Show all 6 answers" }));
+  expect(list.getAllByRole("term")).toHaveLength(6);
+  await user.click(list.getByRole("button", { name: "Show less" }));
+  expect(list.getAllByRole("term")).toHaveLength(4);
+});
+
 test("a list that cannot be read says so, and sending is still possible", async () => {
   serve({ routes: { "GET /api/sessions/s1/messages": () => json(500, { detail: "database is down" }) } });
   renderWithProviders("/sessions/s1");

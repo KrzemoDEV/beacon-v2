@@ -494,6 +494,7 @@ export function sessionMessage(overrides: Partial<SessionMessage> = {}): Session
     message_id: "m1",
     session_id: "s1",
     text: "Use the staging database.",
+    answers: null,
     status: "pending",
     created_at: "2026-11-21T12:00:00Z",
     delivered_at: null,

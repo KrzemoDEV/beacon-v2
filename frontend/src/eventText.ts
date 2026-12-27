@@ -932,7 +932,9 @@ export type Activity = {
  * Group a session's steps (newest first, as `collapseToolPairs` returns them) into turns. A prompt
  * (`UserPromptSubmit`) opens a turn and a `Stop` closes it: the turn's last one is its answer. What
  * a turn did runs oldest first. The permission prompt of a call is left out of the steps: the call
- * itself shows that it waits, and the notice next to it says what for.
+ * itself shows that it waits, and the notice next to it says what for. So is a prompt without a
+ * number: Beacon's own notice that a question was answered from the panel. The turn that asked
+ * goes on, and the question's step says how it was answered.
  *
  * `complete` says that no older event is missing. Steps before the first prompt are then the
  * session starting (`before`); otherwise they are the end of a turn whose prompt is not loaded yet
@@ -945,6 +947,7 @@ export function groupTurns(stepsNewestFirst: EventStep[], { complete }: { comple
 
   for (const step of [...stepsNewestFirst].reverse()) {
     if (step.hook_event_name === "UserPromptSubmit") {
+      if (step.turn_index === null) continue;
       open = { number: step.turn_index, prompt: step, steps: [], answer: null };
       turns.push(open);
       continue;

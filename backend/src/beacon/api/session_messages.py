@@ -5,14 +5,17 @@ The routes are thin: the rules, the audit rows and the notifications live in
 ``operator_message``; ``message_id`` is its ``directive_id``.
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 
 from fastapi import APIRouter, status
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
 from beacon.board import messages
+from beacon.board.answers import Answer, answers_of
 from beacon.board.messages import SessionMessageIn
 from beacon.clock import utcnow
 from beacon.domain.directives import MessageStatus, message_status
@@ -26,6 +29,9 @@ class SessionMessage(BaseModel):
     session_id: str
     # What the operator typed, after cleaning. Shown as plain text.
     text: str
+    # What it answers, in the words of the session's question form; None for a
+    # reply typed as text. Untrusted text: show it as text, never as markup.
+    answers: list[Answer] | None
     # Derived from the timestamps: delivered, else cancelled, else expired
     # once expires_at has passed, else pending.
     status: MessageStatus
@@ -36,11 +42,12 @@ class SessionMessage(BaseModel):
     created_by: str
 
     @classmethod
-    def build(cls, row: Directive, now: datetime) -> "SessionMessage":
+    def build(cls, row: Directive, now: datetime, answers: list[Answer] | None) -> "SessionMessage":
         return cls(
             message_id=row.directive_id,
             session_id=row.session_id,
             text=row.payload["text"],
+            answers=answers,
             status=message_status(
                 delivered_at=row.delivered_at,
                 cancelled_at=row.cancelled_at,
@@ -54,13 +61,17 @@ class SessionMessage(BaseModel):
         )
 
 
+async def _built(db: AsyncSession, rows: Sequence[Directive]) -> list[SessionMessage]:
+    answers = await answers_of(db, rows)
+    now = utcnow()
+    return [SessionMessage.build(row, now, answers.get(row.directive_id)) for row in rows]
+
+
 @router.get("/{session_id}/messages")
 async def list_messages(session_id: UrlText, db: Db) -> list[SessionMessage]:
     """The session's replies, newest first, at most 50 (every pending one
     is always among them)."""
-    rows = await messages.recent(db, session_id)
-    now = utcnow()
-    return [SessionMessage.build(row, now) for row in rows]
+    return await _built(db, await messages.recent(db, session_id))
 
 
 @router.post("/{session_id}/messages", status_code=status.HTTP_201_CREATED)
@@ -76,7 +87,8 @@ async def send_message(
     409 when directives are switched off (nothing is stored)."""
     row = await messages.send(db, actor, session_id, body, settings=settings)
     await db.commit()
-    return SessionMessage.build(row, utcnow())
+    [message] = await _built(db, [row])
+    return message
 
 
 @router.post("/{session_id}/messages/{message_id}/cancel")
@@ -87,4 +99,5 @@ async def cancel_message(
     cancelled or expired)."""
     row = await messages.cancel(db, actor, session_id, message_id)
     await db.commit()
-    return SessionMessage.build(row, utcnow())
+    [message] = await _built(db, [row])
+    return message
