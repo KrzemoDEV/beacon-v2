@@ -1,6 +1,6 @@
 import { afterEach, vi } from "vitest";
 import { ApiError } from "./client";
-import { parseBlock, postSse, readSse, type SseEvent } from "./sse";
+import { openSse, parseBlock, postSse, readSse, type SseEvent } from "./sse";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -34,6 +34,34 @@ test("joins multi-line data and skips comments", () => {
     data: "one\ntwo",
   });
   expect(parseBlock("retry: 3000")).toBeNull();
+});
+
+test("an event keeps its id, also when it is split across reads", async () => {
+  const events = await collect(streamOf('id: 4\nevent: a\ndata: 1\n\ni', 'd: 5\nevent: b\ndata: 2\n\n'));
+  expect(events.map((e) => [e.id, e.event])).toEqual([
+    ["4", "a"],
+    ["5", "b"],
+  ]);
+});
+
+test("openSse sends where to go on from, and says when nothing is left", async () => {
+  const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(new Response(null, { status: 204 })));
+  vi.stubGlobal("fetch", fetchMock);
+  const { signal } = new AbortController();
+  expect(await openSse("/x", null, signal)).toBeNull();
+  expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has("Last-Event-ID")).toBe(false);
+  await openSse("/x", "7", signal);
+  expect(new Headers(fetchMock.mock.calls[1]?.[1]?.headers).get("Last-Event-ID")).toBe("7");
+});
+
+test("openSse throws the API's detail for an error status", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(new Response(JSON.stringify({ detail: "no turn" }), { status: 404 }))),
+  );
+  await expect(openSse("/x", null, new AbortController().signal)).rejects.toEqual(
+    new ApiError(404, "no turn", { method: "GET", path: "/x" }),
+  );
 });
 
 test("an event split across reads is parsed once complete", async () => {

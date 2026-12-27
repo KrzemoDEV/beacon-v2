@@ -5,7 +5,7 @@ import { parseMarkdown } from "../../eventText";
 import { useIsMobile } from "../../useIsMobile";
 import { SparkleIcon } from "../icons";
 import { Markdown } from "../Markdown";
-import { Button, StatusPill } from "../ui";
+import { Button, StatusPill, type StatusTone } from "../ui";
 import { ChatNotice } from "./ChatNotice";
 import { ToolCallLine } from "./ToolCallLine";
 
@@ -23,8 +23,8 @@ export function ChatMarkdown({ text, tail }: { text: string; tail?: ReactNode })
 
 /**
  * An answer of the orchestrator: the spark avatar, "Orchestrator", the model, the time and what
- * it cost, then the text. While a turn runs the same shell shows the streamed text with a
- * `streaming` pill and a cursor at its end. On a phone a long, finished answer is cut after a
+ * it cost, then the text. While a turn is open the same shell shows the streamed text with a
+ * `progress` pill (answering, queued, stopping) and a cursor at its end. On a phone a long, finished answer is cut after a
  * few lines (`clamp`) until "Show the whole answer".
  */
 export function OrchestratorMessage({
@@ -32,7 +32,7 @@ export function OrchestratorMessage({
   at,
   tokens,
   state,
-  streaming = false,
+  progress,
   clamp = false,
   children,
 }: {
@@ -40,16 +40,17 @@ export function OrchestratorMessage({
   at?: string;
   tokens?: string | null;
   state?: string;
-  streaming?: boolean;
+  /** The answer is not finished: where it stands. */
+  progress?: { tone: StatusTone; label: string };
   clamp?: boolean;
   children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const cut = clamp && !expanded;
   return (
-    // aria-busy while streaming: a screen reader waits for the finished
+    // aria-busy until it is finished: a screen reader waits for the finished
     // answer instead of re-reading the message on every new word.
-    <div className="chat-answer" aria-busy={streaming || undefined}>
+    <div className="chat-answer" aria-busy={progress ? true : undefined}>
       <span className="chat-avatar" aria-hidden="true">
         <SparkleIcon />
       </span>
@@ -64,6 +65,8 @@ export function OrchestratorMessage({
                 {shortTime(at)}
               </time>
             ),
+            // Cut short, by Stop, a limit or a restart of the worker: what is here is not the whole answer.
+            state === "interrupted" && <span key="state" className="chat-meta">incomplete</span>,
             tokens && <span key="tokens" className="chat-meta chat-meta-tokens">{tokens}</span>,
           ]
             .filter(Boolean)
@@ -77,10 +80,8 @@ export function OrchestratorMessage({
                     item,
                   ],
             )}
-          {streaming && <StatusPill tone="working" label="streaming" />}
-          {state && state !== "complete" && (
-            <StatusPill tone={state === "error" ? "error" : "stale"} label={state} />
-          )}
+          {progress && <StatusPill {...progress} />}
+          {state === "error" && <StatusPill tone="error" label="error" />}
         </p>
         <div className="chat-answer-body" data-clamped={cut || undefined}>
           {children}

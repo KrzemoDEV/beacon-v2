@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef } from "react";
 import { Link, useLocation } from "react-router";
 import type { Conversation } from "../../api/chat";
-import { groupConversations, listAge, useConversations } from "../../chat";
+import { groupConversations, listAge, openTurnLine, useConversations } from "../../chat";
+import { useNow } from "../../tasks";
 import { useIsMobile } from "../../useIsMobile";
 import { PlusIcon } from "../icons";
 import { EmptyState, LinkButton, Skeleton, StatusPill } from "../ui";
@@ -9,20 +10,24 @@ import { PageError } from "../shell";
 
 /**
  * The conversations, newest first in "Today" and "Earlier", each with its title (two lines), the
- * model when it is not the default, its age, and "N waiting" when a proposal waits for you.
+ * model when it is not the default, its age, and "N waiting" when a proposal waits for you. One that
+ * is answering, waits in line, or has finished while you were elsewhere (`ready`) says so.
  * On a desktop it is the left column and has its own New; the phone's New is in its top bar.
  */
 export function ConversationList({
   current,
   defaultModel,
+  ready,
 }: {
   current: string | undefined;
   defaultModel: string | null | undefined;
+  /** The conversations whose answer finished and was not opened yet. */
+  ready: readonly string[];
 }) {
   const list = useConversations();
   const headingId = useId();
   const mobile = useIsMobile();
-  const now = new Date();
+  const now = new Date(useNow(30_000));
   const heading = useRef<HTMLHeadingElement>(null);
   // Archiving the open conversation lands here (its menu left with it): the focus goes to this
   // heading, so a keyboard or screen reader user starts at the list rather than at the page.
@@ -68,6 +73,7 @@ export function ConversationList({
                       conversation={c}
                       current={c.conversation_id === current}
                       defaultModel={defaultModel}
+                      ready={ready.includes(c.conversation_id)}
                       now={now}
                     />
                   </li>
@@ -85,15 +91,19 @@ function ConversationItem({
   conversation: c,
   current,
   defaultModel,
+  ready,
   now,
 }: {
   conversation: Conversation;
   current: boolean;
   defaultModel: string | null | undefined;
+  ready: boolean;
   now: Date;
 }) {
   // The model is only worth a line when it is not the one every conversation gets.
-  const meta = c.model && c.model !== defaultModel ? c.model : "default model";
+  const model = c.model && c.model !== defaultModel ? c.model : "default model";
+  const turn = c.open_turn;
+  const meta = turn ? openTurnLine(turn, now.getTime()) : ready ? "finished while you were away" : model;
   return (
     <Link
       to={`/chat/${encodeURIComponent(c.conversation_id)}`}
@@ -108,6 +118,14 @@ function ConversationItem({
         <time className="chat-item-age" dateTime={c.updated_at}>
           {listAge(c.updated_at, now)}
         </time>
+        {turn && (
+          <StatusPill
+            tone={turn.status === "queued" ? "idle" : "working"}
+            size="sm"
+            label={turn.status === "queued" ? "queued" : "answering"}
+          />
+        )}
+        {!turn && ready && <StatusPill tone="done" size="sm" label="answer ready" />}
         {c.pending_proposals > 0 && <StatusPill tone="accent" size="sm" label={`${c.pending_proposals} waiting`} />}
       </span>
     </Link>

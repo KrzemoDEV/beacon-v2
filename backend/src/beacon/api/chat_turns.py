@@ -7,7 +7,7 @@ after a reload, and closing it changes nothing for the turn.
 
 import asyncio
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from datetime import datetime
 from typing import Annotated
 
@@ -52,6 +52,10 @@ class TurnOut(BaseModel):
     start_seq: int | None
     # Why it did not finish; None for a finished or open turn.
     error: str | None
+    # The ``kind`` of a failed turn's last ``error`` event (``turn_timeout``,
+    # ``ai_failed``, ...). None for any other turn, and a day after it ended,
+    # when its events are gone.
+    error_kind: str | None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
@@ -59,14 +63,44 @@ class TurnOut(BaseModel):
     stopping: bool
 
 
+class OpenTurnOut(BaseModel):
+    """A queued or running turn as the conversation list shows it."""
+
+    status: TurnStatus
+    # As in ``TurnOut``.
+    queue_position: int | None
+    started_at: datetime | None
+
+
+async def open_turns_out(
+    db: AsyncSession, settings: Settings, conversation_ids: Collection[str]
+) -> dict[str, OpenTurnOut]:
+    """By conversation; one with no open turn is left out. Two queries,
+    however many conversations."""
+    found = await turns.open_turns(db, conversation_ids)
+    waiting = any(turn.status == TurnStatus.QUEUED for turn in found.values())
+    positions = await turns.queue_positions(db, settings) if waiting else {}
+    return {
+        conversation_id: OpenTurnOut(
+            status=TurnStatus(turn.status),
+            queue_position=positions.get(turn.turn_id),
+            started_at=turn.started_at,
+        )
+        for conversation_id, turn in found.items()
+    }
+
+
 async def turn_out(db: AsyncSession, settings: Settings, turn: ChatTurn) -> TurnOut:
+    queued = turn.status == TurnStatus.QUEUED
+    positions = await turns.queue_positions(db, settings) if queued else {}
     return TurnOut(
         turn_id=turn.turn_id,
         status=TurnStatus(turn.status),
         model=turn.model,
-        queue_position=await turns.queue_position(db, settings, turn),
+        queue_position=positions.get(turn.turn_id),
         start_seq=turn.start_seq,
         error=turn.error,
+        error_kind=await turns.error_kind(db, turn),
         created_at=turn.created_at,
         started_at=turn.started_at,
         finished_at=turn.finished_at,

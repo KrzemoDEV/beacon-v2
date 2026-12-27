@@ -358,6 +358,11 @@
   overflow-wrap: anywhere;
 }
 
+/* An answer that finished on another page: a callout above whatever page is open. */
+.app-answer-ready {
+  margin-bottom: 16px;
+}
+
 /* --- Phone: top bar, bottom bar, More sheet ----------------------------------------------- */
 .shell-mobile {
   display: block;

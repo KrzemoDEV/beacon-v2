@@ -8,6 +8,8 @@ import {
   groupConversations,
   isLongAnswer,
   listAge,
+  openTurnLine,
+  ordinal,
   proposalState,
   relativeFuture,
   shortId,
@@ -22,6 +24,22 @@ import {
 // Local times: the helpers compare calendar days where the panel runs.
 const now = new Date(2026, 11, 1, 14, 32); // Tue 1 Dec 2026, 14:32
 const at = (...parts: [number, number, number, number, number]) => new Date(...parts).toISOString();
+
+test("a place in line reads as an ordinal", () => {
+  expect([1, 2, 3, 4, 11, 12, 13, 21, 111].map(ordinal)).toEqual([
+    "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "111th",
+  ]);
+});
+
+test("an open turn's line says how long it runs from the first minute on, or where it waits", () => {
+  const line = (status: "running" | "queued", started_at: string | null, queue_position: number | null) =>
+    openTurnLine({ status, started_at, queue_position }, now.getTime());
+  expect(line("running", at(2026, 11, 1, 14, 32), null)).toBe("running");
+  expect(line("running", at(2026, 11, 1, 14, 26), null)).toBe("running · 6 min");
+  expect(line("queued", null, 2)).toBe("queued · 2nd in line");
+  // Claimed between the server's two reads: it waits no more, but does not say so yet.
+  expect(line("queued", null, null)).toBe("queued");
+});
 
 test("the list says how long ago a conversation moved", () => {
   expect(listAge(at(2026, 11, 1, 14, 32), now)).toBe("now");

@@ -1,4 +1,4 @@
-import { useMatch, useParams } from "react-router";
+import { useMatch, useOutletContext, useParams } from "react-router";
 import { useAiStatus } from "../chat";
 import { ConversationList } from "../components/chat/ConversationList";
 import { ConversationPane } from "../components/chat/ConversationPane";
@@ -6,6 +6,7 @@ import { PlusIcon } from "../components/icons";
 import { PageError } from "../components/shell";
 import { Card, EmptyState, LinkButton, StatusPill } from "../components/ui";
 import { TopbarActions } from "../components/TopbarActions";
+import type { PanelContext } from "../PanelLayout";
 import { useIsMobile } from "../useIsMobile";
 
 /**
@@ -19,6 +20,7 @@ import { useIsMobile } from "../useIsMobile";
  */
 export function ChatView() {
   const { conversationId } = useParams();
+  const { answersReady } = useOutletContext<PanelContext>();
   const starting = useMatch("/chat/new") !== null;
   const mobile = useIsMobile();
   const status = useAiStatus();
@@ -59,7 +61,9 @@ export function ChatView() {
         </div>
       )}
       <Card flush className="chat-shell">
-        {(!mobile || listScreen) && <ConversationList current={conversationId} defaultModel={ai?.default_model} />}
+        {(!mobile || listScreen) && (
+          <ConversationList current={conversationId} defaultModel={ai?.default_model} ready={answersReady} />
+        )}
         {(!mobile || !listScreen) && (
           <section className="chat-pane" aria-label="Conversation">
             {unconfigured ? (

@@ -1,12 +1,16 @@
 import { request } from "./client";
 import type { components } from "./schema";
-import { postSse } from "./sse";
+import { openSse, postSse } from "./sse";
 
 // Types generated from the backend's OpenAPI schema (`npm run api:types`).
 export type AiStatus = components["schemas"]["AiStatus"];
 export type Conversation = components["schemas"]["ConversationOut"];
 export type ConversationDetail = components["schemas"]["ConversationDetail"];
 export type ChatMessage = components["schemas"]["MessageOut"];
+/** A turn as its conversation describes it; `OpenTurn` is the shorter form in the list. */
+export type Turn = components["schemas"]["TurnOut"];
+export type OpenTurn = components["schemas"]["OpenTurnOut"];
+export type TurnStatus = components["schemas"]["TurnStatus"];
 export type Proposal = components["schemas"]["ProposalOut"];
 export type ActionNotice = components["schemas"]["ActionNotice"];
 export type ActionPolicy = components["schemas"]["ActionPolicyOut"];
@@ -17,7 +21,7 @@ export type AiRoles = components["schemas"]["AiRolesOut"];
 export type AiRoleChange = components["schemas"]["RoleUpdate"];
 export type NewAiRole = components["schemas"]["RoleCreate"];
 
-/** The events of one chat turn (`POST .../messages`), as the server sends them. */
+/** The events of one chat turn (`GET .../turns/{turn_id}/stream`), as the server sends them. */
 export type TurnEvent =
   | {
       event: "status";
@@ -56,9 +60,29 @@ export const chatApi = {
   update: (id: string, body: { title?: string; model?: string | null }) =>
     request<Conversation>(one(id), { method: "PATCH", body: JSON.stringify(body) }),
   archive: (id: string) => request<void>(one(id), { method: "DELETE" }),
-  /** Send a message; the turn's events arrive as they happen. */
-  send: (id: string, content: string, signal?: AbortSignal) =>
-    postSse(`${one(id)}/messages`, { content }, signal) as AsyncGenerator<TurnEvent>,
+  /**
+   * Send a message. The server queues the turn that answers it before its first event, and from then
+   * on the turn needs no reader: leave after that event and watch the turn with `follow`, as any
+   * other tab does.
+   */
+  send: async (id: string, content: string) => {
+    const controller = new AbortController();
+    try {
+      const events = postSse(`${one(id)}/messages`, { content }, controller.signal);
+      const first = (await events.next()).value as TurnEvent | undefined;
+      if (first?.event === "status" && first.data.state === "unconfigured") {
+        throw new Error("AI is not configured");
+      }
+    } finally {
+      controller.abort();
+    }
+  },
+  /** A turn's events after `lastEventId` (null: from its first), then the live ones; null when it has ended and nothing is left. */
+  follow: (id: string, turnId: string, lastEventId: string | null, signal: AbortSignal) =>
+    openSse(`${one(id)}/turns/${encodeURIComponent(turnId)}/stream`, lastEventId, signal),
+  /** End a turn: a queued one at once, a running one within about a second. */
+  stop: (id: string, turnId: string) =>
+    request<Turn>(`${one(id)}/turns/${encodeURIComponent(turnId)}/stop`, { method: "POST" }),
   /** Run a pending proposal as the operator (409 once it is no longer pending). */
   approve: (proposalId: string) =>
     request<Proposal>(`/api/proposals/${encodeURIComponent(proposalId)}/approve`, {

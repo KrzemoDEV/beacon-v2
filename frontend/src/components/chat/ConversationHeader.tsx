@@ -11,18 +11,22 @@ import { BackLink, Button, ResponsiveOverlay, StatusPill, TextField } from "../u
 /**
  * The top of the conversation: its title, when it started, Rename and the ⋯ menu (Archive).
  * A phone has the way back to the list above the title, and the model picker and whether the
- * endpoint answers in a row under it (`picker`; on a desktop the picker is in the composer).
+ * endpoint answers in a row under it (`picker`; on a desktop the picker is in the composer). While a
+ * turn is open the line under the title says that it does not need this page.
  */
 export function ConversationHeader({
   id,
   conversation,
   ai,
   picker,
+  working,
 }: {
   id: string | undefined;
   conversation: ConversationDetail | undefined;
   ai: AiStatus | undefined;
   picker: ReactNode;
+  /** A turn is open. */
+  working: boolean;
 }) {
   const mobile = useIsMobile();
   const now = useNow(30_000);
@@ -38,18 +42,24 @@ export function ConversationHeader({
         <div className="chat-head-title">
           <h2>{title}</h2>
           <p className="chat-head-meta">
-            {conversation ? (
+            {working ? (
+              `Runs on the server: you can close this ${mobile ? "page" : "tab"}`
+            ) : (
               <>
-                Started <time dateTime={conversation.created_at}>{ago(conversation.created_at, now)} ago</time>
-                {" · "}
-                <span className="chat-head-id" title={conversation.conversation_id}>
-                  {shortId(conversation.conversation_id)}
-                </span>
-                {" · "}
+                {conversation ? (
+                  <>
+                    Started <time dateTime={conversation.created_at}>{ago(conversation.created_at, now)} ago</time>
+                    {" · "}
+                    <span className="chat-head-id" title={conversation.conversation_id}>
+                      {shortId(conversation.conversation_id)}
+                    </span>
+                    {" · "}
+                  </>
+                ) : null}
+                It proposes, you decide
+                {!id && " · the first message names the conversation"}
               </>
-            ) : null}
-            It proposes, you decide
-            {!id && " · the first message names the conversation"}
+            )}
           </p>
         </div>
         {!mobile && actions}

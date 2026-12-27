@@ -34,10 +34,8 @@ export function ConversationPane({ id }: { id: string | undefined }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
 
-  const turn = useTurn({ id, messages: conversation?.messages ?? [], model: startModel });
-  // A turn this tab did not start: the follow-up after an Approve, or one from another tab.
-  const answeringElsewhere = !turn.busy && (conversation?.answering ?? false);
-  const working = turn.busy || (conversation?.answering ?? false);
+  const turn = useTurn({ id, conversation, model: startModel });
+  const working = turn.phase !== null;
 
   // Another conversation starts with an empty box and the default model: a draft written for one
   // must not be sent to another. (State reset while rendering, guarded by a comparison, is React's
@@ -55,11 +53,11 @@ export function ConversationPane({ id }: { id: string | undefined }) {
     setStartModel(null);
   }
 
-  const shown = turn.frozen ?? conversation?.messages ?? [];
+  const shown = turn.messages;
   const proposals = conversation?.proposals ?? [];
   const modelValue = id ? (conversation?.model ?? null) : startModel;
   const modelName = modelValue ?? ai?.default_model ?? null;
-  const loading = id !== undefined && query.isPending && !turn.busy;
+  const loading = id !== undefined && query.isPending && !working;
   const offline = ai?.configured === true && ai.reachable === false;
 
   const off: ComposerOff | null = offline
@@ -107,8 +105,8 @@ export function ConversationPane({ id }: { id: string | undefined }) {
     !working;
   return (
     <>
-      <ConversationHeader id={id} conversation={conversation} ai={ai} picker={picker} />
-      {(offline || turn.error || setModel.error || (query.error && conversation)) && (
+      <ConversationHeader id={id} conversation={conversation} ai={ai} picker={picker} working={working} />
+      {(offline || turn.error || turn.stopError || setModel.error || (query.error && conversation)) && (
         <div className="chat-notices">
           {offline && ai && <OfflineCallout ai={ai} />}
           {/* A failed re-read does not blank what is already here: it says the screen may be old. */}
@@ -125,6 +123,11 @@ export function ConversationPane({ id }: { id: string | undefined }) {
           {turn.error && (
             <Callout tone="error" title="The orchestrator could not answer" icon={<AlertIcon />} alert>
               {turn.error}
+            </Callout>
+          )}
+          {turn.stopError && (
+            <Callout tone="error" title="The answer was not stopped" icon={<AlertIcon />} alert>
+              {turn.stopError}
             </Callout>
           )}
           {setModel.error && (
@@ -157,9 +160,9 @@ export function ConversationPane({ id }: { id: string | undefined }) {
             messages={shown}
             proposals={proposals}
             live={turn.live}
-            busy={turn.busy}
+            phase={turn.phase}
+            turn={turn.open ?? (working ? null : (conversation?.turn ?? null))}
             pendingText={turn.pendingText}
-            answeringElsewhere={answeringElsewhere}
             modelName={modelName}
           />
         )}
@@ -168,7 +171,8 @@ export function ConversationPane({ id }: { id: string | undefined }) {
         value={draft}
         onChange={setDraft}
         onSend={(text) => void turn.send(text)}
-        busy={working}
+        onStop={turn.stop}
+        phase={turn.phase}
         off={off}
         blocked={!ai?.configured}
         tools={picker}
