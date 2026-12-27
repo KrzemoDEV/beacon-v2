@@ -1157,7 +1157,7 @@ Everything is off until `BEACON_KB_URL` is set, and Beacon writes nothing until
 | `BEACON_KB_POINTERS_ENABLED` | `false` | Add "Project knowledge" (accepted ADRs, canonical pages) to the `SessionStart` hook answer. |
 | `BEACON_KB_MCP_URL` | unset | The KB's own MCP server; the Machines page shows the commands that add it to omp and Claude Code. |
 | `BEACON_KB_MCP_NAME` | `kb` | Its name in the agents' MCP configuration. |
-| `BEACON_KB_MCP_TOKEN_REF` | unset | A 1Password reference (`op://vault/item/field`) the commands read its token from. Not the token. |
+| `BEACON_KB_MCP_TOKEN_REF` | unset | A 1Password reference (`op://vault/item/field`) the commands read its token from. Not the token. Every session on the machine may write what this token may ([`docs/kb.md`](docs/kb.md#what-agents-get)). |
 | `TZ` | `UTC` | Where a daily log's day starts and ends. |
 
 Then set a project's **KB path** (for example `projects/demo`) on its Overview tab; **Check**

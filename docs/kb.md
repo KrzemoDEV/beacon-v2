@@ -240,6 +240,17 @@ lists what was dropped. Private decisions get no request and no draft.
   `~/.config/<name>/token` (mode 600), and both clients run a header command that prints it when
   they connect: the token is in neither Beacon nor any client config. Every page the server can
   read reaches the agent's model, hosted or not; connect only machines whose agents may see it.
+  **What these sessions may edit is decided by the token, at the KB's server.** The commands
+  connect at user scope, so every session on the machine gets them, with or without a project.
+  Beacon does not check or restrict their writes: a token that can write every note lets a session
+  outside any project edit every project's folder. To keep `projects/**` read-only for them, give
+  `BEACON_KB_MCP_TOKEN_REF` a token whose writes to those folders the MCP server itself refuses,
+  and keep the unrestricted token for connections you add yourself. The stock
+  silverbullet-mcp has a single token and no such rule (the `ro` / `rw` its `list-notes` shows is
+  SilverBullet's own flag of a file, not a policy), so it needs a server that has one. After
+  changing the reference, run the token command again on each machine: until then it keeps the old
+  token, and what that token may write. The limit covers this MCP server only; whoever can write
+  to the KB another way (its web API, a synced folder) is not held by it.
 
 ## A KB that requires a login
 
