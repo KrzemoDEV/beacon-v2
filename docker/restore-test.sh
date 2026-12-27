@@ -36,11 +36,14 @@ trap cleanup EXIT
 
 docker run -d --name "$NAME" -e POSTGRES_USER=restore -e POSTGRES_PASSWORD=restore \
   -e POSTGRES_DB=restore "$IMAGE" >/dev/null
+# Over TCP: while the image sets up a new database it runs a temporary server that answers on the
+# socket only and is then stopped. Only the real server listens on a port.
+ready() { docker exec "$NAME" pg_isready -h 127.0.0.1 -U restore -d restore -q 2>/dev/null; }
 for _ in $(seq 1 60); do
-  docker exec "$NAME" pg_isready -U restore -d restore -q 2>/dev/null && break
+  ready && break
   sleep 1
 done
-docker exec "$NAME" pg_isready -U restore -d restore -q || { echo "test database did not start" >&2; exit 1; }
+ready || { echo "test database did not start" >&2; exit 1; }
 
 START=$(date +%s)
 # --no-owner: the dump names the live role, which does not exist here.
