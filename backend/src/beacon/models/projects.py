@@ -26,8 +26,8 @@ class Project(Base):
     # stale (and their task leases run out). NULL: the server default,
     # BEACON_STALE_AFTER_SECONDS.
     stale_after_seconds: Mapped[int | None] = mapped_column(Integer)
-    # What the review model is told to check a pull request against (it sees
-    # nothing else of the task). NULL: Beacon's built-in guidelines.
+    # What the reviewers of its pull requests are told besides Beacon's own
+    # instructions (reviews/prompt.py). NULL: nothing.
     review_guidelines: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (

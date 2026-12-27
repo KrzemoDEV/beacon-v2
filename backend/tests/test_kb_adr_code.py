@@ -23,6 +23,7 @@ from beacon.kb.adr_code import ChangeTrail, resolve
 from beacon.ledger.queries import Entry
 from beacon.models import Assignment, Task
 from tests.board_helpers import add_project, add_session, run_db
+from tests.review_helpers import pull_row
 
 PROJECT = "p1"
 REPO = "github.com/acme/widgets"
@@ -79,6 +80,7 @@ class FakeGitHub:
 
 def pull_request(number: int = 7, *, head: str = "beacon/t1") -> PullRequest:
     return PullRequest(
+        repo_id=1,
         number=number,
         url=f"https://github.com/acme/widgets/pull/{number}",
         state=PrState.OPEN,
@@ -86,6 +88,12 @@ def pull_request(number: int = 7, *, head: str = "beacon/t1") -> PullRequest:
         head_ref=head,
         base_ref="main",
         title="Retry webhooks",
+        author="octocat",
+        draft=False,
+        from_fork=False,
+        created_at=AT,
+        updated_at=AT,
+        closed_at=None,
         merged_at=None,
         body="Why: drops",
     )
@@ -142,6 +150,10 @@ def add_task(
     repo: str | None = REPO,
 ) -> None:
     async def go(db: AsyncSession) -> None:
+        pull_id = None if pr_number is None else f"pull-{task_id}"
+        if pull_id is not None:
+            db.add(pull_row(pull_id, repo=REPO, number=pr_number))
+            await db.flush()
         db.add(
             Task(
                 task_id=task_id,
@@ -157,7 +169,7 @@ def add_task(
                 repo=repo,
                 base_branch="main" if repo else None,
                 work_branch=f"beacon/{task_id}" if repo else None,
-                pr_number=pr_number,
+                pull_id=pull_id,
             )
         )
         await db.flush()

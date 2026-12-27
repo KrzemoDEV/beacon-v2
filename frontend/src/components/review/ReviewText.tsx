@@ -3,7 +3,7 @@ import { parseMarkdown, type Inline } from "../../eventText";
 import { Markdown } from "../Markdown";
 
 /*
- * Text written by the review model, a session or the owner. It becomes text nodes, bold and
+ * Text written by a reviewer, a session or the owner. It becomes text nodes, bold and
  * inline code through the panel's own parser (eventText.ts): never markup, and a `[text](url)` keeps
  * its text only, so no link is ever built from it.
  */

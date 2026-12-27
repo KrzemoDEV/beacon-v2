@@ -9,7 +9,8 @@ and ``l`` its ledger entry (ledger chunks only; ``LEDGER_OF_CHUNK`` joins
 them). ``:vis`` is bound to what every agent may read, ``shared`` entries
 only (``ledger.queries.visibilities``). A ledger chunk is re-checked against the
 ledger itself because the entry may have been retracted or quarantined since
-it was queued; a KB page chunk because its page may no longer be shared.
+it was queued; a KB page chunk because its page may no longer be shared, or may
+belong to another project by now.
 """
 
 from typing import Final, Literal
@@ -35,7 +36,10 @@ LEDGER_QUARANTINED: Final = """EXISTS (
       AND ((q.source_kind = 'machine' AND q.source_id = l.machine_id)
         OR (q.source_kind = 'session' AND q.source_id = l.session_id)))"""
 
-# The page still exists and its owner still shares it (Beacon keeps its text).
+# The page still exists, its owner still shares it (Beacon keeps its text) and
+# it is still in the project its chunk was cut for. `=` and not `IS NOT DISTINCT
+# FROM`: a page of no project (its project was deleted) is shared with nobody.
 KB_PAGE_SHARED: Final = """EXISTS (
     SELECT 1 FROM kb_pages k
-    WHERE k.path = e.source_id AND k.deleted_at IS NULL AND k.shared_body IS NOT NULL)"""
+    WHERE k.path = e.source_id AND k.project_id = e.project_id
+      AND k.deleted_at IS NULL AND k.shared_body IS NOT NULL)"""

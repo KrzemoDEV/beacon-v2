@@ -98,7 +98,7 @@ def test_breakaway_refused_falls_back_and_is_reported(
         procs.spawn(
             ["claude.exe", "-p"],
             cwd=tmp_path,
-            stdin_text="the prompt",
+            stdin="the prompt",
             stdout=io.BytesIO(),  # type: ignore[arg-type]
             stderr=io.BytesIO(),  # type: ignore[arg-type]
         )

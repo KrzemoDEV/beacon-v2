@@ -1,0 +1,17 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake credentials in backend tests: fixtures for the secret scanner, redaction and audit tests"
+targetRules = ["generic-api-key", "private-key", "aws-access-token"]
+paths = ['''^(/repo/)?backend/tests/[^/]+\.py$''']
+
+[[allowlists]]
+description = "Detector regex and the fake test-fixture key it allowlists, not a credential"
+targetRules = ["aws-access-token"]
+paths = ['''^(/repo/)?scripts/public-repo-scan\.sh$''']
+
+[[allowlists]]
+description = "Sec-WebSocket-Key handshake nonce (base64 of a fixed test string), not a secret"
+targetRules = ["generic-api-key"]
+paths = ['''^(/repo/)?docker/smoke-test\.sh$''']

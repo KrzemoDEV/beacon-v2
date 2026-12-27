@@ -14,6 +14,7 @@ The functions are pure (no I/O) so they are tested with plain dicts.
 """
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -62,6 +63,8 @@ _INDEXED_TOOL_CALL: Final = re.compile(
     r"tool_calls\.(\d{1,6})\.tool_call\.function\.(name|arguments)"
 )
 _INDEXED_CONTENT_PART: Final = re.compile(r"contents\.(\d{1,6})\.message_content\.text")
+# The type of a part that holds the model's thinking, which is not its answer.
+REASONING_PART: Final = "reasoning"
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +93,8 @@ class Call:
     # The Phoenix page of the trace; filled in by the client, which knows the
     # browse address and the project id.
     url: str | None = None
+    # What the provider charged, in US dollars; None when the span says nothing.
+    cost_usd: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +148,7 @@ def parse_call(span: object) -> Call | None:
         caller=_text(attrs, *CALLER_KEYS),
         route=_text(attrs, "litellm.request.route"),
         content_captured=_has_content(attrs),
+        cost_usd=amount(attrs.get("llm.cost.total")),
     )
 
 
@@ -195,6 +201,18 @@ def _count(attrs: dict[str, Any], *keys: str) -> int | None:
         if isinstance(value, int) and value >= 0:
             return value
     return None
+
+
+def amount(value: object) -> float | None:
+    """``value`` as a sum of money: a finite number, not below zero."""
+    # bool is an int subclass: True is not a dollar.
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:  # an int too large for a float
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
 
 
 def _model_from_name(span: dict[str, Any]) -> str | None:
@@ -272,7 +290,9 @@ def _indexed_message(fields: dict[str, Any]) -> Message | None:
         parts = sorted(
             (int(found.group(1)), value)
             for key, value in fields.items()
-            if (found := _INDEXED_CONTENT_PART.fullmatch(key)) and isinstance(value, str)
+            if (found := _INDEXED_CONTENT_PART.fullmatch(key))
+            and isinstance(value, str)
+            and fields.get(f"contents.{found.group(1)}.message_content.type") != REASONING_PART
         )
         content = "\n".join(value for _, value in parts)
     calls: dict[int, dict[str, str]] = {}

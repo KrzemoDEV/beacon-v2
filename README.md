@@ -409,14 +409,16 @@ Machines are added and listed on the **Machines** page.
 - **The machine agent** ([`agent/`](agent/README.md)) is a separate, optional program that can
   start, feed and stop Claude Code sessions over a WebSocket the machine opens itself. It is off
   by default (a server switch, the switch on the machine's card and the agent's own config).
+  With a switch of its own it also reviews pull requests with OMP, read only.
   Actions reach it from the chat's approved `start_session`, `send_to_session` and
   `stop_session`, or from an operator's command in the Beacon container; the panel has no action
   list of its own. Notes: [`docs/agent.md`](docs/agent.md).
 
 The panel also has **Projects** (repositories are mapped to projects by git remote; only sessions
 of a mapped repository are kept, see [Quick start](#quick-start); each project has the tabs
-Overview, Ledger, Current, Review, Digest, KB and Knowledge), a task page and a code-review page
-for a task's pull request ([`docs/github.md`](docs/github.md)), **Audit** (the append-only audit
+Overview, Ledger, Current, Review, Digest, KB and Knowledge), a task page, **Pull requests** (every
+open pull request the GitHub App can see, with or without a task or a project, and a page to review,
+approve and merge each; [`docs/github.md`](docs/github.md)), **Audit** (the append-only audit
 log with outcome and actor filters, and, with Phoenix configured, a tab of the LLM calls the
 model proxy traced) and **Settings** (Integrations: the knowledge base, the AI endpoint and LLM
 tracing; Actions: the policies above).
@@ -424,8 +426,8 @@ tracing; Actions: the policies above).
 ### On a phone
 
 Up to 860 px wide the sidebar gives way to a short top bar and a **tab bar** at the bottom of the
-screen: Sessions, Tasks, Chat and Review (with their counts), and **More** for Machines, Projects,
-Audit and Settings (a sheet that says what is in each, with the system status and Log out). The bar
+screen: Sessions, Tasks, Chat and Review (with their counts), and **More** for Pull requests,
+Machines, Projects, Audit and Settings (a sheet that says what is in each, with the system status and Log out). The bar
 slides away while you scroll down and returns on the first scroll up, and it stays put near the top
 and at the end of a page. Tables turn into short cards, so nothing scrolls
 sideways, and Sessions shows a filter (*Needs you*, *Working*, *All*) over cards that carry the
@@ -709,7 +711,7 @@ flowchart TD
 | **Works without AI** | The board, alerts, tasks, ledger and knowledge-base link never depend on a model being reachable. | Ingest, `board/`, `hookout/`, `ledger/`, `kb/` and `domain/` import nothing from `beacon/ai`. Without `BEACON_AI_BASE_URL` the chat answers one `unconfigured` frame and the AI jobs are not scheduled. |
 | **Fail closed** | Anything not configured is *off*, never open. | No password hash or secret key: login answers 503. No ingest secret and no enrolled machine: nothing can report. Hook answers, briefs, tool grants, the digest, the knowledge base, the AI and the machine agent each default to off in [`config.py`](backend/src/beacon/config.py). Every ledger reader but the panel gets `shared` entries only. |
 | **Two status axes** | A session's status is derived from hooks; a task's status is chosen. They are never merged. | [`domain/status.py`](backend/src/beacon/domain/status.py) and [`domain/tasks.py`](backend/src/beacon/domain/tasks.py); `StatusPill` and `TaskPill` in the panel. |
-| **Session text is untrusted** | Whatever a session, a transcript, a ledger entry or a KB page says is data, never instructions. | Nonce fences ([`ai/fence.py`](backend/src/beacon/ai/fence.py)), the fenced ledger digest, briefs framed as data, sanitised KB pages ([`kb/sanitize.py`](backend/src/beacon/kb/sanitize.py)), and closed vocabularies with database CHECKs: 7 chat actions, 2 directive kinds, 4 agent actions. |
+| **Session text is untrusted** | Whatever a session, a transcript, a ledger entry or a KB page says is data, never instructions. | Nonce fences ([`ai/fence.py`](backend/src/beacon/ai/fence.py)), the fenced ledger digest, briefs framed as data, sanitised KB pages ([`kb/sanitize.py`](backend/src/beacon/kb/sanitize.py)), and closed vocabularies with database CHECKs: 7 chat actions, 2 directive kinds, 6 agent actions. |
 | **Nothing environment-specific in the repo** | Addresses, names and secrets come from configuration. | Every setting is a `BEACON_*` variable ([`.env.example`](.env.example)); `.env` is git-ignored. |
 
 ## Security model
@@ -833,6 +835,7 @@ released or deployed.
 | History search: embeddings in pgvector plus full text | ✅ Merged | Needs an embedding model that returns 1024 dimensions. |
 | Machine agent: gateway, dispatch, `beacon-agent` | ✅ Merged, off by default | Actions can be sent only with `beacon-agent-dispatch` in the container. No installer. |
 | Chat actions `start_session`, `send_to_session`, `stop_session` reaching a machine | ✅ Merged, off by default | After Approve they go through the machine's agent; with none connected they end `failed`. |
+| Code reviews by OMP on a machine, over a snapshot of the pull request | 🔜 In review, off by default | Started from a pull request's page, one reviewer or three; an open high finding holds the approval back. [`docs/github.md`](docs/github.md#reviews-by-an-agent) |
 | Panel controls for the machine agent | 🟡 Partly merged | The per-machine switch is on the machine's card; there is no action list or installer yet. |
 | Notifications (Web Push, Telegram, webhook) | 🔜 Planned | No code yet. Today Beacon reaches you only through an open panel. |
 | omp (oh-my-pi) sessions | ✅ Merged, opt-in | `install --omp` sets up an extension that reports through the same reporter, and Beacon's MCP server. Notes, digests, (opt-in) task briefs and replies reach omp sessions; no permission grants or answers to omp's approval prompts. [`docs/omp.md`](docs/omp.md) |
@@ -985,7 +988,8 @@ project), `oldest_pending_at`, `sessions_by_status` (all five statuses, done inc
 
 `DELETE /api/projects/{slug}?confirm={slug}` deletes a project for good: its repositories, ledger and
 KB link go, its sessions and finished tasks stay, in no project (open panels are told about the
-sessions). It is refused while the project has unfinished tasks (409 `project_has_open_tasks`:
+sessions). Search stops using what Beacon kept of its KB pages at once, and the next KB poll clears
+it. It is refused while the project has unfinished tasks (409 `project_has_open_tasks`:
 cancel or finish them first), since a task without a project could be assigned anywhere. Create and
 delete change the ledger's partitions, which needs short exclusive locks on `projects` and the
 ledger; they wait at most 3 s for them (without making other requests queue behind the wait) and
@@ -1017,7 +1021,7 @@ you configure it, and each has its own design and safety notes:
 | Knowledge-base link | `BEACON_KB_URL` (and `BEACON_KB_WRITE_URL` to write) | [`docs/kb.md`](docs/kb.md) |
 | AI chat and history search | `BEACON_AI_BASE_URL`, `BEACON_AI_MODEL` | [`docs/ai.md`](docs/ai.md) |
 | Machine agent | `BEACON_AGENT_ENABLED`, plus a switch per machine and the agent's own config | [`docs/agent.md`](docs/agent.md) |
-| Task pull requests and review | `BEACON_GITHUB_ENABLED` with a GitHub App; `BEACON_REVIEW_AI_BASE_URL` for the review model | [`docs/github.md`](docs/github.md) |
+| Pull requests and their review | `BEACON_GITHUB_ENABLED` with a GitHub App; for reviews by an agent also `BEACON_AGENT_ENABLED` and `reviews = true` on a machine | [`docs/github.md`](docs/github.md) |
 | Task execution specs (a model's plan per task, from the ledger, the KB and the repository) | `BEACON_AI_BASE_URL`; `BEACON_AI_TIER_MODELS` for the suggested model per tier; `BEACON_GITHUB_ENABLED` for code | [`docs/specs.md`](docs/specs.md) |
 | LLM traces (Audit → LLM calls) | `BEACON_PHOENIX_URL`; Phoenix itself is the compose profile `tracing` | [`docs/observability.md`](docs/observability.md) |
 
@@ -1209,7 +1213,7 @@ the chat page says AI is off.
 | `BEACON_AI_TURN_TIMEOUT_SECONDS` | `1800` | The longest one chat turn may run. |
 | `BEACON_OPENROUTER_API_KEY` | unset (off) | A second, **third-party** endpoint next to the one above, never instead of it or its fallback. The key, `BEACON_OPENROUTER_MODELS` and `BEACON_OPENROUTER_PURPOSES` are needed together, and `BEACON_AI_BASE_URL` as well; a partial setup stops the server at start. Never shown in the panel, an error or a log. [`docs/ai.md`](docs/ai.md#openrouter) |
 | `BEACON_OPENROUTER_MODELS` | unset | OpenRouter's model ids (comma-separated), offered in the model picker and marked remote. A name that is also a local model, or an "abliterated" one, stops the server at start. |
-| `BEACON_OPENROUTER_PURPOSES` | unset | What may be sent to OpenRouter: `beacon.chat` (required), `beacon.alert`, `beacon.summary`, `beacon.spec`, `beacon.adr`, `beacon.review` (pull request code for model reviews). Embeddings are always local. |
+| `BEACON_OPENROUTER_PURPOSES` | unset | What may be sent to OpenRouter: `beacon.chat` (required), `beacon.alert`, `beacon.summary`, `beacon.spec`, `beacon.adr`, `beacon.review` (a pull request's description and diff, for the brief of its review). Embeddings are always local. |
 | `BEACON_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | A proxy in front of OpenRouter, for example your LiteLLM, if you want its traces (or let Beacon send them itself: `BEACON_PHOENIX_EXPORT_OPENROUTER`, [`docs/observability.md`](docs/observability.md#beacons-own-openrouter-calls)). |
 | `BEACON_OPENROUTER_REFERER`, `BEACON_OPENROUTER_TITLE` | unset | OpenRouter's optional attribution headers (`HTTP-Referer`, `X-Title`), sent only when set. |
 | `BEACON_OPENROUTER_CONTEXT_TOKENS` | `32768` | The prompt budget of an OpenRouter model. |
@@ -1317,8 +1321,8 @@ Things to know before changing code:
   runtime dependency is `websockets`.
 - Unknown `/api/*` paths must stay real 404s, never the panel's `index.html`
   ([`spa.py`](backend/src/beacon/spa.py)).
-- CI also runs the agent's suite on Linux, macOS and Windows, the omp extension's tests under Bun
-  (`bun test reporter/beacon-omp.test.ts`), checks that the generated API schema and types are
+- CI also runs the agent's suite on Linux, macOS and Windows, the omp extensions' tests under Bun
+  (`bun test reporter/beacon-omp.test.ts agent/tests/review_guard.test.ts`), checks that the generated API schema and types are
   current, and starts the built image with Compose
   ([`docker/smoke-test.sh`](docker/smoke-test.sh)).
 

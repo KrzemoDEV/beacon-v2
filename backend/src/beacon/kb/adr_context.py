@@ -258,6 +258,7 @@ async def _fetch(db: AsyncSession, where: str, params: dict[str, Any], limit: in
         "WHERE NOT t.quarantined ORDER BY t.seq DESC LIMIT :limit"
     )
     values = {**params, "vis": queries.visibilities(include_private=False), "limit": limit}
+    # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
     rows = (await db.execute(text(sql), values)).mappings().all()
     return [Entry.from_row(row) for row in rows]
 
@@ -365,7 +366,13 @@ async def _superseded(
     if kb_ref is None:
         return NO_SUPERSEDED_PAGE
     page = await db.get(KbPage, kb_ref)
-    if page is None or page.deleted_at is not None or not page.shared_body:
+    if (
+        page is None
+        # Its folder may have been linked to another project since.
+        or page.project_id != project_id
+        or page.deleted_at is not None
+        or not page.shared_body
+    ):
         return SUPERSEDED_NOT_SHARED
     header = f"| page {material.line(page.path)} — {material.line(page.title or '')}"
     body = material.quoted(material.outbound(page.shared_body, MAX_SUPERSEDED_CHARS))

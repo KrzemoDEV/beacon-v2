@@ -1,0 +1,156 @@
+/*
+ * Pull requests (/pulls): the toolbar and one row per pull request (views/PullsView,
+ * components/pulls/*). Imported into the `views` layer by src/styles.css. The primitives (StatusPill,
+ * Tag, IconChip, ...) are styled in ui.css; this file only lays them out. Every class starts with
+ * `pl-`. A phone is `max-width: 860px`, the same number as useIsMobile.
+ */
+
+.pl-page {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.pl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.pl-hint {
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.pl-toolbar .pl-hint {
+  margin-left: auto;
+}
+.pl-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pl-unreachable {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.pl-unreachable b {
+  font: 600 12.5px / 1.4 var(--font-mono);
+  color: var(--color-ink);
+}
+
+/* --- A pull request ------------------------------------------------------------------------ */
+.pl-row {
+  position: relative; /* the title's link is stretched over the row */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 260px) auto;
+  align-items: center;
+  gap: 6px 16px;
+  min-width: 0;
+  padding: 12px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.pl-row:hover {
+  background: var(--color-raised);
+}
+.pl-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.pl-place,
+.pl-meta {
+  margin: 0;
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.pl-place {
+  font: 400 12.5px / 1.4 var(--font-mono);
+}
+.pl-place b {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.pl-meta {
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+}
+.pl-title {
+  margin: 0;
+  font: 650 var(--text-md) / 1.3 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.pl-link {
+  color: var(--color-ink);
+  text-decoration: none;
+}
+/* The stretched link: the whole row is the target, the ring is drawn around the row. */
+.pl-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-lg);
+}
+.pl-link:focus-visible {
+  outline: none;
+}
+.pl-link:focus-visible::after {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.pl-tags,
+.pl-marks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+.pl-open {
+  color: var(--color-ink-muted);
+}
+
+/* Beside a sidebar there is less room: the tags go under the text. */
+@media (max-width: 1180px) {
+  .pl-row {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 260px) auto;
+  }
+  .pl-tags {
+    grid-area: 2 / 2;
+    justify-content: flex-start;
+  }
+  .pl-tags:empty {
+    display: none;
+  }
+}
+
+/* --- A phone: a row is a card --------------------------------------------------------------- */
+@media (max-width: 860px) {
+  .pl-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pl-toolbar .pl-hint {
+    margin-left: 0;
+  }
+  .pl-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 14px 16px;
+  }
+  .pl-row > .ui-iconchip,
+  .pl-open {
+    display: none;
+  }
+  .pl-tags {
+    grid-area: auto;
+  }
+  .pl-marks {
+    justify-content: flex-start;
+  }
+}

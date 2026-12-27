@@ -50,6 +50,17 @@ export function formatTokens(
   return `${side(input)} → ${side(output)}`;
 }
 
+/**
+ * What a call cost, in US dollars: four decimals under a dollar (most calls cost a fraction of a
+ * cent). Null when the trace does not say.
+ */
+export function formatCost(usd: number | null): string | null {
+  if (usd === null) return null;
+  if (usd === 0) return "$0";
+  if (usd < 0.0001) return "<$0.0001";
+  return `$${usd.toFixed(usd < 1 ? 4 : 2)}`;
+}
+
 /** The tooltip of the tokens cell: the total the provider reported, when it did. */
 export function tokensTitle(call: Pick<LlmCall, "total_tokens">): string | undefined {
   return call.total_tokens === null

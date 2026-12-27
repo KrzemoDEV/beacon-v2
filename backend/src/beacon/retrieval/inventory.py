@@ -146,7 +146,9 @@ async def _memory(db: AsyncSession, project_id: str) -> list[MemoryCount]:
         GROUP BY e.source_kind
     """
     rows = await db.execute(
-        text(sql), {"pid": project_id, "vis": visibilities(include_private=False)}
+        # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
+        text(sql),
+        {"pid": project_id, "vis": visibilities(include_private=False)},
     )
     counts = [
         MemoryCount(

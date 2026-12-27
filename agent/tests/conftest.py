@@ -1,7 +1,8 @@
-"""Shared fixtures: a fake ``claude`` executable and a temp agent home.
+"""Shared fixtures: fake ``claude`` and ``omp`` executables and a temp agent home.
 
-No test ever runs the real Claude Code or touches the real ~/.beacon or
-~/.claude: HOME and BEACON_AGENT_HOME point into the test's temp dir.
+No test runs the real Claude Code, and only test_review_omp.py runs the real OMP (with a
+fake model). None touches the real ~/.beacon, ~/.claude or ~/.omp: HOME and
+BEACON_AGENT_HOME point into the test's temp dir.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from pathlib import Path
 import pytest
 
 FAKE = Path(__file__).resolve().parent / "fake_claude.py"
+FAKE_OMP = FAKE.with_name("fake_omp.py")
 
 
 @pytest.fixture(autouse=True)
@@ -44,10 +46,20 @@ def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                 pytest.fail("CI must set BEACON_TEST_CLAUDE_EXE to the frozen fake (agent.yml)")
             pytest.skip("set BEACON_TEST_CLAUDE_EXE to a frozen fake claude.exe")
         return Path(exe)
-    path = tmp_path / "bin" / "claude"
+    return _script(tmp_path / "bin" / "claude", FAKE)
+
+
+@pytest.fixture
+def fake_omp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An executable ``omp`` that runs tests/fake_omp.py (code reviews, so never on Windows)."""
+    monkeypatch.setenv("FAKE_OMP_LOG", str(tmp_path / "omp.log"))
+    return _script(tmp_path / "bin" / "omp", FAKE_OMP)
+
+
+def _script(path: Path, runs: Path) -> Path:
     path.parent.mkdir(exist_ok=True)
     path.write_text(
-        f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(FAKE)!r}, run_name='__main__')\n"
+        f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(runs)!r}, run_name='__main__')\n"
     )
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return path

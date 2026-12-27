@@ -69,6 +69,10 @@ def test_http_url_maps_to_ws(tmp_path: Path) -> None:
         {"allow_insecure_http": "yes"},
         {"allowed_tools": "Read"},
         {"allowed_tools": [""]},
+        {"reviews": 1},
+        {"max_reviews": 0},
+        {"max_reviews": True},
+        {"review_env": "VENDOR_KEY"},
     ],
 )
 def test_invalid_settings(tmp_path: Path, values: dict[str, object]) -> None:
@@ -138,3 +142,16 @@ def test_check_lists_the_tools_a_session_may_be_given(
     path = write(tmp_path, allowed_tools=["Read", "Bash(npm test *)"])
     assert main(["--config", str(path), "check"]) == 0
     assert "Allowed tools:   Read, Bash(npm test *)" in capsys.readouterr().out
+
+
+def test_code_reviews_are_off_until_the_owner_switches_them_on(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "token").write_text("bm_abc\n")
+    path = write(tmp_path)
+    assert config.load(path, env={}).reviews is False
+    assert main(["--config", str(path), "check"]) == 0
+    assert "Code reviews:    off" in capsys.readouterr().out
+    path = write(tmp_path, reviews=True, max_reviews=3)
+    assert main(["--config", str(path), "check"]) == 0
+    assert "Code reviews:    on, at most 3 at once" in capsys.readouterr().out

@@ -12,8 +12,8 @@ Each job handles one batch of rows in primary-key order and enqueues the next
 batch with a cursor: no transaction holds more than one batch, and a run that
 stops (a failed attempt, a restart) goes on from its last finished batch.
 Sessions (``last_message`` and ``last_turn_message``) come first, then events (``message``, the
-transcript turns and the tmux capture; a step ``result`` the scanner finds anything in is set to
-NULL, as the ingest would have dropped it), then the memory chunks that
+question form, the transcript turns and the tmux capture; a step ``result`` the scanner finds
+anything in is set to NULL, as the ingest would have dropped it), then the memory chunks that
 ``search_history`` searches (``embeddings.content``, whatever their source:
 transcripts, tasks, ledger entries, chat summaries, KB pages). A chunk whose
 text changes gets the new text's SHA and loses its embedding, which was made
@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import SYSTEM
+from beacon.ingest.question import redact_stored_form
 from beacon.ingest.redaction import (
     MESSAGE_LIMIT,
     redact_capture,
@@ -186,7 +187,14 @@ async def _redact_session_column(
 async def _redact_events(db: AsyncSession, cursor: Cursor) -> Batch:
     """The event ids scanned and how many rows were rewritten."""
     query = (
-        select(Event.event_id, Event.message, Event.transcript, Event.tmux, Event.result)
+        select(
+            Event.event_id,
+            Event.message,
+            Event.question_form,
+            Event.transcript,
+            Event.tmux,
+            Event.result,
+        )
         .order_by(Event.event_id)
         .limit(cursor.batch_size)
     )
@@ -201,6 +209,10 @@ async def _redact_events(db: AsyncSession, cursor: Cursor) -> Batch:
             message = redact_text(row.message, MESSAGE_LIMIT)
             if message != row.message:
                 values["message"] = message
+        if row.question_form is not None:
+            form = redact_stored_form(row.question_form)
+            if form != row.question_form:
+                values["question_form"] = form
         if isinstance(row.transcript, list):
             transcript = redact_turns(row.transcript)
             if transcript != row.transcript:

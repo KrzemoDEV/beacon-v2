@@ -1,0 +1,46 @@
+# OMP settings of every review (`omp --config`): they win over the user's own and the
+# repository's. A review runs one model, the one Beacon named, and sends the code nowhere else.
+advisor:
+  enabled: false
+autolearn:
+  enabled: false
+dev:
+  autoqa: false
+goal:
+  enabled: false
+magicKeywords:
+  enabled: false
+mcp:
+  enableProjectConfig: false
+memory:
+  backend: "off"
+providers:
+  openrouterVariant: default
+retry:
+  modelFallback: false
+lsp:
+  projectConfig: false
+  localBinaries: false
+includeWorkspaceTree: false
+# Every source OMP discovers prompts, context, rules, skills, commands, hooks, tools, servers or
+# settings from, whatever directory it looks in. A review has none but this file, its own system
+# prompt and the guard. (These are names of discovery providers; the names of model providers live in
+# the same list, and none is here.)
+disabledProviders:
+  - native
+  - omp-plugins
+  - claude
+  - agent-plugins
+  - agents
+  - claude-plugins
+  - codex
+  - opencode
+  - agents-md
+  - claude-md
+  - custom-context
+  - mcp-json
+  - ssh-json
+  - ssh-config
+  - omp-managed
+  - skillshare
+  - builtin-defaults

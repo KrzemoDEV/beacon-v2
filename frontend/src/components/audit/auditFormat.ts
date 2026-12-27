@@ -93,7 +93,12 @@ const TARGET_OF_ACTION: Record<string, string> = {
   "machine.enrollment_create": "enrollment",
   "ledger.partitions_drop": "project",
   "task.spec_edit": "spec",
-  "review.consult": "task",
+  "review.consult": "pull",
+  "review.merge": "pull",
+  "review.start": "pull",
+  "review.result": "run",
+  "review.finding": "finding",
+  // Before reviews ran on machines.
   "review.model_run": "run",
   "review.comment": "comment",
   "agent.connect": "machine",

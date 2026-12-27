@@ -94,7 +94,9 @@ describe("a target is typed from the action's prefix", () => {
     ["agent.connect", "m-1", "machine:m-1"],
     ["agent.dispatch", "act-9", "action:act-9"],
     ["policy.changed", "create_task", "action:create_task"],
-    ["review.consult", "t-1049", "task:t-1049"],
+    ["review.consult", "9f2c", "pull:9f2c"],
+    ["review.merge", "9f2c", "pull:9f2c"],
+    ["review.submit", "r-4", "review:r-4"],
     ["auth.login", "192.0.2.10", "client:192.0.2.10"],
   ])("%s on %s reads %s", (action, target, typed) => {
     expect(typedTarget(action, target)).toBe(typed);

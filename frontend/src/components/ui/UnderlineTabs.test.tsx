@@ -34,15 +34,19 @@ test("a count is shown beside its label only when there is something to count", 
   expect(screen.getByRole("link", { name: "Digest" })).toBeInTheDocument();
 });
 
-test("on a phone the open tab is scrolled into view", () => {
+test("on a phone the open tab is centred in its strip, and the page stays where it is", () => {
   const scrollIntoView = vi.fn();
   Element.prototype.scrollIntoView = scrollIntoView;
+  const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return this.tagName === "UL" ? new DOMRect(0, 900, 390, 44) : new DOMRect(600, 900, 80, 44);
+  });
   try {
     renderTabs("review", true);
 
-    expect(scrollIntoView).toHaveBeenCalledOnce();
-    expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole("link", { name: "Review 2" }));
+    expect(screen.getByRole("list").scrollLeft).toBe(445);
+    expect(scrollIntoView).not.toHaveBeenCalled();
   } finally {
+    rects.mockRestore();
     // jsdom has no scrollIntoView: put it back as it was.
     Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   }

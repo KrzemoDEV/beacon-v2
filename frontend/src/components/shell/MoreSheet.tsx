@@ -11,6 +11,7 @@ import type { Connection } from "./usePanelStream";
 
 /** The caption of the pages that say the same thing every time. */
 const STATIC_CAPTIONS: Record<string, string> = {
+  "/pulls": "Read, approve and merge, with or without a task",
   "/audit": "Who did what in the panel, and when",
   "/settings": "AI endpoint, action policies, panel login",
 };

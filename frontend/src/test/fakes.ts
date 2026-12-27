@@ -9,6 +9,7 @@ import type {
   Health,
   MachineSummary,
   Project,
+  PullSummary,
   SessionSummary,
   SessionMessage,
   TaskDetail,
@@ -170,6 +171,7 @@ export function task(overrides: Partial<TaskDetail> = {}): TaskDetail {
     repo: null,
     base_branch: null,
     work_branch: null,
+    pull_id: null,
     pr_number: null,
     pr_url: null,
     pr_state: null,
@@ -180,6 +182,33 @@ export function task(overrides: Partial<TaskDetail> = {}): TaskDetail {
     spec_status: null,
     pending_start: null,
     last_start: null,
+    ...overrides,
+  };
+}
+
+/** A pull request without a task, as a review page (`pr`) or the list carries it. */
+export function pull(overrides: Partial<PullSummary> = {}): PullSummary {
+  return {
+    pull_id: "p7",
+    repo: "github.com/example/demo",
+    number: 7,
+    project_id: null,
+    title: "Handle an empty cart",
+    author: "octocat",
+    url: "https://github.com/example/demo/pull/7",
+    state: "open",
+    draft: false,
+    from_fork: false,
+    base_branch: "main",
+    head_branch: "fix/empty-cart",
+    head_sha: "abcdef1234567",
+    created_at: "2026-11-20T12:00:00Z",
+    updated_at: "2026-11-21T12:00:00Z",
+    merged_at: null,
+    task_id: null,
+    readable: true,
+    review: null,
+    reviewed: null,
     ...overrides,
   };
 }
@@ -376,6 +405,7 @@ export function llmCall(overrides: Partial<LlmCall> = {}): LlmCall {
     prompt_tokens: 1200,
     completion_tokens: 85,
     total_tokens: 1285,
+    cost_usd: null,
     caller: "beacon.chat",
     route: "/v1/chat/completions",
     content_captured: true,

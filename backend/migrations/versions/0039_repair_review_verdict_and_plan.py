@@ -41,6 +41,7 @@ def upgrade() -> None:
     op.execute("ALTER TABLE review_runs ADD COLUMN IF NOT EXISTS plan JSONB")
     allowed = ", ".join(repr(v) for v in VERDICTS)
     # ADD CONSTRAINT has no IF NOT EXISTS: ask the catalog first.
+    # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
     op.execute(
         f"""
         DO $$

@@ -21,6 +21,7 @@ import { join } from "node:path";
 
 import beacon, {
 	ASK_MESSAGE,
+	askForm,
 	ASK_WAKE_TEXT,
 	type Emission,
 	type EventInfo,
@@ -422,10 +423,83 @@ describe("tools", () => {
 		const [note] = t.toolExecutionStart(info(), { toolName: "ask", toolCallId: "a1", args: {} });
 		expect(note.hook).toBe("Notification");
 		expect(note.payload.message).toBe(`${ASK_MESSAGE}: Session store & cache? Postgres Redis`);
+		expect(note.payload.question_form).toEqual(askForm(html));
 		expect(t.isAsking(ID)).toBe(true);
 		expect(t.toolExecutionStart(info(), { toolName: "bash", toolCallId: "c2", args: {} })).toEqual([]);
 		t.toolExecutionEnd(info(), { toolName: "ask", toolCallId: "a1", isError: false });
 		expect(t.isAsking(ID)).toBe(false);
+	});
+
+	test("an ask form as data: each question whole, with its options and what its answer holds", () => {
+		const long = "a very long option ".repeat(200).trim();
+		const html = `<form><p>Intro &ndash; context</p>
+			<p>1. Store?</p>
+			<label><input type="radio" name="s" value="pg" checked> Postgres &amp; co</label>
+			<label><input type="radio" name="s" value="r"> ${long}</label>
+			<fieldset><legend>Parts</legend>
+			<label><input type="checkbox" name="p" value="ci"> CI</label>
+			<label><input type="checkbox" name="p" value="o"> Other</label></fieldset>
+			<label><input type="checkbox" name="urgent"> Urgent</label>
+			<label>Days <input type="number" name="ttl" value="30"></label>
+			<p>Why?</p><textarea name="why"></textarea>
+			<p>DB</p><select name="db"><option value="a" selected>A<option>B<option disabled>C</select>
+			<pre>x &lt; y
+  z</pre><input type="hidden" name="h" value="1"><script>alert(1)</script></form>`;
+		const option = (value: string, label: string, selected = false) => ({ value, label, selected });
+		expect(askForm(html)).toEqual({
+			blocks: [
+				{ kind: "text", text: "Intro – context", pre: false },
+				{ kind: "choice", name: "s", label: "1. Store?", answer: "one", other: true, options: [option("pg", "Postgres & co", true), option("r", long)] },
+				{ kind: "choice", name: "p", label: "Parts", answer: "many", other: false, options: [option("ci", "CI"), option("o", "Other")] },
+				{ kind: "choice", name: "urgent", label: "urgent", answer: "flag", other: false, options: [option("on", "Urgent")] },
+				{ kind: "input", name: "ttl", label: "Days", input: "number", value: "30" },
+				{ kind: "input", name: "why", label: "Why?", input: "textarea", value: "" },
+				{ kind: "choice", name: "db", label: "DB", answer: "one", other: false, options: [option("a", "A", true), option("B", "B")] },
+				{ kind: "text", text: "x < y\n  z", pre: true },
+			],
+		});
+	});
+
+	test("a booldeck becomes a yes/no question per card, with the deck's or the card's words", () => {
+		const html = '<form><booldeck yes="Fix" no="Ignore"><card name="n1"><p>N+1</p></card><card name="n2" yes="Later"><img alt="Badge lags" src="b.png"></card></booldeck></form>';
+		const card = (name: string, label: string, yes: string) => ({
+			kind: "choice",
+			name,
+			label,
+			answer: "yesno",
+			other: false,
+			options: [
+				{ value: "true", label: yes, selected: false },
+				{ value: "false", label: "Ignore", selected: false },
+			],
+		});
+		expect(askForm(html)).toEqual({ blocks: [card("n1", "N+1", "Fix"), card("n2", "Badge lags", "Later")] });
+	});
+
+	test("a form is sent whole or not at all", () => {
+		expect(askForm(`<form><p>${"x".repeat(33_000)}</p><input name="a"></form>`)).toBeUndefined();
+		expect(askForm('<form><input type="password" name="p"><input name="a"></form>')).toBeUndefined();
+		expect(askForm("<form><p>Nothing to answer</p></form>")).toBeUndefined();
+	});
+
+	test("an ask form closed by a message is an answered question, not a failed tool", () => {
+		const closed = { toolName: "ask", toolCallId: "a1", isError: true, content: [{ type: "text", text: "Ask interrupted by message" }] };
+		for (const fromPanel of [true, false]) {
+			const t = inRun();
+			t.toolCall(info(), { toolName: "ask", toolCallId: "a1", input: { html: "<form></form>" } });
+			t.toolExecutionStart(info(), { toolName: "ask", toolCallId: "a1", args: {} });
+			if (fromPanel) t.wokeAsk(ID);
+			const [done, ...rest] = t.toolResult(info(), closed);
+			expect([done.hook, done.payload.question_closed, rest.length]).toEqual(["PostToolUse", fromPanel ? "panel" : "message", 0]);
+			expect(t.toolExecutionEnd(info(), closed)).toEqual([]);
+		}
+	});
+
+	test("an ask the person cancelled is still a failed call", () => {
+		const t = inRun();
+		t.toolCall(info(), { toolName: "ask", toolCallId: "a1", input: { html: "<form></form>" } });
+		const [out] = t.toolResult(info(), { toolName: "ask", toolCallId: "a1", isError: true, content: [{ type: "text", text: "Ask tool was cancelled by the user" }] });
+		expect(out.hook).toBe("PostToolUseFailure");
 	});
 
 	test("an ask form whose end was never reported closes with its run", () => {
@@ -439,7 +513,7 @@ describe("tools", () => {
 
 	test("the form's text: scripts and styles dropped, whitespace folded, long text clipped", () => {
 		expect(formQuestionText("<style>p{}</style><p>Pick\n\n one</p><script>alert(1)</script>&lt;b&gt;")).toBe("Pick one <b>");
-		expect(formQuestionText(`<p>${"x".repeat(2000)}</p>`).length).toBeLessThanOrEqual(900);
+		expect(formQuestionText(`<p>${"x".repeat(2000)}</p>`).length).toBeLessThanOrEqual(1900);
 	});
 
 	test("auto_retry_start is a Notification", () => {

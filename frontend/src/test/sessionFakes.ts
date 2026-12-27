@@ -41,6 +41,7 @@ export function taskCounts(by_status: Partial<TaskCounts["by_status"]> = {}): Ta
 export function sessionDetail(overrides: Partial<SessionDetail> = {}): SessionDetail {
   return {
     ...session(),
+    question: null,
     recent_events: [],
     event_count: 0,
     turn_count: 0,

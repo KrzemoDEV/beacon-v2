@@ -143,12 +143,11 @@ lease lapses, a foreign key just dangles. The lease history is also what `attemp
 - **Deleting a task** (`DELETE /api/tasks/{task_id}`, the panel's "Delete task…") takes the same
   lock first, so a delete and an assign at the same moment end one way or the other, never with a
   lease on a deleted task. It is refused (409) while a session holds the task (`task_held`: release
-  or cancel it first), a model review of it is queued or running (`run_open`), a review is on its
-  way to GitHub (`submit_in_flight`), or another task depends on it (`task_has_dependents`). The
-  delete is hard: the task's attempts, briefs, tool grants, execution specs, review runs, drafts and
-  submit records and its search chunks go with it. A "task withdrawn" notice still waiting for the
+  or cancel it first) or another task depends on it (`task_has_dependents`). The delete is hard: the
+  task's attempts, briefs, tool grants, execution specs and search chunks go with it. Its pull request
+  stays, with its reviews ([`github.md`](github.md)). A "task withdrawn" notice still waiting for the
   session that held it stays, now saying the task was deleted, so that session's next hook tells
-  it. A new task that depends on it, or a review draft on it, written at the same moment gets a 404.
+  it. A new task that depends on it, written at the same moment, gets a 404.
   The audit log keeps its history and a `task.delete` row (status and attempts, never the text).
 - **Ownership on every write.** Delivering a brief, answering a permission request and
   `task_report` all re-check, under the task's lock, that the lease is still live and still this

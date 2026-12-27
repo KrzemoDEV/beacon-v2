@@ -64,6 +64,9 @@ class LlmCall(BaseModel):
     prompt_tokens: int | None
     completion_tokens: int | None
     total_tokens: int | None
+    # What the provider charged, in US dollars; None when the trace says nothing
+    # (a call through a proxy that records no cost, or traced before Beacon did).
+    cost_usd: float | None
     # Who sent it: the name the client gave in the OpenAI ``user`` field
     # (Beacon's own requests say "beacon.chat", "beacon.review", ...), else
     # the address the proxy recorded.

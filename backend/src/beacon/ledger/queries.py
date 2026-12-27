@@ -360,6 +360,7 @@ async def count_after(
         "now": now,
         "after": after_seq,
     }
+    # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
     return int((await db.execute(text(sql), params)).scalar_one())
 
 
@@ -437,6 +438,7 @@ async def current(
         where = "AND pending_seq IS NOT NULL"
     rows = (
         await db.execute(
+            # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
             text(
                 "SELECT subject, latest_seq, latest_type, accepted_seq, pending_seq, kb_ref "
                 f"FROM ledger_current WHERE project_id = :pid {where} ORDER BY subject"

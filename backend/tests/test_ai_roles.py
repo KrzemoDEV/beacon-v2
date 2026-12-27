@@ -27,7 +27,6 @@ def test_builtin_roles_are_seeded(ai_client_app: TestClient) -> None:
         "alerter",
         "spec_generator",
         "adr_writer",
-        "reviewer",
         "embedder",
     }
     assert found["orchestrator"]["orchestrator"] is True
@@ -71,54 +70,11 @@ def test_the_orchestrator_cannot_be_unset_or_deleted_and_builtins_stay(
         ai_client_app.patch(f"{URL}/orchestrator", json={"orchestrator": False}).status_code == 409
     )
     assert ai_client_app.delete(f"{URL}/orchestrator").status_code == 409
-    assert ai_client_app.delete(f"{URL}/reviewer").status_code == 409
-    assert ai_client_app.patch(f"{URL}/reviewer", json={"label": "x"}).status_code == 409
+    assert ai_client_app.delete(f"{URL}/summarizer").status_code == 409
+    assert ai_client_app.patch(f"{URL}/summarizer", json={"label": "x"}).status_code == 409
     ai_client_app.post(URL, json={"role_id": "tmp", "label": "Tmp"})
     assert ai_client_app.delete(f"{URL}/tmp").status_code == 204
     assert ai_client_app.delete(f"{URL}/tmp").status_code == 404
-
-
-@pytest.fixture
-def review_on(ai_settings: Settings) -> Iterator[TestClient]:
-    """The review endpoint with two models (BEACON_REVIEW_AI_MODEL, BEACON_REVIEW_AI_MODELS)."""
-    on = ai_settings.model_copy(
-        update={
-            "review_ai_base_url": "http://review.test/v1",
-            "review_ai_model": "review-small",
-            "review_ai_models": "review-big, review-small",
-        }
-    )
-    with TestClient(create_app(on)) as c:
-        assert c.post("/api/auth/login", json={"password": PASSWORD}).status_code == 204
-        yield c
-
-
-def test_the_reviewer_picks_one_of_the_review_endpoints_models(review_on: TestClient) -> None:
-    reviewer = _by_id(review_on.get(URL).json())["reviewer"]
-    assert reviewer["models"] == ["review-small", "review-big"]
-    assert reviewer["effective_model"] == "review-small"
-    body = review_on.patch(f"{URL}/reviewer", json={"model": "review-big"}).json()
-    assert _by_id(body)["reviewer"]["effective_model"] == "review-big"
-    # A chat model is not on the review endpoint, nor is a made-up name.
-    assert review_on.patch(f"{URL}/reviewer", json={"model": "test-strong"}).status_code == 422
-    assert review_on.patch(f"{URL}/reviewer", json={"model": "nope"}).status_code == 422
-
-
-def test_the_reviewer_offers_nothing_while_the_review_model_is_off(
-    ai_client_app: TestClient,
-) -> None:
-    reviewer = _by_id(ai_client_app.get(URL).json())["reviewer"]
-    assert (reviewer["models"], reviewer["effective_model"]) == ([], None)
-    assert ai_client_app.patch(f"{URL}/reviewer", json={"model": "review-big"}).status_code == 422
-
-
-def test_the_reviewer_cannot_be_the_orchestrator(review_on: TestClient) -> None:
-    found = _by_id(review_on.get(URL).json())
-    assert found["reviewer"]["can_orchestrate"] is False
-    assert found["embedder"]["can_orchestrate"] is False
-    assert found["summarizer"]["can_orchestrate"] is True
-    assert review_on.patch(f"{URL}/reviewer", json={"orchestrator": True}).status_code == 409
-    assert _by_id(review_on.get(URL).json())["orchestrator"]["orchestrator"] is True
 
 
 def test_needs_login(client: TestClient) -> None:

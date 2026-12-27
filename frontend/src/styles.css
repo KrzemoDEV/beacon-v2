@@ -42,6 +42,7 @@
 @import "./styles/sessions.css" layer(views);
 @import "./styles/tasks.css" layer(views);
 @import "./styles/chat.css" layer(views);
+@import "./styles/pulls.css" layer(views);
 @import "./styles/review-code.css" layer(views);
 @import "./styles/machines.css" layer(views);
 @import "./styles/projects.css" layer(views);

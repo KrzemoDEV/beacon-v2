@@ -81,4 +81,5 @@ async def private_count(db: AsyncSession, project_id: str, *, now: datetime) -> 
     the panel sees and every agent's digest leaves out."""
     sql = f"SELECT count(*) FROM ({entries_sql('TRUE')}) t WHERE {hidden_filter(False)}"
     params = {"pid": project_id, "vis": ["private"], "now": now}
+    # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
     return int((await db.execute(text(sql), params)).scalar_one())

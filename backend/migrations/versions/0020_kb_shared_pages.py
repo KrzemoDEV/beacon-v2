@@ -41,6 +41,7 @@ TABLES = ("embeddings", "embed_cursors")
 def _set_kinds(values: Sequence[str]) -> None:
     allowed = ", ".join(repr(v) for v in values)
     for table in TABLES:
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"ALTER TABLE {table} DROP CONSTRAINT ck_{table}_source_kind")
         op.execute(
             f"ALTER TABLE {table} ADD CONSTRAINT ck_{table}_source_kind "

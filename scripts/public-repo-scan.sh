@@ -38,9 +38,11 @@ scan "e-mail addresses" \
   '(^|[^A-Za-z0-9._%+:/-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' \
   '@([A-Za-z0-9-]+\.)*(example\.(com|org|net)|invalid|test|localhost|users\.noreply\.github\.com)$|[^A-Za-z0-9]git@|[a-z]@pytest\.fixture$|u2060@(notes|a)\.txt$'
 
-scan "credentials" \
-  '(ghp|gho|ghs|ghu)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-[A-Za-z0-9_-]{30,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' \
-  '^backend/tests/[^:]*:[0-9]+:(-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIAABCDEFGHIJKLMNOP|xoxb-1234567890-abc)$'
+# nosemgrep: detected-aws-access-key-id-value -- detector regex, not a credential
+credentials_re='(ghp|gho|ghs|ghu)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-[A-Za-z0-9_-]{30,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+# nosemgrep: detected-aws-access-key-id-value -- fake test-fixture values, not credentials
+credentials_allow='^backend/tests/[^:]*:[0-9]+:(-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIAABCDEFGHIJKLMNOP|xoxb-1234567890-abc)$'
+scan "credentials" "${credentials_re}" "${credentials_allow}"
 
 if [ "${failed}" -ne 0 ]; then
   echo "A tracked file holds deployment-specific data. Use configuration (BEACON_* variables, .env)" >&2

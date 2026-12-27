@@ -38,6 +38,7 @@ MODULES: tuple[str, ...] = (
     "beacon.retrieval.embed_job",
     "beacon.retrieval.enqueue",
     "beacon.retrieval.mcp_tools",
+    "beacon.reviews.brief",
     "beacon.reviews.jobs",
     "beacon.sessions.sweep",
     "beacon.specs.jobs",
@@ -49,4 +50,5 @@ def load() -> None:
     # Importing a module twice is a no-op (Python caches it in sys.modules),
     # so calling load() more than once registers nothing twice.
     for name in MODULES:
+        # nosemgrep: non-literal-import -- MODULES is a code constant
         importlib.import_module(name)

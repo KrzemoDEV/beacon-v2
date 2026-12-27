@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, text
+from sqlalchemy import delete, or_, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,8 +50,9 @@ class Source:
     project_id: str | None = None
     session_id: str | None = None
     visibility: str | None = None
-    # The source's text can change (a task gets its result, a summary is
-    # rewritten): its old chunks are replaced rather than kept beside.
+    # The source's text or project can change (a task gets its result, a
+    # summary is rewritten, a KB page moves to another project): its old
+    # chunks are replaced rather than kept beside.
     replace: bool = False
 
 
@@ -74,7 +75,12 @@ async def add(db: AsyncSession, source: Source, now: datetime) -> int:
             delete(Embedding).where(
                 Embedding.source_kind == source.kind,
                 Embedding.source_id == source.source_id,
-                Embedding.content_sha256.not_in(shas),
+                or_(
+                    Embedding.content_sha256.not_in(shas),
+                    # The same text under another project (or none, after a
+                    # delete) would make the insert below skip the new row.
+                    Embedding.project_id.is_distinct_from(source.project_id),
+                ),
             )
         )
     added = 0
@@ -183,6 +189,7 @@ async def ledger_entries(db: AsyncSession, since: datetime) -> list[Source]:
     # is queued: a quarantine can be lifted and the cursor never comes back, so
     # search hides it at read time instead (a retraction is for good).
     rows = await db.execute(
+        # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
         text(
             "SELECT l.id, l.project_id, p.slug, l.type, l.subject, l.summary, l.body, "
             "l.visibility, l.session_id, l.recorded_at FROM ledger l "
@@ -228,8 +235,9 @@ async def summaries(db: AsyncSession, since: datetime) -> list[Source]:
 
 
 async def kb_pages(db: AsyncSession, since: datetime) -> list[Source]:
-    """Pages whose shared text changed (set, edited or cleared). A cleared
-    page yields no chunks, so ``replace`` removes the ones it had."""
+    """Pages whose shared text changed (set, edited or cleared) or that moved
+    to another project. A cleared page yields no chunks, so ``replace``
+    removes the ones it had."""
     rows = await db.execute(
         text(
             "SELECT k.path, k.title, k.shared_body, k.share_updated_at, k.project_id, p.slug "

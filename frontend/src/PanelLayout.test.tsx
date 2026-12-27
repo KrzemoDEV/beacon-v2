@@ -72,7 +72,7 @@ test("the sidebar groups the pages, marks the current one and the page header na
     within(screen.getByRole("list", { name: group }))
       .getAllByRole("link")
       .map((link) => link.textContent);
-  expect(links("Monitor")).toEqual(["Sessions", "Tasks", "Machines", "Projects"]);
+  expect(links("Monitor")).toEqual(["Sessions", "Tasks", "Pull requests", "Machines", "Projects"]);
   expect(links("Orchestrate")).toEqual(["Chat", "Review"]);
   expect(links("System")).toEqual(["Audit", "Settings"]);
 

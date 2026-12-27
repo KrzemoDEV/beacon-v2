@@ -16,7 +16,6 @@ import hashlib
 import json
 import logging
 import re
-import unicodedata
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,7 +25,7 @@ from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.ingest.redaction import cut
 from beacon.models import AUDIT_DETAIL_MAX, AuditEntry, AuditOutcome
-from beacon.text import one_line
+from beacon.text import visible_line
 
 log = logging.getLogger(__name__)
 
@@ -92,17 +91,6 @@ def detail(note: str | None = None, /, **facts: Fact) -> str | None:
     return clean_detail(" ".join(parts))
 
 
-def _visible_line(text: str) -> str:
-    """``text`` as one line, uncut: line breaks, tabs and runs of spaces
-    become single spaces, and every other control or invisible character
-    (NUL, escape, a zero-width space, a bidi override; the Unicode "C"
-    categories) is removed. What is left is exactly what a reader sees."""
-    kept = "".join(
-        char for char in text if char.isspace() or not unicodedata.category(char).startswith("C")
-    )
-    return one_line(kept)
-
-
 def clean_detail(text: str | None) -> str | None:
     """``text`` as one plain line of at most ``AUDIT_DETAIL_MAX`` characters
     (the end is cut with "…"), or None when it is empty or looks like it
@@ -116,7 +104,7 @@ def clean_detail(text: str | None) -> str | None:
     """
     if text is None:
         return None
-    line = _visible_line(text)
+    line = visible_line(text)
     if secret_scan.scan([text, line]) is not None:
         # Never the text: it is what may hold the secret.
         log.warning("an audit detail looked like a secret and was left out")

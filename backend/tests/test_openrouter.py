@@ -94,25 +94,29 @@ FULL: dict[str, Any] = {
 }
 
 
-def test_a_review_goes_to_openrouter_only_when_beacon_review_is_named() -> None:
-    review = {"review_ai_base_url": "http://review.test/v1", "review_ai_model": "review"}
-    chat_only = Settings(**FULL, **review)
-    assert (chat_only.review_model_list, chat_only.review_remote_model_list) == (["review"], [])
+def test_the_brief_of_a_review_goes_to_openrouter_only_when_beacon_review_is_named() -> None:
+    briefs = "deepseek/deepseek-v4.1-flash-1214"
+    chat_only = Settings(**FULL)
+    assert (chat_only.review_brief_enabled, chat_only.endpoint_of(briefs)) == (False, "local")
 
-    named = {**FULL, "openrouter_purposes": "beacon.chat,beacon.review"}
-    both = Settings(**named, **review)
-    assert both.review_model_list == ["review", REMOTE]
-    assert both.review_default_model == "review"
-    # Without a review endpoint, OpenRouter alone makes reviews possible.
-    remote_only = Settings(**named)
-    assert remote_only.review_ai_enabled is True
-    assert remote_only.review_default_model == REMOTE
-    assert Settings(**FULL).review_ai_enabled is False
+    named = Settings(**{**FULL, "openrouter_purposes": "beacon.chat,beacon.review"})
+    assert (named.review_brief_enabled, named.endpoint_of(briefs)) == (True, "openrouter")
+    # It writes briefs; it does not join the chat's models.
+    assert named.review_brief_model == briefs
+    assert briefs not in named.ai_model_list
+    both = {**FULL, "ai_models": briefs, "openrouter_purposes": "beacon.chat,beacon.review"}
+    with pytest.raises(ValidationError, match="also a local model"):
+        Settings(**both)
 
 
-def test_a_review_endpoint_model_cannot_share_a_name_with_an_openrouter_one() -> None:
-    with pytest.raises(ValidationError, match="review endpoint"):
-        Settings(**FULL, review_ai_base_url="http://review.test/v1", review_ai_model=REMOTE)
+@pytest.mark.parametrize("name", ["review_model", "review_second_model", "review_brief_model"])
+@pytest.mark.parametrize("model", ["vendor/m:online", "vendor/m-abliterated", "-flag/m"])
+def test_a_review_model_the_machines_would_refuse_is_refused_at_start(
+    name: str, model: str
+) -> None:
+    provider = "" if name == "review_brief_model" else "openrouter/"
+    with pytest.raises(ValidationError):
+        Settings(**{name: provider + model if model[0] != "-" else model})
 
 
 def test_nothing_set_means_no_openrouter_anywhere() -> None:

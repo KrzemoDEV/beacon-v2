@@ -60,8 +60,9 @@ export function openTaskCount(byStatus: TaskCounts["by_status"]): number {
   return queued + assigned + in_progress + blocked + review;
 }
 
-export function useTask(taskId: string) {
-  return useQuery({ queryKey: taskKey(taskId), queryFn: () => api.task(taskId) });
+/** One task; nothing is read for `null` (a pull request without a task). */
+export function useTask(taskId: string | null) {
+  return useQuery({ queryKey: taskKey(taskId ?? ""), queryFn: () => api.task(taskId ?? ""), enabled: taskId !== null });
 }
 
 export function useTaskAssignments(taskId: string) {
@@ -102,10 +103,6 @@ export function deleteRefusal(error: Error): string {
     switch (error.code) {
       case "task_held":
         return "A session holds this task. Release it or cancel it first, then delete it.";
-      case "run_open":
-        return "A model review of this task is running. Wait for it to finish, then delete the task.";
-      case "submit_in_flight":
-        return "A review of this task is on its way to GitHub. Try again in a moment.";
       case "task_has_dependents":
         return "Another task depends on this one. Change or delete that task first.";
     }

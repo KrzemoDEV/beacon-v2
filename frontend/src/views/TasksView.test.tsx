@@ -150,14 +150,15 @@ describe("the lanes", () => {
 
   test("a review card is judged on the code review page, and opens a safe pull request only", async () => {
     board([
-      task({ task_id: "r1", title: "Reviewed code", status: "review", work_branch: "task/r1", pr_number: 218, pr_state: "open", pr_url: "https://github.com/o/r/pull/218" }),
-      task({ task_id: "r2", title: "Hostile PR link", status: "review", work_branch: "task/r2", pr_number: 9, pr_state: "open", pr_url: "javascript:alert(1)" }),
+      task({ task_id: "r1", title: "Reviewed code", status: "review", work_branch: "task/r1", pull_id: "p218", pr_number: 218, pr_state: "open", pr_url: "https://github.com/o/r/pull/218" }),
+      task({ task_id: "r2", title: "Hostile PR link", status: "review", work_branch: "task/r2", pull_id: "p9", pr_number: 9, pr_state: "open", pr_url: "javascript:alert(1)" }),
       task({ task_id: "r3", title: "No branch", status: "review" }),
+      task({ task_id: "r4", title: "Never pushed", status: "review", work_branch: "beacon/r4" }),
     ]);
     renderWithProviders("/tasks");
 
     const code = await screen.findByRole("article", { name: "Reviewed code" });
-    expect(within(code).getByRole("link", { name: "Judge it" })).toHaveAttribute("href", "/tasks/r1/review");
+    expect(within(code).getByRole("link", { name: "Judge it" })).toHaveAttribute("href", "/pulls/p218");
     expect(within(code).getByRole("link", { name: "Open PR" })).toHaveAttribute("href", "https://github.com/o/r/pull/218");
     expect(within(code).getByText("PR #218 open")).toBeInTheDocument();
 
@@ -165,6 +166,7 @@ describe("the lanes", () => {
     expect(within(hostile).queryByRole("link", { name: "Open PR" })).not.toBeInTheDocument();
     // Nothing to read a diff of: the judging happens on the task's own page.
     expect(within(screen.getByRole("article", { name: "No branch" })).getByRole("link", { name: "Judge it" })).toHaveAttribute("href", "/tasks/r3");
+    expect(within(screen.getByRole("article", { name: "Never pushed" })).getByRole("link", { name: "Judge it" })).toHaveAttribute("href", "/tasks/r4");
   });
 
   test("older closed work is folded behind a toggle that says how it ended, from the server's counts", async () => {

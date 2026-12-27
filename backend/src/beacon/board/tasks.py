@@ -481,6 +481,10 @@ async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: T
         task.acceptance_checks = criteria.carry_over(
             task.acceptance_checks, criteria.parse(changes["acceptance"])
         )
+    if "repo" in changes or "work_branch" in changes:
+        # Its pull request is of the branch it leaves: once merged, it would
+        # finish work done somewhere else.
+        task.pull_id = None
     for name, value in changes.items():
         setattr(task, name, value)
     task.updated_at = utcnow()

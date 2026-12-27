@@ -392,6 +392,7 @@ function shortenPaths(text: string, root: string | null): string {
   // A path starts where the previous character cannot be part of one.
   const start = "(?<![\\w.~/:-])";
   let result = text;
+  // nosemgrep: detect-non-literal-regexp -- pattern built from code constants or escaped input, no ReDoS surface
   if (root) result = result.replace(new RegExp(`${start}${escapeRegExp(root)}/`, "g"), "./");
   return result.replace(new RegExp(`${start}/[^\\s'"\`;&|()<>=,]+`, "g"), (path) =>
     shortenPath(path, COMMAND_PATH_MAX),

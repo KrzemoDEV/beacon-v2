@@ -10,7 +10,7 @@ both refuse every file in ``agent/protocol/invalid/``). The agent cannot
 import Beacon's code (they run on different machines), so the shared
 fixtures are what keeps the two sides in step.
 
-The action set is **closed**: five kinds, each with a fixed set of
+The action set is **closed**: six kinds, each with a fixed set of
 parameters. Anything else (an unknown kind, an extra parameter, a
 permission mode that skips prompts) is refused here, before any code that
 could act on it runs, whatever the server sent.
@@ -38,13 +38,21 @@ MAX_TEXT = 10_000
 MAX_PATH = 4096
 MAX_TOOLS = 50
 MAX_GRACE_S = 30
+MAX_REVIEW_MINUTES = 60
 RESULT_TEXT_LIMIT = 4000
 
 # `Literal[...]` lists the exact strings a value may be; `get_args` turns the
 # type back into a tuple at run time, so the list exists only once.
 AgentMessage = Literal["hello", "heartbeat", "action_ack", "action_result", "session_exited"]
 ServerMessage = Literal["welcome", "action"]
-ActionKind = Literal["list_sessions", "start_session", "send_input", "stop_session", "kill_session"]
+ActionKind = Literal[
+    "list_sessions",
+    "start_session",
+    "send_input",
+    "stop_session",
+    "kill_session",
+    "review_pull",
+]
 ErrorCode = Literal[
     "unsupported",
     "invalid_params",
@@ -81,6 +89,11 @@ PERMISSION_MODES = frozenset({"default", "acceptEdits", "plan"})
 # rule nor a model may start with "-": claude would read it as another flag.
 TOOL_RULE = re.compile(r"[A-Za-z0-9_.*][A-Za-z0-9_.*\-]{0,99}(\([^\x00-\x1f\x7f]{0,180}\))?")
 MODEL_ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,99}")
+# The model of a review, as OMP names it: a provider and the provider's own id, which may have
+# more slashes ("openrouter/vendor/model"). Like a model alias, it cannot start with "-".
+REVIEW_MODEL = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9._\-]{0,99}(/[A-Za-z0-9@][A-Za-z0-9._:@\-\[\]]{0,99}){1,4}"
+)
 # Control characters a prompt or typed text may not hold: all but tab,
 # newline and carriage return. An escape character could end a terminal's
 # bracketed paste early and turn the rest of the text into keystrokes.
@@ -289,8 +302,38 @@ class KillSession:
     kind: Literal["kill_session"] = "kill_session"
 
 
+# What may follow a ":" in an OpenRouter model: OMP's thinking levels and speeds, and the variants
+# that only choose a host. ":online" lets the model search the web, with words taken from the code.
+OPENROUTER_SUFFIXES = frozenset(
+    {
+        *("off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"),
+        *("fast", "ultrafast", "slow", "std"),
+        *("free", "nitro", "floor", "exacto", "extended", "thinking", "beta"),
+    }
+)
+
+
+def searches_the_web(model: str) -> bool:
+    """Does this model id ask for web search (or, on OpenRouter, for a variant not known)?"""
+    suffixes = {suffix.lower() for part in model.split("/") for suffix in part.split(":")[1:]}
+    if model.lower().startswith("openrouter/"):
+        return not suffixes <= OPENROUTER_SUFFIXES
+    return "online" in suffixes
+
+
+@dataclass(frozen=True)
+class ReviewPull:
+    """A code review: which run, which model, how long. The code, the prompt and the
+    answer's schema are fetched from Beacon; how OMP runs is the agent's own business."""
+
+    run_id: str
+    model: str
+    max_minutes: int = 30
+    kind: Literal["review_pull"] = "review_pull"
+
+
 # A hand-written discriminated union: one of these, told apart by `kind`.
-Params = ListSessions | StartSession | SendInput | StopSession | KillSession
+Params = ListSessions | StartSession | SendInput | StopSession | KillSession | ReviewPull
 
 
 def parse_params(kind: str, params: Any) -> Params:
@@ -388,6 +431,20 @@ def parse_params(kind: str, params: Any) -> Params:
             pid=pid,
             grace_s=_int(params.get("grace_s", 10), "grace_s", low=0, high=MAX_GRACE_S),
         )
+    if kind == "review_pull":
+        _keys(params, {"run_id", "model"}, {"max_minutes"}, kind)
+        review_model = params["model"]
+        if not isinstance(review_model, str) or not REVIEW_MODEL.fullmatch(review_model):
+            raise ProtocolError("model must be a model id with its provider (provider/model)")
+        if searches_the_web(review_model):
+            raise ProtocolError("a review's model may not search the web")
+        return ReviewPull(
+            run_id=_uuid(params["run_id"], "run_id"),
+            model=review_model,
+            max_minutes=_int(
+                params.get("max_minutes", 30), "max_minutes", low=1, high=MAX_REVIEW_MINUTES
+            ),
+        )
     _keys(params, {"session_id"}, {"grace_s"}, kind)
     return StopSession(
         session_id=_uuid(params["session_id"], "session_id"),
@@ -476,14 +533,22 @@ def _hello(data: dict[str, Any]) -> None:
     _keys(
         caps,
         {"headless", "interactive", "resume"},
-        {"tmux", "claude", "permission_prompts", "preset_session_id", "kill_session"},
+        {
+            "tmux",
+            "claude",
+            "omp",
+            "permission_prompts",
+            "preset_session_id",
+            "kill_session",
+            "review_pull",
+        },
         "capabilities",
     )
     for flag in ("headless", "interactive", "resume"):
         _bool(caps[flag], flag)
-    for name in ("tmux", "claude"):
+    for name in ("tmux", "claude", "omp"):
         _opt_str(caps.get(name), name, max_len=100)
-    for flag in ("permission_prompts", "kill_session"):
+    for flag in ("permission_prompts", "kill_session", "review_pull"):
         if flag in caps:
             _bool(caps[flag], flag)
     if "preset_session_id" in caps:

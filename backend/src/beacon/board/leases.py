@@ -33,7 +33,7 @@ from beacon.domain.tasks import (
 from beacon.errors import Conflict, Forbidden, Invalid, NotFound
 from beacon.hookout.compose import BUDGETS, DEFAULT_BUDGET
 from beacon.ids import new_id
-from beacon.models import AgentSession, Assignment, Directive, ExecutionSpec, Task
+from beacon.models import AgentSession, Assignment, Directive, ExecutionSpec, Pull, Task
 from beacon.specs import store as specs_store
 from beacon.worker import jobs
 
@@ -594,7 +594,10 @@ async def finish_merged(db: AsyncSession, task: Task) -> bool:
     """Move ``task`` (locked) from ``review`` to ``done`` when its pull
     request is merged: the merge is the end of the review, whoever made it.
     True when it moved (the caller announces the task and commits)."""
-    if task.status is not TaskStatus.REVIEW or task.pr_state != PrState.MERGED.value:
+    if task.status is not TaskStatus.REVIEW or task.pull_id is None:
+        return False
+    state = await db.scalar(select(Pull.state).where(Pull.pull_id == task.pull_id))
+    if state != PrState.MERGED.value:
         return False
     task.status = TaskStatus.DONE
     task.updated_at = utcnow()
@@ -705,7 +708,7 @@ async def report_result(
             outcome=outcome,
             from_=previous.value,
             criteria_met=None if criteria_met is None else len(criteria_met),
-            pr=task.pr_number,
+            pr=await db.scalar(select(Pull.number).where(Pull.pull_id == task.pull_id)),
         ),
     )
     await tasks.announce(db, task)

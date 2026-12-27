@@ -89,6 +89,7 @@ async def _run_ddl(db: AsyncSession, template: str, *args: str) -> None:
     # each one is cast to text.
     placeholders = ", ".join(f"CAST(:a{i} AS text)" for i in range(len(args)))
     statement = await db.scalar(
+        # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
         text(f"SELECT format(CAST(:template AS text), {placeholders})"),
         {"template": template, **{f"a{i}": arg for i, arg in enumerate(args)}},
     )

@@ -62,6 +62,7 @@ function isBareControlRule(selector: string): boolean {
     .split(/[\s>+~]+/)
     .filter(Boolean);
   const hasClassOrId = compounds.some((compound) => /[.#]/.test(compound));
+  // nosemgrep: detect-non-literal-regexp -- pattern built from code constants or escaped input, no ReDoS surface
   const bare = compounds.some((compound) => CONTROLS.some((name) => new RegExp(`^${name}(?![\\w-])`).test(compound)));
   return bare && !hasClassOrId;
 }

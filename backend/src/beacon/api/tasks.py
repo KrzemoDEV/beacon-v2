@@ -43,6 +43,7 @@ from beacon.models import (
     Assignment,
     Directive,
     Project,
+    Pull,
     Task,
     TaskStart,
     ToolGrant,
@@ -140,7 +141,9 @@ class TaskSummary(BaseModel):
     repo: str | None
     base_branch: str | None
     work_branch: str | None
-    # The pull request of work_branch, as the GitHub App last saw it.
+    # The pull request of work_branch, as the GitHub App last saw it:
+    # `pull_id` is its address in Beacon (/api/pulls/{pull_id}).
+    pull_id: str | None
     pr_number: int | None
     pr_url: str | None
     pr_state: PrState | None
@@ -365,6 +368,7 @@ def _summary_fields(
     found: list[CriterionOut],
     mark: specs_store.BoardMark | None,
     pending_start: TaskStart | None,
+    pull: Pull | None,
 ) -> dict[str, object]:
     return {
         "task_id": task.task_id,
@@ -385,10 +389,11 @@ def _summary_fields(
         "repo": task.repo,
         "base_branch": task.base_branch,
         "work_branch": task.work_branch,
-        "pr_number": task.pr_number,
-        "pr_url": task.pr_url,
-        "pr_state": task.pr_state,
-        "pr_head_sha": task.pr_head_sha,
+        "pull_id": task.pull_id,
+        "pr_number": None if pull is None else pull.number,
+        "pr_url": None if pull is None else pull.url,
+        "pr_state": None if pull is None else pull.state,
+        "pr_head_sha": None if pull is None else pull.head_sha,
         "result_excerpt": _excerpt(task.result),
         "criteria_total": len(found),
         "criteria_owner_checked": sum(1 for c in found if c.owner_checked_at is not None),
@@ -418,8 +423,9 @@ async def task_detail(db: AsyncSession, task_id: str, settings: Settings) -> Tas
     specs = await specs_store.for_task(db, task_id)
     last_start = await task_starts.latest_start(db, task_id)
     pending = last_start if last_start is not None and last_start.outcome is None else None
+    pull = await db.get(Pull, task.pull_id, populate_existing=True) if task.pull_id else None
     return TaskDetail(
-        **_summary_fields(task, assignment, found, _mark(specs), pending),
+        **_summary_fields(task, assignment, found, _mark(specs), pending, pull),
         last_start=None if last_start is None else _start_out(last_start),
         brief=task.brief,
         acceptance=task.acceptance,
@@ -466,7 +472,7 @@ async def list_tasks(
 ) -> list[TaskSummary]:
     """The board's order: live work before finished work, each newest
     created first, then most urgent first. ``created_from`` (inclusive) and
-    ``created_to`` (exclusive) keep the tasks created in that window. Five
+    ``created_to`` (exclusive) keep the tasks created in that window. Six
     queries in total, however many tasks there are (never one per task)."""
     tasks, live = await board_tasks.list_tasks(
         db,
@@ -483,6 +489,8 @@ async def list_tasks(
     }
     marks = await specs_store.board_marks(db, [task.task_id for task in tasks])
     starts = await task_starts.open_starts(db, [task.task_id for task in tasks])
+    pull_ids = [task.pull_id for task in tasks if task.pull_id is not None]
+    pulls = {p.pull_id: p for p in await db.scalars(select(Pull).where(Pull.pull_id.in_(pull_ids)))}
     return [
         TaskSummary(
             **_summary_fields(
@@ -491,6 +499,7 @@ async def list_tasks(
                 _criteria(task),
                 marks.get(task.task_id),
                 starts.get(task.task_id),
+                pulls.get(task.pull_id) if task.pull_id is not None else None,
             )
         )
         for task in tasks
@@ -549,11 +558,10 @@ async def update_task(
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_task(task_id: UrlText, db: Db, actor: HumanPrincipal) -> None:
-    """Delete the task with its attempts, grants, specs and review records
-    (the audit log keeps its history). 409 while a session holds it
-    (``task_held``), a model review of it is open (``run_open``), a review is
-    on its way to GitHub (``submit_in_flight``), or another task depends on
-    it (``task_has_dependents``)."""
+    """Delete the task with its attempts, grants and specs (the audit log
+    keeps its history, and its pull request keeps its reviews). 409 while a
+    session holds it (``task_held``) or another task depends on it
+    (``task_has_dependents``)."""
     await deletion.delete_task(db, actor, task_id)
     await db.commit()
 

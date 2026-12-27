@@ -206,6 +206,7 @@ class Client:
             self.beacon_url + path, data=data, method=method, headers=all_headers
         )
         try:
+            # nosemgrep: dynamic-urllib-use-detected -- configured Beacon server URL
             with urllib.request.urlopen(
                 request, timeout=TIMEOUT_SECONDS, context=reporter.tls_context()
             ) as response:

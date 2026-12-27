@@ -32,7 +32,9 @@ def _in(values: Sequence[str]) -> str:
 def _set_trusts(values: Sequence[str]) -> None:
     for table in TABLES:
         # On a partitioned table the constraint is inherited by every partition.
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"ALTER TABLE {table} DROP CONSTRAINT ck_{table}_trust")
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"ALTER TABLE {table} ADD CONSTRAINT ck_{table}_trust CHECK ({_in(values)})")
 
 
@@ -44,8 +46,11 @@ def downgrade() -> None:
     # The tables are append-only (a trigger refuses every UPDATE), so rows that
     # use the new level are rewritten with the trigger out of the way.
     for table in TABLES:
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"DROP TRIGGER {table}_append_only ON {table}")
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"UPDATE {table} SET trust = 'system' WHERE trust = 'kb'")
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(
             f"""
             CREATE TRIGGER {table}_append_only

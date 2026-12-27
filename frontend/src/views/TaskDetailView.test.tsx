@@ -121,8 +121,6 @@ describe("Delete task…", () => {
 
   test.each([
     ["task_held", /A session holds this task/],
-    ["run_open", /A model review of this task is running/],
-    ["submit_in_flight", /A review of this task is on its way to GitHub/],
     ["task_has_dependents", /Another task depends on this one/],
   ])("a refusal with code %s says why in the panel's words and keeps the task", async (code, words) => {
     serve(held(), { "DELETE /api/tasks/t1": () => json(409, { detail: "refused", code }) });
@@ -300,14 +298,14 @@ describe("what the task says", () => {
   });
 
   test("a task in review is judged from its own page, and only a safe pull request link opens", async () => {
-    serve({ status: "review", work_branch: "task/x", repo: "northwind/api", pr_number: 218, pr_state: "open", pr_url: "https://github.com/o/r/pull/218" });
+    serve({ status: "review", work_branch: "task/x", repo: "northwind/api", pull_id: "p218", pr_number: 218, pr_state: "open", pr_url: "https://github.com/o/r/pull/218" });
     renderWithProviders("/tasks/t1");
 
     const callout = (await screen.findByRole("heading", { level: 2, name: "Judge it" })).closest("section")!;
-    expect(within(callout).getByRole("link", { name: "Judge it" })).toHaveAttribute("href", "/tasks/t1/review");
+    expect(within(callout).getByRole("link", { name: "Judge it" })).toHaveAttribute("href", "/pulls/p218");
     expect(within(callout).getByRole("link", { name: "Open PR" })).toHaveAttribute("href", "https://github.com/o/r/pull/218");
     const branch = screen.getByRole("region", { name: "Branch and pull request" });
-    expect(within(branch).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/tasks/t1/review");
+    expect(within(branch).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/pulls/p218");
     expect(within(branch).getByRole("link", { name: "PR #218" })).toHaveAttribute("rel", "noopener noreferrer");
   });
 
@@ -325,7 +323,7 @@ describe("what the task says", () => {
     renderWithProviders("/tasks/t1");
     await screen.findByRole("heading", { level: 1, name: /Round totals/ });
     expect(screen.queryByRole("region", { name: "Branch and pull request" })).not.toBeInTheDocument();
-    expect(document.querySelector('a[href="/tasks/t1/review"]')).toBeNull();
+    expect(document.querySelector('a[href^="/pulls/"]')).toBeNull();
   });
 });
 

@@ -333,6 +333,7 @@ async def delete_old_drafts(db: AsyncSession) -> int:
         )
         .returning(ExecutionSpec.spec_id)
     )
+    # nosemgrep: len-all-count -- counts RETURNING rows
     return len(deleted.all())
 
 

@@ -607,7 +607,7 @@
 }
 .audit-call-head {
   display: grid;
-  grid-template-columns: 76px 60px minmax(0, 1fr) 112px 130px;
+  grid-template-columns: 76px 60px minmax(0, 1fr) 112px 64px 130px;
   gap: 14px;
   padding: 8px 22px 8px 26px;
   border-top: 1px solid var(--color-line);
@@ -622,8 +622,21 @@
   white-space: nowrap;
 }
 /* "Tokens in → out" is wider than its column: it grows to the left, over the gap, not onto a second line. */
-.audit-call-head span:nth-child(4) {
+.audit-call-head span:nth-child(4),
+.audit-call-head span:nth-child(5) {
   justify-self: end;
+}
+/* Beside an opened call the list is narrow: the duration keeps its number and gives up its bar,
+   so the model's name stays readable. */
+.audit-split[data-open] .audit-call-head,
+.audit-split[data-open] .audit-call[data-layout="row"] {
+  grid-template-columns: 76px 60px minmax(0, 1fr) 112px 64px 72px;
+}
+.audit-split[data-open] .audit-duration {
+  grid-template-columns: minmax(0, 1fr);
+}
+.audit-split[data-open] .audit-duration-track {
+  display: none;
 }
 .audit-call-list {
   display: grid;
@@ -644,7 +657,7 @@
 .audit-call {
   position: relative;
   display: grid;
-  grid-template-columns: 76px 60px minmax(0, 1fr) 112px 130px;
+  grid-template-columns: 76px 60px minmax(0, 1fr) 112px 64px 130px;
   align-items: center;
   gap: 14px;
   min-height: 50px;
@@ -729,6 +742,13 @@
 .audit-call-none {
   color: var(--color-ink-muted);
 }
+.audit-call-cost {
+  justify-self: end;
+  font: 600 13px / 1.2 var(--font-mono);
+  color: var(--color-ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .audit-call-finish {
   font: 500 12px / 1.2 var(--font-sans);
   color: var(--color-ink-muted);
@@ -770,12 +790,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The phone's card: model and time, then status, tokens and the duration. */
+/* The phone's card: model, cost and time, then status, tokens and the duration. */
 .audit-call[data-layout="card"] {
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   grid-template-areas:
-    "m m t"
-    "s k d";
+    "m m c t"
+    "s k d d";
   gap: 10px 14px;
   min-height: 64px;
   padding: 13px 16px 13px 20px;
@@ -808,6 +828,10 @@
 }
 .audit-call[data-layout="card"] .audit-call-status {
   grid-area: s;
+}
+.audit-call[data-layout="card"] .audit-call-cost {
+  grid-area: c;
+  font-size: 12px;
 }
 .audit-call[data-layout="card"] .audit-call-tokens {
   grid-area: k;

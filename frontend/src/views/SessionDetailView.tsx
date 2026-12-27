@@ -124,13 +124,18 @@ function Detail({ session: s, mobile }: { session: SessionDetail; mobile: boolea
       </>
     );
   }
+  // A question is read and answered in the wide column, above the turns: its text can be long.
+  const asking = s.status === "waiting" && s.question !== null;
   return (
     <>
       {header}
       <div className="sess-detail-grid">
-        <ActivityCard session={s} />
+        <div className="sess-detail-main">
+          {asking && callout}
+          <ActivityCard session={s} />
+        </div>
         <div className="sess-detail-side">
-          {callout}
+          {!asking && callout}
           <ReplyCard sessionId={s.session_id} status={s.status} tool={s.tool} blocked={s.reply_blocked} />
           {task && <HeldTask task={task} now={now} compact={false} />}
           <Workspace session={s} slug={slug} now={now} />

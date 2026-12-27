@@ -4,6 +4,7 @@ sent, how it is bounded, and what never leaves Beacon."""
 from datetime import UTC, datetime
 from typing import Any, cast
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai.client import AiClient
@@ -14,6 +15,7 @@ from beacon.kb.adr_code import ChangeTrail
 from beacon.kb.adr_context import FILES, HUNKS, THREAD, WORK, Gathered, fit
 from beacon.ledger.queries import Entry
 from beacon.secret_scan import WITHHELD
+from tests.ai_helpers import execute
 from tests.board_helpers import run_db
 from tests.ledger_helpers import add, agent, make_project
 
@@ -188,9 +190,53 @@ def test_gather_sends_the_shared_thread_only_and_notes_what_was_not_read(
         visibility="private",
     )
     later = add(settings, who, project_id, type="finding", summary="later")
-    accepted = Entry(
+    accepted = accepted_entry(project_id, later.entry.seq + 1)
+    result = gather(settings, project_id, accepted)
+    fitted = fit(result, 1_000_000)
+    assert fitted.seqs == {accepted.seq, shared.entry.seq}
+    assert "Retry how often?" in fitted.material
+    assert "hidden plan" not in fitted.material
+    assert SECRET not in fitted.material and WITHHELD in fitted.material
+    assert [p.text for p in result.sections[THREAD]] != []
+    assert "no change was found" in fitted.notes
+    assert adr_context.NO_SUPERSEDED_PAGE in fitted.notes
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_superseded_page_is_quoted_only_while_it_is_the_projects_own(
+    settings: Settings, moved: bool
+) -> None:
+    project_id = make_project(settings, "demo")
+    owner = make_project(settings, "other") if moved else project_id
+    page = "projects/demo/30-Decisions/ADR-001-webhooks"
+    execute(
+        settings,
+        "INSERT INTO kb_adr_requests (project_id, ledger_seq, entry_id, subject, state, kb_ref, "
+        "created_at) VALUES (:pid, 1, :entry, 'webhooks', 'created', :path, now())",
+        pid=project_id,
+        entry=SUPERSEDED_ENTRY,
+        path=page,
+    )
+    execute(
+        settings,
+        "INSERT INTO kb_pages (path, project_id, last_modified, size, seen_at, shared_body) "
+        "VALUES (:path, :pid, 1, 10, now(), 'Webhooks are never retried.')",
+        path=page,
+        pid=owner,
+    )
+    result = gather(settings, project_id, accepted_entry(project_id, 2))
+    material = fit(result, 1_000_000).material
+    assert ("never retried" in material) is not moved
+    assert (adr_context.SUPERSEDED_NOT_SHARED in result.notes) is moved
+
+
+SUPERSEDED_ENTRY = "01JADR000000000000000000SS"
+
+
+def accepted_entry(project_id: str, seq: int) -> Entry:
+    return Entry(
         project_id=project_id,
-        seq=later.entry.seq + 1,
+        seq=seq,
         id="01JADR000000000000000000AC",
         type="decision",
         subject="webhooks",
@@ -220,6 +266,8 @@ def test_gather_sends_the_shared_thread_only_and_notes_what_was_not_read(
         recorded_at=datetime.now(UTC),
     )
 
+
+def gather(settings: Settings, project_id: str, accepted: Entry) -> Gathered:
     async def go(db: AsyncSession) -> Gathered:
         result = await adr_context.gather(
             db,
@@ -229,17 +277,9 @@ def test_gather_sends_the_shared_thread_only_and_notes_what_was_not_read(
             accepted=accepted,
             proposal=None,
             trail=ChangeTrail(how="none", notes=("no change was found",)),
-            supersedes_entry_id="01JADR000000000000000000SS",
+            supersedes_entry_id=SUPERSEDED_ENTRY,
         )
         assert not db.in_transaction()
         return result
 
-    result = run_db(settings, go)
-    fitted = fit(result, 1_000_000)
-    assert fitted.seqs == {accepted.seq, shared.entry.seq}
-    assert "Retry how often?" in fitted.material
-    assert "hidden plan" not in fitted.material
-    assert SECRET not in fitted.material and WITHHELD in fitted.material
-    assert [p.text for p in result.sections[THREAD]] != []
-    assert "no change was found" in fitted.notes
-    assert adr_context.NO_SUPERSEDED_PAGE in fitted.notes
+    return run_db(settings, go)

@@ -1,6 +1,7 @@
 import type { ReviewPage, TaskDetail } from "../../api/client";
+import { repoName } from "../../pulls";
 import { readableText, safeHttpUrl, shortSha, splitPath } from "../../reviews";
-import { MonitorIcon, FileIcon } from "../icons";
+import { MonitorIcon, FileIcon, PencilIcon } from "../icons";
 import { BranchIcon, HashIcon } from "../sessions/icons";
 import { DetailHeader, LinkButton, MetaItem, StatusPill, Tag, taskTone } from "../ui";
 import { AskAgent } from "./AskAgent";
@@ -20,9 +21,10 @@ export function Changes({ page }: { page: ReviewPage }) {
 }
 
 /**
- * The page's head card and its `h1`: the task's status and the pull request's, the task's title with
- * the repository, and a meta line of the facts of this review (task, branch, head commit, size,
- * who did the work). Actions: ask the agent, open the pull request on GitHub.
+ * The page's head card and its `h1`: the task's status and the pull request's, the title (the task's,
+ * or the pull request's own when it has none) with the repository, and a meta line of the facts of
+ * this review (task or author, branch, head commit, size, who did the work). Actions: ask the agent,
+ * open the pull request on GitHub.
  */
 export function ReviewHeader({
   page,
@@ -35,7 +37,7 @@ export function ReviewHeader({
 }) {
   const { pr } = page;
   const href = safeHttpUrl(pr.url);
-  const repoName = page.repo ? readableText(splitPath(page.repo).name) : undefined;
+  const repo = readableText(splitPath(repoName(pr.repo)).name);
   const files = page.files.length;
   const session = page.consult_session_id;
   const who = task?.machine && session ? `${task.machine} · ${session}` : (session ?? task?.machine ?? null);
@@ -43,22 +45,34 @@ export function ReviewHeader({
   return (
     <DetailHeader
       tone={task ? taskTone(task.status) : "review"}
-      title={task?.title ?? page.task_id}
-      subtitle={repoName}
+      title={task?.title ?? readableText(pr.title)}
+      subtitle={repo}
       status={task && <StatusPill tone={taskTone(task.status)} />}
       flags={
-        <Tag tone={PR_TONE[pr.state]} icon={<PullRequestIcon />}>
-          PR #{pr.number} · {pr.state}
-        </Tag>
+        <>
+          <Tag tone={PR_TONE[pr.state]} icon={<PullRequestIcon />}>
+            PR #{pr.number} · {pr.state}
+          </Tag>
+          {pr.draft && <Tag>draft</Tag>}
+          {pr.from_fork && <Tag tone="waiting">from a fork</Tag>}
+        </>
       }
       meta={
         <>
-          <MetaItem icon={<HashIcon />} mono>
-            {page.task_id}
-          </MetaItem>
-          {!phone && page.base_branch && page.work_branch && (
+          {pr.task_id !== null ? (
+            <MetaItem icon={<HashIcon />} mono>
+              {pr.task_id}
+            </MetaItem>
+          ) : (
+            pr.author && (
+              <MetaItem icon={<PencilIcon />}>
+                by <bdi>{readableText(pr.author)}</bdi>
+              </MetaItem>
+            )
+          )}
+          {!phone && (
             <MetaItem icon={<BranchIcon />} mono>
-              {page.base_branch} ← {page.work_branch}
+              {readableText(pr.base_branch)} ← {readableText(pr.head_branch)}
             </MetaItem>
           )}
           <MetaItem icon={<PullRequestIcon />} mono>
@@ -81,7 +95,7 @@ export function ReviewHeader({
           )
         ) : (
           <>
-            <AskAgent taskId={page.task_id} sessionId={session} variant="ghost" desktopSize="md" />
+            <AskAgent page={page} variant="ghost" desktopSize="md" />
             {href && (
               <LinkButton href={href} target="_blank" icon={<LinkIcon />}>
                 Open on GitHub

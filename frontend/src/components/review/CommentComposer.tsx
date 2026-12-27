@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { api, type CommentSide, type ReviewFile } from "../../api/client";
+import { api, type CommentSide, type ReviewFile, type ReviewPage } from "../../api/client";
 import { useRefreshReview } from "../../reviews";
 import { Button, TextArea } from "../ui";
 import { AskAgent } from "./AskAgent";
@@ -16,21 +16,21 @@ export const describeLine = ({ side, no }: LineTarget) => `${side === "LEFT" ? "
  * question is often what comes first.
  */
 export function CommentComposer({
-  taskId,
+  pullId,
   file,
   target,
-  sessionId,
+  page,
   phone,
   onClose,
 }: {
-  taskId: string;
+  pullId: string;
   file: ReviewFile;
   target: LineTarget;
-  sessionId: string | null;
+  page: ReviewPage;
   phone: boolean;
   onClose: () => void;
 }) {
-  const refresh = useRefreshReview(taskId);
+  const refresh = useRefreshReview(pullId);
   const [body, setBody] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const size = phone ? "lg" : "sm";
@@ -38,7 +38,7 @@ export function CommentComposer({
   useEffect(() => field.current?.focus(), []);
 
   const save = useMutation({
-    mutationFn: () => api.addComment(taskId, { path: file.path, line: target.no, side: target.side, body }),
+    mutationFn: () => api.addComment(pullId, { path: file.path, line: target.no, side: target.side, body }),
     onSuccess: async () => {
       await refresh();
       onClose();
@@ -77,8 +77,7 @@ export function CommentComposer({
         </Button>
         <span className="rc-grow" />
         <AskAgent
-          taskId={taskId}
-          sessionId={sessionId}
+          page={page}
           target={{ path: file.path, line: target.no }}
           label="Ask the agent instead"
         />

@@ -78,6 +78,37 @@ def test_params_get_their_defaults() -> None:
 SESSION = "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c"
 
 
+def test_a_review_names_a_run_a_model_and_a_time_limit() -> None:
+    asked = {"run_id": SESSION.upper(), "model": "openrouter/vendor/model-1.5:high"}
+    params = proto.validate_params(AgentActionKind.REVIEW_PULL, asked)
+    assert params == {**asked, "run_id": SESSION, "max_minutes": 30}
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"model": "opus"},
+        {"model": "-a/b"},
+        {"model": "a/-b"},
+        {"model": "a/../b"},
+        {"model": "a/b\n"},
+        {"model": "openrouter/a/b:online"},
+        {"model": "openrouter/a/b:ONLINE:high"},
+        {"model": "openrouter/a/b:search"},
+        {"model": "nanogpt/a:online/deep"},
+        {"max_minutes": 0},
+        {"max_minutes": 61},
+        {"max_minutes": True},
+        {"flags": ["--auto-approve"]},
+    ],
+)
+def test_nothing_else_can_be_sent_with_a_review(wrong: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        proto.validate_params(
+            AgentActionKind.REVIEW_PULL, {"run_id": SESSION, "model": "a/b", **wrong}
+        )
+
+
 @pytest.mark.parametrize(
     "text",
     ["\x00", "ok\x1b[201~more", "\x07", "\x7f", "\x9b2J", "\x0b"],

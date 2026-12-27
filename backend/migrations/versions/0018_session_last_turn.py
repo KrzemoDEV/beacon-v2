@@ -128,6 +128,7 @@ def upgrade() -> None:
         # `alembic upgrade --sql` writes a script and reads nothing back, so
         # it cannot page through sessions: it emits the backfill as one
         # statement for whoever runs the script.
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(BACKFILL_ALL)
         return
     # Commits everything migrated so far in this run (the schema step above, and
@@ -152,6 +153,7 @@ def _backfill_in_batches(bind: Connection) -> None:
 
 
 def _backfill_batch(bind: Connection, session_ids: list[str]) -> None:
+    # nosemgrep: avoid-sqlalchemy-text -- constants, no input
     bind.execute(text(BACKFILL_BATCH), {"ids": session_ids})
 
 

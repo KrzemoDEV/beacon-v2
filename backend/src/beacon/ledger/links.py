@@ -62,6 +62,7 @@ async def reverse_links(
     retracted_by: dict[str, int] = {}
     decided_by: dict[str, int] = {}
     answered_by: defaultdict[str, list[int]] = defaultdict(list)
+    # nosemgrep: avoid-sqlalchemy-text -- fixed SQL, values bound
     for row in (await db.execute(text(sql), params)).mappings():
         if row["answers"] in by_id:
             answered_by[row["answers"]].append(row["seq"])

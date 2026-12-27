@@ -68,8 +68,9 @@ class KbPage(Base):
     # to a hosted model, cut to what ``kb/share.py`` allows. NULL for every
     # other page: the rest of the KB's text is never kept.
     shared_body: Mapped[str | None] = mapped_column(Text)
-    # When ``shared_body`` last changed (set, edited, cleared): the cursor
-    # ``embed_enqueue`` scans by. NULL until the page was ever shared.
+    # When ``shared_body`` last changed (set, edited, cleared) or moved to
+    # another project with its page: the cursor ``embed_enqueue`` scans by.
+    # NULL until the page was ever shared.
     share_updated_at: Mapped[datetime | None] = mapped_column(Timestamp)
     deleted_at: Mapped[datetime | None] = mapped_column(Timestamp)
 

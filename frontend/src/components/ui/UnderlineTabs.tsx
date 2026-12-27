@@ -33,16 +33,21 @@ export function UnderlineTabs({
   current: string;
   phone?: boolean;
 }) {
+  const track = useRef<HTMLUListElement>(null);
   const open = useRef<HTMLAnchorElement | null>(null);
 
-  // A strip that scrolls sideways may be showing the wrong end: bring the open tab into view.
+  // A strip that scrolls sideways may be showing the wrong end: centre the open tab. Only the strip
+  // moves (scrollIntoView would also scroll the page down to tabs below the first screen).
   useEffect(() => {
-    if (phone) open.current?.scrollIntoView?.({ inline: "center", block: "nearest" });
+    if (!phone || !track.current || !open.current) return;
+    const strip = track.current.getBoundingClientRect();
+    const tab = open.current.getBoundingClientRect();
+    track.current.scrollLeft += tab.left + tab.width / 2 - (strip.left + strip.width / 2);
   }, [phone, current]);
 
   return (
     <nav aria-label={label} className="ui-underline-tabs" data-phone={phone || undefined}>
-      <ul className="ui-underline-track">
+      <ul ref={track} className="ui-underline-track">
         {items.map((item) => {
           const isOpen = item.key === current;
           return (

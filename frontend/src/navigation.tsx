@@ -9,6 +9,7 @@ import {
   PulseIcon,
   SlidersIcon,
 } from "./components/icons";
+import { PullRequestIcon } from "./components/review/icons";
 import type { Tone } from "./components/ui";
 
 /** A page of the panel. `tone` is its section hue, shown only while it is the current page. */
@@ -17,7 +18,7 @@ export type NavEntry = { to: string; label: string; icon: ComponentType; tone: T
 /**
  * The panel's pages, in their groups: the sidebar, the phone's bars and the page header's kicker
  * are read from this. Sessions, Tasks, Machines, Projects and Chat have a section hue; Review is
- * the signal; Audit and Settings stay neutral (guide: "Section hues").
+ * the signal; Pull requests, Audit and Settings stay neutral (guide: "Section hues").
  */
 export const NAV: { group: string; items: NavEntry[] }[] = [
   {
@@ -25,6 +26,7 @@ export const NAV: { group: string; items: NavEntry[] }[] = [
     items: [
       { to: "/sessions", label: "Sessions", icon: PulseIcon, tone: "sessions" },
       { to: "/tasks", label: "Tasks", icon: BoardIcon, tone: "tasks" },
+      { to: "/pulls", label: "Pull requests", icon: PullRequestIcon, tone: "neutral" },
       { to: "/machines", label: "Machines", icon: MonitorIcon, tone: "machines" },
       { to: "/projects", label: "Projects", icon: FolderIcon, tone: "projects" },
     ],

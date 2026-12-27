@@ -42,6 +42,10 @@ def describe(config: Config) -> list[str]:
         lines.append(f"Allowed tools:   {', '.join(config.allowed_tools)}")
     else:
         lines.append("Allowed tools:   none, so every start that asks for a tool rule is refused")
+    if config.reviews:
+        lines.append(f"Code reviews:    on, at most {config.max_reviews} at once (needs omp)")
+    else:
+        lines.append("Code reviews:    off (reviews = true lets Beacon run them here)")
     lines.append(f"claude:          {config.claude_path or 'not configured'}")
     lines.append(f"omp:             {config.omp_path or 'not configured'}")
     lines.append(
@@ -51,6 +55,7 @@ def describe(config: Config) -> list[str]:
         lines.append(f"CA file:         {config.ca_file}")
     if config.tls_allow_legacy_ca:
         lines.append("TLS:             private CAs without keyUsage accepted")
+    # nosemgrep: detect-insecure-websocket -- mirrors configured http:// URL, warned
     if config.ws_url.startswith("ws://"):
         lines.append("Warning:         plain http://, the token and commands are not encrypted")
     for key in sorted(config.extra):

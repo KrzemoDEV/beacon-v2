@@ -55,7 +55,7 @@ from beacon.config import Settings
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import DomainError, ToolRefused
 from beacon.mcp.server import ToolCall, tool
-from beacon.models import Assignment, AuditEntry, Task
+from beacon.models import Assignment, AuditEntry, Pull, Task
 from beacon.retrieval import pack
 from beacon.specs import service as specs_service
 from beacon.specs import store as specs_store
@@ -462,6 +462,7 @@ async def task_get(
             .limit(MAX_HISTORY)
         )
     ).all()
+    pr_url = await call.db.scalar(select(Pull.url).where(Pull.pull_id == task.pull_id))
     tag = f"BEACON-{directives.new_directive_id()}-TASK"
     session_id = call.principal.session_id
     return TaskRead(
@@ -475,7 +476,7 @@ async def task_get(
         held_by_session=holder,
         created_at=task.created_at,
         updated_at=task.updated_at,
-        pr_url=task.pr_url,
+        pr_url=pr_url,
         text=directive_render.framed_task(
             task.title, task.brief, task.acceptance, task.result, tag
         ),

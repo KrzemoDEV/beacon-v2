@@ -7,7 +7,8 @@ date in both directions: an event carrying a known remote sets it, and adding
 or removing a repo backfills or clears it for sessions already seen. Beacon
 keeps only sessions of a project (ingest drops the first event of any
 other), so the repos that sent such events are remembered in
-``seen_remotes`` (``record_seen_remote``).
+``seen_remotes`` (``record_seen_remote``). The repository's pull requests
+(``pull_requests.project_id``) follow it the same way.
 
 The rules of ``beacon.projects`` apply: the acting ``Principal``, one audit
 row, no commit.
@@ -26,6 +27,7 @@ from beacon.clock import utcnow
 from beacon.db import violated_constraint
 from beacon.domain.remotes import normalize_remote
 from beacon.errors import Conflict, Invalid, NotFound
+from beacon.github import pulls
 from beacon.models import AgentSession, Event, ProjectRepo, SeenRemote
 
 
@@ -79,6 +81,7 @@ async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: st
         .returning(AgentSession.session_id)
     )
     await projects.announce_sessions(db, list(changed))
+    await pulls.refile(db, remote)
     if owner is not None:
         return remote  # already here: nothing to audit
     # ``remote`` is normalised: host and path, no user or token in it.
@@ -108,6 +111,7 @@ async def remove_repo(db: AsyncSession, actor: Principal, slug: str, remote_url:
     )
     changed_ids = list(changed)
     await projects.announce_sessions(db, changed_ids)
+    await pulls.refile(db, remote)
     # The repo is unassigned again: make it show up in the panel at once, not
     # only after the next event. Its sessions are still stored, so their own
     # numbers seed the row; a row from earlier events is left as it is.

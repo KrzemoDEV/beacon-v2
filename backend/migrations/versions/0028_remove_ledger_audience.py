@@ -59,6 +59,7 @@ def _in(column: str, values: Sequence[str]) -> str:
 def _set_visibilities(values: Sequence[str]) -> None:
     for table in ENTRY_TABLES:
         # On a partitioned table the constraint is inherited by every partition.
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(f"ALTER TABLE {table} DROP CONSTRAINT ck_{table}_visibility")
         op.execute(
             f"ALTER TABLE {table} ADD CONSTRAINT ck_{table}_visibility "
@@ -68,15 +69,19 @@ def _set_visibilities(values: Sequence[str]) -> None:
 
 def _lan_only_to_shared(table: str) -> None:
     update = f"UPDATE {table} SET visibility = 'shared' WHERE visibility = 'lan-only'"
+    # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
     op.execute(f"DROP TRIGGER {table}_append_only ON {table}")
     if op.get_context().as_sql:
         # `alembic upgrade --sql` writes a script and reads nothing back.
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
         op.execute(update)
     else:
+        # nosemgrep: avoid-sqlalchemy-text -- constants, no input
         rewritten = op.get_bind().execute(sa.text(update)).rowcount
         log.warning(
             "%d lan-only entries in %s are now shared: every agent can read them", rewritten, table
         )
+    # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query -- constants, no input
     op.execute(
         f"""
         CREATE TRIGGER {table}_append_only

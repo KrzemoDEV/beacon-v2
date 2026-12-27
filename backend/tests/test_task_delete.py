@@ -3,7 +3,7 @@ refuses it, and a delete racing an assign."""
 
 import asyncio
 import hashlib
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -16,8 +16,6 @@ from beacon.board import leases as board_leases
 from beacon.board import tasks as board_tasks
 from beacon.config import Settings
 from beacon.errors import Conflict, Forbidden, NotFound
-from beacon.reviews.jobs import STALE_AFTER
-from beacon.reviews.submit import PENDING_STALE_AFTER
 from tests.board_helpers import (
     add_session,
     assign,
@@ -31,14 +29,12 @@ from tests.board_helpers import (
     task_row,
 )
 from tests.conftest import enroll_machine, live_stream
+from tests.review_helpers import PULL, add_pull
 
 # Every table that holds rows of one task only, keyed by its task_id.
 OWNED_TABLES = (
     "assignments",
     "directives",
-    "review_runs",
-    "review_comments",
-    "code_reviews",
     "task_specs",
 )
 
@@ -55,48 +51,6 @@ def owned_rows(settings: Settings, task_id: str) -> dict[str, int]:
         t=task_id,
     )[0][0]
     return counts
-
-
-def add_run(settings: Settings, task_id: str, *, status: str, ago: timedelta) -> None:
-    at = datetime.now(UTC) - ago
-    fetch(
-        settings,
-        "INSERT INTO review_runs (run_id, task_id, pr_number, commit_sha, model, status, "
-        "created_at) VALUES (:r, :t, 1, :sha, 'm', :s, :at) RETURNING 1",
-        r=f"run-{status}",
-        t=task_id,
-        sha="a" * 40,
-        s=status,
-        at=at,
-    )
-
-
-def add_draft(settings: Settings, task_id: str) -> None:
-    now = datetime.now(UTC)
-    fetch(
-        settings,
-        "INSERT INTO review_comments (comment_id, task_id, pr_number, commit_sha, path, line, "
-        "side, body, author_kind, run_id, state, created_at, updated_at) VALUES "
-        "('c1', :t, 1, :sha, 'a.py', 1, 'RIGHT', 'Why?', 'reviewer_model', 'run-done', 'draft', "
-        ":now, :now) RETURNING 1",
-        t=task_id,
-        sha="a" * 40,
-        now=now,
-    )
-
-
-def add_review(settings: Settings, task_id: str, *, state: str, ago: timedelta) -> None:
-    fetch(
-        settings,
-        "INSERT INTO code_reviews (review_id, task_id, pr_number, commit_sha, event, state, "
-        "actor_kind, actor_id, created_at) VALUES (:r, :t, 1, :sha, 'COMMENT', :s, 'human', "
-        "'owner', :at) RETURNING 1",
-        r=f"rev-{state}",
-        t=task_id,
-        sha="a" * 40,
-        s=state,
-        at=datetime.now(UTC) - ago,
-    )
 
 
 def add_embedding(settings: Settings, task_id: str) -> None:
@@ -131,15 +85,12 @@ def test_deleting_a_task_removes_it_and_everything_only_it_owned(
     add_session(settings)
     task_id = create(settings, permitted_tools=["Bash"])
     other = create(settings, title="another task")
-    # An attempt with its grant and brief, then a finished review with a draft.
+    # An attempt with its grant and brief.
     assign(on, task_id)
     release(on, task_id)
-    add_run(settings, task_id, status="done", ago=timedelta(hours=1))
-    add_draft(settings, task_id)
-    add_review(settings, task_id, state="submitted", ago=timedelta(hours=1))
     add_embedding(settings, task_id)
     before = owned_rows(settings, task_id)
-    assert all(before[t] > 0 for t in ("assignments", "review_runs", "tool_grants", "embeddings"))
+    assert all(before[t] > 0 for t in ("assignments", "tool_grants", "embeddings"))
 
     response = delete(user_client, task_id)
 
@@ -159,6 +110,33 @@ def test_deleting_a_task_removes_it_and_everything_only_it_owned(
     )
     assert (row.actor_kind, row.detail) == ("human", "status=queued attempts=1")
     assert len(fetch(settings, "SELECT 1 FROM audit WHERE target = :t", t=task_id)) > 1
+
+
+def test_the_pull_request_of_a_deleted_task_keeps_its_reviews(
+    user_client: TestClient, settings: Settings
+) -> None:
+    task_id = create(settings)
+    add_pull(settings)
+    fetch(
+        settings,
+        "UPDATE tasks SET pull_id = :p WHERE task_id = :t RETURNING 1",
+        p=PULL,
+        t=task_id,
+    )
+    # A model review under way does not hold the task either: it is the pull request's.
+    fetch(
+        settings,
+        "INSERT INTO review_runs (run_id, pull_id, commit_sha, model, status, created_at) "
+        "VALUES ('r1', :p, 'abc', 'm', 'running', now()) RETURNING 1",
+        p=PULL,
+    )
+
+    assert delete(user_client, task_id).status_code == 204
+
+    (listed,) = user_client.get("/api/pulls").json()["pulls"]
+    assert (listed["pull_id"], listed["task_id"]) == (PULL, None)
+    runs = user_client.get(f"/api/pulls/{PULL}/review/activity").json()["runs"]
+    assert [(run["run_id"], run["status"]) for run in runs] == [("r1", "running")]
 
 
 def test_a_delete_leaves_the_embeddings_of_other_tasks(
@@ -221,45 +199,6 @@ def test_a_task_a_session_holds_is_refused_until_released(
     assert task_row(settings, task_id) is not None
     assert len(fetch(settings, "SELECT 1 FROM assignments WHERE released_at IS NULL")) == 1
     release(settings, task_id)
-    assert delete(user_client, task_id).status_code == 204
-
-
-@pytest.mark.parametrize("status", ["queued", "running"])
-def test_a_task_with_an_open_model_review_is_refused(
-    user_client: TestClient, settings: Settings, status: str
-) -> None:
-    task_id = create(settings)
-    add_run(settings, task_id, status=status, ago=timedelta(minutes=1))
-
-    refused(user_client, task_id, "run_open")
-
-    assert task_row(settings, task_id) is not None
-
-
-def test_a_model_review_that_stopped_progressing_does_not_block_the_delete(
-    user_client: TestClient, settings: Settings
-) -> None:
-    task_id = create(settings)
-    add_run(settings, task_id, status="running", ago=STALE_AFTER + timedelta(minutes=1))
-
-    assert delete(user_client, task_id).status_code == 204
-
-
-def test_a_task_with_a_review_on_its_way_to_github_is_refused(
-    user_client: TestClient, settings: Settings
-) -> None:
-    task_id = create(settings)
-    add_review(settings, task_id, state="pending", ago=timedelta(seconds=5))
-
-    refused(user_client, task_id, "submit_in_flight")
-
-
-def test_a_review_submit_that_died_long_ago_does_not_block_the_delete(
-    user_client: TestClient, settings: Settings
-) -> None:
-    task_id = create(settings)
-    add_review(settings, task_id, state="pending", ago=PENDING_STALE_AFTER + timedelta(minutes=1))
-
     assert delete(user_client, task_id).status_code == 204
 
 

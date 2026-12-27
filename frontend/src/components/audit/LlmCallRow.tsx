@@ -1,7 +1,7 @@
 import type { Ref } from "react";
 import { Link, type To } from "react-router";
 import type { LlmCall } from "../../api/llm";
-import { formatCallTime, formatClock, formatTokens, tokensSpoken, tokensTitle } from "../../llmFormat";
+import { formatCallTime, formatClock, formatCost, formatTokens, tokensSpoken, tokensTitle } from "../../llmFormat";
 import { ago } from "../../sessions";
 import { formatShortDate } from "./auditFormat";
 import { Lamp, type Tone } from "../ui";
@@ -21,8 +21,8 @@ function Unrecorded() {
 /**
  * One traced call, a link that opens it (`to`: the same page with `?call=`). `layout="row"` is the
  * desktop line (status, time, model with caller and route under it, tokens in and out with the
- * finish reason, the duration bar); `"card"` the phone's: model and time over status, tokens and
- * the bar. `selected` marks the call that is open beside the list.
+ * finish reason, the cost, the duration bar); `"card"` the phone's: model, cost and time over
+ * status, tokens and the bar. `selected` marks the call that is open beside the list.
  *
  * Everything on it came from a client of the model proxy or a model: it is text, nothing else.
  */
@@ -44,6 +44,7 @@ export function LlmCallRow({
 }) {
   const row = layout === "row";
   const tokens = formatTokens(call);
+  const cost = formatCost(call.cost_usd);
   const started = new Date(call.started_at);
   const sameDay = started.toDateString() === new Date(now).toDateString();
   const where = [call.endpoint === "openrouter" ? "OpenRouter" : null, call.caller, call.route]
@@ -97,6 +98,7 @@ export function LlmCallRow({
           )}
           <span className="audit-call-finish">{finish}</span>
         </span>
+        <span className="audit-call-cost">{cost ?? <Unrecorded />}</span>
         <DurationBar call={call} />
       </Link>
     </li>

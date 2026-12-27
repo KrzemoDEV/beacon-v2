@@ -4,6 +4,49 @@
  */
 
 export interface paths {
+    "/api/agent/reviews/{run_id}/bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Bundle
+         * @description The run's bundle, a gzip'd tar. 404 for a run that was not sent to this
+         *     machine, 409 for one that is not running (any more), 502 while GitHub does
+         *     not answer.
+         */
+        get: operations["get_bundle_api_agent_reviews__run_id__bundle_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/reviews/{run_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Result
+         * @description What came of the run. The same report again is taken again (204); 404
+         *     and 409 as for the bundle.
+         */
+        post: operations["post_result_api_agent_reviews__run_id__result_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/status": {
         parameters: {
             query?: never;
@@ -1459,6 +1502,254 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pulls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pulls
+         * @description The pull requests of every repository the GitHub App sees, newest
+         *     update first, each with your newest review and how Beacon's stand.
+         *     ``no_project`` keeps the ones of repositories no project owns.
+         */
+        get: operations["list_pulls_api_pulls_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pulls/{pull_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Review
+         * @description The pull request's files, read live from GitHub, with Beacon's drafts,
+         *     submitted reviews, runs and findings. 409 when GitHub is off; 502 when
+         *     GitHub fails.
+         */
+        get: operations["get_review_api_pulls__pull_id__review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pulls/{pull_id}/review/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Activity
+         * @description The comments, submitted reviews, runs and findings, from Beacon's
+         *     database only: cheap enough to poll while a review is open (the page reads
+         *     GitHub on every view). A comment is ``outdated`` against the head commit
+         *     Beacon last saw; the page's view refreshes it. 404 for an unknown pull
+         *     request.
+         */
+        get: operations["get_activity_api_pulls__pull_id__review_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pulls/{pull_id}/review/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Draft
+         * @description A draft on the pull request's current head commit. 422 when GitHub
+         *     would refuse the line (not in the file's diff, or not on that side).
+         */
+        post: operations["add_draft_api_pulls__pull_id__review_comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pulls/{pull_id}/review/comments/{comment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Discard Draft
+         * @description Discard a draft; 409 for a submitted or discarded comment.
+         */
+        delete: operations["discard_draft_api_pulls__pull_id__review_comments__comment_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit Draft
+         * @description Change a draft's text; 409 for a submitted or discarded comment.
+         */
+        patch: operations["edit_draft_api_pulls__pull_id__review_comments__comment_id__patch"];
+        trace?: never;
+    };
+    "/api/pulls/{pull_id}/review/consult": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask Session
+         * @description Ask the session that last held the pull request's task about a file (and
+         *     a line), or, without a path, about the whole pull request: an operator
+         *     reply, delivered with the session's next hook. 409 when there is no task,
+         *     no session ever held it or replies are switched off.
+         */
+        post: operations["ask_session_api_pulls__pull_id__review_consult_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pulls/{pull_id}/review/findings/{finding_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Finding
+         * @description Say that a finding does not hold, or is accepted. 422 for a high one
+         *     without a reason.
+         */
+        post: operations["dismiss_finding_api_pulls__pull_id__review_findings__finding_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pulls/{pull_id}/review/findings/{finding_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen Finding
+         * @description Take a dismissal back.
+         */
+        post: operations["reopen_finding_api_pulls__pull_id__review_findings__finding_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pulls/{pull_id}/review/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge Pull
+         * @description Merge the pull request the operator approved in Beacon; its task, if
+         *     it has one, goes to done. 409 when the pull request is not open, its head
+         *     or base branch is not the one the page showed, the newest review does not
+         *     approve it, or its task is not in review; 502 when GitHub refuses (a conflict, branch
+         *     protection, a push in the last moment).
+         */
+        post: operations["merge_pull_api_pulls__pull_id__review_merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pulls/{pull_id}/review/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Review
+         * @description Start a review of the pull request's head on one of the operator's
+         *     machines. It waits while none is connected or none has room. 409 when
+         *     GitHub or the agents are off, the pull request is merged, or a review of it
+         *     is open.
+         */
+        post: operations["start_review_api_pulls__pull_id__review_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pulls/{pull_id}/review/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit Review
+         * @description Post the drafts of the head commit the page showed as one GitHub review.
+         *     A refusal is stored (state failed, the drafts stay) and answered 502
+         *     with GitHub's reason; 409 while another submit of this one is in flight,
+         *     when the head commit or the base branch is another one by now, and for an
+         *     approval while a review has a high finding open (nothing is sent).
+         */
+        post: operations["submit_review_api_pulls__pull_id__review_submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repos/unassigned": {
         parameters: {
             query?: never;
@@ -1889,7 +2180,7 @@ export interface paths {
          * List Tasks
          * @description The board's order: live work before finished work, each newest
          *     created first, then most urgent first. ``created_from`` (inclusive) and
-         *     ``created_to`` (exclusive) keep the tasks created in that window. Five
+         *     ``created_to`` (exclusive) keep the tasks created in that window. Six
          *     queries in total, however many tasks there are (never one per task).
          */
         get: operations["list_tasks_api_tasks_get"];
@@ -1937,11 +2228,10 @@ export interface paths {
         post?: never;
         /**
          * Delete Task
-         * @description Delete the task with its attempts, grants, specs and review records
-         *     (the audit log keeps its history). 409 while a session holds it
-         *     (``task_held``), a model review of it is open (``run_open``), a review is
-         *     on its way to GitHub (``submit_in_flight``), or another task depends on
-         *     it (``task_has_dependents``).
+         * @description Delete the task with its attempts, grants and specs (the audit log
+         *     keeps its history, and its pull request keeps its reviews). 409 while a
+         *     session holds it (``task_held``) or another task depends on it
+         *     (``task_has_dependents``).
          */
         delete: operations["delete_task_api_tasks__task_id__delete"];
         options?: never;
@@ -2061,188 +2351,6 @@ export interface paths {
         put?: never;
         /** Release Task */
         post: operations["release_task_api_tasks__task_id__release_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tasks/{task_id}/review": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Review
-         * @description The pull request's files, read live from GitHub, with Beacon's drafts,
-         *     submitted reviews and model runs. 409 when GitHub is off or the task has
-         *     no pull request yet; 502 when GitHub fails.
-         */
-        get: operations["get_review_api_tasks__task_id__review_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tasks/{task_id}/review/activity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Activity
-         * @description The comments, submitted reviews and model runs of the task, from
-         *     Beacon's database only: cheap enough to poll while a run is open (the
-         *     page reads GitHub on every view). A comment is ``outdated`` against the
-         *     head commit the task last saw; the page's view refreshes it. 404 for an
-         *     unknown task.
-         */
-        get: operations["get_activity_api_tasks__task_id__review_activity_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tasks/{task_id}/review/comments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add Draft
-         * @description A draft on the pull request's current head commit. 422 when GitHub
-         *     would refuse the line (not in the file's diff, or not on that side).
-         */
-        post: operations["add_draft_api_tasks__task_id__review_comments_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tasks/{task_id}/review/comments/{comment_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Discard Draft
-         * @description Discard a draft; 409 for a submitted or discarded comment.
-         */
-        delete: operations["discard_draft_api_tasks__task_id__review_comments__comment_id__delete"];
-        options?: never;
-        head?: never;
-        /**
-         * Edit Draft
-         * @description Change a draft's text; 409 for a submitted or discarded comment.
-         */
-        patch: operations["edit_draft_api_tasks__task_id__review_comments__comment_id__patch"];
-        trace?: never;
-    };
-    "/api/tasks/{task_id}/review/consult": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Ask Session
-         * @description Ask the session that last held the task about a file (and a line),
-         *     or, without a path, about the whole pull request: an operator reply,
-         *     delivered with the session's next hook. 409 when no session ever held the
-         *     task or replies are switched off.
-         */
-        post: operations["ask_session_api_tasks__task_id__review_consult_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tasks/{task_id}/review/merge": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Merge Pull
-         * @description Merge the pull request the operator approved in Beacon; the task goes
-         *     to done. 409 when the task is not in review, the pull request is not open,
-         *     or the newest review does not approve its current head; 502 when GitHub
-         *     refuses (a push since the page was read, a conflict, branch protection).
-         */
-        post: operations["merge_pull_api_tasks__task_id__review_merge_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tasks/{task_id}/review/model-run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Start Model Run
-         * @description Queue a model review of the pull request: the review model drafts
-         *     comments, the operator decides what to submit. 409 when the review model
-         *     or GitHub is off, there is no pull request, or a run is already open;
-         *     422 for a model the review endpoint does not offer.
-         */
-        post: operations["start_model_run_api_tasks__task_id__review_model_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tasks/{task_id}/review/submit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Submit Review
-         * @description Post the drafts of the current head commit as one GitHub review.
-         *     A refusal is stored (state failed, the drafts stay) and answered 502
-         *     with GitHub's reason; 409 while another submit of the task is in flight.
-         */
-        post: operations["submit_review_api_tasks__task_id__review_submit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2417,15 +2525,21 @@ export interface components {
         /**
          * ActivityOut
          * @description What Beacon itself holds of the review, read from the database alone
-         *     (no call to GitHub): for polling while a model run is open.
+         *     (no call to GitHub): for polling while a review is open.
          */
         ActivityOut: {
+            brief: components["schemas"]["BriefOut"] | null;
             /** Comments */
             comments: components["schemas"]["CommentOut"][];
+            /** Findings */
+            findings: components["schemas"]["FindingOut"][];
+            /** Findings Outdated */
+            findings_outdated: boolean;
             /** Reviews */
             reviews: components["schemas"]["ReviewOut"][];
             /** Runs */
             runs: components["schemas"]["RunOut"][];
+            start: components["schemas"]["StartOut"];
         };
         /** AdrConsequences */
         AdrConsequences: {
@@ -2722,8 +2836,6 @@ export interface components {
         AiRoleOut: {
             /** Builtin */
             builtin: boolean;
-            /** Can Orchestrate */
-            can_orchestrate: boolean;
             /** Description */
             description: string;
             /** Effective Model */
@@ -2973,6 +3085,60 @@ export interface components {
             /** Configured */
             configured: boolean;
         };
+        /**
+         * Brief
+         * @description ``PullBrief.content``.
+         */
+        Brief: {
+            /** Criteria */
+            criteria: string[];
+            /** Goal */
+            goal: string;
+            /** Guessed */
+            guessed: boolean;
+            /** Questions */
+            questions: string[];
+            /** Rules */
+            rules: components["schemas"]["Rule"][];
+        };
+        /**
+         * BriefOut
+         * @description What the reviewers of the present changes are told beforehand. A model's
+         *     words over the description and the repository's rules: shown as text.
+         */
+        BriefOut: {
+            content: components["schemas"]["Brief"] | null;
+            /** Error */
+            error: string | null;
+            status: components["schemas"]["BriefStatus"];
+        };
+        /**
+         * BriefStatus
+         * @description The writing of a brief.
+         * @enum {string}
+         */
+        BriefStatus: "open" | "done" | "failed";
+        /** ChoiceBlock */
+        ChoiceBlock: {
+            /**
+             * Answer
+             * @enum {string}
+             */
+            answer: "one" | "many" | "flag" | "yesno";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "choice";
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Options */
+            options: components["schemas"]["QuestionOption"][];
+            /** Other */
+            other: boolean;
+        };
         /** ChunkDetail */
         ChunkDetail: {
             /** Chunk No */
@@ -3083,26 +3249,21 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** Evidence */
-            evidence: string | null;
             /** Line */
             line: number;
-            /** Outdated */
+            /**
+             * Outdated
+             * @default false
+             */
             outdated: boolean;
             /** Path */
             path: string;
-            /** Pr Number */
-            pr_number: number;
             /** Review Id */
             review_id: string | null;
-            /** Run Id */
-            run_id: string | null;
             side: components["schemas"]["CommentSide"];
             state: components["schemas"]["CommentState"];
             /** Submitted At */
             submitted_at: string | null;
-            /** Title */
-            title: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -3323,6 +3484,14 @@ export interface components {
             shown: number;
             /** Title */
             title: string;
+        };
+        /** DismissIn */
+        DismissIn: {
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /** DraftEdit */
         DraftEdit: {
@@ -3632,6 +3801,50 @@ export interface components {
             /** Uri */
             uri: string;
         };
+        /** FindingIn */
+        FindingIn: {
+            /** Failure */
+            failure: string;
+            /** File */
+            file: string;
+            /** Line */
+            line: number;
+            severity: components["schemas"]["Severity"];
+            /** Title */
+            title: string;
+        };
+        /**
+         * FindingOut
+         * @description A defect a run reports. Title, file and failure are a model's words
+         *     about other people's code: shown as text.
+         */
+        FindingOut: {
+            /** Dismissed At */
+            dismissed_at: string | null;
+            /** Failure */
+            failure: string;
+            /** File */
+            file: string;
+            /** Finding Id */
+            finding_id: string;
+            /** Line */
+            line: number;
+            /** Reason */
+            reason: string | null;
+            /** Review Id */
+            review_id: string | null;
+            /** Run Id */
+            run_id: string;
+            severity: components["schemas"]["Severity"];
+            state: components["schemas"]["FindingState"];
+            /** Title */
+            title: string;
+        };
+        /**
+         * FindingState
+         * @enum {string}
+         */
+        FindingState: "open" | "dismissed";
         /** GenerateRequest */
         GenerateRequest: {
             /** Model */
@@ -3757,6 +3970,7 @@ export interface components {
             pid?: number | null;
             /** Project */
             project?: string | null;
+            question_form?: components["schemas"]["QuestionForm"] | null;
             /** Result */
             result?: string | null;
             /** Session Id */
@@ -3779,6 +3993,22 @@ export interface components {
             tool_name?: string | null;
             /** Transcript */
             transcript?: components["schemas"]["TranscriptTurn"][] | null;
+        };
+        /** InputBlock */
+        InputBlock: {
+            /** Input */
+            input: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "input";
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
         };
         /** Inventory */
         Inventory: {
@@ -3942,6 +4172,8 @@ export interface components {
             completion_tokens: number | null;
             /** Content Captured */
             content_captured: boolean;
+            /** Cost Usd */
+            cost_usd: number | null;
             /** Duration Ms */
             duration_ms: number | null;
             /** Endpoint */
@@ -3994,6 +4226,8 @@ export interface components {
             completion_tokens: number | null;
             /** Content Captured */
             content_captured: boolean;
+            /** Cost Usd */
+            cost_usd: number | null;
             /** Duration Ms */
             duration_ms: number | null;
             /** Endpoint */
@@ -4268,6 +4502,13 @@ export interface components {
             /** Note */
             note: string | null;
         };
+        /** MergeIn */
+        MergeIn: {
+            /** Base Branch */
+            base_branch: string;
+            /** Head Sha */
+            head_sha: string;
+        };
         /**
          * MergeOut
          * @description Whether the pull request can be merged from Beacon now.
@@ -4329,27 +4570,6 @@ export interface components {
          */
         MessageStatus: "pending" | "delivered" | "expired" | "cancelled";
         /**
-         * ModelReviewOut
-         * @description Whether a model review can be started now.
-         */
-        ModelReviewOut: {
-            /** Available */
-            available: boolean;
-            /** Model */
-            model: string | null;
-            /** Models */
-            models: string[];
-            /** Reason */
-            reason: string | null;
-            /** Remote Models */
-            remote_models: string[];
-        };
-        /** ModelRunIn */
-        ModelRunIn: {
-            /** Model */
-            model?: string | null;
-        };
-        /**
          * NoticeOutcome
          * @description How a proposal ended, as its chat notice (an ``action_result``
          *     message) says it.
@@ -4369,6 +4589,16 @@ export interface components {
              * @enum {string}
              */
             kind: "task" | "session" | "machine";
+        };
+        /**
+         * OpenQuestion
+         * @description The form a waiting session asks (``ingest.question``). Untrusted text.
+         */
+        OpenQuestion: {
+            /** Blocks */
+            blocks: (components["schemas"]["TextBlock"] | components["schemas"]["ChoiceBlock"] | components["schemas"]["InputBlock"])[];
+            /** Event Id */
+            event_id: string;
         };
         /**
          * OpenTurnOut
@@ -4540,7 +4770,7 @@ export interface components {
          * @description Only the fields present in the body change. ``"kb_path": null``
          *     clears the path; leaving ``kb_path`` out keeps it. The same goes for
          *     ``stale_after_seconds`` (``null`` goes back to the server default) and
-         *     for ``review_guidelines`` (``null`` goes back to Beacon's built-in ones).
+         *     for ``review_guidelines`` (``null``: a reviewer is told nothing more).
          */
         ProjectPatch: {
             /** Kb Path */
@@ -4642,17 +4872,169 @@ export interface components {
             /** Trust */
             trust: string;
         };
-        /** PullOut */
+        /** PullCounts */
+        PullCounts: {
+            /**
+             * Closed
+             * @default 0
+             */
+            closed: number;
+            /**
+             * Merged
+             * @default 0
+             */
+            merged: number;
+            /**
+             * Open
+             * @default 0
+             */
+            open: number;
+            /** Project Id */
+            project_id: string | null;
+        };
+        /**
+         * PullOut
+         * @description A pull request as Beacon last read it. The title, the author and the
+         *     branch names are other people's text: shown as text.
+         */
         PullOut: {
+            /** Author */
+            author: string | null;
+            /** Base Branch */
+            base_branch: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Draft */
+            draft: boolean;
+            /** From Fork */
+            from_fork: boolean;
+            /** Head Branch */
+            head_branch: string;
             /** Head Sha */
             head_sha: string;
             /** Merged At */
             merged_at: string | null;
             /** Number */
             number: number;
+            /** Project Id */
+            project_id: string | null;
+            /** Pull Id */
+            pull_id: string;
+            /** Repo */
+            repo: string | null;
             state: components["schemas"]["PrState"];
+            /** Task Id */
+            task_id?: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
             /** Url */
             url: string;
+        };
+        /**
+         * PullReviewOut
+         * @description The newest review the operator submitted from Beacon.
+         */
+        PullReviewOut: {
+            event: components["schemas"]["ReviewEvent"];
+            /** Outdated */
+            outdated: boolean;
+            /** Submitted At */
+            submitted_at: string | null;
+        };
+        /**
+         * PullReviewedOut
+         * @description The newest reviews by Beacon's reviewers, over one diff.
+         */
+        PullReviewedOut: {
+            /** Failed Runs */
+            failed_runs: number;
+            /** High */
+            high: number;
+            /** Open */
+            open: number;
+            /** Open Runs */
+            open_runs: number;
+            /** Outdated */
+            outdated: boolean;
+            /** Runs */
+            runs: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "reviewing" | "waiting" | "done" | "failed";
+        };
+        /** PullSummary */
+        PullSummary: {
+            /** Author */
+            author: string | null;
+            /** Base Branch */
+            base_branch: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Draft */
+            draft: boolean;
+            /** From Fork */
+            from_fork: boolean;
+            /** Head Branch */
+            head_branch: string;
+            /** Head Sha */
+            head_sha: string;
+            /** Merged At */
+            merged_at: string | null;
+            /** Number */
+            number: number;
+            /** Project Id */
+            project_id: string | null;
+            /** Pull Id */
+            pull_id: string;
+            /**
+             * Readable
+             * @default true
+             */
+            readable: boolean;
+            /** Repo */
+            repo: string | null;
+            review?: components["schemas"]["PullReviewOut"] | null;
+            reviewed?: components["schemas"]["PullReviewedOut"] | null;
+            state: components["schemas"]["PrState"];
+            /** Task Id */
+            task_id?: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Url */
+            url: string;
+        };
+        /** PullsOut */
+        PullsOut: {
+            /** Checked At */
+            checked_at: string | null;
+            /** Counts */
+            counts: components["schemas"]["PullCounts"][];
+            /** Github Enabled */
+            github_enabled: boolean;
+            /** More */
+            more: boolean;
+            /** Pulls */
+            pulls: components["schemas"]["PullSummary"][];
+            /** Unreachable */
+            unreachable: components["schemas"]["UnreachableRepo"][];
         };
         /** QuarantineIn */
         QuarantineIn: {
@@ -4691,6 +5073,20 @@ export interface components {
             /** Source Kind */
             source_kind: string;
         };
+        /** QuestionForm */
+        QuestionForm: {
+            /** Blocks */
+            blocks: (components["schemas"]["TextBlock"] | components["schemas"]["ChoiceBlock"] | components["schemas"]["InputBlock"])[];
+        };
+        /** QuestionOption */
+        QuestionOption: {
+            /** Label */
+            label: string;
+            /** Selected */
+            selected: boolean;
+            /** Value */
+            value: string;
+        };
         /** Reason */
         Reason: {
             /** Reason */
@@ -4708,6 +5104,25 @@ export interface components {
              * @enum {string}
              */
             action: "overwrite" | "detach" | "resume";
+        };
+        /**
+         * ResultIn
+         * @description Exactly one of ``findings`` and ``error`` is null.
+         */
+        ResultIn: {
+            /** Blocked Calls */
+            blocked_calls: number;
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Error */
+            error: string | null;
+            /** Findings */
+            findings: components["schemas"]["FindingIn"][] | null;
+            /** Seconds */
+            seconds: number;
+            tokens: components["schemas"]["TokensIn"] | null;
+            /** Tool Calls */
+            tool_calls: number;
         };
         /**
          * ReviewEvent
@@ -4728,6 +5143,11 @@ export interface components {
             /** Subject */
             subject: string;
         };
+        /**
+         * ReviewKind
+         * @enum {string}
+         */
+        ReviewKind: "single" | "full";
         /** ReviewOut */
         ReviewOut: {
             /** Body */
@@ -4746,8 +5166,6 @@ export interface components {
             github_review_id: number | null;
             /** Github Url */
             github_url: string | null;
-            /** Pr Number */
-            pr_number: number;
             /** Review Id */
             review_id: string;
             state: components["schemas"]["ReviewState"];
@@ -4756,8 +5174,7 @@ export interface components {
         };
         /** ReviewPageOut */
         ReviewPageOut: {
-            /** Base Branch */
-            base_branch: string | null;
+            brief: components["schemas"]["BriefOut"] | null;
             /** Comments */
             comments: components["schemas"]["CommentOut"][];
             /** Consult Session Id */
@@ -4766,19 +5183,17 @@ export interface components {
             files: components["schemas"]["FileOut"][];
             /** Files Cut */
             files_cut: boolean;
+            /** Findings */
+            findings: components["schemas"]["FindingOut"][];
+            /** Findings Outdated */
+            findings_outdated: boolean;
             merge: components["schemas"]["MergeOut"];
-            model_review: components["schemas"]["ModelReviewOut"];
             pr: components["schemas"]["PullOut"];
-            /** Repo */
-            repo: string | null;
             /** Reviews */
             reviews: components["schemas"]["ReviewOut"][];
             /** Runs */
             runs: components["schemas"]["RunOut"][];
-            /** Task Id */
-            task_id: string;
-            /** Work Branch */
-            work_branch: string | null;
+            start: components["schemas"]["StartOut"];
         };
         /**
          * ReviewState
@@ -4813,54 +5228,75 @@ export interface components {
             /** Orchestrator */
             orchestrator?: boolean | null;
         };
-        /** RunOut */
+        /**
+         * Rule
+         * @description A rule of the repository, quoted.
+         */
+        Rule: {
+            /** File */
+            file: string;
+            /** Quote */
+            quote: string;
+        };
+        /**
+         * RunBrief
+         * @description What a run has of the brief of its commit.
+         * @enum {string}
+         */
+        RunBrief: "without" | "waiting" | "with" | "missing";
+        /**
+         * RunOut
+         * @description One reviewer over one commit, on one of the operator's machines.
+         */
         RunOut: {
-            /** Comment Count */
-            comment_count: number;
+            /** Base Branch */
+            base_branch: string | null;
+            /** Blocked Calls */
+            blocked_calls: number | null;
+            brief: components["schemas"]["RunBrief"] | null;
             /** Commit Sha */
             commit_sha: string;
+            /** Cost Usd */
+            cost_usd: number | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
-            /** Current Path */
-            current_path?: string | null;
             /** Error */
             error: string | null;
             /** Finished At */
             finished_at: string | null;
+            /** Machine */
+            machine?: string | null;
             /** Model */
             model: string;
-            /** Pr Number */
-            pr_number: number;
-            /** Repeat Count */
-            repeat_count: number;
+            /**
+             * Replaced
+             * @default false
+             */
+            replaced: boolean;
             /** Run Id */
             run_id: string;
-            /**
-             * Skipped
-             * @default []
-             */
-            skipped: components["schemas"]["SkippedFile"][];
+            /** Seconds */
+            seconds: number | null;
             /** Started At */
             started_at: string | null;
             status: components["schemas"]["RunState"];
-            /** Summary */
-            summary: string | null;
-            /** Units Done */
-            units_done: number;
-            /** Units Total */
-            units_total: number | null;
-            /** Unverified Count */
-            unverified_count: number;
-            verdict: components["schemas"]["Verdict"] | null;
+            /** Tokens */
+            tokens: {
+                [key: string]: number;
+            } | null;
+            /** Tool Calls */
+            tool_calls: number | null;
+            /** Waits For */
+            waits_for?: string | null;
         };
         /**
          * RunState
          * @description How the API reports a run: its stored ``RunStatus``, or ``superseded``
-         *     for a done run that read an older commit than the pull request's head
-         *     (its drafts are outdated). Computed when shown, never stored.
+         *     for a done run over other changes than the pull request's present ones.
+         *     Computed when shown, never stored.
          * @enum {string}
          */
         RunState: "queued" | "running" | "done" | "failed" | "superseded";
@@ -4926,6 +5362,7 @@ export interface components {
             project: string | null;
             /** Project Id */
             project_id: string | null;
+            question: components["schemas"]["OpenQuestion"] | null;
             /** Recent Events */
             recent_events: components["schemas"]["EventSummary"][];
             /** Reply Blocked */
@@ -5074,6 +5511,12 @@ export interface components {
             /** Total */
             total: number;
         };
+        /**
+         * Severity
+         * @description How bad a finding is, in the reviewer's words (docs/github.md).
+         * @enum {string}
+         */
+        Severity: "high" | "medium" | "low";
         /** SharedPageOut */
         SharedPageOut: {
             /** Chars */
@@ -5092,16 +5535,6 @@ export interface components {
             status: string | null;
             /** Title */
             title: string | null;
-        };
-        /** SkippedFile */
-        SkippedFile: {
-            /** Path */
-            path: string;
-            /**
-             * Reason
-             * @enum {string}
-             */
-            reason: "no_diff" | "secret" | "too_large_for_model";
         };
         /**
          * Source
@@ -5216,6 +5649,22 @@ export interface components {
          * @enum {string}
          */
         SpecStatus: "queued" | "running" | "done" | "failed";
+        /** StartIn */
+        StartIn: {
+            kind: components["schemas"]["ReviewKind"];
+        };
+        /**
+         * StartOut
+         * @description Whether a review can be started now.
+         */
+        StartOut: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+            /** Waits For */
+            waits_for: string | null;
+        };
         /**
          * StartSessionIn
          * @description What the panel may ask for. The folder is not here: it is always the
@@ -5265,9 +5714,18 @@ export interface components {
         };
         /** SubmitIn */
         SubmitIn: {
+            /** Base Branch */
+            base_branch: string;
             /** Body */
             body?: string | null;
             event: components["schemas"]["ReviewEvent"];
+            /**
+             * Finding Ids
+             * @default []
+             */
+            finding_ids: string[];
+            /** Head Sha */
+            head_sha: string;
         };
         /** TaskCounts */
         TaskCounts: {
@@ -5324,6 +5782,8 @@ export interface components {
             priority: number;
             /** Project Id */
             project_id: string | null;
+            /** Pull Id */
+            pull_id: string | null;
             /** Repo */
             repo: string | null;
             /** Result */
@@ -5501,6 +5961,8 @@ export interface components {
             priority: number;
             /** Project Id */
             project_id: string | null;
+            /** Pull Id */
+            pull_id: string | null;
             /** Repo */
             repo: string | null;
             /** Result Excerpt */
@@ -5527,6 +5989,18 @@ export interface components {
             by_status: {
                 [key: string]: number;
             };
+        };
+        /** TextBlock */
+        TextBlock: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "text";
+            /** Pre */
+            pre: boolean;
+            /** Text */
+            text: string;
         };
         /** TextPart */
         TextPart: {
@@ -5557,6 +6031,17 @@ export interface components {
             capture: string;
             /** Target */
             target: string;
+        };
+        /** TokensIn */
+        TokensIn: {
+            /** Cache Read */
+            cache_read: number;
+            /** Cache Write */
+            cache_write: number;
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
         };
         /** TranscriptTurn */
         TranscriptTurn: {
@@ -5628,6 +6113,15 @@ export interface components {
              */
             last_seen_at: string;
         };
+        /** UnreachableRepo */
+        UnreachableRepo: {
+            /** Project Id */
+            project_id: string | null;
+            /** Reason */
+            reason: string;
+            /** Repo */
+            repo: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -5641,12 +6135,6 @@ export interface components {
             /** Error Type */
             type: string;
         };
-        /**
-         * Verdict
-         * @description What the review model says about merging the pull request.
-         * @enum {string}
-         */
-        Verdict: "merge" | "changes" | "unclear";
         /** WaitingReplies */
         WaitingReplies: {
             /** Message Ids */
@@ -5697,6 +6185,72 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_bundle_api_agent_reviews__run_id__bundle_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_result_api_agent_reviews__run_id__result_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResultIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     ai_status_api_ai_status_get: {
         parameters: {
             query?: {
@@ -8444,6 +8998,409 @@ export interface operations {
             };
         };
     };
+    list_pulls_api_pulls_get: {
+        parameters: {
+            query?: {
+                state?: components["schemas"]["PrState"] | null;
+                project_id?: string | null;
+                no_project?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_review_api_pulls__pull_id__review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_activity_api_pulls__pull_id__review_activity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_draft_api_pulls__pull_id__review_comments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_draft_api_pulls__pull_id__review_comments__comment_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_draft_api_pulls__pull_id__review_comments__comment_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_session_api_pulls__pull_id__review_consult_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsultIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_finding_api_pulls__pull_id__review_findings__finding_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_finding_api_pulls__pull_id__review_findings__finding_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_pull_api_pulls__pull_id__review_merge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_review_api_pulls__pull_id__review_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_review_api_pulls__pull_id__review_submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pull_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     unassigned_repos_api_repos_unassigned_get: {
         parameters: {
             query?: never;
@@ -9519,303 +10476,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_review_api_tasks__task_id__review_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReviewPageOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_activity_api_tasks__task_id__review_activity_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ActivityOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    add_draft_api_tasks__task_id__review_comments_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DraftIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommentOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    discard_draft_api_tasks__task_id__review_comments__comment_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-                comment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    edit_draft_api_tasks__task_id__review_comments__comment_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-                comment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DraftEdit"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommentOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    ask_session_api_tasks__task_id__review_consult_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConsultIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsultOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    merge_pull_api_tasks__task_id__review_merge_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    start_model_run_api_tasks__task_id__review_model_run_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["ModelRunIn"] | null;
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    submit_review_api_tasks__task_id__review_submit_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SubmitIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReviewOut"];
                 };
             };
             /** @description Validation Error */

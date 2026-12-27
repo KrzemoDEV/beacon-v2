@@ -17,7 +17,7 @@ sent whole or not at all, each naming the source the spec lists for it:
 * **the repository** the task's work lands in, at the head of its base
   branch (owner decision D5: whole files, whichever model): the files the
   task names, their tests and the files that import them
-  (``review_model.related``), the files whose path holds the task's words,
+  (``specs.related``), the files whose path holds the task's words,
   and the list of paths. A file the secret scanner finds anything in (a
   private key, a credential) is never sent, not even in part.
 
@@ -77,7 +77,7 @@ from beacon.ledger.digest import clean
 from beacon.ledger.queries import Entry
 from beacon.models import KbPage, ProjectRepo, Task
 from beacon.retrieval import pack
-from beacon.review_model import related
+from beacon.specs import related
 from beacon.specs.content import (
     MAX_SOURCE_REF_CHARS,
     MAX_SOURCE_TITLE_CHARS,
@@ -444,8 +444,7 @@ def pick_code(files: Mapping[str, str], wording: str) -> Code:
         nonlocal withheld
         out = []
         for path in paths:
-            # The outbound rules hold the private-key rules too
-            # (review_model.context.holds_private_key): one scan covers both.
+            # The outbound rules hold the private-key rules too: one scan covers both.
             if secret_scan.scan([files[path]]) is not None:
                 withheld += 1
                 continue
@@ -499,11 +498,11 @@ def _related_paths(files: Mapping[str, str], named: list[str], wording: str) -> 
             out.append(path)
 
     for path in named:
-        subject = related.subject_of(path, ())
-        for test in related.find_tests(subject, (), files)[:MAX_TESTS_PER_FILE]:
+        subject = related.subject_of(path)
+        for test in related.find_tests(subject, files)[:MAX_TESTS_PER_FILE]:
             take(test)
         for usage in related.find_usages(subject, files, taken)[:MAX_USAGES_PER_FILE]:
-            take(usage.path)
+            take(usage)
     for path in _path_hits(files, wording):
         take(path)
     return out[:MAX_RELATED_FILES]

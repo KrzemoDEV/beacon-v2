@@ -63,6 +63,40 @@ def test_built_events_are_valid_ingest_bodies(reporter: ModuleType, hook: str) -
     assert parsed.hook_event_name == hook
 
 
+def test_a_notification_forwards_the_question_form_whole(reporter: ModuleType) -> None:
+    option = {"value": "pg", "label": "a long label " * 500, "selected": False}
+    form = {
+        "blocks": [
+            {
+                "kind": "choice",
+                "name": "store",
+                "label": "Store?",
+                "answer": "one",
+                "other": True,
+                "options": [option],
+            }
+        ]
+    }
+    payload = {"session_id": "s-1", "message": "waiting", "question_form": form}
+
+    parsed = IngestEvent.model_validate(reporter.build_event("Notification", payload))
+    assert parsed.question_form is not None
+    assert parsed.question_form.model_dump() == form
+    assert "question_form" not in reporter.build_event("PreToolUse", payload)
+
+
+def test_an_answered_question_says_so_without_tool_results(reporter: ModuleType) -> None:
+    assert not reporter.TOOL_RESULTS_ENABLED
+    payload = {"session_id": "s-1", "tool_name": "AskUserQuestion", "question_closed": "panel"}
+
+    assert reporter.build_event("PostToolUse", payload)["result"] == (
+        "Question answered from the panel"
+    )
+    for untrusted in ("rm -rf /", ["panel"], None):
+        event = reporter.build_event("PostToolUse", {**payload, "question_closed": untrusted})
+        assert "result" not in event
+
+
 @pytest.mark.parametrize("hook", ["PreToolUse", "PostToolUse", "PermissionRequest"])
 @pytest.mark.parametrize(
     ("tool", "tool_input", "expected"),

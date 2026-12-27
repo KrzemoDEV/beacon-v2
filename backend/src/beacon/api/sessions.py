@@ -51,6 +51,7 @@ from beacon.sessions.views import (
     CloseResult,
     EventPage,
     EventSummary,
+    OpenQuestion,
     SessionDetail,
     SessionSummary,
 )
@@ -272,10 +273,10 @@ async def _events_page(
     including that many prompts instead, whatever ``limit`` says, but never more than
     ``TURNS_ROW_CAP`` rows."""
     older = None if before is None else _event_key() < _key_value(before)
-    # tmux and transcript are large and EventSummary has no use for them: never load them.
-    query = (select(Event).options(defer(Event.tmux), defer(Event.transcript))).where(
-        Event.session_id == session_id
-    )
+    # tmux, transcript and the question form are large and EventSummary has no use for them:
+    # never load them.
+    unused = (defer(Event.tmux), defer(Event.transcript), defer(Event.question_form))
+    query = select(Event).options(*unused).where(Event.session_id == session_id)
     if older is not None:
         query = query.where(older)
     cutoff = None
@@ -318,6 +319,24 @@ async def _require_session(db: AsyncSession, session_id: str) -> AgentSession:
     return row
 
 
+async def _open_question(db: AsyncSession, row: AgentSession) -> OpenQuestion | None:
+    """The form a waiting session asks: that of its newest event, if it has one. Any later
+    event (the answer, the next turn) closes it."""
+    if row.status != SessionStatus.WAITING:
+        return None
+    newest = (
+        await db.execute(
+            select(Event.event_id, Event.question_form)
+            .where(Event.session_id == row.session_id)
+            .order_by(Event.received_at.desc(), Event.event_id.desc())
+            .limit(1)
+        )
+    ).first()
+    if newest is None or newest.question_form is None:
+        return None
+    return OpenQuestion(event_id=newest.event_id, **newest.question_form)
+
+
 @router.get("/{session_id}", response_model=SessionDetail)
 async def get_session(session_id: UrlText, db: Db, settings: SettingsDep) -> SessionDetail:
     row = await _require_session(db, session_id)
@@ -333,6 +352,7 @@ async def get_session(session_id: UrlText, db: Db, settings: SettingsDep) -> Ses
     # arguments, so the detail is "the summary plus what only the page needs".
     return SessionDetail(
         **summary.model_dump(),
+        question=await _open_question(db, row),
         recent_events=recent.events,
         event_count=event_count,
         turn_count=turn_count,

@@ -62,7 +62,7 @@ x-beacon-env: &beacon-env
   BEACON_AGENT_ENABLED: ${BEACON_AGENT_ENABLED:-false}
   BEACON_AGENT_ACTION_TTL_SECONDS: ${BEACON_AGENT_ACTION_TTL_SECONDS:-60}
   BEACON_AGENT_LIST_TTL_SECONDS: ${BEACON_AGENT_LIST_TTL_SECONDS:-15}
-  # Task pull requests and their review through a GitHub App; off unless
+  # Pull requests and their review through a GitHub App; off unless
   # BEACON_GITHUB_ENABLED=true (docs/github.md). The App's private key is the
   # file github-app.pem in BEACON_GITHUB_KEY_DIR, mounted read-only below.
   BEACON_GITHUB_ENABLED: ${BEACON_GITHUB_ENABLED:-false}
@@ -72,13 +72,12 @@ x-beacon-env: &beacon-env
   BEACON_GITHUB_INSTALLATION_ID: ${BEACON_GITHUB_INSTALLATION_ID:-}
   BEACON_GITHUB_PRIVATE_KEY_FILE: /run/beacon-secrets/github-app.pem
   BEACON_GITHUB_PR_POLL_SECONDS: ${BEACON_GITHUB_PR_POLL_SECONDS:-120}
-  # The review model: a separate OpenAI-compatible endpoint; empty means off.
-  BEACON_REVIEW_AI_BASE_URL: ${BEACON_REVIEW_AI_BASE_URL:-}
-  BEACON_REVIEW_AI_API_KEY: ${BEACON_REVIEW_AI_API_KEY:-}
-  BEACON_REVIEW_AI_MODEL: ${BEACON_REVIEW_AI_MODEL:-}
-  BEACON_REVIEW_AI_MODELS: ${BEACON_REVIEW_AI_MODELS:-}
-  BEACON_REVIEW_AI_CONTEXT_TOKENS: ${BEACON_REVIEW_AI_CONTEXT_TOKENS:-65536}
-  BEACON_REVIEW_AI_ANSWER_TOKENS: ${BEACON_REVIEW_AI_ANSWER_TOKENS:-12288}
+  # Reviews of those pull requests by OMP on a connected machine (docs/github.md).
+  BEACON_REVIEW_MODEL: ${BEACON_REVIEW_MODEL:-anthropic/claude-opus-5-6}
+  BEACON_REVIEW_SECOND_MODEL: ${BEACON_REVIEW_SECOND_MODEL:-openrouter/deepseek/deepseek-v4.1-flash-1214}
+  BEACON_REVIEW_MACHINE: ${BEACON_REVIEW_MACHINE:-}
+  BEACON_REVIEW_AUTO: ${BEACON_REVIEW_AUTO:-false}
+  BEACON_REVIEW_BRIEF_MODEL: ${BEACON_REVIEW_BRIEF_MODEL:-deepseek/deepseek-v4.1-flash-1214}
   # Read-only view of the LLM calls Phoenix traced; empty URL means off (docs/observability.md).
   BEACON_PHOENIX_URL: ${BEACON_PHOENIX_URL:-}
   BEACON_PHOENIX_API_KEY: ${BEACON_PHOENIX_API_KEY:-}
@@ -104,7 +103,9 @@ x-logging: &default-logging
 
 services:
   db:
-    image: pgvector/pgvector:pg17
+    # The Debian release is part of the tag: the moving `pg17` changes glibc, and with it the
+    # collation version, under the data already on the volume (docs/operations.md, "Upgrade").
+    image: pgvector/pgvector:pg17-trixie
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -173,7 +174,7 @@ services:
   # Beacon's superuser; the scripts are in docker/phoenix-db-init/.
   phoenix-db-init:
     profiles: ["tracing"]
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg17-trixie
     restart: "no"
     depends_on:
       db:

@@ -246,6 +246,7 @@ test("a card says what a waiting session waits for, as the server says it", asyn
 
   const card = await needsYou();
   const tags = (machine: string) =>
+    // nosemgrep: detect-non-literal-regexp -- pattern built from code constants or escaped input, no ReDoS surface
     within(within(card).getByRole("heading", { name: new RegExp(`^${machine}`) }).closest("article")!);
   expect(tags("studio").getByText("asks permission")).toBeInTheDocument();
   expect(tags("build-box").getByText("waits for you")).toBeInTheDocument();

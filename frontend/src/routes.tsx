@@ -7,6 +7,7 @@ import { BoardView } from "./views/BoardView";
 import { MachinesView } from "./views/MachinesView";
 import { ProjectDetailView } from "./views/ProjectDetailView";
 import { ProjectsView } from "./views/ProjectsView";
+import { PullsView } from "./views/PullsView";
 import { ReviewQueue } from "./views/project/ReviewQueue";
 import { SessionDetailView } from "./views/SessionDetailView";
 import { TaskDetailView } from "./views/TaskDetailView";
@@ -59,6 +60,7 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
               // The page's head card is its own h1; the shell shows the kind of page.
               handle: { ownsHeading: true, title: "Session", shortTitle: "Session" },
             },
+            { path: "/pulls", element: <PullsView /> },
             { path: "/tasks", element: <TasksView /> },
             {
               path: "/tasks/:taskId",
@@ -67,7 +69,7 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
               handle: { ownsHeading: true, title: "Task", shortTitle: "Task" },
             },
             {
-              path: "/tasks/:taskId/review",
+              path: "/pulls/:pullId",
               element: <ReviewView />,
               // The head card is the page's own h1; the shell shows the kind of page.
               handle: { ownsHeading: true, title: "Code review", shortTitle: "Code review" },

@@ -3,6 +3,7 @@ import type { components } from "./schema";
 // Types generated from the backend's OpenAPI schema (`npm run api:types`).
 export type SessionSummary = components["schemas"]["SessionSummary"];
 export type SessionDetail = components["schemas"]["SessionDetail"];
+export type OpenQuestion = components["schemas"]["OpenQuestion"];
 export type SessionEvent = components["schemas"]["EventSummary"];
 export type SessionStatus = SessionSummary["status"];
 export type SessionMessage = components["schemas"]["SessionMessage"];
@@ -27,11 +28,17 @@ export type TaskStart = components["schemas"]["TaskStartOut"];
 export type StartTaskSession = components["schemas"]["StartSessionRequest"];
 export type TaskSessionStarted = components["schemas"]["StartSessionOut"];
 export type Grant = components["schemas"]["GrantOut"];
+export type PullRequest = components["schemas"]["PullOut"];
+export type PullSummary = components["schemas"]["PullSummary"];
+export type PullState = components["schemas"]["PrState"];
+export type PullList = components["schemas"]["PullsOut"];
 export type ReviewPage = components["schemas"]["ReviewPageOut"];
 export type ReviewFile = components["schemas"]["FileOut"];
 export type ReviewComment = components["schemas"]["CommentOut"];
 export type CodeReview = components["schemas"]["ReviewOut"];
 export type ReviewRun = components["schemas"]["RunOut"];
+export type ReviewFinding = components["schemas"]["FindingOut"];
+export type ReviewKind = components["schemas"]["ReviewKind"];
 export type ReviewEvent = components["schemas"]["ReviewEvent"];
 export type ReviewActivity = components["schemas"]["ActivityOut"];
 export type Criterion = components["schemas"]["CriterionOut"];
@@ -39,6 +46,7 @@ export type CriterionCheck = components["schemas"]["CriterionCheck"];
 export type CommentSide = components["schemas"]["CommentSide"];
 export type DraftIn = components["schemas"]["DraftIn"];
 export type SubmitIn = components["schemas"]["SubmitIn"];
+export type MergeIn = components["schemas"]["MergeIn"];
 export type ConsultIn = components["schemas"]["ConsultIn"];
 export type ConsultOut = components["schemas"]["ConsultOut"];
 export type Health = components["schemas"]["HealthResponse"];
@@ -108,6 +116,9 @@ export async function apiErrorFrom(response: Response, method: string, path: str
 
 /** The board's date window on when tasks were created: ISO instants, either end optional. */
 export type CreatedWindow = { created_from?: string; created_to?: string };
+
+/** Which pull requests a list holds: one state, of every project, one project, or (`null`) of none. */
+export type PullsFilter = { state: PullState; projectId?: string | null };
 
 /** The window as a query string (with its "?"), or "" for none. */
 function createdQuery(window: CreatedWindow): string {
@@ -334,48 +345,67 @@ export const api = {
       `/api/tasks/${encodeURIComponent(taskId)}/grants/${encodeURIComponent(grantId)}`,
       { method: "DELETE" },
     ),
+  // Beacon's own database: the worker keeps the list current.
+  pulls: ({ state, projectId }: PullsFilter) => {
+    const query = new URLSearchParams({ state });
+    if (projectId === null) query.set("no_project", "true");
+    else if (projectId !== undefined) query.set("project_id", projectId);
+    return request<PullList>(`/api/pulls?${query.toString()}`);
+  },
   // The pull request's files and diff are read from GitHub on every call.
-  review: (taskId: string) => request<ReviewPage>(`/api/tasks/${encodeURIComponent(taskId)}/review`),
-  // Comments, reviews and runs from Beacon's own database only (no GitHub call): cheap to poll.
-  reviewActivity: (taskId: string) =>
-    request<ReviewActivity>(`/api/tasks/${encodeURIComponent(taskId)}/review/activity`),
+  review: (pullId: string) => request<ReviewPage>(`/api/pulls/${encodeURIComponent(pullId)}/review`),
+  // Comments, reviews, runs and findings from Beacon's own database only (no GitHub call): cheap to poll.
+  reviewActivity: (pullId: string) =>
+    request<ReviewActivity>(`/api/pulls/${encodeURIComponent(pullId)}/review/activity`),
   // The owner checks (or unchecks) acceptance criterion `n`; 409 `criteria_changed` when its text moved on.
   checkCriterion: (taskId: string, n: number, body: CriterionCheck) =>
     request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/criteria/${n}`, {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  addComment: (taskId: string, body: DraftIn) =>
-    request<ReviewComment>(`/api/tasks/${encodeURIComponent(taskId)}/review/comments`, {
+  addComment: (pullId: string, body: DraftIn) =>
+    request<ReviewComment>(`/api/pulls/${encodeURIComponent(pullId)}/review/comments`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  editComment: (taskId: string, commentId: string, body: string) =>
+  editComment: (pullId: string, commentId: string, body: string) =>
     request<ReviewComment>(
-      `/api/tasks/${encodeURIComponent(taskId)}/review/comments/${encodeURIComponent(commentId)}`,
+      `/api/pulls/${encodeURIComponent(pullId)}/review/comments/${encodeURIComponent(commentId)}`,
       { method: "PATCH", body: JSON.stringify({ body }) },
     ),
-  discardComment: (taskId: string, commentId: string) =>
+  discardComment: (pullId: string, commentId: string) =>
     request<void>(
-      `/api/tasks/${encodeURIComponent(taskId)}/review/comments/${encodeURIComponent(commentId)}`,
+      `/api/pulls/${encodeURIComponent(pullId)}/review/comments/${encodeURIComponent(commentId)}`,
       { method: "DELETE" },
     ),
-  submitReview: (taskId: string, body: SubmitIn) =>
-    request<CodeReview>(`/api/tasks/${encodeURIComponent(taskId)}/review/submit`, {
+  submitReview: (pullId: string, body: SubmitIn) =>
+    request<CodeReview>(`/api/pulls/${encodeURIComponent(pullId)}/review/submit`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  mergePull: (taskId: string) =>
-    request<void>(`/api/tasks/${encodeURIComponent(taskId)}/review/merge`, { method: "POST" }),
-  consult: (taskId: string, body: ConsultIn) =>
-    request<ConsultOut>(`/api/tasks/${encodeURIComponent(taskId)}/review/consult`, {
+  mergePull: (pullId: string, body: MergeIn) =>
+    request<void>(`/api/pulls/${encodeURIComponent(pullId)}/review/merge`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  // Without a model: the reviewer role's.
-  runModelReview: (taskId: string, model: string | null) =>
-    request<ReviewRun>(`/api/tasks/${encodeURIComponent(taskId)}/review/model-run`, {
+  consult: (pullId: string, body: ConsultIn) =>
+    request<ConsultOut>(`/api/pulls/${encodeURIComponent(pullId)}/review/consult`, {
       method: "POST",
-      body: JSON.stringify(model === null ? {} : { model }),
+      body: JSON.stringify(body),
     }),
+  startReview: (pullId: string, kind: ReviewKind) =>
+    request<ReviewRun[]>(`/api/pulls/${encodeURIComponent(pullId)}/review/runs`, {
+      method: "POST",
+      body: JSON.stringify({ kind }),
+    }),
+  dismissFinding: (pullId: string, findingId: string, reason: string) =>
+    request<ReviewFinding>(
+      `/api/pulls/${encodeURIComponent(pullId)}/review/findings/${encodeURIComponent(findingId)}/dismiss`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+    ),
+  reopenFinding: (pullId: string, findingId: string) =>
+    request<ReviewFinding>(
+      `/api/pulls/${encodeURIComponent(pullId)}/review/findings/${encodeURIComponent(findingId)}/reopen`,
+      { method: "POST" },
+    ),
 };

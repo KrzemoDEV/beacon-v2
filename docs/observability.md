@@ -184,13 +184,29 @@ It needs `BEACON_PHOENIX_URL` (the server refuses to start without it) and sends
 into `BEACON_PHOENIX_PROJECT`, so the calls appear in Audit → LLM calls next to the proxy's.
 `BEACON_PHOENIX_API_KEY` belongs to a read-only user and cannot write, hence the second key.
 
-* **One span per call** to an OpenRouter model, from the chat, the summaries, the alert one-liners
-  and execution specs, whichever purposes you allowed. Calls to the local endpoint are never sent
-  (your proxy traces those), nor are the review model's (`BEACON_REVIEW_AI_*`).
+* **One span per call** to an OpenRouter model, from the chat, the summaries, the alert one-liners,
+  execution specs and the briefs of code reviews, whichever purposes you allowed. Calls to the local
+  endpoint are never sent (your proxy traces those).
 * **What a span holds:** the model, `llm.provider` `openrouter`, the purpose as the caller
   (`beacon.chat`, ...), the request's messages, the answer and its tool calls, why it stopped,
-  tokens, and the status: `OK`, `ERROR` with the sentence the chat showed, or `UNSET` when the reader
-  stopped before the answer was complete (the chat's Stop).
+  tokens (thinking and cached prompt apart), the cost OpenRouter charged (`llm.cost.total`, from
+  the answer's `usage.cost`), the model's thinking when OpenRouter passes it on, and the status:
+  `OK`, `ERROR` with the sentence the chat showed or for an answer cut off at `max_tokens`, or
+  `UNSET` when the reader stopped before the answer was complete (the chat's Stop).
+* **What you can filter by** in Phoenix, for example `metadata["upstream_provider"] == "Fireworks"`:
+
+  | `metadata` key | What it is |
+  |---|---|
+  | `upstream_provider`, `generation_id` | Who answered behind OpenRouter, and the call's id there. |
+  | `system_prompt_sha` | Changes when the instructions change: compare two versions of a prompt. |
+  | `text_cut_chars` | Characters missing from this span's texts. The model had them. |
+  | `repo`, `pr` | On a review and the call for its brief; `repo` as tasks name it (`github.com/<owner>/<name>`). |
+
+* **A code review is one trace**, sent when its run ends: a span named `review <repo>#<pr>` with its
+  status or error, how many findings of each severity it had, and in `metadata` the commit, model,
+  tokens, cost and tool calls. The calls themselves are made on the machine and are not in it, nor is
+  a word of the prompt, the code or the findings. The call that wrote the brief is a trace of its own,
+  `brief <repo>#<pr>`, in the same session (`<repo>#<pr>`) as the reviews of that pull request.
 * **Masked before it leaves:** every text goes through the same scanner as hook events before the
   span is built, and is cut at 32,000 characters. Unlike a proxy's spans, Phoenix never holds the
   original.
@@ -204,12 +220,18 @@ Code: `backend/src/beacon/llm/export.py`, called from `ai/client.py`.
 ## What the tab shows, and what it never shows
 
 The list is metadata only: time, the model the client asked for, the upstream model, how long it
-took, tokens in and out, why it stopped, which route and which caller sent it. Chat completions and
+took, tokens in and out, what it cost, why it stopped, which route and which caller sent it. Chat completions and
 embeddings (`/v1/embeddings`) are both listed (Phoenix's span kinds `LLM` and `EMBEDDING`); the
 proxy's own spans are not. An embedding has no finish reason, so one that did not fail counts as
 `ok`. Opening a row asks for that one call and shows the prompt and the answer as plain text,
 clipped to 8,000 characters each; text from sessions, repositories and models is data, never
 markup.
+
+**The cost** (the Cost column, US dollars) is what the trace itself says, in `llm.cost.total`:
+Beacon writes it on its OpenRouter spans. It is a dash for a call whose span has none, such as a
+proxy's call, or one traced before Beacon recorded it; old spans are not filled in. Beacon does
+not estimate it from tokens. Phoenix's own cost columns are separate: Phoenix prices tokens from
+its model price table.
 
 **The caller** is the name the client gave in the OpenAI `user` field, else the address the proxy
 recorded. Beacon names each of its own requests (`beacon.chat`, `beacon.alert`, `beacon.summary`,

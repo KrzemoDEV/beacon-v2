@@ -67,23 +67,23 @@ async def spawn(
     argv: list[str],
     *,
     cwd: Path,
-    stdin_text: str,
+    stdin: str | IO[bytes],
     stdout: IO[bytes],
     stderr: IO[bytes],
     env: dict[str, str] | None = None,
 ) -> asyncio.subprocess.Process:
-    """Start ``argv`` detached from the agent, feed it ``stdin_text`` and
-    close its stdin. ``env``: variables added to the agent's own environment.
-    Raises SpawnError."""
+    """Start ``argv`` detached from the agent. ``stdin``: a text it is fed, or an open
+    file it reads itself (then nothing here waits for it to read). ``env``: its
+    whole environment; None: the agent's own. Raises SpawnError."""
     global breakaway_refused
     kwargs: dict[str, Any] = {
         "cwd": str(cwd),
-        "stdin": subprocess.PIPE,
+        "stdin": subprocess.PIPE if isinstance(stdin, str) else stdin,
         "stdout": stdout,
         "stderr": stderr,
     }
-    if env:
-        kwargs["env"] = {**os.environ, **env}
+    if env is not None:
+        kwargs["env"] = env
     if IS_WINDOWS:
         kwargs["creationflags"] = creationflags(breakaway=not breakaway_refused)
     else:
@@ -103,9 +103,11 @@ async def spawn(
             raise SpawnError(str(again)) from again
     except OSError as exc:
         raise SpawnError(str(exc)) from exc
+    if not isinstance(stdin, str):
+        return proc
     assert proc.stdin is not None
     try:
-        proc.stdin.write(stdin_text.encode("utf-8"))
+        proc.stdin.write(stdin.encode("utf-8"))
         await proc.stdin.drain()
     except (BrokenPipeError, ConnectionResetError):
         log.warning("the process closed its stdin before reading the prompt")

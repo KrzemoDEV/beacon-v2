@@ -5,7 +5,7 @@ runs one generation:
 
 1. **Begin**: the spec, if still ``queued``, becomes ``running`` and that is
    committed at once, so the panel shows it and no transaction stays open
-   while the model answers (as in ``reviews.jobs``).
+   while the model answers.
 2. **Generate**: ``generate()`` gathers the context (``specs.context``),
    fits it to the model's context, asks the model (``specs.prompts``) and
    reads its answer into a ``SpecContent``, or raises

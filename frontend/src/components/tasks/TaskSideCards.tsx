@@ -331,7 +331,7 @@ export function BranchCard({ task, flat }: { task: TaskDetail; flat: boolean }) 
           }
         />
       </FactList>
-      {(task.pr_number !== null || task.status === "review") && (
+      {task.pull_id !== null && (
         <div className="tk-side-actions">
           <LinkButton to={judgePath(task)} size={flat ? "lg" : "md"} icon={<PullRequestIcon />}>
             Review
