@@ -872,6 +872,23 @@ test("a prompt opens a turn, the last Stop answers it, steps run oldest first, t
   expect(before.map((step) => step.event_id)).toEqual(["start"]);
 });
 
+test("a question answered from the panel goes on in the turn that asked it", () => {
+  const { turns } = groupTurns(
+    collapseToolPairs([
+      ev("stop", "Stop", "Done"),
+      ev("write", "PostToolUse", "Write: a.py"),
+      // The server gives Beacon's notice no turn number.
+      ev("notice", "UserPromptSubmit", "[Beacon] The operator answered your open question in the Beacon panel instead"),
+      ev("asked", "PostToolUse", "AskUserQuestion", { result: "Question answered from the panel" }),
+      ev("p", "UserPromptSubmit", "Go", { turn_index: 1 }),
+    ]),
+    { complete: true },
+  );
+  expect(turns).toHaveLength(1);
+  expect(turns[0].steps.map((step) => step.event_id)).toEqual(["asked", "write"]);
+  expect(turns[0].answer?.event_id).toBe("stop");
+});
+
 test("a turn is open until its Stop, and steps after the answer stay in the turn", () => {
   const { turns } = groupTurns(
     collapseToolPairs([

@@ -10,9 +10,11 @@ from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import (
     ColumnElement,
     Text,
+    and_,
     exists,
     func,
     literal,
+    not_,
     or_,
     select,
     tuple_,
@@ -32,7 +34,7 @@ from beacon.api.schemas import (
 )
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.domain.status import SessionStatus
+from beacon.domain.status import ANSWER_NOTICE, SessionStatus, turn_kind_for
 from beacon.errors import NotFound, Unprocessable
 from beacon.hub import Message
 from beacon.machines import MACHINE_NAME
@@ -224,12 +226,20 @@ def _decode_cursor(cursor: str) -> EventKey:
     return received_at, event_id
 
 
+def _opens_turn() -> ColumnElement[bool]:
+    """``turn_kind_for(...) == "prompt"`` in SQL."""
+    return and_(
+        Event.hook_event_name == PROMPT_HOOK,
+        not_(func.starts_with(func.coalesce(Event.message, ""), ANSWER_NOTICE)),
+    )
+
+
 async def _nth_latest_prompt(
     db: AsyncSession, session_id: str, turns: int, before: ColumnElement[bool] | None
 ) -> EventKey | None:
     """The key of the ``turns``-th most recent prompt older than the cursor, if any."""
     query = select(Event.received_at, Event.event_id).where(
-        Event.session_id == session_id, Event.hook_event_name == PROMPT_HOOK
+        Event.session_id == session_id, _opens_turn()
     )
     if before is not None:
         query = query.where(before)
@@ -244,7 +254,7 @@ async def _prompts_before(db: AsyncSession, session_id: str, key: EventKey) -> i
     count = await db.scalar(
         select(func.count()).where(
             Event.session_id == session_id,
-            Event.hook_event_name == PROMPT_HOOK,
+            _opens_turn(),
             _event_key() < _key_value(key),
         )
     )
@@ -254,13 +264,16 @@ async def _prompts_before(db: AsyncSession, session_id: str, key: EventKey) -> i
 async def _summaries(db: AsyncSession, session_id: str, rows: list[Event]) -> list[EventSummary]:
     """``rows`` (newest first) as summaries, each prompt numbered over the whole session:
     the prompts older than the page, counted once, then the page's own in order."""
-    if not any(row.hook_event_name == PROMPT_HOOK for row in rows):
+    prompts = {
+        row.event_id for row in rows if turn_kind_for(row.hook_event_name, row.message) == "prompt"
+    }
+    if not prompts:
         return [EventSummary.build(row) for row in rows]
     oldest = rows[-1]
     number = await _prompts_before(db, session_id, (oldest.received_at, oldest.event_id))
     numbered: dict[str, int] = {}
     for row in reversed(rows):
-        if row.hook_event_name == PROMPT_HOOK:
+        if row.event_id in prompts:
             number += 1
             numbered[row.event_id] = number
     return [EventSummary.build(row, numbered.get(row.event_id)) for row in rows]
@@ -342,7 +355,7 @@ async def get_session(session_id: UrlText, db: Db, settings: SettingsDep) -> Ses
     row = await _require_session(db, session_id)
     recent = await _events_page(db, session_id, before=None, limit=RECENT_EVENTS, turns=None)
     totals = await db.execute(
-        select(func.count(), func.count().filter(Event.hook_event_name == PROMPT_HOOK)).where(
+        select(func.count(), func.count().filter(_opens_turn())).where(
             Event.session_id == session_id
         )
     )
@@ -373,7 +386,8 @@ async def list_events(
 
     ``turns=N`` returns every event back to and including the N-th most recent
     ``UserPromptSubmit`` instead (``limit`` is then ignored), so the open turn
-    arrives whole however many tool calls it holds. A turn longer than
+    arrives whole however many tool calls it holds. (The notice that the operator
+    answered a question from the panel opens no turn.) A turn longer than
     ``TURNS_ROW_CAP`` (500) events is cut there: its oldest events follow through
     ``next_cursor``. With ``before``, the turns are counted from the cursor back.
 

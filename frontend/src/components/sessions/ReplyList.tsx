@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import type { MessageStatus, SessionMessage } from "../../api/client";
+import type { Answer, MessageStatus, SessionMessage } from "../../api/client";
 import { ago } from "../../sessions";
 import {
   isLongReply,
@@ -91,7 +91,7 @@ function ReplyItem({ message, tool, now }: { message: SessionMessage; tool: stri
           <CancelButton message={message} tool={tool} onCancelled={() => item.current?.focus()} />
         )}
       </div>
-      <ReplyText text={message.text} />
+      {message.answers ? <Answers answers={message.answers} /> : <ReplyText text={message.text} />}
     </li>
   );
 }
@@ -115,7 +115,7 @@ function CancelButton({
         size={size}
         icon={<XIcon />}
         loading={cancel.isPending}
-        aria-label={`Cancel reply: ${preview(message.text)}`}
+        aria-label={`Cancel reply: ${preview(message.answers ? message.answers.flatMap((a) => a.answer).join(", ") : message.text)}`}
         onClick={() => cancel.mutate(message.message_id)}
       >
         Cancel
@@ -130,6 +130,41 @@ function CancelButton({
 function preview(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > 40 ? `${flat.slice(0, 40)}…` : flat;
+}
+
+/** How many answers of a form are listed before "Show all". */
+const ANSWERS_SHOWN = 4;
+
+/**
+ * The answer to a question form: each question with what was chosen, instead of the JSON the
+ * session reads. The questions are the machine's text, as text; long ones are cut until asked for.
+ */
+function Answers({ answers }: { answers: Answer[] }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const more = answers.length > ANSWERS_SHOWN;
+  const long = more || answers.some((a) => [a.question, ...a.answer].some(isLongReply));
+  const size = useIsMobile() ? "lg" : "sm";
+  return (
+    <>
+      <dl id={id} className="sess-reply-answers" data-clamped={(long && !open) || undefined}>
+        {(open ? answers : answers.slice(0, ANSWERS_SHOWN)).map((a, i) => (
+          <div key={i}>
+            <dt>{a.question}</dt>
+            {a.answer.length === 0 && <dd data-empty>Nothing chosen</dd>}
+            {a.answer.map((text, j) => (
+              <dd key={j}>{text}</dd>
+            ))}
+          </div>
+        ))}
+      </dl>
+      {long && (
+        <Button variant="ghost" size={size} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+          {open ? "Show less" : more ? `Show all ${answers.length} answers` : "Show more"}
+        </Button>
+      )}
+    </>
+  );
 }
 
 /** The reply as plain text (it is the operator's own, never markup), cut short until asked for. */

@@ -1920,7 +1920,8 @@ export interface paths {
          *
          *     ``turns=N`` returns every event back to and including the N-th most recent
          *     ``UserPromptSubmit`` instead (``limit`` is then ignored), so the open turn
-         *     arrives whole however many tool calls it holds. A turn longer than
+         *     arrives whole however many tool calls it holds. (The notice that the operator
+         *     answered a question from the panel opens no turn.) A turn longer than
          *     ``TURNS_ROW_CAP`` (500) events is cut there: its oldest events follow through
          *     ``next_cursor``. With ``before``, the turns are counted from the cursor back.
          *
@@ -2922,6 +2923,13 @@ export interface components {
              */
             spec_models: string[];
             tier_models?: components["schemas"]["TierModels"];
+        };
+        /** Answer */
+        Answer: {
+            /** Answer */
+            answer: string[];
+            /** Question */
+            question: string;
         };
         /** AppendOut */
         AppendOut: {
@@ -5385,6 +5393,8 @@ export interface components {
         };
         /** SessionMessage */
         SessionMessage: {
+            /** Answers */
+            answers: components["schemas"]["Answer"][] | null;
             /**
              * Created At
              * Format: date-time

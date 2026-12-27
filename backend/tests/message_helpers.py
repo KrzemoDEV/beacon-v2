@@ -2,8 +2,10 @@
 directives switched on, an enrolled machine, and hooks posted with that
 machine's own token, the way an installed reporter posts them."""
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -15,6 +17,14 @@ from tests.conftest import PASSWORD, enroll_machine, make_event
 
 ALL = "context, directives, permissions"
 TEXT = "Yes, go ahead with the second option."
+
+
+def omp_answer_notice() -> str:
+    """The notice omp's extension really sends when a question was answered from the panel."""
+    source = Path(__file__).parents[2] / "reporter" / "beacon-omp.ts"
+    match = re.search(r'^export const ASK_WAKE_TEXT = "(.*)";$', source.read_text("utf-8"), re.M)
+    assert match, "ASK_WAKE_TEXT not found in beacon-omp.ts"
+    return match[1]
 
 
 @contextmanager

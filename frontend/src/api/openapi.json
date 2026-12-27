@@ -1315,6 +1315,27 @@
         "title": "AiStatus",
         "type": "object"
       },
+      "Answer": {
+        "properties": {
+          "answer": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Answer",
+            "type": "array"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "answer"
+        ],
+        "title": "Answer",
+        "type": "object"
+      },
       "AppendOut": {
         "properties": {
           "answered_by_seqs": {
@@ -9451,6 +9472,20 @@
       },
       "SessionMessage": {
         "properties": {
+          "answers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Answer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answers"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -9497,6 +9532,7 @@
           "message_id",
           "session_id",
           "text",
+          "answers",
           "status",
           "created_at",
           "delivered_at",
@@ -18392,7 +18428,7 @@
     },
     "/api/sessions/{session_id}/events": {
       "get": {
-        "description": "A session's events, newest first, ``limit`` at a time. Pass the last page's\n``next_cursor`` as ``before`` for the next, older page; it is null on the last.\n\n``turns=N`` returns every event back to and including the N-th most recent\n``UserPromptSubmit`` instead (``limit`` is then ignored), so the open turn\narrives whole however many tool calls it holds. A turn longer than\n``TURNS_ROW_CAP`` (500) events is cut there: its oldest events follow through\n``next_cursor``. With ``before``, the turns are counted from the cursor back.\n\nMessages are untrusted text, as everywhere on the board.",
+        "description": "A session's events, newest first, ``limit`` at a time. Pass the last page's\n``next_cursor`` as ``before`` for the next, older page; it is null on the last.\n\n``turns=N`` returns every event back to and including the N-th most recent\n``UserPromptSubmit`` instead (``limit`` is then ignored), so the open turn\narrives whole however many tool calls it holds. (The notice that the operator\nanswered a question from the panel opens no turn.) A turn longer than\n``TURNS_ROW_CAP`` (500) events is cut there: its oldest events follow through\n``next_cursor``. With ``before``, the turns are counted from the cursor back.\n\nMessages are untrusted text, as everywhere on the board.",
         "operationId": "list_events_api_sessions__session_id__events_get",
         "parameters": [
           {

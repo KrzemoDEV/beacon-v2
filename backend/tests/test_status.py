@@ -54,7 +54,7 @@ def test_unknown_or_missing_hook_falls_back_to_the_reported_status() -> None:
     ],
 )
 def test_only_a_prompt_and_a_stop_are_turns(hook: str | None, expected: str | None) -> None:
-    assert turn_kind_for(hook) == expected
+    assert turn_kind_for(hook, "text") == expected
 
 
 def test_stale_after_the_threshold_but_not_before() -> None:

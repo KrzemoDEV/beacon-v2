@@ -1189,6 +1189,34 @@
   -webkit-line-clamp: 4;
   overflow: hidden;
 }
+/* An answered form: the question quiet, what was chosen under it. */
+.sess-reply-answers {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sess-reply-answers dt {
+  color: var(--color-ink-muted);
+  font: 400 var(--text-sm) / 1.45 var(--font-sans);
+  white-space: pre-line;
+}
+.sess-reply-answers dd {
+  margin: 2px 0 0;
+  font: 500 var(--text-base) / 1.45 var(--font-sans);
+  white-space: pre-wrap;
+}
+.sess-reply-answers dd[data-empty],
+.sess-reply-item[data-dim] .sess-reply-answers dd {
+  color: var(--color-ink-muted);
+  font-weight: 400;
+}
+.sess-reply-answers[data-clamped] :is(dt, dd) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
 .sess-sheet-send {
   width: 100%;
 }

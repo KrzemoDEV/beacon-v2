@@ -17,9 +17,12 @@ from beacon.main import create_app
 from beacon.models import AgentSession, Event
 from tests.board_helpers import now, run_db
 from tests.conftest import PASSWORD
+from tests.message_helpers import omp_answer_notice
 
 PROMPT = "UserPromptSubmit"
 TOOL = "PreToolUse"
+# A step of `seed_events`: the prompt hook with the notice of an answer from the panel.
+ANSWERED = "answered"
 
 
 def seed_session(settings: Settings, session_id: str = "s1", *, tool: str = "claude-code") -> None:
@@ -56,9 +59,9 @@ def seed_events(
                 session_id=session_id,
                 machine="mac-mini",
                 tool="claude-code",
-                hook_event_name=hook,
+                hook_event_name=PROMPT if hook == ANSWERED else hook,
                 status=SessionStatus.WORKING,
-                message=f"{hook} {event_id}",
+                message=omp_answer_notice() if hook == ANSWERED else f"{hook} {event_id}",
                 event_at=received_at,
                 received_at=received_at,
             )
@@ -286,6 +289,30 @@ def test_the_detail_counts_events_and_turns_beyond_its_recent_window(
     assert detail["event_count"] == 81
     assert detail["turn_count"] == 2
     assert len(detail["recent_events"]) == 50
+
+
+def test_a_question_answered_from_the_panel_stays_in_the_turn_that_asked(
+    user_client: TestClient, settings: Settings
+) -> None:
+    seed_session(settings)
+    seed_events(settings, spread([PROMPT, TOOL, PROMPT, TOOL, ANSWERED, TOOL]))
+
+    detail = user_client.get("/api/sessions/s1").json()
+    page = events_of(user_client, turns=1)
+
+    assert detail["turn_count"] == 2
+    # The newest turn comes whole: back to its prompt, not to the notice.
+    assert [(e["hook_event_name"], e["turn_index"]) for e in page["events"]] == [
+        (TOOL, None),
+        (PROMPT, None),
+        (TOOL, None),
+        (PROMPT, 2),
+    ]
+    # A page that starts after the notice does not count it either.
+    assert (
+        events_of(user_client, limit=1, before=page["next_cursor"])["events"][0]["hook_event_name"]
+        == TOOL
+    )
 
 
 def test_the_detail_numbers_the_prompts_in_its_recent_events(

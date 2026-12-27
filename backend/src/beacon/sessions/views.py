@@ -125,8 +125,9 @@ class EventSummary(BaseModel):
     result: str | None
     event_at: datetime
     received_at: datetime
-    # Only on a UserPromptSubmit: its 1-based number among all the session's
-    # prompts, so the panel can say "Turn 7" without having loaded turns 1-6.
+    # Only on a UserPromptSubmit that opens a turn: its 1-based number among all
+    # the session's, so the panel can say "Turn 7" without having loaded turns
+    # 1-6. None on the notice that a question was answered from the panel.
     turn_index: int | None
 
     @classmethod

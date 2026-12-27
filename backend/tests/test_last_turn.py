@@ -15,6 +15,7 @@ from beacon.config import Settings
 from beacon.secret_scan import WITHHELD
 from tests.board_helpers import fetch
 from tests.conftest import live_stream, post_event
+from tests.message_helpers import omp_answer_notice
 
 # A synthetic value built from repeated characters, not a real credential.
 GITHUB_TOKEN = "ghp_" + "a1" * 20
@@ -62,6 +63,23 @@ def test_a_final_answer_replaces_the_prompt(user_client: TestClient) -> None:
 
     assert (kind, message) == ("finished", "Tests fixed.")
     assert datetime.fromisoformat(turn_at) == answer_at
+
+
+def test_a_question_answered_from_the_panel_keeps_the_prompt_as_the_last_turn(
+    user_client: TestClient,
+) -> None:
+    now = datetime.now(UTC)
+    for seconds, message in enumerate(["fix the tests", omp_answer_notice()]):
+        post_event(
+            user_client,
+            hook_event_name="UserPromptSubmit",
+            message=message,
+            timestamp=(now + timedelta(seconds=seconds)).isoformat(),
+        )
+
+    kind, message, _ = _turn(user_client)
+
+    assert (kind, message) == ("prompt", "fix the tests")
 
 
 def test_a_tool_event_changes_the_last_message_but_not_the_last_turn(

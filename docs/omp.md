@@ -253,11 +253,13 @@ once) and the model reads it as the answer and goes on.
   shows as yours.
 - **What the model gets:** a reply, not a filled-in form. **Send answer** writes `User answers:`
   and the values as JSON, keyed by the controls' names, as omp's own result does; a reply you type
-  is text the model maps to the question itself.
+  is text the model maps to the question itself. Under **Replies sent** you see your answer in the
+  form's words: each question with the options you chose.
 - **What the step shows:** omp ends an `ask` closed this way with `Ask interrupted by message`.
   That is an answer, not a failure: the step is done, with `Question answered from the panel` (or
   `Question closed by a message in the session` when you typed past the form in omp). A cancelled
-  form is still a failed step.
+  form is still a failed step. The turn that asked goes on: the fixed message opens no turn of its
+  own on the board and does not become the session's last prompt (**All events** lists it).
 - **What it needs:** Beacon, the reporter and the extension from the same release: run the install
   command again after upgrading Beacon, and start a new omp session.
 - **What it leaves alone:** a form answered in the terminal first (the reply then waits for the

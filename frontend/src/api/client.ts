@@ -7,6 +7,7 @@ export type OpenQuestion = components["schemas"]["OpenQuestion"];
 export type SessionEvent = components["schemas"]["EventSummary"];
 export type SessionStatus = SessionSummary["status"];
 export type SessionMessage = components["schemas"]["SessionMessage"];
+export type Answer = components["schemas"]["Answer"];
 export type MessageStatus = components["schemas"]["MessageStatus"];
 export type AuthState = components["schemas"]["AuthState"];
 export type MachineSummary = components["schemas"]["MachineSummary"];

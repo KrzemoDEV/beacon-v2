@@ -3,6 +3,7 @@ the cancel rules. Delivery through the hooks is in
 test_session_messages_delivery.py."""
 
 import asyncio
+import json
 from collections.abc import Iterator
 from typing import Any
 
@@ -62,6 +63,70 @@ def test_a_reply_is_stored_and_listed_newest_first(
     assert [m["message_id"] for m in listed] == [second["message_id"], first["message_id"]]
     rows = fetch(settings, "SELECT kind, task_id, assignment_id FROM directives")
     assert [tuple(r) for r in rows] == [("operator_message", None, None)] * 2
+
+
+def _ask(client: TestClient, token: str, label: str = "Which store?") -> None:
+    def choice(name: str, text: str, answer: str, options: dict[str, str]) -> dict[str, Any]:
+        listed = [{"value": v, "label": t, "selected": False} for v, t in options.items()]
+        shape = {"kind": "choice", "answer": answer, "other": True, "options": listed}
+        return {**shape, "name": name, "label": text}
+
+    form = {
+        "blocks": [
+            {"kind": "text", "text": "Two things.", "pre": False},
+            choice("store", label, "one", {"pg": "Postgres", "lite": "SQLite"}),
+            choice("also", "Also", "many", {"down": "A downgrade", "test": "A test"}),
+            choice("index", "Fix the index?", "yesno", {"true": "Fix", "false": "Ignore"}),
+            {"kind": "input", "name": "size", "label": "Batch", "input": "number", "value": ""},
+        ]
+    }
+    hook(client, token, "Notification", caps=None, question_form=form)
+
+
+def _answer(client: TestClient, values: Any) -> Any:
+    return send(client, f"User answers:\n{json.dumps(values, indent=2)}")["answers"]
+
+
+def test_an_answer_is_listed_in_the_words_of_the_form(app: tuple[TestClient, str]) -> None:
+    client, token = app
+    _ask(client, token)
+
+    answers = _answer(client, {"store": "pg", "also": ["test", "Docs"], "index": True, "size": 500})
+
+    assert answers == [
+        {"question": "Which store?", "answer": ["Postgres"]},
+        {"question": "Also", "answer": ["A test", "Docs"]},
+        {"question": "Fix the index?", "answer": ["Fix"]},
+        {"question": "Batch", "answer": ["500"]},
+    ]
+    assert client.get(URL).json()[0]["answers"] == answers
+
+
+def test_an_answer_keeps_the_form_it_was_sent_for(app: tuple[TestClient, str]) -> None:
+    client, token = app
+    _ask(client, token)
+    _answer(client, {"store": "lite"})
+    _ask(client, token, "Which queue?")
+    _answer(client, {"store": "pg", "also": []})
+
+    assert [m["answers"] for m in client.get(URL).json()] == [
+        [{"question": "Which queue?", "answer": ["Postgres"]}, {"question": "Also", "answer": []}],
+        [{"question": "Which store?", "answer": ["SQLite"]}],
+    ]
+
+
+def test_an_answer_without_its_form_is_listed_by_name(app: tuple[TestClient, str]) -> None:
+    client, _ = app
+
+    assert _answer(client, {"store": "pg"}) == [{"question": "store", "answer": ["pg"]}]
+
+
+@pytest.mark.parametrize("text", [TEXT, "User answers: the first one", "User answers: [1]"])
+def test_a_reply_typed_as_text_is_no_answer(app: tuple[TestClient, str], text: str) -> None:
+    client, token = app
+    _ask(client, token)
+
+    assert send(client, text)["answers"] is None
 
 
 def test_sending_is_audited_by_id_never_by_text(

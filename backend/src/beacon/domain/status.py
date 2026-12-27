@@ -75,11 +75,20 @@ def status_for(hook_event_name: str | None, reported: SessionStatus) -> SessionS
     return HOOK_STATUS.get(hook_event_name, reported)
 
 
-def turn_kind_for(hook_event_name: str | None) -> TurnKind | None:
-    """The turn kind a hook carries, or None when the hook is not a turn."""
+# How the notice begins that omp's extension sends when the operator answered the session's open
+# question from the panel (``ASK_WAKE_TEXT`` in reporter/beacon-omp.ts). omp reports it like a
+# prompt, but nobody asked for anything new: the turn that asked goes on.
+ANSWER_NOTICE = "[Beacon] The operator answered your open question in the Beacon panel"
+
+
+def turn_kind_for(hook_event_name: str | None, message: str | None) -> TurnKind | None:
+    """The turn kind an event carries, or None when it is not a turn."""
     if hook_event_name is None:
         return None
-    return HOOK_TURN_KIND.get(hook_event_name)
+    kind = HOOK_TURN_KIND.get(hook_event_name)
+    if kind == "prompt" and message is not None and message.startswith(ANSWER_NOTICE):
+        return None
+    return kind
 
 
 # What a waiting session waits for: a decision on a tool call ("permission": answered in the
