@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 import { ApiError, api, type Criterion, type ReviewPage, type TaskDetail } from "../../api/client";
-import { sentence } from "../../reviews";
 import { ago } from "../../sessions";
 import { taskKey } from "../../tasks";
 import { CheckSquareIcon, ChevronDownIcon } from "../icons";
@@ -9,10 +8,10 @@ import { Card, SectionHeader } from "../ui";
 import { BodyText, InlineText } from "./ReviewText";
 
 /**
- * What the pull request is for, before anything about its code: the goal, and what must hold for
- * it to be met. A task's own criteria are ticked here; without a task they are the brief's guess
+ * What the pull request is for: the goal over the full width, and what must hold for it to be met,
+ * in two columns. A task's own criteria are ticked here; without a task they are the brief's guess
  * from the description, and say so. The rules and questions the reviewer was given stay folded. A
- * phone folds the criteria too, so the findings are on the first screen.
+ * phone folds guessed criteria too: there is nothing to tick in them.
  */
 export function PurposeCard({ page, task, phone }: { page: ReviewPage; task: TaskDetail | undefined; phone: boolean }) {
   const titleId = useId();
@@ -20,19 +19,19 @@ export function PurposeCard({ page, task, phone }: { page: ReviewPage; task: Tas
   const content = brief?.content ?? null;
   const own = task?.criteria ?? [];
   const guessed = own.length === 0 && content !== null ? content.criteria : [];
-  if (!brief && own.length === 0) return null;
+  // A brief that failed is said where the review is: here there would be nothing to read.
+  if (content === null && own.length === 0 && brief?.status !== "open") return null;
   const ticked = own.filter((c) => c.owner_checked_at !== null).length;
-  const caption =
-    own.length > 0
-      ? page.pr.state === "merged"
-        ? "Ticked when you reviewed it"
-        : "From the task: tick what this pull request meets"
-      : guessed.length > 0
-        ? content?.guessed
-          ? "Criteria guessed from the description: nobody wrote them down"
-          : "Criteria as the task had them"
-        : undefined;
-  const count = own.length > 0 ? `${ticked} of ${own.length}` : null;
+  let caption = "The model is writing it for the reviewer";
+  if (own.length > 0) {
+    if (page.pr.state === "merged") caption = "Ticked when you reviewed it";
+    else caption = phone ? "From the task" : "From the task: tick what this pull request meets";
+  } else if (content !== null) {
+    if (!content.guessed) caption = "As the task had it";
+    else caption = phone ? "Guessed from the description" : "Guessed from the description: nobody wrote it down";
+  }
+  const listed = `${guessed.length} ${guessed.length === 1 ? "criterion" : "criteria"}`;
+  const count = own.length > 0 ? `${ticked} of ${own.length}` : guessed.length > 0 && !phone ? listed : null;
   const criteria: ReactNode =
     own.length > 0 && task ? (
       <TaskTicks taskId={task.task_id} criteria={own} />
@@ -68,13 +67,12 @@ export function PurposeCard({ page, task, phone }: { page: ReviewPage; task: Tas
   );
 
   return (
-    <Card as="section" aria-labelledby={titleId} flush className="rc-card">
+    <Card as="section" aria-labelledby={titleId} flush className="rc-card rc-purpose">
       <SectionHeader
         id={titleId}
-        tone="done"
+        tone="neutral"
         title="What it must do"
-        // A phone's folded line says the same.
-        caption={phone ? undefined : caption}
+        caption={caption}
         icon={<CheckSquareIcon />}
         end={count && <span className="rc-mono rc-quiet rc-nowrap">{count}</span>}
       />
@@ -83,12 +81,9 @@ export function PurposeCard({ page, task, phone }: { page: ReviewPage; task: Tas
           <BodyText text={content.goal} />
         </div>
       )}
-      {brief?.status === "open" && <p className="rc-quiet">The goal is being written for the reviewer…</p>}
-      {brief?.status === "failed" && (
-        <p className="rc-quiet">No goal: the reviewer goes without a brief. {sentence(brief.error ?? "")}</p>
-      )}
-      {phone && criteria ? (
-        <Fold label={count ? `Criteria · ${count} ticked` : `${guessed.length} criteria, guessed`}>
+      {brief?.status === "open" && <p className="rc-goal">The goal is being written…</p>}
+      {phone && guessed.length > 0 ? (
+        <Fold label={content?.guessed ? `${listed}, guessed` : listed}>
           {criteria}
           {told}
         </Fold>

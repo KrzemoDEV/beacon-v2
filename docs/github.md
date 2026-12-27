@@ -145,12 +145,13 @@ answers a done run over another head commit or base branch has the status `super
 stored). `findings` are those of the present changes, or, until they have been reviewed, of the newest
 ones that were (`findings_outdated`).
 
-The page is in the order of the decision. First **what it must do**: the goal and the criteria, the
-task's own to tick, or guessed from the description and marked so. Then **the reviews**: one headline
-(how many high findings are open), the findings with their place, the worst first (low and dismissed
-ones are folded), and a line per reviewer. Under them two tabs: **Comments** (your drafts and submitted
-comments, by file) and **Files changed** (the changed files, each with its findings and drafts counted,
-and the selected file's diff with both under their lines). Your verdict (Comment, Request changes or
+The page is in the order of the decision. First **the reviews**: one headline (how many high findings
+are open), the findings with their place, the worst first (low and dismissed ones are folded), and who
+read it. Then **what it must do**: the goal and the criteria, the task's own to tick, or guessed from
+the description and marked so. Under them two tabs: **Comments** (your drafts and submitted comments,
+by file) and **Files changed** (the changed files, each with its findings and drafts counted, and the
+selected file's diff with both under their lines). The page opens on the comments when there are any,
+else on the files. Your verdict (Comment, Request changes or
 Approve, with a short note) is sent from a bar at the bottom of the page; on a phone it is a bar above
 the tab bar that opens a sheet. A merged pull request has no bar, only a note that it is merged.
 

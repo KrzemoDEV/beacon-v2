@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useParams } from "react-router";
 import { ApiError, type ReviewPage, type TaskDetail } from "../api/client";
 import { CommentsTab } from "../components/review/CommentsTab";
@@ -5,9 +6,9 @@ import { FilesTab } from "../components/review/FilesTab";
 import { PurposeCard } from "../components/review/PurposeCard";
 import { ReviewBand } from "../components/review/ReviewBand";
 import { ReviewHeader } from "../components/review/ReviewHeader";
-import { FilesCard, PastReviewsCard, RunsCard } from "../components/review/SideCards";
+import { PastReviewsCard, RunsCard } from "../components/review/SideCards";
 import { MergedNote, PhoneVerdictBar, VerdictBar } from "../components/review/VerdictBar";
-import { REVIEW_TABS, useReviewParams } from "../components/review/useReviewParams";
+import { REVIEW_TABS, useReviewParams, type ReviewTab } from "../components/review/useReviewParams";
 import { useStartReview } from "../components/review/useStartReview";
 import { useMerge, useVerdict } from "../components/review/useVerdict";
 import { AlertIcon } from "../components/icons";
@@ -23,10 +24,10 @@ const REFUSALS: Partial<Record<string, string>> = {
 };
 
 /**
- * The code review of a pull request (`/pulls/:pullId`), in the order it is decided: what it is for,
- * what the reviewers found, then the comments and the diff of every changed file, with the verdict
- * that goes to GitHub at hand. One without a task is reviewed the same, with nobody to ask. The route's handle says the page draws its own
- * heading (routes.tsx).
+ * The code review of a pull request (`/pulls/:pullId`), in the order it is decided: what the
+ * reviewers found, what it is for, then the comments and the diff of every changed file, with the
+ * verdict that goes to GitHub at hand. One without a task is reviewed the same, with nobody to ask.
+ * The route's handle says the page draws its own heading (routes.tsx).
  */
 export function ReviewView() {
   const { pullId = "" } = useParams();
@@ -114,15 +115,18 @@ function Review({
   task: TaskDetail | undefined;
   phone: boolean;
 }) {
-  const params = useReviewParams(phone);
+  // Without comments the page opens on the code. Settled once for the visit: the first comment drafted
+  // on the diff must not move the page to the other tab.
+  const [landing] = useState<ReviewTab>(() => (page.comments.length > 0 ? "comments" : "files"));
+  const params = useReviewParams(phone, landing);
   const pullId = page.pr.pull_id;
   const start = useStartReview(pullId, page);
   const form = useVerdict(pullId, page);
   const mergeForm = useMerge(pullId, page);
   const { tab } = params;
-  const files = tab === "files";
 
-  const items: UnderlineItem[] = REVIEW_TABS.map((key) => ({
+  const tabs = [landing, ...REVIEW_TABS.filter((key) => key !== landing)];
+  const items: UnderlineItem[] = tabs.map((key) => ({
     key,
     to: params.tabTo(key),
     ...(key === "comments"
@@ -133,15 +137,13 @@ function Review({
   return (
     <>
       <ReviewHeader page={page} task={task} phone={phone} />
-      <div className="rc-decide">
-        {!files && <PurposeCard page={page} task={task} phone={phone} />}
-        <ReviewBand page={page} start={start} form={form} params={params} phone={phone} compact={files} />
-      </div>
+      <ReviewBand page={page} start={start} form={form} params={params} phone={phone} />
+      <PurposeCard page={page} task={task} phone={phone} />
       <div className="rc-tabs">
         <UnderlineTabs label="Review sections" items={items} current={tab} phone={phone} />
       </div>
 
-      {files ? (
+      {tab === "files" ? (
         <FilesTab pullId={pullId} page={page} params={params} phone={phone} />
       ) : (
         <div className="rc-columns">
@@ -149,7 +151,6 @@ function Review({
             <CommentsTab pullId={pullId} page={page} params={params} phone={phone} />
           </div>
           <div className="rc-side">
-            {!phone && <FilesCard page={page} />}
             <RunsCard page={page} />
             <PastReviewsCard reviews={page.reviews} />
           </div>

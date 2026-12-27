@@ -1,59 +1,12 @@
 import { useId } from "react";
-import { Link } from "react-router";
 import type { CodeReview, ReviewPage, ReviewRun } from "../../api/client";
 import { formatCompact, formatCost } from "../../llmFormat";
 import { RUN_TONE, readableText, safeHttpUrl, sentence, shortModel, shortSha } from "../../reviews";
 import { ago, span } from "../../sessions";
-import { CheckSquareIcon, FileIcon, SparkleIcon } from "../icons";
+import { CheckSquareIcon, SparkleIcon } from "../icons";
 import { Card, SectionHeader, StatusPill } from "../ui";
-import { Changes } from "./ReviewHeader";
-import { PathLabel } from "./CommentsTab";
-import { fileNote, Stat } from "./FilesTab";
 
 const EVENT_WORDS = { COMMENT: "Comment", REQUEST_CHANGES: "Request changes", APPROVE: "Approve" } as const;
-
-/** The changed files, compact: each leads to its diff. */
-export function FilesCard({ page }: { page: ReviewPage }) {
-  const titleId = useId();
-  const { files } = page;
-  return (
-    <Card as="section" aria-labelledby={titleId} flush className="rc-card">
-      <SectionHeader
-        id={titleId}
-        tone="neutral"
-        title="Files"
-        caption={`${files.length} changed`}
-        icon={<FileIcon />}
-        end={
-          <span className="rc-quiet rc-mono">
-            <Changes page={page} />
-          </span>
-        }
-      />
-      <ul className="rc-sidefiles">
-        {files.map((file) => {
-          const note = fileNote(file);
-          return (
-            <li key={file.path}>
-              <Link
-                className="rc-sidefile"
-                to={{ search: `?${new URLSearchParams({ tab: "files", file: file.path }).toString()}` }}
-              >
-                <span className="rc-file-path">
-                  <PathLabel path={file.path} />
-                </span>
-                <span className="rc-file-meta">
-                  {note && <span className="rc-quiet">{note}</span>}
-                  <Stat file={file} />
-                </span>
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </Card>
-  );
-}
 
 /** Every run of the pull request, newest first: what read which commit where, and what it took. */
 export function RunsCard({ page }: { page: ReviewPage }) {

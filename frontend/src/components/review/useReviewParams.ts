@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { useNavigate, useSearchParams, type To } from "react-router";
+import { useLocation, useNavigate, useSearchParams, type To } from "react-router";
 import { DESKTOP_FILTERS, PHONE_FILTERS, type CommentFilter } from "../../reviews";
 
 /** The page's tabs. */
@@ -16,6 +16,8 @@ export type ReviewParams = {
   file: string | null;
   /** The line to bring into view in that file, as `RIGHT:12`. */
   line: string | null;
+  /** New with every navigation, so asking for the same line again brings it back into view. */
+  visit: string;
   tabTo: (tab: ReviewTab) => To;
   openTab: (tab: ReviewTab) => void;
   setFilter: (filter: CommentFilter) => void;
@@ -26,14 +28,16 @@ export type ReviewParams = {
 /**
  * Where the page is, kept in the address (`?tab=files&file=src/app.py&line=RIGHT:12&show=drafts`): a
  * link to a file or to a filter, and a reload that keeps its place. A value that is not one of the
- * allowed ones (a stale link, a desktop link opened on a phone) falls back to the default.
+ * allowed ones (a stale link, a desktop link opened on a phone) falls back to the default; for the
+ * tab that is `landing`.
  */
-export function useReviewParams(phone: boolean): ReviewParams {
+export function useReviewParams(phone: boolean, landing: ReviewTab): ReviewParams {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const { key: visit } = useLocation();
 
   const rawTab = params.get("tab");
-  const tab = REVIEW_TABS.find((t) => t === rawTab) ?? "comments";
+  const tab = REVIEW_TABS.find((t) => t === rawTab) ?? landing;
 
   const filters: readonly CommentFilter[] = phone ? PHONE_FILTERS : DESKTOP_FILTERS;
   const fallback: CommentFilter = phone ? "drafts" : "all";
@@ -47,8 +51,7 @@ export function useReviewParams(phone: boolean): ReviewParams {
   const tabTo = useCallback(
     (next: ReviewTab): To => {
       const updated = new URLSearchParams(params);
-      if (next === "comments") updated.delete("tab");
-      else updated.set("tab", next);
+      updated.set("tab", next);
       if (next !== "files") {
         updated.delete("file");
         updated.delete("line");
@@ -96,6 +99,6 @@ export function useReviewParams(phone: boolean): ReviewParams {
 
   const openTab = useCallback((next: ReviewTab) => void navigate(tabTo(next)), [navigate, tabTo]);
 
-  return { tab, filter, filters, file, line, tabTo, openTab, setFilter, chooseFile, openInDiff };
+  return { tab, filter, filters, file, line, visit, tabTo, openTab, setFilter, chooseFile, openInDiff };
 }
 

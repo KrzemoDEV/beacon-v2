@@ -146,7 +146,12 @@ export function FindingCard({
       ) : (
         <div className="rc-actions">
           <span className="rc-hint rc-grow">
-            {by && `found by ${shortModel(by.model)}`}
+            {by && (
+              <>
+                <span className="visually-hidden">found by </span>
+                <span className="rc-mono">{shortModel(by.model)}</span>
+              </>
+            )}
             {finding.review_id !== null && " · sent to GitHub"}
           </span>
           {isOpen && form?.sends(finding) !== undefined && (

@@ -29,12 +29,14 @@ export function DiffView({
   file,
   phone,
   target,
+  visit,
 }: {
   pullId: string;
   page: ReviewPage;
   file: ReviewFile;
   phone: boolean;
   target: string | null;
+  visit: string;
 }) {
   const [open, setOpen] = useState<LineTarget | null>(null);
   const origin = useRef<HTMLElement | null>(null);
@@ -43,12 +45,13 @@ export function DiffView({
   const findings = liveFindings(page).filter((f) => f.file === file.path);
   const scroller = useRef<HTMLDivElement>(null);
 
-  // "Show in diff" brings its line into view; the line stays marked until another is chosen.
+  // "Show in diff" brings its line into view, again when asked again (`visit`: the findings are on the
+  // same page); the line stays marked until another is chosen.
   useEffect(() => {
     if (!target) return;
     const rows = scroller.current?.querySelectorAll<HTMLElement>("[data-line-key]") ?? [];
     [...rows].find((row) => row.dataset.lineKey === target)?.scrollIntoView?.({ block: "center" });
-  }, [target, file.path]);
+  }, [target, file.path, visit]);
 
   function close() {
     setOpen(null);

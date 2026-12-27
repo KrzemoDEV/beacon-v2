@@ -289,16 +289,34 @@ describe("what it must do", () => {
     open({}, page({ pr: pull(), brief }));
     const card = within(await screen.findByRole("region", { name: "What it must do" }));
     expect(card.getByText("An empty cart costs nothing.")).toBeInTheDocument();
-    expect(card.getByText(/guessed from the description/)).toBeInTheDocument();
+    expect(card.getByText(/^Guessed from the description/)).toBeInTheDocument();
+    expect(card.getByText("1 criterion")).toBeInTheDocument();
     expect(card.getByText("The total of no items is 0")).toBeInTheDocument();
     // Nothing to tick: nobody set them.
     expect(card.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(card.getByText("Money is counted in cents.")).toBeInTheDocument();
   });
 
-  test("a brief that failed says the reviewer goes without one", async () => {
+  test("a phone folds guessed criteria: there is nothing to tick in them", async () => {
+    stubViewport(true);
+    open({}, page({ pr: pull(), brief }));
+    const fold = await screen.findByText("1 criterion, guessed");
+    expect(screen.getByText("An empty cart costs nothing.")).toBeVisible();
+    expect(screen.getByText("The total of no items is 0")).not.toBeVisible();
+    await userEvent.click(fold);
+    expect(screen.getByText("The total of no items is 0")).toBeVisible();
+  });
+
+  test("a brief that failed says the reviewer goes without one, and leaves no empty card", async () => {
     open({}, page({ pr: pull(), brief: { status: "failed", content: null, error: "the model did not answer in time" } }));
     expect(await screen.findByText(/goes without a brief\. The model did not answer in time\./)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "What it must do" })).not.toBeInTheDocument();
+  });
+
+  test("a brief being written says so", async () => {
+    open({}, page({ pr: pull(), brief: { status: "open", content: null, error: null } }));
+    const card = within(await screen.findByRole("region", { name: "What it must do" }));
+    expect(card.getByText("The goal is being written…")).toBeInTheDocument();
   });
 
   test("before a review, and without a task, there is nothing to say about it", async () => {
@@ -335,7 +353,7 @@ describe("the reviews", () => {
     const cards = findings().getAllByRole("article");
     expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual(["high finding: Wrong total", "medium finding: Unused result"]);
     expect(within(cards[0]).getByText("Two items: the total is the last price.")).toBeInTheDocument();
-    expect(within(cards[0]).getByText("found by reviewer")).toBeInTheDocument();
+    expect(cards[0]).toHaveTextContent("found by reviewer");
   });
 
   test("a finding opens its line in the diff, or the file on GitHub when the diff does not show it", async () => {
@@ -351,9 +369,24 @@ describe("the reviews", () => {
     expect(within(screen.getByRole("navigation", { name: "Changed files" })).getByText("1 finding")).toBeInTheDocument();
   });
 
+  test("the same finding brings its line back into view on every click", async () => {
+    const scrolled = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrolled;
+    try {
+      open({}, page({ runs: [run()], findings: [finding()] }));
+      const place = await screen.findByRole("button", { name: "src/app.py:2 in the diff" });
+      await userEvent.click(place);
+      await userEvent.click(place);
+      expect(scrolled).toHaveBeenCalledTimes(2);
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    }
+  });
+
   test("a model's words stay text", async () => {
     open({}, page({ runs: [run()], findings: [finding({ title: "<b>x</b>\u202Etxt", failure: "See [the guide](https://evil.example/x) <img src=x>" })] }));
-    const card = await screen.findByRole("article", { name: /high finding/ });
+    await screen.findByRole("group", { name: "Findings" });
+    const card = findings().getByRole("article", { name: /high finding/ });
     expect(within(card).getByRole("heading", { name: "<b>x</b>\\u202etxt" })).toBeInTheDocument();
     expect(card.querySelector("img, a")).toBeNull();
   });
@@ -370,7 +403,7 @@ describe("the reviews", () => {
         current = finding();
         return json(200, current);
       },
-    });
+    }, page(), "/pulls/p7?tab=comments");
     await userEvent.click(await screen.findByRole("button", { name: "Dismiss Wrong total" }));
     const why = screen.getByRole("textbox", { name: "Why it does not hold, or is accepted" });
     expect(why).toHaveFocus();
@@ -389,16 +422,48 @@ describe("the reviews", () => {
 
   test("findings of older code are shown as such, with nothing to send", async () => {
     open({}, page({ runs: [run({ status: "superseded", commit_sha: "1111111aaaa" })], findings: [finding()], findings_outdated: true }));
-    expect(await screen.findByRole("heading", { name: "The newest commits are not reviewed" })).toBeInTheDocument();
-    expect(screen.getByText(/These findings are of 1111111; the pull request is at abcdef1 now/)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Outdated" })).toBeInTheDocument();
+    expect(screen.getByText(/^The review read 1111111; the pull request is at abcdef1 now\. Review it again/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review again" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Comment" })).toBeChecked();
+  });
+
+  test("while the newest commits are being read, the older findings say what they are of", async () => {
+    open(
+      {},
+      page({
+        runs: [
+          run({ run_id: "run-2", status: "running", seconds: null, finished_at: null }),
+          run({ status: "superseded", commit_sha: "1111111aaaa" }),
+        ],
+        findings: [finding()],
+        findings_outdated: true,
+      }),
+    );
+    expect(await screen.findByRole("heading", { name: "Reviewing" })).toBeInTheDocument();
+    expect(screen.getByText(/^The findings here are of an earlier review\. The review read 1111111; the pull request is at abcdef1 now\./)).toBeInTheDocument();
+  });
+
+  test("three reviews say how many have ended while the rest read", async () => {
+    open(
+      {},
+      page({
+        runs: [
+          run({ run_id: "run-3", status: "running", brief: "without", seconds: null, finished_at: null }),
+          run({ run_id: "run-2", status: "running", brief: "without", seconds: null, finished_at: null }),
+          run(),
+        ],
+      }),
+    );
+    expect(await screen.findByText(/^1 of 3 ended\./)).toBeInTheDocument();
   });
 
   test("a review against another base branch is none of the present changes", async () => {
     open({}, page({ runs: [run({ status: "superseded", base_branch: "release" })], findings: [finding()], findings_outdated: true }));
-    expect(await screen.findByRole("heading", { name: "Not reviewed against its new base branch" })).toBeInTheDocument();
-    expect(screen.getByText(/These findings are of the changes against release; the pull request goes into main now/)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Outdated" })).toBeInTheDocument();
+    expect(screen.getByText(/^The review read the changes against release; the pull request goes into main now/)).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Reviews of these changes" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("link", { name: /^Comments/ }));
     expect(within(screen.getByRole("region", { name: "Review runs" })).getByText(/on abcdef1 against release/)).toBeInTheDocument();
   });
 
@@ -444,7 +509,7 @@ describe("the reviews", () => {
   });
 
   test("every run stays in the list, with what it took", async () => {
-    open({}, page({ runs: [run({ blocked_calls: 2 }), run({ run_id: "old", brief: null, model: "file-reader", seconds: null, cost_usd: null, tokens: null, tool_calls: null, blocked_calls: null, machine: null })] }));
+    open({}, page({ runs: [run({ blocked_calls: 2 }), run({ run_id: "old", brief: null, model: "file-reader", seconds: null, cost_usd: null, tokens: null, tool_calls: null, blocked_calls: null, machine: null })] }), "/pulls/p7?tab=comments");
     const runs = within(await screen.findByRole("region", { name: "Review runs" }));
     expect(runs.getByText(/on abcdef1 · studio · 6 min · .*0\.84.* · 57 tool calls · 2 refused by the guard · 100k tokens/i)).toBeInTheDocument();
     expect(runs.getByText("file-reader")).toBeInTheDocument();
@@ -492,8 +557,30 @@ describe("the comments", () => {
     expect(within(box).getByText("new three")).toBeInTheDocument();
   });
 
-  test("an empty pull request says so and leads to the files", async () => {
-    open();
+  test("without comments the page opens on the code, and a comment drafted there does not move it", async () => {
+    let comments: ReviewComment[] = [];
+    open({
+      "GET /api/pulls/p7/review": () => json(200, page({ comments })),
+      "POST /api/pulls/p7/review/comments": () => {
+        comments = [comment()];
+        return json(201, comments[0]);
+      },
+    });
+    const diff = await screen.findByRole("region", { name: "Diff of src/app.py" });
+    expect(screen.getByRole("link", { name: /^Files changed/ })).toHaveAttribute("aria-current", "page");
+    await userEvent.click(within(diff).getByRole("button", { name: "Comment on line 2" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Your comment on line 2" }), "Why not a constant?");
+    await userEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await within(diff).findByText("Why not a constant?")).toBeInTheDocument();
+  });
+
+  test("with comments the page opens on them", async () => {
+    open({}, page({ comments: [comment()] }));
+    expect(await screen.findByRole("region", { name: "Comments" })).toBeInTheDocument();
+  });
+
+  test("an empty list says so and leads to the files", async () => {
+    open({}, page(), "/pulls/p7?tab=comments");
     expect(await screen.findByText("No comments on this pull request.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Open files changed" }));
     expect(await screen.findByRole("region", { name: "Diff of src/app.py" })).toBeInTheDocument();
@@ -639,8 +726,9 @@ describe("Files changed", () => {
     expect(list.getByText("1 draft")).toBeInTheDocument();
     // The diff does not show line 90: the finding is above it, not lost.
     expect(within(diff).queryByRole("article", { name: /Wrong total/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "In this file, outside the diff" })).toBeInTheDocument();
-    expect(screen.getByRole("article", { name: /Wrong total/ })).toBeInTheDocument();
+    const pane = within(screen.getByRole("region", { name: "Changes in src/app.py" }));
+    expect(pane.getByRole("heading", { name: "In this file, outside the diff" })).toBeInTheDocument();
+    expect(pane.getByRole("article", { name: /Wrong total/ })).toBeInTheDocument();
   });
 
   test("a file without a patch says why and links to the files on GitHub", async () => {
@@ -675,14 +763,6 @@ describe("Files changed", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Change file/ }));
     await userEvent.click(within(screen.getByRole("dialog", { name: "Changed files" })).getByRole("button", { name: /logo\.png/ }));
     expect(await screen.findByText("Binary file.")).toBeInTheDocument();
-  });
-
-  test("the band is one line there, with the way back to the findings", async () => {
-    open({}, page({ runs: [run()], findings: [finding()] }), files);
-    expect(await screen.findByRole("heading", { name: "1 high finding open" })).toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Findings" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Findings" }));
-    expect(screen.getByRole("group", { name: "Findings" })).toBeInTheDocument();
   });
 
   test("a pull request with more files than are listed says to read the rest on GitHub", async () => {
@@ -1010,13 +1090,11 @@ describe("acceptance criteria", () => {
     expect(screen.getByRole("checkbox", { name: /Exports respect the filters/ })).not.toBeChecked();
   });
 
-  test("a phone folds them behind their count", async () => {
+  test("a phone shows them open, since they are ticked there", async () => {
     stubViewport(true);
     open({ "GET /api/tasks/t1": () => json(200, task({ title: "Fix the flaky test", ...criteriaTask([criterion({ owner_checked_at: "2026-11-21T12:00:00Z" })]) })) });
-    const fold = await screen.findByText("Criteria · 1 of 1 ticked");
-    expect(screen.getByLabelText(/Exports respect the filters/)).not.toBeVisible();
-    await userEvent.click(fold);
-    expect(screen.getByRole("checkbox", { name: /Exports respect the filters/ })).toBeChecked();
+    expect(await screen.findByRole("checkbox", { name: /Exports respect the filters/ })).toBeVisible();
+    expect(screen.getByText("1 of 1")).toBeInTheDocument();
   });
 });
 
@@ -1052,6 +1130,7 @@ describe("asking the agent", () => {
     const { fetchMock } = open(
       { "POST /api/pulls/p7/review/consult": () => json(201, { session_id: "s9", message_id: "m1" }) },
       page(),
+      "/pulls/p7?tab=comments",
     );
     await userEvent.click(await screen.findByRole("button", { name: "Ask the agent" }));
     const dialog = within(screen.getByRole("dialog", { name: "Ask the agent" }));
@@ -1066,6 +1145,7 @@ describe("asking the agent", () => {
     open(
       { "POST /api/pulls/p7/review/consult": () => json(409, { detail: "no session has held this task yet" }) },
       page(),
+      "/pulls/p7?tab=comments",
     );
     await userEvent.click(await screen.findByRole("button", { name: "Ask the agent" }));
     await userEvent.click(screen.getByRole("dialog", { name: "Ask the agent" }).querySelector("textarea")!);
@@ -1076,7 +1156,7 @@ describe("asking the agent", () => {
   });
 
   test("with no session to ask the button says so instead of opening", async () => {
-    open({}, page({ consult_session_id: null }));
+    open({}, page({ consult_session_id: null }), "/pulls/p7?tab=comments");
     const ask = await screen.findByRole("button", { name: "Ask the agent" });
     expect(ask).toHaveAttribute("aria-disabled", "true");
     expect(ask).toHaveAccessibleDescription("No session has held this task yet: there is nobody to ask.");
