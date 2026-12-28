@@ -342,3 +342,40 @@ def test_a_merged_pull_is_not_listed_as_running_forever(
     run_db(settings, merged)
 
     assert (listed(client) is not None) is shown
+
+
+@pytest.mark.parametrize(
+    ("workflows", "denied", "expected"),
+    [
+        # The same workflow triggered again: its newer run replaces the failed one.
+        ([(1, "pull_request"), (1, "pull_request")], False, "passed"),
+        # Two workflows, or two events, with a job of one name: both count.
+        ([(1, "pull_request"), (2, "pull_request")], False, "failed"),
+        ([(1, "push"), (1, "pull_request")], False, "failed"),
+        # Without "Actions: read" a failure is never dropped.
+        ([(1, "pull_request"), (1, "pull_request")], True, "failed"),
+    ],
+)
+def test_a_repeated_check_name_is_told_apart_by_its_workflow(
+    client: TestClient,
+    fake: FakeGitHub,
+    workflows: list[tuple[int, str]],
+    denied: bool,
+    expected: str,
+) -> None:
+    repo = fake.repo(SLUG)
+    repo.check_runs[HEAD] = [
+        run("title", "failure", run_id=1) | {"check_suite": {"id": 11}},
+        run("title", "success", run_id=2) | {"check_suite": {"id": 12}},
+    ]
+    repo.workflow_runs[HEAD] = [
+        {"check_suite_id": suite, "workflow_id": workflow, "event": event}
+        for suite, (workflow, event) in zip((11, 12), workflows, strict=True)
+    ]
+    repo.ruleset_checks["main"] = ["title"]
+    fake.denied = {"actions"} if denied else set()
+
+    body = page(client)
+
+    assert body["ci"]["state"] == expected
+    assert body["ci"]["blocking"] is (expected == "failed")

@@ -26,6 +26,7 @@ from beacon.github.client import (
     GitHubError,
     GitHubUnanswered,
     RequiredCheck,
+    WorkflowRun,
     ends_run,
 )
 from beacon.text import visible_line
@@ -119,6 +120,13 @@ async def read(
         unread.add(CiSource.CHECK_RUNS)
     if statuses is None or len(statuses) >= MAX_CHECKS:
         unread.add(CiSource.STATUSES)
+    workflows: list[WorkflowRun] = []
+    # Asked for only when there is something to tell apart.
+    if runs is not None and _repeats(runs):
+        answer = await _try(client.workflow_runs(repo, head_sha))
+        _raise_fatal(answer, unanswered=strict)
+        if not isinstance(answer, GitHubError):
+            workflows = answer
     page = client.pull_checks_url(repo, number)
     met: set[RequiredCheck] = set()
 
@@ -132,7 +140,8 @@ async def read(
         return False if required.complete else None
 
     checks = [
-        _from_run(run, is_required(run.name, run.app_id), page) for run in _latest(runs or [])
+        _from_run(run, is_required(run.name, run.app_id), page)
+        for run in _latest(runs or [], workflows)
     ]
     checks += [_from_status(s, is_required(s.context, None), page) for s in statuses or []]
     # A required check nothing has reported yet is one that has not finished,
@@ -147,16 +156,35 @@ async def read(
     return CiReport(tuple(checks), frozenset(unread))
 
 
-def _latest(runs: list[CheckRun]) -> list[CheckRun]:
-    """``runs`` without the cancelled ones a newer run of the same name and App
-    replaced: a workflow triggered again on a commit cancels the old run, and
-    GitHub's ``filter=latest`` (per check suite) still lists it. A failed one
-    stays: it may be another workflow's job of the same name."""
+def _repeats(runs: list[CheckRun]) -> bool:
+    """Whether a name of one App is in more than one check suite."""
+    suites: dict[tuple[int | None, str], int | None] = {}
+    return any(suites.setdefault((r.app_id, r.name), r.suite_id) != r.suite_id for r in runs)
+
+
+def _latest(runs: list[CheckRun], workflows: list[WorkflowRun]) -> list[CheckRun]:
+    """``runs`` without the replaced ones. GitHub's ``filter=latest`` is per
+    check suite, so a workflow triggered again on a commit still lists the old
+    run. Where its workflow and event are known (``workflows``), only the newest
+    suite of them counts. Otherwise only a cancelled run with a newer one of its
+    name is left out: a failed one may be another workflow's job."""
+    origin = {w.suite_id: (w.workflow_id, w.event) for w in workflows}
+    # Name -> the newest run, and -> the suite of the newest run per origin.
     newest: dict[tuple[int | None, str], int] = {}
+    suite: dict[tuple[str, tuple[int, str]], tuple[int, int | None]] = {}
     for run in runs:
         key = run.app_id, run.name
         newest[key] = max(run.run_id, newest.get(key, run.run_id))
-    return [r for r in runs if r.conclusion != "cancelled" or r.run_id == newest[r.app_id, r.name]]
+        if run.suite_id in origin:
+            of = run.name, origin[run.suite_id]
+            suite[of] = max((run.run_id, run.suite_id), suite.get(of, (run.run_id, run.suite_id)))
+
+    def counts(run: CheckRun) -> bool:
+        if run.suite_id in origin:
+            return run.suite_id == suite[run.name, origin[run.suite_id]][1]
+        return run.conclusion != "cancelled" or run.run_id == newest[run.app_id, run.name]
+
+    return [run for run in runs if counts(run)]
 
 
 def unknown() -> CiReport:

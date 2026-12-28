@@ -217,6 +217,15 @@ class CheckRun:
     app_id: int | None
     # Its page on the GitHub host; None: none there.
     url: str | None
+    suite_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowRun:
+    # The check suite its jobs' check runs are in.
+    suite_id: int
+    workflow_id: int
+    event: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,6 +338,20 @@ class _App(BaseModel):
     id: int
 
 
+class _Suite(BaseModel):
+    id: int
+
+
+class _WorkflowRun(BaseModel):
+    workflow_id: int
+    check_suite_id: int
+    event: str
+
+
+class _WorkflowRuns(BaseModel):
+    workflow_runs: list[_WorkflowRun]
+
+
 class _CheckRun(BaseModel):
     id: int
     name: str
@@ -336,6 +359,7 @@ class _CheckRun(BaseModel):
     conclusion: str | None = None
     html_url: str | None = None
     app: _App | None = None
+    check_suite: _Suite | None = None
 
 
 class _CheckRuns(BaseModel):
@@ -634,12 +658,29 @@ class GitHubClient:
                     conclusion=r.conclusion,
                     app_id=None if r.app is None else r.app.id,
                     url=self._on_host(r.html_url),
+                    suite_id=None if r.check_suite is None else r.check_suite.id,
                 )
                 for r in _parse(_CheckRuns, answer).check_runs
             ]
 
         path = f"{self._commit_path(repo, sha)}/check-runs"
         return await self._read_list(path, {"filter": "latest"}, runs, MAX_CHECKS)
+
+    async def workflow_runs(self, repo: str, sha: str) -> list[WorkflowRun]:
+        """The GitHub Actions runs of a commit, at most ``MAX_CHECKS`` (needs
+        "Actions: read")."""
+        owner, name = repo_slug(repo, self.settings)
+        if _SHA.fullmatch(sha) is None:
+            raise GitHubError("not a commit id (40 lowercase hexadecimal characters)")
+
+        def runs(answer: object) -> list[WorkflowRun]:
+            return [
+                WorkflowRun(r.check_suite_id, r.workflow_id, r.event)
+                for r in _parse(_WorkflowRuns, answer).workflow_runs
+            ]
+
+        path = f"/repos/{owner}/{name}/actions/runs"
+        return await self._read_list(path, {"head_sha": sha}, runs, MAX_CHECKS)
 
     async def commit_statuses(self, repo: str, sha: str) -> list[CommitStatus]:
         """The newest status of each context of a commit, at most

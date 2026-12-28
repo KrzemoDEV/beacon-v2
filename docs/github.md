@@ -42,8 +42,8 @@ pull request is read, linked, opened or reviewed.
 1. Create a GitHub App on the account that owns the repositories (Settings → Developer settings →
    GitHub Apps). No webhook (untick "Active"): Beacon runs on your network and polls instead.
    Repository permissions: **Pull requests: read and write**, **Contents: read and write**,
-   **Checks: read**, **Commit statuses: read**, Metadata: read. Without the two CI permissions
-   everything else works and the checks read as unknown (see [CI checks](#ci-checks)). Merging needs write access to contents; with read only, reviews work and **Merge** fails with
+   **Checks: read**, **Commit statuses: read**, **Actions: read**, Metadata: read. Without the CI
+   permissions everything else works; without the first two the checks read as unknown (see [CI checks](#ci-checks)). Merging needs write access to contents; with read only, reviews work and **Merge** fails with
    HTTP 403. If you change permissions later, also accept them on the installation's page, then
    `docker compose up -d --force-recreate app worker` so Beacon asks for a new token.
 2. Install it on the repositories whose pull requests you want in Beacon, or on all of them. The
@@ -136,7 +136,7 @@ Beacon reads the checks of a pull request's head commit: check runs (GitHub Acti
 "Checks: read") and commit statuses ("Commit statuses: read"). Which of them are **required** comes
 from the base branch's rulesets, the organisation's too (`GET .../rules/branches/{branch}`,
 "Metadata: read"), and its classic branch protection (`GET .../branches/{branch}`, "Contents: read").
-**An installation that predates this feature has to accept the two new permissions** on its settings
+**An installation that predates this feature has to accept the three new permissions** on its settings
 page, then `docker compose up -d --force-recreate app worker`.
 
 A check is `queued`, `running`, `passed` (success or neutral), `failed` (failure, cancelled, timed
@@ -163,25 +163,12 @@ is `queued`. The state of the whole commit is, in this order: `failed` (any chec
   reading of that repository's checks for the run, and two in a row the reading of all checks; pull
   requests are synced all the same. A merged or closed pull request last seen with checks running
   shows no CI state in the list.
-- A cancelled check run with a newer one of the same name from the same App is left out (a workflow
-  triggered again on the same commit cancels the old run). Every other run is listed, so a failed job
-  is never hidden by another workflow's job of the same name.
-- The panel shows icons only: on the review page one folded line with a count per state, which opens
-  into every check with its link; in the list one icon per pull request, a failed one linking to the
-  check. A refused Merge stays visible, unavailable, with the reason.
-- The review page reads the checks live on every view (`ci` in `GET /api/pulls/{pull_id}/review`); a
-  merge reads them again. The list shows what `github_pr_sync` or the last page view stored (`ci` in
-  `GET /api/pulls`; null: not read for the present head and base).
-- **Cost.** Per open pull request two requests a sync run (check runs, statuses), per base branch two
-  more, at most 50 pull requests of a repository per run, the longest unread first. All are
-  conditional (`ETag`), so unchanged checks cost none of the hourly limit. A refused request does
-  count, so after a 403 a sync run stops asking for that source. A timeout or a server error ends the
-  reading of that repository's checks for the run, and two in a row the reading of all checks; pull
-  requests are synced all the same. A merged or closed pull request last seen with checks running
-  shows no CI state in the list.
-- Of several check runs with one name from one App, the newest counts (a workflow triggered again on
-  the same commit leaves the superseded run listed). Two workflows with a job of the same name are
-  therefore shown as one: give jobs distinct names.
+- **A workflow triggered again** on the same commit (an edited title, a label, a reopen) leaves the old
+  run listed. With "Actions: read" Beacon knows each run's workflow and event
+  (`GET .../actions/runs?head_sha=`), and the newest suite of the same workflow and event replaces the
+  older ones, whatever they concluded. Without it, or for another App's checks, only a cancelled run
+  with a newer one of the same name is left out. Jobs of the same name in different workflows are
+  always listed apart, so a failed one is never hidden. The request is made only when a name repeats.
 
 ## The review page
 

@@ -142,6 +142,8 @@ class FakeRepo:
     # commit sha -> its check runs and its commit statuses, as GitHub's JSON.
     check_runs: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     statuses: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    # commit sha -> its Actions runs, as GitHub's JSON.
+    workflow_runs: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     # branch -> the contexts its rulesets, and its classic protection, require.
     ruleset_checks: dict[str, list[str]] = field(default_factory=dict)
     protected_checks: dict[str, list[str]] = field(default_factory=dict)
@@ -214,6 +216,7 @@ class FakeGitHub:
                     self._check_runs,
                     methods=["GET"],
                 ),
+                Route("/repos/{owner}/{repo}/actions/runs", self._workflow_runs, methods=["GET"]),
                 Route(
                     "/repos/{owner}/{repo}/commits/{sha}/status",
                     self._statuses,
@@ -484,6 +487,13 @@ class FakeGitHub:
             return answer or Response(status_code=500)
         runs = repo.check_runs.get(request.path_params["sha"], [])
         return self._tagged(request, {"total_count": len(runs), "check_runs": _page(runs, request)})
+
+    async def _workflow_runs(self, request: Request) -> Response:
+        answer, repo = await self._permitted(request, "actions")
+        if repo is None:
+            return answer or Response(status_code=500)
+        runs = repo.workflow_runs.get(request.query_params["head_sha"], [])
+        return self._tagged(request, {"workflow_runs": _page(runs, request)})
 
     async def _statuses(self, request: Request) -> Response:
         answer, repo = await self._permitted(request, "status")
