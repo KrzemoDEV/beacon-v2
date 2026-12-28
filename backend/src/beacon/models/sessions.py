@@ -140,6 +140,9 @@ class Machine(Base):
     # The machine agent may act on this machine (PLAN-009). Off until a
     # human turns it on in the panel: an enrolled machine only reports.
     agent_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # When an agent was last refused because the switch above is off; cleared
+    # when the switch changes. Lets the panel say that one is waiting.
+    agent_refused_at: Mapped[datetime | None] = mapped_column(Timestamp)
     # What the reporter says the machine runs ("macOS 15.1", "arm64"): sent at
     # enrollment and with each SessionStart, cleaned and length-capped on the way in.
     os: Mapped[str | None] = mapped_column(Text)

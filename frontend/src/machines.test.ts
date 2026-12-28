@@ -103,6 +103,21 @@ describe("agentLine", () => {
     });
   });
 
+  test("a refused agent is announced, whether or not it ever connected", () => {
+    for (const state of ["not_installed", "offline"] as const) {
+      const line = agentLine(agent({ state, enabled: false, refused_at: reportedAt(5 * 60) }), NOW);
+      expect(line).toMatchObject({ tone: "waiting", label: "An agent tried to connect, allow it", switchable: true });
+      expect(line.detail).toContain("tried 5 min ago");
+    }
+  });
+
+  test("an old refusal is not mentioned once the agent is allowed, connected or agents are off", () => {
+    const refused_at = reportedAt(60);
+    expect(agentLine(agent({ state: "not_installed", refused_at }), NOW).label).toBe("Waiting for the agent");
+    expect(agentLine(agent({ enabled: false, refused_at }), NOW).label).toBe("Agent connected");
+    expect(agentLine(agent({ available: false, enabled: false, refused_at }), NOW).label).toBe("Agents are off");
+  });
+
   test("a Beacon that accepts no agents says so, whatever the machine reports", () => {
     for (const state of ["connected", "offline", "not_installed"] as const) {
       expect(agentLine(agent({ available: false, state }), NOW)).toMatchObject({ label: "Agents are off", switchable: false });

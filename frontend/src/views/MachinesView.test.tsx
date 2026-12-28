@@ -245,6 +245,20 @@ describe("the agent switch", () => {
     expect(await screen.findByText("Agent connected")).toBeInTheDocument();
   });
 
+  test("a refused agent shows on the card, with its switch", async () => {
+    const agent: MachineSummary["agent"] = {
+      enabled: false,
+      available: true,
+      state: "not_installed",
+      refused_at: minutesAgo(5),
+    };
+    routeFetch({ "GET /api/machines": () => json(200, [reporting("mini", { agent })]) });
+    renderWithProviders("/machines");
+    const card = within(await screen.findByRole("article", { name: "mini" }));
+    expect(card.getByText("An agent tried to connect, allow it")).toBeInTheDocument();
+    expect(card.getByRole("switch", { name: "Allow an agent on mini" })).not.toBeChecked();
+  });
+
   test("with agents off there is no switch", async () => {
     const agent: MachineSummary["agent"] = { enabled: false, available: false, state: "not_installed" };
     routeFetch({ "GET /api/machines": () => json(200, [reporting("mini", { agent })]) });
