@@ -129,9 +129,13 @@ class PullCiOut(BaseModel):
     url: str | None
 
     @classmethod
-    def build(cls, stored: dict[str, Any] | None, now: Diff) -> "PullCiOut | None":
-        """None when nothing was read for the present head and base."""
+    def build(cls, stored: dict[str, Any] | None, now: Diff, state: PrState) -> "PullCiOut | None":
+        """None when nothing was read for the present head and base, and for a
+        merged or closed one last seen with checks running: the sync no longer
+        reads it, so that would never end."""
         if stored is None or Diff(stored["head_sha"], stored["base_branch"]) != now:
+            return None
+        if state is not PrState.OPEN and stored["state"] == CiState.PENDING:
             return None
         return cls.model_validate(stored)
 
@@ -186,7 +190,7 @@ def _summary(row: listing.ListedPull) -> PullSummary:
     out.readable = row.readable
     out.review = None if row.review is None else PullReviewOut.build(row.review, now)
     out.reviewed = None if row.reviewed is None else PullReviewedOut.build(row.reviewed, now)
-    out.ci = PullCiOut.build(row.pull.ci, now)
+    out.ci = PullCiOut.build(row.pull.ci, now, PrState(row.pull.state))
     return out
 
 

@@ -292,5 +292,53 @@ def test_sync_leaves_the_checks_when_github_does_not_answer(
     work(settings, sync.SYNC_JOB)
 
     assert asked(fake, "/check-runs") == 1
+    # The pull requests were read: the repository is not reported as unreadable.
     errors = fetch(settings, "SELECT error FROM github_repos")
-    assert [row.error for row in errors] == ["GitHub answered HTTP 502"]
+    assert [row.error for row in errors] == [None]
+
+
+def test_an_outage_of_the_checks_leaves_every_repository_synced(
+    fake_and_settings: tuple[FakeGitHub, Settings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, settings = fake_and_settings
+    for i in range(3):
+        fake.add_pull(f"acme/r{i}", head="work", head_sha="b" * 40)
+    fake.unanswered = {"check-runs"}
+    use_fake(monkeypatch, fake)
+
+    work(settings, sync.SYNC_JOB)
+
+    assert asked(fake, "/pulls") == 4
+    assert asked(fake, "/check-runs") == 2
+
+
+def test_a_failed_job_is_not_hidden_by_a_newer_one_of_its_name(
+    client: TestClient, fake: FakeGitHub
+) -> None:
+    repo = fake.repo(SLUG)
+    repo.check_runs[HEAD] = [run("test", "failure", run_id=1), run("test", "success", run_id=2)]
+    repo.ruleset_checks["main"] = ["test"]
+
+    body = page(client)
+
+    assert (body["ci"]["state"], body["ci"]["blocking"]) == ("failed", True)
+
+
+@pytest.mark.parametrize(("conclusion", "shown"), [(None, False), ("success", True)])
+def test_a_merged_pull_is_not_listed_as_running_forever(
+    client: TestClient,
+    fake_and_settings: tuple[FakeGitHub, Settings],
+    conclusion: str | None,
+    shown: bool,
+) -> None:
+    fake, settings = fake_and_settings
+    status = "completed" if conclusion else "in_progress"
+    fake.repo(SLUG).check_runs[HEAD] = [run("tests", conclusion, status=status)]
+    page(client)
+
+    async def merged(db: AsyncSession) -> None:
+        await db.execute(update(Pull).values(state="merged"))
+
+    run_db(settings, merged)
+
+    assert (listed(client) is not None) is shown

@@ -46,7 +46,7 @@ Both do nothing while ``BEACON_GITHUB_ENABLED`` is off.
 import logging
 import re
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -123,6 +123,16 @@ class _Branch:
     work_branch: str
     title: str
     result: str | None
+
+
+@dataclass(slots=True)
+class _CiRun:
+    """What one sync run learned about reading checks."""
+
+    # Sources the App may not read.
+    denied: set[CiSource] = field(default_factory=set)
+    # Requests in a row without an answer.
+    unanswered: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,11 +320,10 @@ async def _sync_all(db: AsyncSession, client: GitHubClient, settings: Settings) 
     to_search = (await db.scalars(_unlinked(every_name).limit(BATCH))).all()
     await db.commit()
     unanswered = 0
-    # CI sources the App may not read, found out once a run.
-    denied: set[CiSource] = set()
+    checks = _CiRun()
     for repo, known in names.items():
         try:
-            await _sync_repo(db, client, repo, known, to_search, denied)
+            await _sync_repo(db, client, repo, known, to_search, checks)
         except GitHubError as exc:
             if ends_run(exc):
                 raise
@@ -334,7 +343,7 @@ async def _sync_repo(
     repo: str,
     names: Collection[str],
     to_search: Sequence[str],
-    denied: set[CiSource],
+    checks: _CiRun,
 ) -> None:
     """Store the open pull requests of ``repo``, learn what became of the ones
     no longer open, bring the tasks up to date, and look for the pull requests
@@ -381,26 +390,26 @@ async def _sync_repo(
     if numbers:
         await _update_tasks(db, repo, names)
     if unanswered is None:
-        try:
-            await _read_checks(db, client, repo, denied)
-        except GitHubUnanswered as exc:
-            unanswered = exc
+        await _read_checks(db, client, repo, checks)
     await _search(db, client, names, to_search)
     if unanswered is not None:
         raise unanswered
 
 
-async def _read_checks(
-    db: AsyncSession, client: GitHubClient, repo: str, denied: set[CiSource]
-) -> None:
+async def _read_checks(db: AsyncSession, client: GitHubClient, repo: str, run: _CiRun) -> None:
     """Keep the CI state of ``repo``'s open pull requests, the longest unread
     first. No transaction is open while GitHub answers.
 
+    A request without an answer leaves the repository's other checks for the
+    next run, and ``MAX_UNANSWERED`` in a row the checks of all of them, so a
+    slow GitHub cannot use up the job's time. The repository still counts as
+    read: its pull requests were.
+
     Raises:
-        GitHubUnanswered: the rest are left for the next run, so a slow GitHub
-            cannot use up the job's time.
         GitHubError: as ``ends_run``.
     """
+    if run.unanswered >= MAX_UNANSWERED:
+        return
     rows = (
         await db.execute(
             select(Pull.pull_id, Pull.number, Pull.head_sha, Pull.base_branch)
@@ -413,15 +422,16 @@ async def _read_checks(
     # Read once per base branch and run.
     required: dict[str, ci.Required] = {}
     for pull_id, number, head_sha, base in rows:
-        unanswered: GitHubUnanswered | None = None
+        unanswered = False
         try:
             if base not in required:
                 required[base] = await ci.read_required(client, repo, base, strict=True)
             report = await ci.read(
-                client, repo, number, head_sha, required[base], denied=denied, strict=True
+                client, repo, number, head_sha, required[base], denied=run.denied, strict=True
             )
         except GitHubUnanswered as exc:
-            unanswered, report = exc, ci.unknown()
+            log.warning("the checks of %s#%s were not read: %s", repo, number, exc.message)
+            unanswered, report = True, ci.unknown()
         except GitHubError as exc:
             if ends_run(exc):
                 raise
@@ -432,8 +442,10 @@ async def _read_checks(
         if await pulls.store_ci(db, pull_id, Diff(head_sha, base), report):
             await pulls.announce(db, [pull_id])
         await db.commit()
-        if unanswered is not None:
-            raise unanswered
+        if unanswered:
+            run.unanswered += 1
+            return
+        run.unanswered = 0
 
 
 async def _search(

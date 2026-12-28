@@ -148,11 +148,15 @@ async def read(
 
 
 def _latest(runs: list[CheckRun]) -> list[CheckRun]:
-    """The newest run of each name and App. GitHub's ``filter=latest`` is per
-    check suite, so a workflow triggered again on the same commit lists the
-    superseded (often cancelled) run too."""
-    newest = {(r.app_id, r.name): r for r in sorted(runs, key=lambda r: r.run_id)}
-    return list(newest.values())
+    """``runs`` without the cancelled ones a newer run of the same name and App
+    replaced: a workflow triggered again on a commit cancels the old run, and
+    GitHub's ``filter=latest`` (per check suite) still lists it. A failed one
+    stays: it may be another workflow's job of the same name."""
+    newest: dict[tuple[int | None, str], int] = {}
+    for run in runs:
+        key = run.app_id, run.name
+        newest[key] = max(run.run_id, newest.get(key, run.run_id))
+    return [r for r in runs if r.conclusion != "cancelled" or r.run_id == newest[r.app_id, r.name]]
 
 
 def unknown() -> CiReport:

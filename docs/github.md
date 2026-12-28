@@ -160,7 +160,25 @@ is `queued`. The state of the whole commit is, in this order: `failed` (any chec
   more, at most 50 pull requests of a repository per run, the longest unread first. All are
   conditional (`ETag`), so unchanged checks cost none of the hourly limit. A refused request does
   count, so after a 403 a sync run stops asking for that source. A timeout or a server error ends the
-  reading of that repository's checks for the run, and counts like any unanswered repository.
+  reading of that repository's checks for the run, and two in a row the reading of all checks; pull
+  requests are synced all the same. A merged or closed pull request last seen with checks running
+  shows no CI state in the list.
+- A cancelled check run with a newer one of the same name from the same App is left out (a workflow
+  triggered again on the same commit cancels the old run). Every other run is listed, so a failed job
+  is never hidden by another workflow's job of the same name.
+- The panel shows icons only: on the review page one folded line with a count per state, which opens
+  into every check with its link; in the list one icon per pull request, a failed one linking to the
+  check. A refused Merge stays visible, unavailable, with the reason.
+- The review page reads the checks live on every view (`ci` in `GET /api/pulls/{pull_id}/review`); a
+  merge reads them again. The list shows what `github_pr_sync` or the last page view stored (`ci` in
+  `GET /api/pulls`; null: not read for the present head and base).
+- **Cost.** Per open pull request two requests a sync run (check runs, statuses), per base branch two
+  more, at most 50 pull requests of a repository per run, the longest unread first. All are
+  conditional (`ETag`), so unchanged checks cost none of the hourly limit. A refused request does
+  count, so after a 403 a sync run stops asking for that source. A timeout or a server error ends the
+  reading of that repository's checks for the run, and two in a row the reading of all checks; pull
+  requests are synced all the same. A merged or closed pull request last seen with checks running
+  shows no CI state in the list.
 - Of several check runs with one name from one App, the newest counts (a workflow triggered again on
   the same commit leaves the superseded run listed). Two workflows with a job of the same name are
   therefore shown as one: give jobs distinct names.
