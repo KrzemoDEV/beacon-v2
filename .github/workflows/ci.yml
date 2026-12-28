@@ -184,13 +184,13 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: KrzemoDEV/quality-gate/.github/workflows/sonar-tailnet.yml@dae7cbf6f61f2af941abcc3b8139963fd24fe24a
+    uses: KrzemoDEV/quality-gate/.github/workflows/sonar-tailnet.yml@430ce82ee75a7429dc73271e85910890bc4ca3d5
     with:
       sonar-project-key: krzemodev_beacon-v2
       tailnet-tags: tag:ci-sonar
       sarif-artifact: ${{ needs.scans.outputs.sarif-artifact }}
       coverage-pattern: coverage-*
-      sonar-exclusions: '**/node_modules/**,**/dist/**,**/build/**,**/coverage/**,qg-sarif/**,qg-coverage/**,.sonar-cache/**,backend/tests/**,agent/tests/**,frontend/src/test/**,frontend/src/**/*.test.ts,frontend/src/**/*.test.tsx,frontend/src/api/schema.d.ts,frontend/src/api/openapi.json'
+      sonar-exclusions: '**/node_modules/**,**/dist/**,**/build/**,**/coverage/**,qg-sarif/**,qg-coverage/**,.sonar-cache/**,.scannerwork/**,backend/tests/**,agent/tests/**,frontend/src/test/**,frontend/src/**/*.test.ts,frontend/src/**/*.test.tsx,frontend/src/api/schema.d.ts,frontend/src/api/openapi.json'
       sonar-args: |
         -Dsonar.python.version=3.12
         -Dsonar.python.coverage.reportPaths=qg-coverage/coverage-backend/coverage.xml
