@@ -1271,6 +1271,47 @@ describe("Beacon's answers", () => {
 		]);
 	});
 
+	test("a task session's first prompt waits past the deadline for the brief; later prompts do not", async () => {
+		// Gated at SessionStart, which brings the brief, and again at the second prompt.
+		const first = join(dir, `gate-${++scripts}`);
+		const later = join(dir, `gate-${++scripts}`);
+		const hook = fakeHook(
+			`[ "$1" = SessionStart ] && while [ ! -f '${first}' ]; do sleep 0.02; done\n` +
+				`case "$payload" in *'"prompt":"second"'*) while [ ! -f '${later}' ]; do sleep 0.02; done;; esac\n` +
+				`[ "$1" = SessionStart ] && printf '{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "the brief"}}'`,
+		);
+		// The session's timers, moved by hand: passing the deadline does not depend on the machine's speed.
+		let now = 0;
+		const timers = new Set<{ at: number; callback: () => void }>();
+		const ctx = {
+			...mainCtx(),
+			setTimeout: (callback: () => void, ms: number) => {
+				const timer = { at: now + ms, callback };
+				timers.add(timer);
+				return timer;
+			},
+			clearTimer: (timer: unknown) => void timers.delete(timer as { at: number; callback: () => void }),
+		};
+		const advance = (ms: number) => {
+			now += ms;
+			for (const timer of [...timers]) if (timer.at <= now && timers.delete(timer)) timer.callback();
+		};
+		const taskSession = () => ({ BEACON_OMP_CONTEXT: "0", BEACON_TASK_SESSION: ID });
+		const { pi, fire, sent } = fakePi();
+		const { dispatcher } = register(pi, options(hook.path, { switches: taskSession, answerWaitMs: 50 }));
+		fire("session_start", {}, ctx);
+		const prompt = fire("before_agent_start", { reason: "prompt", prompt: "first" }, ctx);
+		advance(1000);
+		writeFileSync(first, "");
+		expect(await prompt).toEqual({ message: { customType: "beacon", content: "the brief", display: true } });
+		const second = fire("before_agent_start", { reason: "prompt", prompt: "second" }, ctx);
+		advance(50);
+		expect(await second).toBeUndefined();
+		writeFileSync(later, "");
+		await dispatcher.queue(ID)?.idle();
+		expect(sent).toEqual([]);
+	});
+
 	test("a Stop answer cannot make omp read a file: its @-mentions are defused", async () => {
 		expect(withoutMentions(`@a.txt, see @/etc/hosts or (@"x y") but not me@example.org`)).toBe(
 			`\u2060@a.txt, see \u2060@/etc/hosts or (\u2060@"x y") but not me@example.org`,
