@@ -23,8 +23,12 @@ The shared protocol fixtures are in `agent/protocol/`.
 
 The per-machine switch is `PATCH /api/machines/{machine_id}/agent` with `{"enabled": true}`, for
 the logged-in panel user only (a machine token cannot call it), audited as `machine.agent_enable` /
-`machine.agent_disable`. A revoked machine cannot be enabled. The panel does not have a control for
-it yet; from a shell, log in and call it with the panel's cookie:
+`machine.agent_disable`. A revoked machine cannot be enabled.
+
+In the panel it is the switch on the machine's card under **Machines**. Until an agent has connected
+it reads "Allow an agent on this machine" and asks for confirmation; it is absent when agents are
+off on the server, and for revoked machines. An agent that was refused waits 5 minutes before it
+tries again; `beacon-agent reconnect` makes it try at once. From a shell, the same switch is:
 
 ```bash
 curl -c jar -H 'Content-Type: application/json' -d '{"password":"<panel password>"}' \
@@ -346,7 +350,7 @@ the panel must show it as text, and a model must only ever read it fenced (`UNTR
 
 ## Known limits
 
-- No panel control yet for the per-machine switch or for sending actions by hand.
+- No panel control yet for sending arbitrary actions by hand.
 - The chat starts a session only in a folder a session of the project already reported from that
   machine.
 - No installer or service files: the agent is installed and run as a service by hand

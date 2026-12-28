@@ -121,12 +121,21 @@ export function agentLine(agent: AgentStatus, now: number): AgentLine {
       switchable: false,
     };
   }
+  // "not_installed" means no agent has ever connected. A switched-off machine is refused before
+  // that could happen, so the switch has to be offered here or it can never be turned on.
   if (agent.state === "not_installed") {
     return {
       tone: "idle",
-      label: "No agent installed",
-      detail: "Reports through hooks only; install the agent to let Beacon start sessions",
-      switchable: false,
+      ...(agent.enabled
+        ? {
+            label: "Waiting for the agent",
+            detail: "Allowed, but no agent has connected yet. To connect now, run beacon-agent reconnect on the machine.",
+          }
+        : {
+            label: "No agent connected yet",
+            detail: "Reports through hooks only; install beacon-agent and allow it to let Beacon start sessions",
+          }),
+      switchable: true,
     };
   }
   if (agent.state === "offline") {

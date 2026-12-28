@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi, type Mock } from "vitest";
 import type { MachineSummary } from "../api/client";
@@ -214,12 +214,51 @@ describe("the agent switch", () => {
     expect(toggle).toBeChecked();
   });
 
-  test("a machine without an agent has nothing to switch", async () => {
-    routeFetch({ "GET /api/machines": () => json(200, [reporting("mini")]) });
+  test("allowing a never-connected agent asks first, and the card turns connected from the stream", async () => {
+    let agent: MachineSummary["agent"] = { enabled: false, available: true, state: "not_installed" };
+    const fetchMock = routeFetch({
+      "GET /api/machines": () => json(200, [reporting("mini", { agent })]),
+      "PATCH /api/machines/mini/agent": () => {
+        agent = { ...agent, enabled: true };
+        return json(200, reporting("mini", { agent }));
+      },
+    });
+    const patches = () => fetchMock.mock.calls.filter(([url]) => url === "/api/machines/mini/agent");
+    renderWithProviders("/machines");
+    const toggle = await screen.findByRole("switch", { name: "Allow an agent on mini" });
+
+    await userEvent.click(toggle);
+    const dialog = screen.getByRole("dialog", { name: "Allow an agent on mini?" });
+    expect(dialog).toHaveTextContent("allowed_roots");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(patches()).toHaveLength(0);
+    expect(toggle).not.toBeChecked();
+
+    await userEvent.click(toggle);
+    await userEvent.click(screen.getByRole("button", { name: "Allow the agent" }));
+    expect(await screen.findByText("Waiting for the agent")).toBeInTheDocument();
+    expect(JSON.parse(patches()[0][1]!.body as string)).toEqual({ enabled: true });
+    expect(toggle).toBeChecked();
+
+    agent = { ...connected };
+    act(() => FakeEventSource.latest().emit("agent", { type: "agent", machine_id: "mini", change: "connected" }));
+    expect(await screen.findByText("Agent connected")).toBeInTheDocument();
+  });
+
+  test("with agents off there is no switch", async () => {
+    const agent: MachineSummary["agent"] = { enabled: false, available: false, state: "not_installed" };
+    routeFetch({ "GET /api/machines": () => json(200, [reporting("mini", { agent })]) });
     renderWithProviders("/machines");
     const card = within(await screen.findByRole("article", { name: "mini" }));
-    expect(card.getByText("No agent installed")).toBeInTheDocument();
+    expect(card.getByText("Agents are off")).toBeInTheDocument();
     expect(card.queryByRole("switch")).toBeNull();
+  });
+
+  test("a revoked machine has no switch", async () => {
+    routeFetch({ "GET /api/machines": () => json(200, [reporting("gone", { revoked_at: minutesAgo(5) })]) });
+    renderWithProviders("/machines");
+    await screen.findByRole("region", { name: /Revoked/ });
+    expect(screen.queryByRole("switch")).toBeNull();
   });
 });
 

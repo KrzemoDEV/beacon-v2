@@ -92,15 +92,21 @@ describe("agentLine", () => {
     expect(line.detail).toBe("since 19 h · closed 1001 (going away) · v0.4.0");
   });
 
-  test("no agent installed: nothing to switch", () => {
+  test("an agent that never connected can still be allowed, or it could never connect", () => {
+    expect(agentLine(agent({ state: "not_installed", enabled: false }), NOW)).toMatchObject({
+      label: "No agent connected yet",
+      switchable: true,
+    });
     expect(agentLine(agent({ state: "not_installed" }), NOW)).toMatchObject({
-      label: "No agent installed",
-      switchable: false,
+      label: "Waiting for the agent",
+      switchable: true,
     });
   });
 
   test("a Beacon that accepts no agents says so, whatever the machine reports", () => {
-    expect(agentLine(agent({ available: false }), NOW)).toMatchObject({ label: "Agents are off", switchable: false });
+    for (const state of ["connected", "offline", "not_installed"] as const) {
+      expect(agentLine(agent({ available: false, state }), NOW)).toMatchObject({ label: "Agents are off", switchable: false });
+    }
   });
 });
 
