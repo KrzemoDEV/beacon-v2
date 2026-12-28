@@ -1,5 +1,6 @@
 """The CI state of a pull request: what is read, what it says and what it forbids."""
 
+import zlib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from beacon.domain.checks import Check, CheckState, CiReport, CiSource, CiState
 from beacon.github import sync
 from beacon.github.client import GitHubClient
 from beacon.models import Pull
-from tests.board_helpers import run_db
+from tests.board_helpers import fetch, run_db
 from tests.fakes.github_server import FakeGitHub, make_key_pair
 from tests.review_helpers import (
     HEAD,
@@ -29,9 +30,18 @@ from tests.review_helpers import (
 )
 
 
-def run(name: str, conclusion: str | None, *, status: str = "completed") -> dict[str, Any]:
+def run(
+    name: str, conclusion: str | None, *, status: str = "completed", run_id: int | None = None
+) -> dict[str, Any]:
     url = f"https://github.com/{SLUG}/actions/runs/1/job/{name}"
-    return {"name": name, "status": status, "conclusion": conclusion, "html_url": url}
+    run_id = zlib.crc32(name.encode()) if run_id is None else run_id
+    return {
+        "id": run_id,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "html_url": url,
+    }
 
 
 @pytest.fixture
@@ -225,3 +235,62 @@ def test_sync_stores_the_state_for_the_list(
     summary = listed(client)
     assert summary is not None
     assert (summary["state"], summary["check"]) == ("pending", "tests")
+
+
+def test_a_superseded_run_of_a_check_does_not_count(client: TestClient, fake: FakeGitHub) -> None:
+    repo = fake.repo(SLUG)
+    repo.check_runs[HEAD] = [run("tests", "success", run_id=2), run("tests", "cancelled", run_id=1)]
+    repo.ruleset_checks["main"] = ["tests"]
+
+    body = page(client)
+
+    assert (body["ci"]["state"], body["ci"]["blocking"]) == ("passed", False)
+    assert len(body["ci"]["checks"]) == 1
+
+
+def test_statuses_cut_at_the_limit_are_unknown(client: TestClient, fake: FakeGitHub) -> None:
+    fake.repo(SLUG).statuses[HEAD] = [
+        {"context": f"s{i}", "state": "success", "target_url": None} for i in range(301)
+    ]
+    fake.repo(SLUG).ruleset_checks["main"] = ["s300"]
+
+    body = page(client)
+
+    assert body["ci"]["state"] == "unknown"
+    assert body["ci"]["blocking"] is False
+
+
+def use_fake(monkeypatch: pytest.MonkeyPatch, fake: FakeGitHub) -> None:
+    monkeypatch.setattr(sync, "shared", lambda s: GitHubClient(s, transport=fake.transport()))
+
+
+def asked(fake: FakeGitHub, suffix: str) -> int:
+    return sum(r.path.endswith(suffix) for r in fake.api_requests())
+
+
+def test_sync_stops_asking_for_what_it_may_not_read(
+    fake_and_settings: tuple[FakeGitHub, Settings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, settings = fake_and_settings
+    fake.add_pull(SLUG, head="other", head_sha="b" * 40)
+    fake.denied = {"check-runs", "status"}
+    use_fake(monkeypatch, fake)
+
+    work(settings, sync.SYNC_JOB)
+
+    assert (asked(fake, "/check-runs"), asked(fake, "/status")) == (1, 1)
+
+
+def test_sync_leaves_the_checks_when_github_does_not_answer(
+    fake_and_settings: tuple[FakeGitHub, Settings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, settings = fake_and_settings
+    fake.add_pull(SLUG, head="other", head_sha="b" * 40)
+    fake.unanswered = {"check-runs"}
+    use_fake(monkeypatch, fake)
+
+    work(settings, sync.SYNC_JOB)
+
+    assert asked(fake, "/check-runs") == 1
+    errors = fetch(settings, "SELECT error FROM github_repos")
+    assert [row.error for row in errors] == ["GitHub answered HTTP 502"]

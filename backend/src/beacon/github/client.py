@@ -92,6 +92,7 @@ API_VERSION: Final = "2022-11-28"
 # How much of GitHub's explanation of a refused request is passed on.
 MAX_GITHUB_MESSAGE_CHARS: Final = 300
 HTTP_FOUND: Final = 302
+HTTP_FORBIDDEN: Final = 403
 HTTP_NOT_MODIFIED: Final = 304
 HTTP_METHOD_NOT_ALLOWED: Final = 405
 HTTP_CONFLICT: Final = 409
@@ -206,6 +207,8 @@ class SubmittedReview:
 
 @dataclass(frozen=True, slots=True)
 class CheckRun:
+    # GitHub's; a later run of a check has a higher one.
+    run_id: int
     name: str
     # GitHub's: queued, in_progress, completed, waiting, requested, pending.
     status: str
@@ -327,6 +330,7 @@ class _App(BaseModel):
 
 
 class _CheckRun(BaseModel):
+    id: int
     name: str
     status: str
     conclusion: str | None = None
@@ -624,6 +628,7 @@ class GitHubClient:
         def runs(answer: object) -> list[CheckRun]:
             return [
                 CheckRun(
+                    run_id=r.id,
                     name=r.name,
                     status=r.status,
                     conclusion=r.conclusion,

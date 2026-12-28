@@ -158,8 +158,12 @@ is `queued`. The state of the whole commit is, in this order: `failed` (any chec
   `GET /api/pulls`; null: not read for the present head and base).
 - **Cost.** Per open pull request two requests a sync run (check runs, statuses), per base branch two
   more, at most 50 pull requests of a repository per run, the longest unread first. All are
-  conditional (`ETag`), so unchanged checks cost none of the hourly limit. Without a permission the
-  refused requests do count.
+  conditional (`ETag`), so unchanged checks cost none of the hourly limit. A refused request does
+  count, so after a 403 a sync run stops asking for that source. A timeout or a server error ends the
+  reading of that repository's checks for the run, and counts like any unanswered repository.
+- Of several check runs with one name from one App, the newest counts (a workflow triggered again on
+  the same commit leaves the superseded run listed). Two workflows with a job of the same name are
+  therefore shown as one: give jobs distinct names.
 
 ## The review page
 

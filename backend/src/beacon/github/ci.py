@@ -4,7 +4,7 @@ them the base branch requires (``domain.checks`` judges them).
 Each of the three is a permission of its own, and an installation may not have
 accepted it: what cannot be read is named in ``CiReport.unread``, never taken
 for passed. Only an error no other request would survive (``ends_run``) is
-raised.
+raised, and for the sync (``strict``) an unanswered request.
 
 All requests are conditional (``ETag``), so re-reading unchanged checks costs
 none of GitHub's hourly limit.
@@ -12,17 +12,19 @@ none of GitHub's hourly limit.
 
 import asyncio
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final
 
 from beacon.domain.checks import Check, CheckState, CiReport, CiSource
 from beacon.github.client import (
+    HTTP_FORBIDDEN,
     MAX_CHECKS,
     CheckRun,
     CommitStatus,
     GitHubClient,
     GitHubError,
+    GitHubUnanswered,
     RequiredCheck,
     ends_run,
 )
@@ -50,18 +52,45 @@ async def _try[T](call: Awaitable[T]) -> T | GitHubError:
         return exc
 
 
-def _raise_if_ends_run(*answers: object) -> None:
+def _raise_fatal(*answers: object, unanswered: bool) -> None:
+    """Raise the answer that ends a sync run, and with ``unanswered`` also one
+    GitHub did not give (a timeout, HTTP 5xx)."""
     for answer in answers:
-        if isinstance(answer, GitHubError) and ends_run(answer):
+        if isinstance(answer, GitHubError) and (
+            ends_run(answer) or (unanswered and isinstance(answer, GitHubUnanswered))
+        ):
             raise answer
 
 
-async def read_required(client: GitHubClient, repo: str, base: str) -> Required:
-    """The checks ``base`` requires, by its rulesets and its branch protection."""
+async def _ask[T](
+    source: CiSource,
+    ask: Callable[[], Awaitable[list[T]]],
+    denied: set[CiSource],
+    strict: bool,
+) -> list[T] | None:
+    """What ``ask`` reads; None when it failed. A source the App may not read
+    (403) is added to ``denied`` and not asked for again: a refused request
+    counts against GitHub's hourly limit."""
+    if source in denied:
+        return None
+    answer = await _try(ask())
+    if not isinstance(answer, GitHubError):
+        return answer
+    _raise_fatal(answer, unanswered=strict)
+    if answer.status == HTTP_FORBIDDEN:
+        denied.add(source)
+    return None
+
+
+async def read_required(
+    client: GitHubClient, repo: str, base: str, *, strict: bool = False
+) -> Required:
+    """The checks ``base`` requires, by its rulesets and its branch protection.
+    ``strict``: an unanswered request is raised, not reported as unread."""
     rules, protection = await asyncio.gather(
         _try(client.ruleset_checks(repo, base)), _try(client.protection_checks(repo, base))
     )
-    _raise_if_ends_run(rules, protection)
+    _raise_fatal(rules, protection, unanswered=strict)
     read = [a for a in (rules, protection) if not isinstance(a, GitHubError)]
     checks = dict.fromkeys(check for answer in read for check in answer)
     return Required(tuple(checks), complete=len(read) == 2)
@@ -73,21 +102,23 @@ async def read(
     number: int,
     head_sha: str,
     required: Required,
+    *,
+    denied: set[CiSource] | None = None,
+    strict: bool = False,
 ) -> CiReport:
-    """The checks of ``head_sha``, the head of pull request ``number``."""
+    """The checks of ``head_sha``, the head of pull request ``number``.
+    ``denied`` and ``strict``: as ``_ask`` and ``read_required``."""
+    denied = set() if denied is None else denied
     runs, statuses = await asyncio.gather(
-        _try(client.check_runs(repo, head_sha)), _try(client.commit_statuses(repo, head_sha))
+        _ask(CiSource.CHECK_RUNS, lambda: client.check_runs(repo, head_sha), denied, strict),
+        _ask(CiSource.STATUSES, lambda: client.commit_statuses(repo, head_sha), denied, strict),
     )
-    _raise_if_ends_run(runs, statuses)
     unread: set[CiSource] = set() if required.complete else {CiSource.REQUIRED}
-    if isinstance(runs, GitHubError):
+    # Failed, or cut at the limit: there may be more.
+    if runs is None or len(runs) >= MAX_CHECKS:
         unread.add(CiSource.CHECK_RUNS)
-        runs = []
-    elif len(runs) >= MAX_CHECKS:
-        unread.add(CiSource.CHECK_RUNS)  # cut at the limit: there may be more
-    if isinstance(statuses, GitHubError):
+    if statuses is None or len(statuses) >= MAX_CHECKS:
         unread.add(CiSource.STATUSES)
-        statuses = []
     page = client.pull_checks_url(repo, number)
     met: set[RequiredCheck] = set()
 
@@ -100,8 +131,10 @@ async def read(
             return True
         return False if required.complete else None
 
-    checks = [_from_run(run, is_required(run.name, run.app_id), page) for run in runs]
-    checks += [_from_status(s, is_required(s.context, None), page) for s in statuses]
+    checks = [
+        _from_run(run, is_required(run.name, run.app_id), page) for run in _latest(runs or [])
+    ]
+    checks += [_from_status(s, is_required(s.context, None), page) for s in statuses or []]
     # A required check nothing has reported yet is one that has not finished,
     # unless the report may be among what was not read.
     if not unread & {CiSource.CHECK_RUNS, CiSource.STATUSES}:
@@ -112,6 +145,14 @@ async def read(
         ]
     checks.sort(key=lambda c: (not c.required, c.name.casefold()))
     return CiReport(tuple(checks), frozenset(unread))
+
+
+def _latest(runs: list[CheckRun]) -> list[CheckRun]:
+    """The newest run of each name and App. GitHub's ``filter=latest`` is per
+    check suite, so a workflow triggered again on the same commit lists the
+    superseded (often cancelled) run too."""
+    newest = {(r.app_id, r.name): r for r in sorted(runs, key=lambda r: r.run_id)}
+    return list(newest.values())
 
 
 def unknown() -> CiReport:

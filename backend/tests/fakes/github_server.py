@@ -180,6 +180,8 @@ class FakeGitHub:
     # Permissions the installation has not accepted: "check-runs", "status",
     # "rules" or "branches" answer 403.
     denied: set[str] = field(default_factory=set)
+    # The same names, answered 502 instead.
+    unanswered: set[str] = field(default_factory=set)
     # What the next merge is answered with instead: (status, JSON body).
     merge_refusal: tuple[int, Any] | None = None
     # Raw answers for the next repository requests, in order: (status, JSON
@@ -472,6 +474,8 @@ class FakeGitHub:
         if repo is not None and what in self.denied:
             message = "Resource not accessible by integration"
             return JSONResponse({"message": message}, status_code=403), None
+        if repo is not None and what in self.unanswered:
+            return JSONResponse({"message": "Bad Gateway"}, status_code=502), None
         return answer, repo
 
     async def _check_runs(self, request: Request) -> Response:

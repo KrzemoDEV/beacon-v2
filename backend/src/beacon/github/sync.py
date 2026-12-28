@@ -61,6 +61,7 @@ from beacon.board import branches, leases
 from beacon.board import tasks as board_tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
+from beacon.domain.checks import CiSource
 from beacon.domain.reviews import Diff, PrState
 from beacon.domain.tasks import TERMINAL_TASK_STATUSES, TaskStatus
 from beacon.github import ci, pulls
@@ -309,9 +310,11 @@ async def _sync_all(db: AsyncSession, client: GitHubClient, settings: Settings) 
     to_search = (await db.scalars(_unlinked(every_name).limit(BATCH))).all()
     await db.commit()
     unanswered = 0
+    # CI sources the App may not read, found out once a run.
+    denied: set[CiSource] = set()
     for repo, known in names.items():
         try:
-            await _sync_repo(db, client, repo, known, to_search)
+            await _sync_repo(db, client, repo, known, to_search, denied)
         except GitHubError as exc:
             if ends_run(exc):
                 raise
@@ -331,6 +334,7 @@ async def _sync_repo(
     repo: str,
     names: Collection[str],
     to_search: Sequence[str],
+    denied: set[CiSource],
 ) -> None:
     """Store the open pull requests of ``repo``, learn what became of the ones
     no longer open, bring the tasks up to date, and look for the pull requests
@@ -376,15 +380,27 @@ async def _sync_repo(
             await _store_pulls(db, repo, [pull])
     if numbers:
         await _update_tasks(db, repo, names)
-    await _read_checks(db, client, repo)
+    if unanswered is None:
+        try:
+            await _read_checks(db, client, repo, denied)
+        except GitHubUnanswered as exc:
+            unanswered = exc
     await _search(db, client, names, to_search)
     if unanswered is not None:
         raise unanswered
 
 
-async def _read_checks(db: AsyncSession, client: GitHubClient, repo: str) -> None:
+async def _read_checks(
+    db: AsyncSession, client: GitHubClient, repo: str, denied: set[CiSource]
+) -> None:
     """Keep the CI state of ``repo``'s open pull requests, the longest unread
-    first. No transaction is open while GitHub answers."""
+    first. No transaction is open while GitHub answers.
+
+    Raises:
+        GitHubUnanswered: the rest are left for the next run, so a slow GitHub
+            cannot use up the job's time.
+        GitHubError: as ``ends_run``.
+    """
     rows = (
         await db.execute(
             select(Pull.pull_id, Pull.number, Pull.head_sha, Pull.base_branch)
@@ -397,19 +413,27 @@ async def _read_checks(db: AsyncSession, client: GitHubClient, repo: str) -> Non
     # Read once per base branch and run.
     required: dict[str, ci.Required] = {}
     for pull_id, number, head_sha, base in rows:
+        unanswered: GitHubUnanswered | None = None
         try:
             if base not in required:
-                required[base] = await ci.read_required(client, repo, base)
-            report = await ci.read(client, repo, number, head_sha, required[base])
+                required[base] = await ci.read_required(client, repo, base, strict=True)
+            report = await ci.read(
+                client, repo, number, head_sha, required[base], denied=denied, strict=True
+            )
+        except GitHubUnanswered as exc:
+            unanswered, report = exc, ci.unknown()
         except GitHubError as exc:
             if ends_run(exc):
                 raise
             # A branch or commit Beacon does not accept: this one stays unknown.
             log.warning("the checks of %s#%s were not read: %s", repo, number, exc.message)
             report = ci.unknown()
+        # Stored either way: one that never answers goes to the back of the queue.
         if await pulls.store_ci(db, pull_id, Diff(head_sha, base), report):
             await pulls.announce(db, [pull_id])
         await db.commit()
+        if unanswered is not None:
+            raise unanswered
 
 
 async def _search(
