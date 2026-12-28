@@ -41,5 +41,12 @@ export default defineConfig({
     // the real text of every .css file.
     css: { include: [/\.css\?raw$/] },
     setupFiles: ["./src/test/setup.ts"],
+    // Measured only when asked (`npm test -- --coverage`, as CI does): lcov for SonarQube.
+    coverage: {
+      provider: "v8",
+      reporter: ["lcov", "text-summary"],
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/test/**", "src/api/schema.d.ts"],
+    },
   },
 });
