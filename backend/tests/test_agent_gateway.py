@@ -74,6 +74,49 @@ def test_a_machine_not_enabled_is_refused_with_403(server: LiveServer) -> None:
     assert _agent(server, machine_id)["state"] == "not_installed"
 
 
+def test_a_refused_agent_is_remembered_until_the_switch_changes(
+    server: LiveServer, agent_settings: Settings
+) -> None:
+    with server.client() as client:
+        machine_id, token = enroll(client, enable=False)
+    assert _agent(server, machine_id)["refused_at"] is None
+
+    asyncio.run(_status_of_upgrade(server, token))
+    first = _agent(server, machine_id)["refused_at"]
+    assert first is not None
+
+    # A retry right away writes nothing; one after the interval does.
+    asyncio.run(_status_of_upgrade(server, token))
+    assert _agent(server, machine_id)["refused_at"] == first
+    fetch(
+        agent_settings,
+        "UPDATE machines SET agent_refused_at = agent_refused_at - interval '2 minutes'"
+        " RETURNING machine_id",
+    )
+    aged = _agent(server, machine_id)["refused_at"]
+    asyncio.run(_status_of_upgrade(server, token))
+    assert str(_agent(server, machine_id)["refused_at"]) > str(aged)
+
+    for enabled in (True, False):
+        with server.client() as client:
+            response = client.patch(f"/api/machines/{machine_id}/agent", json={"enabled": enabled})
+        assert response.json()["agent"]["refused_at"] is None
+
+
+def test_other_refusals_are_not_remembered(server: LiveServer, settings: Settings) -> None:
+    with server.client() as client:
+        revoked_id, revoked_token = enroll(client, "gone", enable=False)
+        client.post(f"/api/machines/{revoked_id}/revoke")
+        idle_id, idle_token = enroll(client, "idle", enable=False)
+    assert asyncio.run(_status_of_upgrade(server, revoked_token)) == 401
+    assert asyncio.run(_status_of_upgrade(server, "bm_nope")) == 401
+    # With agents off on the whole Beacon, the switch is not what refuses.
+    with live_server(settings) as off:
+        assert asyncio.run(_status_of_upgrade(off, idle_token)) == 403
+
+    assert _agent(server, revoked_id)["refused_at"] is None
+    assert _agent(server, idle_id)["refused_at"] is None
+
 def test_the_master_switch_refuses_every_agent(settings: Settings) -> None:
     with live_server(settings) as server:  # agent_enabled is False by default
         with server.client() as client:

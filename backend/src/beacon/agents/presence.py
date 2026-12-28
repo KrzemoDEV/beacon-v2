@@ -48,13 +48,20 @@ class AgentStatus(BaseModel):
     disconnected_at: datetime | None = None
     last_heartbeat_at: datetime | None = None
     close_code: int | None = None
+    # When an agent was last turned away because the machine's switch is off.
+    refused_at: datetime | None = None
 
     @classmethod
     def build(
         cls, machine: Machine, conn: AgentConnection | None, now: datetime, available: bool
     ) -> "AgentStatus":
         if conn is None:
-            return cls(enabled=machine.agent_enabled, available=available, state="not_installed")
+            return cls(
+                enabled=machine.agent_enabled,
+                available=available,
+                state="not_installed",
+                refused_at=machine.agent_refused_at,
+            )
         online = is_online(conn, now)
         return cls(
             enabled=machine.agent_enabled,
@@ -70,6 +77,7 @@ class AgentStatus(BaseModel):
             disconnected_at=conn.disconnected_at or (None if online else conn.last_heartbeat_at),
             last_heartbeat_at=conn.last_heartbeat_at,
             close_code=conn.close_code,
+            refused_at=machine.agent_refused_at,
         )
 
 

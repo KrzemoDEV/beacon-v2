@@ -121,6 +121,14 @@ export function agentLine(agent: AgentStatus, now: number): AgentLine {
       switchable: false,
     };
   }
+  if (!agent.enabled && agent.refused_at && agent.state !== "connected") {
+    return {
+      tone: "waiting",
+      label: "An agent tried to connect, allow it",
+      detail: `tried ${span(secondsSince(agent.refused_at, now))} ago · allow it to let Beacon start sessions`,
+      switchable: true,
+    };
+  }
   // "not_installed" means no agent has ever connected. A switched-off machine is refused before
   // that could happen, so the switch has to be offered here or it can never be turned on.
   if (agent.state === "not_installed") {

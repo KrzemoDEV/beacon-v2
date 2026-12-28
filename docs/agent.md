@@ -28,7 +28,10 @@ the logged-in panel user only (a machine token cannot call it), audited as `mach
 In the panel it is the switch on the machine's card under **Machines**. Until an agent has connected
 it reads "Allow an agent on this machine" and asks for confirmation; it is absent when agents are
 off on the server, and for revoked machines. An agent that was refused waits 5 minutes before it
-tries again; `beacon-agent reconnect` makes it try at once. From a shell, the same switch is:
+tries again; `beacon-agent reconnect` makes it try at once. When an agent is refused because the
+machine's switch is off, the card says "An agent tried to connect, allow it" (the machine's
+`agent.refused_at`, written at most once a minute and cleared when the switch changes). From a
+shell, the same switch is:
 
 ```bash
 curl -c jar -H 'Content-Type: application/json' -d '{"password":"<panel password>"}' \

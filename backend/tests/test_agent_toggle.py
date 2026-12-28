@@ -29,6 +29,7 @@ def test_a_new_machine_has_no_agent_and_is_not_enabled(user_client: TestClient) 
         "disconnected_at": None,
         "last_heartbeat_at": None,
         "close_code": None,
+        "refused_at": None,
     }
 
 

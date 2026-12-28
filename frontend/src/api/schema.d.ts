@@ -2822,6 +2822,8 @@ export interface components {
             managed_sessions?: number | null;
             /** Platform */
             platform?: string | null;
+            /** Refused At */
+            refused_at?: string | null;
             /**
              * State
              * @enum {string}

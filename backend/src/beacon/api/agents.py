@@ -44,6 +44,8 @@ async def set_agent_enabled(
         raise Conflict("this machine is revoked; enroll it again first")
     if row.agent_enabled != body.enabled:
         row.agent_enabled = body.enabled
+        # A refusal from before this change says nothing about the agent now.
+        row.agent_refused_at = None
         verb = "enable" if body.enabled else "disable"
         audit.record(
             db,

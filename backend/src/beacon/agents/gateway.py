@@ -25,12 +25,12 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, WebSocket
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import update
+from sqlalchemy import or_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.websockets import WebSocketDisconnect
@@ -56,6 +56,9 @@ HELLO_TIMEOUT_SECONDS = 10.0
 # per action, an exit per session); more than this is a broken or hostile
 # agent, and its socket is closed (4429) rather than let it load the database.
 MAX_MESSAGES_PER_MINUTE = 600
+# A refused agent is remembered at most this often. beacon-agent waits 5
+# minutes before it retries; this bounds anything that retries faster.
+REFUSAL_RESOLUTION = timedelta(minutes=1)
 # What an agent version must look like ("0.4.0", "1.2.0rc1+abc") to be named
 # in an audit detail: the agent reports it, so anything else is left out.
 _VERSION = re.compile(r"[0-9A-Za-z.+-]{1,50}")
@@ -113,6 +116,7 @@ class AgentGateway:
             )
             return None
         if not machine.agent_enabled:
+            await self._record_refusal(machine.machine_id, utcnow())
             await _deny(
                 websocket,
                 403,
@@ -120,6 +124,29 @@ class AgentGateway:
             )
             return None
         return machine
+
+    async def _record_refusal(self, machine_id: str, now: datetime) -> None:
+        """Note that a not-allowed machine's agent tried to connect."""
+        async with self.sessions() as db:
+            # One conditional UPDATE: the rate limit, and no write for a
+            # machine that was allowed or revoked since it authenticated.
+            recorded = await db.scalar(
+                update(Machine)
+                .where(
+                    Machine.machine_id == machine_id,
+                    Machine.revoked_at.is_(None),
+                    Machine.agent_enabled.is_(False),
+                    or_(
+                        Machine.agent_refused_at.is_(None),
+                        Machine.agent_refused_at <= now - REFUSAL_RESOLUTION,
+                    ),
+                )
+                .values(agent_refused_at=now)
+                .returning(Machine.machine_id)
+            )
+            if recorded is not None:
+                await notify(db, "agent", {"machine_id": machine_id, "change": "refused"})
+                await db.commit()
 
     async def handle(self, websocket: WebSocket) -> None:
         """One agent connection, from upgrade to close."""
