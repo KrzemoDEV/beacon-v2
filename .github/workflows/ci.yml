@@ -184,7 +184,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: KrzemoDEV/quality-gate/.github/workflows/sonar-tailnet.yml@3e65d9f23a9e6b044ac687f6214316a4ce30af79
+    uses: KrzemoDEV/quality-gate/.github/workflows/sonar-tailnet.yml@dae7cbf6f61f2af941abcc3b8139963fd24fe24a
     with:
       sonar-project-key: krzemodev_beacon-v2
       tailnet-tags: tag:ci-sonar
