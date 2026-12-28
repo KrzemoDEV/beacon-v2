@@ -170,7 +170,7 @@ jobs:
   # get no OIDC token and no secrets: they pass with the scans alone. The nightly re-scan is
   # quality-gate.yml.
   scans:
-    uses: KrzemoDEV/quality-gate/.github/workflows/scans.yml@f9d332187f21109a2b47b843553657a774392c6a  # v1.1.0
+    uses: KrzemoDEV/quality-gate/.github/workflows/scans.yml@dcecc21e069f900709f5de60ecc54d3165a246fa  # v1.2.0
     with:
       runs-on: '["ubuntu-latest"]'
 
@@ -184,7 +184,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: KrzemoDEV/quality-gate/.github/workflows/sonar-tailnet.yml@430ce82ee75a7429dc73271e85910890bc4ca3d5
+    uses: KrzemoDEV/quality-gate/.github/workflows/sonar-tailnet.yml@dcecc21e069f900709f5de60ecc54d3165a246fa  # v1.2.0
     with:
       sonar-project-key: krzemodev_beacon-v2
       tailnet-tags: tag:ci-sonar
