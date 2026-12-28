@@ -31,3 +31,7 @@ GEMINI.md
 # pytest-cov
 .coverage
 htmlcov/
+
+# vitest --coverage / pytest --cov --cov-report=xml (CI, SonarQube input)
+frontend/coverage/
+coverage.xml

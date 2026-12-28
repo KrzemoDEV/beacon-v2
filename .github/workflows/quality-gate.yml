@@ -1,16 +1,13 @@
 name: quality-gate
 
-# The shared KrzemoDEV quality gate (KrzemoDEV/quality-gate gate.yml):
-# gitleaks, Semgrep, zizmor and the new-dependency check on every pull request, the full scans plus a CVE
-# re-scan at night with a Telegram alert when they fail. The required check is "gate / quality-gate".
+# The nightly re-scan of the shared KrzemoDEV quality gate (KrzemoDEV/quality-gate gate.yml): the full
+# scans plus a CVE re-scan, with a Telegram alert when they fail. Pull requests and pushes to main run
+# the gate in ci.yml (scans, SonarQube with coverage, the required check "gate / quality-gate").
 #
-# This repository is public, so the gate runs on GitHub-hosted runners (a self-hosted runner would run code
-# from forks) and without the SonarQube analysis.
+# This repository is public, so this runs on GitHub-hosted runners; SonarQube analyses main on every
+# push (ci.yml), so the nightly does not repeat it.
 
 on:
-  pull_request:
-  push:
-    branches: [main]
   schedule:
     - cron: '20 3 * * *'
   workflow_dispatch:
@@ -24,7 +21,7 @@ concurrency:
 
 jobs:
   gate:
-    uses: KrzemoDEV/quality-gate/.github/workflows/gate.yml@fd858c9beeb7d85ca23ccebfc328c5cce5888dcb # v1.1.0
+    uses: KrzemoDEV/quality-gate/.github/workflows/gate.yml@dcecc21e069f900709f5de60ecc54d3165a246fa # v1.2.0
     with:
       runs-on: '["ubuntu-latest"]'
       sonar: false

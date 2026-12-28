@@ -39,7 +39,13 @@ jobs:
       # testcontainers starts Postgres + pgvector through the runner's Docker. Branch coverage is
       # reported with the missing lines; the floor (fail_under, pyproject.toml) is the measured
       # value minus a point, so a pull request that drops it needs a reason, and is ratcheted up.
-      - run: uv run pytest --cov
+      # coverage.xml is SonarQube's input (job `sonar`); the terminal report stays.
+      - run: uv run pytest --cov --cov-report=term-missing --cov-report=xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-backend
+          path: backend/coverage.xml
+          retention-days: 1
       - name: The panel's copy of the API schema is up to date
         run: uv run python -m beacon.openapi | diff -u ../frontend/src/api/openapi.json -
       # Known-vulnerability scan of the locked dependencies. A new advisory must
@@ -129,7 +135,15 @@ jobs:
         run: npm run api:types && git diff --exit-code src/api/schema.d.ts
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm test
+      # lcov for SonarQube (job `sonar`); vitest writes paths relative to frontend/, Sonar reads them
+      # relative to the repository root.
+      - run: npm test -- --coverage
+      - run: sed -i 's|^SF:src/|SF:frontend/src/|' coverage/lcov.info
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-frontend
+          path: frontend/coverage/lcov.info
+          retention-days: 1
       - run: npm run build
       - name: Audit runtime dependencies
         continue-on-error: true
@@ -148,3 +162,66 @@ jobs:
       # Prints the container logs itself if a check fails.
       - name: Start the stack and run the acceptance checks
         run: docker/smoke-test.sh
+
+  # The shared quality gate (KrzemoDEV/quality-gate): gitleaks, Semgrep, zizmor and the
+  # new-dependency check, then SonarQube with the coverage of `backend` and `frontend`. The
+  # repository is public, so the SonarQube job runs on a GitHub-hosted runner that joins the
+  # tailnet for that job only (sonar-tailnet.yml). Pull requests from forks and from Dependabot
+  # get no OIDC token and no secrets: they pass with the scans alone. The nightly re-scan is
+  # quality-gate.yml.
+  scans:
+    uses: KrzemoDEV/quality-gate/.github/workflows/scans.yml@dcecc21e069f900709f5de60ecc54d3165a246fa  # v1.2.0
+    with:
+      runs-on: '["ubuntu-latest"]'
+
+  sonar:
+    needs: [scans, backend, frontend]
+    if: >-
+      !cancelled() && needs.scans.outputs.code == 'true' &&
+      needs.backend.result == 'success' && needs.frontend.result == 'success' &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: read
+      id-token: write
+    uses: KrzemoDEV/quality-gate/.github/workflows/sonar-tailnet.yml@dcecc21e069f900709f5de60ecc54d3165a246fa  # v1.2.0
+    with:
+      sonar-project-key: krzemodev_beacon-v2
+      tailnet-tags: tag:ci-sonar
+      sarif-artifact: ${{ needs.scans.outputs.sarif-artifact }}
+      coverage-pattern: coverage-*
+      sonar-exclusions: '**/node_modules/**,**/dist/**,**/build/**,**/coverage/**,qg-sarif/**,qg-coverage/**,.sonar-cache/**,.scannerwork/**,backend/tests/**,agent/tests/**,frontend/src/test/**,frontend/src/**/*.test.ts,frontend/src/**/*.test.tsx,frontend/src/api/schema.d.ts,frontend/src/api/openapi.json'
+      sonar-args: |
+        -Dsonar.python.version=3.12
+        -Dsonar.python.coverage.reportPaths=qg-coverage/coverage-backend/coverage.xml
+        -Dsonar.javascript.lcov.reportPaths=qg-coverage/coverage-frontend/lcov.info
+        -Dsonar.coverage.exclusions=agent/**,reporter/**,docker/**,scripts/**,backend/migrations/**
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+      TS_OIDC_CLIENT_ID: ${{ secrets.TS_OIDC_CLIENT_ID }}
+      TS_OIDC_AUDIENCE: ${{ secrets.TS_OIDC_AUDIENCE }}
+
+  # The required status check. Named like the check of the shared gate.yml, which the
+  # organisation's ruleset for this repository requires.
+  quality-gate:
+    name: gate / quality-gate
+    needs: [scans, backend, frontend, sonar]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verdict
+        env:
+          SCANS: ${{ needs.scans.result }}
+          CODE: ${{ needs.scans.outputs.code }}
+          BACKEND: ${{ needs.backend.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          SONAR: ${{ needs.sonar.result }}
+          TRUSTED: ${{ github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: |
+          echo "scans=$SCANS code=$CODE backend=$BACKEND frontend=$FRONTEND sonar=$SONAR trusted=$TRUSTED"
+          [ "$SCANS" = success ] || { echo "::error::security scans: $SCANS"; exit 1; }
+          if [ "$CODE" = true ] && [ "$TRUSTED" = true ]; then
+            [ "$SONAR" = success ] || { echo "::error::SonarQube: $SONAR (backend=$BACKEND, frontend=$FRONTEND)"; exit 1; }
+          fi
