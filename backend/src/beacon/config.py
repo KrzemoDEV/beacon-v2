@@ -56,7 +56,9 @@ class Settings(BaseSettings):
 
     # SQLAlchemy URL. The "+asyncpg" part selects the async driver; Alembic
     # uses the same URL, so there is exactly one place to configure the DB.
-    database_url: str = "postgresql+asyncpg://beacon:beacon@localhost:5432/beacon"
+    # The default has no password on purpose: set the whole URL (compose does),
+    # or let asyncpg take the password from PGPASSWORD or ~/.pgpass.
+    database_url: str = "postgresql+asyncpg://beacon@localhost:5432/beacon"
 
     # How long /api/health waits for the database before reporting it down.
     db_health_timeout_seconds: float = 2.0
@@ -364,8 +366,10 @@ class Settings(BaseSettings):
     # otherwise.
     job_timeout_seconds: float = Field(default=300, gt=0)
     # Touched on every loop and while a job runs; `beacon-worker healthcheck`
-    # reads its age.
-    worker_heartbeat_file: Path = Path("/tmp/beacon-worker.heartbeat")
+    # reads its age. Not in /tmp, where any local user could write it. Default:
+    # the repository's backend/ (development, git-ignored); the image sets
+    # /run/beacon/worker.heartbeat, in a directory only its user can write.
+    worker_heartbeat_file: Path = Path(__file__).resolve().parents[2] / ".beacon-worker.heartbeat"
     # Where the migrations are described, so the worker can refuse to run
     # against an older schema. Unset: the repository's backend/alembic.ini
     # (development); /app/alembic.ini in the image.

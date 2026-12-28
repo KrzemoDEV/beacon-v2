@@ -31,13 +31,16 @@ COPY --from=panel /panel/dist /app/static
 COPY reporter/beacon_reporter.py reporter/beacon_install.py reporter/beacon-hook.sh reporter/beacon_wake.py reporter/beacon_log.py reporter/beacon-log.sh reporter/beacon-omp.ts /app/reporter/
 COPY docker/entrypoint.sh /usr/local/bin/beacon-entrypoint
 
-RUN useradd --system --uid 10001 beacon
+# /run/beacon holds the worker's heartbeat file, which its healthcheck reads.
+RUN useradd --system --uid 10001 beacon \
+    && install -d -o beacon -m 0755 /run/beacon
 USER beacon
 
 ENV PATH=/app/.venv/bin:$PATH \
     BEACON_STATIC_DIR=/app/static \
     BEACON_REPORTER_DIR=/app/reporter \
-    BEACON_ALEMBIC_INI=/app/alembic.ini
+    BEACON_ALEMBIC_INI=/app/alembic.ini \
+    BEACON_WORKER_HEARTBEAT_FILE=/run/beacon/worker.heartbeat
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"

@@ -1,7 +1,9 @@
+import stat
 from datetime import timedelta
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import make_url
 
 from beacon.config import Settings
 
@@ -78,3 +80,23 @@ def test_the_default_staleness_takes_the_same_bounds_as_a_projects() -> None:
     assert Settings.model_validate({"stale_after_seconds": 7 * 24 * 3600}).stale_after == (
         timedelta(days=7)
     )
+
+
+def test_the_default_database_url_carries_no_password() -> None:
+    # The field's default, not Settings(): that would read the environment.
+    url = make_url(Settings.model_fields["database_url"].default)
+    assert url.password is None
+    # libpq's PGPASSWORD / ~/.pgpass fill it in; the rest stays usable for local development.
+    assert (url.username, url.host, url.database) == ("beacon", "localhost", "beacon")
+
+
+def test_the_environment_sets_the_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BEACON_DATABASE_URL", "postgresql+asyncpg://db.example/other")
+    assert Settings().database_url == "postgresql+asyncpg://db.example/other"
+
+
+def test_the_default_heartbeat_file_is_not_in_a_world_writable_directory() -> None:
+    # In /tmp any local user could keep the file fresh, or plant a symlink for the worker to write.
+    directory = Settings.model_fields["worker_heartbeat_file"].default.parent
+    assert directory.is_dir()
+    assert not directory.stat().st_mode & stat.S_IWOTH
