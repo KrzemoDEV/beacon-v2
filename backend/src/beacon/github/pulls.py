@@ -23,7 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from beacon.clock import utcnow
-from beacon.domain.reviews import UNKNOWN_REPO, PrState
+from beacon.domain.checks import CiReport
+from beacon.domain.reviews import UNKNOWN_REPO, Diff, PrState
 from beacon.github.client import PullRequest
 from beacon.ids import new_id
 from beacon.models import GitHubRepo, ProjectRepo, Pull
@@ -102,6 +103,33 @@ async def update_one(db: AsyncSession, pull_id: str, found: PullRequest) -> bool
         .returning(Pull.pull_id)
     )
     await db.execute(update(Pull).where(Pull.pull_id == pull_id).values(checked_at=utcnow()))
+    return changed is not None
+
+
+async def store_ci(db: AsyncSession, pull_id: str, diff: Diff, report: CiReport) -> bool:
+    """Keep the summary of ``report``, read for ``diff``; whether it changed
+    (the caller commits). Nothing is written once the pull request moved on."""
+    headline = report.headline
+    summary = {
+        "head_sha": diff.head_sha,
+        "base_branch": diff.base_branch,
+        "state": report.state.value,
+        "blocking": report.refusal is not None,
+        "check": None if headline is None else headline.name,
+        "url": None if headline is None else headline.url,
+    }
+    same = and_(
+        Pull.pull_id == pull_id,
+        Pull.head_sha == diff.head_sha,
+        Pull.base_branch == diff.base_branch,
+    )
+    changed = await db.scalar(
+        update(Pull)
+        .where(same, Pull.ci.is_distinct_from(summary))
+        .values(ci=summary)
+        .returning(Pull.pull_id)
+    )
+    await db.execute(update(Pull).where(same).values(ci_checked_at=utcnow()))
     return changed is not None
 
 

@@ -54,6 +54,7 @@ function MovedNotice({ form }: { form: VerdictForm }) {
  */
 export function VerdictBar({ form, merge }: { form: VerdictForm; merge: MergeForm }) {
   const hintId = useId();
+  const blockedId = useId();
   return (
     <form
       className="rc-bar"
@@ -93,6 +94,16 @@ export function VerdictBar({ form, merge }: { form: VerdictForm; merge: MergeFor
           Merge
         </Button>
       )}
+      {merge.blocked !== null && form.moved === null && (
+        <>
+          <Button type="button" variant="secondary" icon={<PullRequestIcon />} aria-disabled aria-describedby={blockedId}>
+            Merge
+          </Button>
+          <p id={blockedId} className="rc-bar-error rc-hint">
+            {merge.blocked}
+          </p>
+        </>
+      )}
       {(form.error ?? merge.error) && (
         <p role="alert" className="rc-bar-error rc-error">
           {form.error ?? merge.error}
@@ -109,6 +120,7 @@ export function VerdictBar({ form, merge }: { form: VerdictForm; merge: MergeFor
  */
 export function PhoneVerdictBar({ form, merge }: { form: VerdictForm; merge: MergeForm }) {
   const [open, setOpen] = useState(false);
+  const blockedId = useId();
   const chosen = VERDICTS.find((v) => v.value === form.event) ?? VERDICTS[0];
   return (
     <>
@@ -134,6 +146,16 @@ export function PhoneVerdictBar({ form, merge }: { form: VerdictForm; merge: Mer
           </Button>
         )}
         <p className="rc-bar-hint">{form.moved !== null ? movedTitle(form.moved) : (merge.error ?? form.shortSummary)}</p>
+        {merge.blocked !== null && form.moved === null && (
+          <div className="rc-bar-blocked">
+            <Button size="lg" icon={<PullRequestIcon />} aria-disabled aria-describedby={blockedId}>
+              Merge
+            </Button>
+            <p id={blockedId} className="rc-hint">
+              {merge.blocked}
+            </p>
+          </div>
+        )}
       </div>
       <BottomSheet
         open={open}

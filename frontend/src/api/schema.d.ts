@@ -3128,6 +3128,24 @@ export interface components {
          * @enum {string}
          */
         BriefStatus: "open" | "done" | "failed";
+        /**
+         * CheckOut
+         * @description One check of the head commit. The name is other people's text.
+         */
+        CheckOut: {
+            /** Name */
+            name: string;
+            /** Required */
+            required: boolean | null;
+            state: components["schemas"]["CheckState"];
+            /** Url */
+            url: string;
+        };
+        /**
+         * CheckState
+         * @enum {string}
+         */
+        CheckState: "queued" | "running" | "passed" | "failed" | "skipped";
         /** ChoiceBlock */
         ChoiceBlock: {
             /**
@@ -3229,6 +3247,30 @@ export interface components {
             /** Visibility */
             visibility: string | null;
         };
+        /**
+         * CiOut
+         * @description The checks of the head commit the page shows, read live from GitHub.
+         */
+        CiOut: {
+            /** Blocking */
+            blocking: boolean;
+            /** Checks */
+            checks: components["schemas"]["CheckOut"][];
+            state: components["schemas"]["CiState"];
+            /** Unread */
+            unread: components["schemas"]["CiSource"][];
+        };
+        /**
+         * CiSource
+         * @description What is read from GitHub, each with a permission of its own.
+         * @enum {string}
+         */
+        CiSource: "check_runs" | "commit_statuses" | "required_checks";
+        /**
+         * CiState
+         * @enum {string}
+         */
+        CiState: "passed" | "failed" | "pending" | "none" | "unknown";
         /** CloseResult */
         CloseResult: {
             /** Action Id */
@@ -4882,6 +4924,19 @@ export interface components {
             /** Trust */
             trust: string;
         };
+        /**
+         * PullCiOut
+         * @description The checks of the head commit, as Beacon last read them.
+         */
+        PullCiOut: {
+            /** Blocking */
+            blocking: boolean;
+            /** Check */
+            check: string | null;
+            state: components["schemas"]["CiState"];
+            /** Url */
+            url: string | null;
+        };
         /** PullCounts */
         PullCounts: {
             /**
@@ -4988,6 +5043,7 @@ export interface components {
             author: string | null;
             /** Base Branch */
             base_branch: string;
+            ci?: components["schemas"]["PullCiOut"] | null;
             /**
              * Created At
              * Format: date-time
@@ -5185,6 +5241,7 @@ export interface components {
         /** ReviewPageOut */
         ReviewPageOut: {
             brief: components["schemas"]["BriefOut"] | null;
+            ci: components["schemas"]["CiOut"];
             /** Comments */
             comments: components["schemas"]["CommentOut"][];
             /** Consult Session Id */

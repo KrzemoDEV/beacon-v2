@@ -6,13 +6,14 @@ The review of one pull request is in ``reviews.py``.
 
 from collections import defaultdict
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict
 
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.params import UrlText
+from beacon.domain.checks import CiState
 from beacon.domain.reviews import UNKNOWN_REPO, Diff, PrState, ReviewEvent
 from beacon.models import CodeReview, Pull
 from beacon.reviews import listing
@@ -117,12 +118,32 @@ class PullReviewedOut(BaseModel):
         )
 
 
+class PullCiOut(BaseModel):
+    """The checks of the head commit, as Beacon last read them."""
+
+    state: CiState
+    # A required check failed or has not finished.
+    blocking: bool
+    # The check the state is about and its page; None when none failed or runs.
+    check: str | None
+    url: str | None
+
+    @classmethod
+    def build(cls, stored: dict[str, Any] | None, now: Diff) -> "PullCiOut | None":
+        """None when nothing was read for the present head and base."""
+        if stored is None or Diff(stored["head_sha"], stored["base_branch"]) != now:
+            return None
+        return cls.model_validate(stored)
+
+
 class PullSummary(PullOut):
     # False: its repository is out of the GitHub App's reach or not known. An
     # open one is not counted then.
     readable: bool = True
     review: PullReviewOut | None = None
     reviewed: PullReviewedOut | None = None
+    # None: not read yet for this head commit, which is unknown, not passed.
+    ci: PullCiOut | None = None
 
 
 class PullCounts(BaseModel):
@@ -165,6 +186,7 @@ def _summary(row: listing.ListedPull) -> PullSummary:
     out.readable = row.readable
     out.review = None if row.review is None else PullReviewOut.build(row.review, now)
     out.reviewed = None if row.reviewed is None else PullReviewedOut.build(row.reviewed, now)
+    out.ci = PullCiOut.build(row.pull.ci, now)
     return out
 
 

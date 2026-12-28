@@ -12,6 +12,9 @@ the way GitHub does (checked against GitHub's REST documentation):
   a request that names it (``If-None-Match``);
 * ``GET|POST /repos/{owner}/{repo}/pulls[/{number}]``;
 * ``GET /repos/{owner}/{repo}/pulls/{number}/files?per_page=&page=``;
+* ``GET /repos/{owner}/{repo}/commits/{sha}/check-runs|status``,
+  ``GET /repos/{owner}/{repo}/rules/branches/{branch}`` and
+  ``.../branches/{branch}``, with ETags; ``denied`` answers them 403;
 * ``POST /repos/{owner}/{repo}/pulls/{number}/reviews``;
 * ``GET /repos/{owner}/{repo}/git/ref/heads/{branch}``;
 * ``GET /repos/{owner}/{repo}/tarball/{sha}``: a 302 to a signed URL on the
@@ -136,6 +139,12 @@ class FakeRepo:
     tarballs: dict[str, bytes] = field(default_factory=dict)
     # branch -> the commit at its tip; a branch not named here is at DEFAULT_HEAD.
     heads: dict[str, str] = field(default_factory=dict)
+    # commit sha -> its check runs and its commit statuses, as GitHub's JSON.
+    check_runs: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    statuses: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    # branch -> the contexts its rulesets, and its classic protection, require.
+    ruleset_checks: dict[str, list[str]] = field(default_factory=dict)
+    protected_checks: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -168,6 +177,11 @@ class FakeGitHub:
     down: bool = False
     # Repositories the App is not installed on: "owner/name".
     hidden: set[str] = field(default_factory=set)
+    # Permissions the installation has not accepted: "check-runs", "status",
+    # "rules" or "branches" answer 403.
+    denied: set[str] = field(default_factory=set)
+    # What the next merge is answered with instead: (status, JSON body).
+    merge_refusal: tuple[int, Any] | None = None
     # Raw answers for the next repository requests, in order: (status, JSON
     # body, headers). Token exchanges go through, so a test need not count them.
     scripted: deque[tuple[int, Any, dict[str, str]]] = field(default_factory=deque)
@@ -191,6 +205,26 @@ class FakeGitHub:
                 Route(
                     "/repos/{owner}/{repo}/pulls/{number:int}/commits",
                     self._commits,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/repos/{owner}/{repo}/commits/{sha}/check-runs",
+                    self._check_runs,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/repos/{owner}/{repo}/commits/{sha}/status",
+                    self._statuses,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/repos/{owner}/{repo}/rules/branches/{branch:path}",
+                    self._rules,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/repos/{owner}/{repo}/branches/{branch:path}",
+                    self._protection,
                     methods=["GET"],
                 ),
                 Route("/repos/{owner}/{repo}/compare/{span:path}", self._compare, methods=["GET"]),
@@ -484,6 +518,9 @@ class FakeGitHub:
         pull = self._find(repo, request.path_params["number"])
         if pull is None:
             return JSONResponse({"message": "Not Found"}, status_code=404)
+        if self.merge_refusal is not None:
+            status, refused = self.merge_refusal
+            return JSONResponse(refused, status_code=status)
         if pull.merged or pull.state != "open":
             return JSONResponse({"message": "Pull Request is not mergeable"}, status_code=405)
         body = self.requests[-1].body or {}

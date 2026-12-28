@@ -139,3 +139,24 @@ test("a phone reaches the page from More", async () => {
   await waitFor(() => expect(router.state.location.pathname).toBe("/pulls"));
   expect(await row(/Handle an empty cart/)).toBeInTheDocument();
 });
+
+test("each row shows one CI state; a failed one links to the check, an unread one is unknown", async () => {
+  const url = "https://github.com/example/demo/actions/runs/1";
+  open({
+    [OPEN]: () =>
+      json(
+        200,
+        list({
+          pulls: [
+            pull({ ci: { state: "failed", blocking: true, check: "backend tests", url } }),
+            pull({ pull_id: "p8", number: 8, title: "Bump a library" }),
+            pull({ pull_id: "p9", number: 9, title: "No CI here", ci: { state: "none", blocking: false, check: null, url: null } }),
+          ],
+        }),
+      ),
+  });
+  const failed = await screen.findByRole("link", { name: "CI failed: backend tests" });
+  expect(failed).toHaveAttribute("href", url);
+  expect(within(await row(/Bump a library/)).getByRole("img", { name: "CI unknown" })).toBeInTheDocument();
+  expect(within(await row(/No CI here/)).queryByRole("img", { name: /^CI/ })).not.toBeInTheDocument();
+});

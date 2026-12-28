@@ -1,11 +1,12 @@
 import { Link } from "react-router";
 import type { PullSummary } from "../../api/client";
 import { pullPath, repoName, reviewersMark, yourMark } from "../../pulls";
-import { readableText } from "../../reviews";
+import { readableText, safeHttpUrl } from "../../reviews";
 import { ago } from "../../sessions";
 import { PullRequestIcon } from "../review/icons";
 import { BoardIcon, ChevronRightIcon, FolderIcon } from "../icons";
 import { IconChip, StatusPill, Tag } from "../ui";
+import { CiIcon } from "./CiIcon";
 
 const CHIP_TONE = { open: "working", merged: "done", closed: "idle" } as const;
 
@@ -57,6 +58,7 @@ export function PullRow({ pull, slug, now }: { pull: PullSummary; slug: string |
         )}
       </div>
       <div className="pl-marks">
+        <CiMark pull={pull} />
         {!pull.readable && <StatusPill tone="waiting" label="cannot be read" size="sm" />}
         {marks.length === 0 && pull.readable ? (
           <StatusPill tone="stale" label="not reviewed" size="sm" />
@@ -68,5 +70,26 @@ export function PullRow({ pull, slug, now }: { pull: PullSummary; slug: string |
         <ChevronRightIcon />
       </span>
     </li>
+  );
+}
+
+const CI_LABELS = { passed: "CI passed", failed: "CI failed", pending: "CI running", unknown: "CI unknown" } as const;
+
+/**
+ * The checks of the head commit as one icon, a link to the failing one. An open pull request whose
+ * checks were not read is unknown, never passed; one without checks shows nothing.
+ */
+function CiMark({ pull }: { pull: PullSummary }) {
+  const state = pull.ci?.state ?? (pull.state === "open" ? "unknown" : "none");
+  if (state === "none") return null;
+  const check = pull.ci?.check ? readableText(pull.ci.check) : null;
+  const label = check === null ? CI_LABELS[state] : `${CI_LABELS[state]}: ${check}`;
+  const href = state === "failed" && pull.ci?.url ? safeHttpUrl(pull.ci.url) : null;
+  const icon = <CiIcon state={state} label={label} />;
+  if (!href) return icon;
+  return (
+    <a className="pl-ci" href={href} target="_blank" rel="noreferrer">
+      {icon}
+    </a>
   );
 }

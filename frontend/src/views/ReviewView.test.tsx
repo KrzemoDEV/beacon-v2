@@ -131,6 +131,7 @@ function page(overrides: Partial<ReviewPage> = {}): ReviewPage {
       },
     ],
     files_cut: false,
+    ci: { state: "none", blocking: false, checks: [], unread: [] },
     comments: [],
     reviews: [],
     runs: [],
@@ -1247,5 +1248,42 @@ describe("fixes of the wave B review", () => {
     act(() => FakeEventSource.latest().emit("task", { type: "task", task_id: "t1" }));
 
     await vi.waitFor(() => expect(pageReads).toBe(4));
+  });
+});
+
+describe("CI checks", () => {
+  const url = "https://github.com/example/demo/actions/runs/1";
+  const failed: ReviewPage["ci"] = {
+    state: "failed",
+    blocking: true,
+    checks: [
+      { name: "backend tests", state: "failed", required: true, url },
+      { name: "lint", state: "passed", required: false, url },
+    ],
+    unread: [],
+  };
+  const refused = { available: false, reason: "required checks failed: 'backend tests'" };
+
+  test("a failed required check is listed with its link, and Merge is off with a reason naming it", async () => {
+    const { fetchMock } = open({}, page({ ci: failed, merge: refused }));
+    const merge = await screen.findByRole("button", { name: "Merge" });
+    expect(merge).toHaveAttribute("aria-disabled", "true");
+    expect(merge).toHaveAccessibleDescription(/Required checks failed: 'backend tests'/);
+    await userEvent.click(merge);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/merge"))).toBe(false);
+
+    await userEvent.click(screen.getByText("Checks"));
+    const list = screen.getByRole("list", { name: "Checks of the head commit" });
+    const [first] = within(list).getAllByRole("listitem");
+    expect(within(first).getByRole("img", { name: "failed" })).toBeInTheDocument();
+    expect(first).toHaveTextContent("required");
+    expect(within(first).getByRole("link", { name: "backend tests on GitHub" })).toHaveAttribute("href", url);
+  });
+
+  test("checks GitHub did not let Beacon read are unknown, not passed", async () => {
+    const ci: ReviewPage["ci"] = { state: "unknown", blocking: false, checks: [], unread: ["check_runs", "commit_statuses"] };
+    open({ "GET /api/pulls/p7/review": () => json(200, page({ ci })) });
+    expect(await screen.findByRole("img", { name: "CI state unknown" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /passed/ })).not.toBeInTheDocument();
   });
 });

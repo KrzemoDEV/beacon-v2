@@ -27,8 +27,8 @@ gave it and asked for with ``If-None-Match``; GitHub does not count its 304
 ("not modified") against the App's hourly limit.
 
 **Failures never carry a secret.** ``GitHubError.message`` is a sentence of
-ours (plus GitHub's own short ``message`` for a 422, which says what it
-refused); the token, the JWT and the key never appear in it or in a log.
+ours (plus GitHub's own short ``message`` for a 405, 409 or 422, which says
+what it refused); the token, the JWT and the key never appear in it or in a log.
 """
 
 import asyncio
@@ -73,6 +73,11 @@ LIST_PER_PAGE: Final = 100
 # GitHub's own cap, 300 files.
 MAX_PR_COMMITS: Final = 300
 COMMITS_PER_PAGE: Final = 100
+# Check runs or commit statuses of one commit Beacon reads.
+MAX_CHECKS: Final = 300
+# Lists kept for conditional requests; the oldest go first (checks are kept per
+# commit, so they would otherwise pile up).
+MAX_CACHED_PAGES: Final = 4000
 # A repository archive, for the code around a reviewed change: one deadline
 # for the redirect and the whole download, and a size cap. Not Final: tests
 # lower them.
@@ -88,6 +93,8 @@ API_VERSION: Final = "2022-11-28"
 MAX_GITHUB_MESSAGE_CHARS: Final = 300
 HTTP_FOUND: Final = 302
 HTTP_NOT_MODIFIED: Final = 304
+HTTP_METHOD_NOT_ALLOWED: Final = 405
+HTTP_CONFLICT: Final = 409
 HTTP_UNPROCESSABLE: Final = 422
 HTTP_TOO_MANY_REQUESTS: Final = 429
 
@@ -197,6 +204,34 @@ class SubmittedReview:
     url: str
 
 
+@dataclass(frozen=True, slots=True)
+class CheckRun:
+    name: str
+    # GitHub's: queued, in_progress, completed, waiting, requested, pending.
+    status: str
+    # GitHub's; None until completed.
+    conclusion: str | None
+    app_id: int | None
+    # Its page on the GitHub host; None: none there.
+    url: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CommitStatus:
+    context: str
+    # GitHub's: error, failure, pending, success.
+    state: str
+    # Its page, only when on the GitHub host.
+    url: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RequiredCheck:
+    context: str
+    # The App that has to report it; None: anyone.
+    app_id: int | None = None
+
+
 # --- GitHub's answers, parsed at the edge ----------------------------------------------------
 # Only the fields Beacon reads; GitHub sends many more, which are ignored.
 
@@ -285,6 +320,65 @@ class _Compare(BaseModel):
 class _Review(BaseModel):
     id: int
     html_url: str
+
+
+class _App(BaseModel):
+    id: int
+
+
+class _CheckRun(BaseModel):
+    name: str
+    status: str
+    conclusion: str | None = None
+    html_url: str | None = None
+    app: _App | None = None
+
+
+class _CheckRuns(BaseModel):
+    check_runs: list[_CheckRun]
+
+
+class _Status(BaseModel):
+    context: str
+    state: str
+    target_url: str | None = None
+
+
+class _CombinedStatus(BaseModel):
+    statuses: list[_Status]
+
+
+class _RuleCheck(BaseModel):
+    context: str
+    integration_id: int | None = None
+
+
+class _RuleParameters(BaseModel):
+    required_status_checks: list[_RuleCheck] = []
+
+
+class _Rule(BaseModel):
+    type: str
+    parameters: dict[str, Any] | None = None
+
+
+class _ProtectionCheck(BaseModel):
+    context: str
+    app_id: int | None = None
+
+
+class _ProtectedChecks(BaseModel):
+    enforcement_level: str | None = None
+    contexts: list[str] = []
+    checks: list[_ProtectionCheck] = []
+
+
+class _Protection(BaseModel):
+    required_status_checks: _ProtectedChecks | None = None
+
+
+class _Branch(BaseModel):
+    protection: _Protection | None = None
 
 
 def repo_slug(repo: str, settings: Settings) -> tuple[str, str]:
@@ -521,6 +615,90 @@ class GitHubClient:
             files=[_file(item) for item in answer.files[:MAX_PR_FILES]],
         )
 
+    # --- checks ------------------------------------------------------------------------
+
+    async def check_runs(self, repo: str, sha: str) -> list[CheckRun]:
+        """The latest check runs of a commit, at most ``MAX_CHECKS`` (needs the
+        App's "Checks: read")."""
+
+        def runs(answer: object) -> list[CheckRun]:
+            return [
+                CheckRun(
+                    name=r.name,
+                    status=r.status,
+                    conclusion=r.conclusion,
+                    app_id=None if r.app is None else r.app.id,
+                    url=self._on_host(r.html_url),
+                )
+                for r in _parse(_CheckRuns, answer).check_runs
+            ]
+
+        path = f"{self._commit_path(repo, sha)}/check-runs"
+        return await self._read_list(path, {"filter": "latest"}, runs, MAX_CHECKS)
+
+    async def commit_statuses(self, repo: str, sha: str) -> list[CommitStatus]:
+        """The newest status of each context of a commit, at most
+        ``MAX_CHECKS`` (needs "Commit statuses: read")."""
+
+        def statuses(answer: object) -> list[CommitStatus]:
+            return [
+                CommitStatus(context=s.context, state=s.state, url=self._on_host(s.target_url))
+                for s in _parse(_CombinedStatus, answer).statuses
+            ]
+
+        path = f"{self._commit_path(repo, sha)}/status"
+        return await self._read_list(path, {}, statuses, MAX_CHECKS)
+
+    async def ruleset_checks(self, repo: str, branch: str) -> list[RequiredCheck]:
+        """The checks the active rulesets (the organisation's too) require on
+        ``branch`` (needs "Metadata: read")."""
+        owner, name = repo_slug(repo, self.settings)
+
+        def rules(answer: object) -> list[list[RequiredCheck]]:
+            # One entry per rule, so the paging sees how long GitHub's page was.
+            return [_rule_checks(rule) for rule in _parse_list(_Rule, answer)]
+
+        path = f"/repos/{owner}/{name}/rules/branches/{quote(_branch(branch), safe='/')}"
+        found = await self._read_list(path, {}, rules, MAX_CHECKS)
+        return [check for checks in found for check in checks]
+
+    async def protection_checks(self, repo: str, branch: str) -> list[RequiredCheck]:
+        """The checks the classic branch protection of ``branch`` requires
+        (needs "Contents: read"; the protection API itself would need
+        administration rights). None for a branch that does not exist."""
+        owner, name = repo_slug(repo, self.settings)
+
+        def required(answer: object) -> list[RequiredCheck]:
+            protection = _parse(_Branch, answer).protection
+            checks = None if protection is None else protection.required_status_checks
+            if checks is None or checks.enforcement_level == "off":
+                return []
+            # ``checks`` names the App too; ``contexts`` is the older shape.
+            named = {c.context for c in checks.checks}
+            return [_required(c.context, c.app_id) for c in checks.checks] + [
+                RequiredCheck(context) for context in checks.contexts if context not in named
+            ]
+
+        path = f"/repos/{owner}/{name}/branches/{quote(_branch(branch), safe='/')}"
+        try:
+            # A single object, read like a list to get the conditional request.
+            found = await self._read_list(path, {}, lambda a: [required(a)], LIST_PER_PAGE)
+        except GitHubError as exc:
+            if exc.status == 404:
+                return []
+            raise
+        return found[0]
+
+    def pull_checks_url(self, repo: str, number: int) -> str:
+        owner, name = repo_slug(repo, self.settings)
+        return f"https://{self.settings.github_host}/{owner}/{name}/pull/{_number(number)}/checks"
+
+    def _commit_path(self, repo: str, sha: str) -> str:
+        owner, name = repo_slug(repo, self.settings)
+        if _SHA.fullmatch(sha) is None:
+            raise GitHubError("not a commit id (40 lowercase hexadecimal characters)")
+        return f"/repos/{owner}/{name}/commits/{sha}"
+
     async def submit_review(
         self,
         repo: str,
@@ -615,6 +793,13 @@ class GitHubClient:
             body=pull.body or "",
         )
 
+    def _on_host(self, url: str | None) -> str | None:
+        """``url`` when it is a page on the GitHub host, else None: a status may
+        link anywhere its author likes."""
+        if url is None or not url.startswith(f"https://{self.settings.github_host}/"):
+            return None
+        return url
+
     def _html_url(self, url: str) -> str:
         """``url`` if it is a page on the configured GitHub host: the panel
         links to it, so it must not point anywhere else."""
@@ -697,7 +882,10 @@ class GitHubClient:
             return held
         items = parse(answer.body)
         if answer.etag is not None:
+            self._pages.pop((path, page), None)
             self._pages[path, page] = (answer.etag, items)
+            if len(self._pages) > MAX_CACHED_PAGES:
+                del self._pages[next(iter(self._pages))]
         return items
 
     async def _authorised(
@@ -859,6 +1047,26 @@ async def _archive(response: httpx2.Response, out: BinaryIO) -> None:
     await _copy_capped(response, out, MAX_TARBALL_BYTES)
 
 
+def ends_run(exc: GitHubError) -> bool:
+    """No other request would work now either: GitHub is off, there is no
+    token (or it is refused), or the rate limit is used up."""
+    if isinstance(exc, GitHubUnanswered):
+        return False
+    return isinstance(exc, GitHubUnavailable) or exc.status == 401
+
+
+def _required(context: str, app_id: int | None) -> RequiredCheck:
+    # -1 (branch protection) means any App.
+    return RequiredCheck(context, None if app_id is None or app_id < 0 else app_id)
+
+
+def _rule_checks(rule: _Rule) -> list[RequiredCheck]:
+    if rule.type != "required_status_checks":
+        return []
+    parameters = _parse(_RuleParameters, rule.parameters or {})
+    return [_required(c.context, c.integration_id) for c in parameters.required_status_checks]
+
+
 def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
@@ -893,8 +1101,11 @@ def _refusal(status: int, headers: httpx2.Headers, raw: bytes) -> GitHubError:
             "not found on GitHub (HTTP 404), or the GitHub App is not installed on the repository",
             status=status,
         )
-    if status == HTTP_UNPROCESSABLE:
-        return GitHubError(f"GitHub refused the request (HTTP 422): {_message(raw)}", status=status)
+    # 405 and 409: a merge GitHub will not do (a required check, a moved head).
+    if status in (HTTP_METHOD_NOT_ALLOWED, HTTP_CONFLICT, HTTP_UNPROCESSABLE):
+        return GitHubError(
+            f"GitHub refused the request (HTTP {status}): {_message(raw)}", status=status
+        )
     return GitHubError(f"GitHub answered HTTP {status}", status=status)
 
 

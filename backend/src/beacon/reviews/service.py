@@ -25,9 +25,10 @@ from beacon.auth.principals import Principal
 from beacon.board import leases, tasks
 from beacon.config import Settings
 from beacon.domain.diffs import commentable_lines
-from beacon.domain.reviews import UNKNOWN_REPO, CommentSide, CommentState
+from beacon.domain.checks import CiReport
+from beacon.domain.reviews import UNKNOWN_REPO, CommentSide, CommentState, Diff
 from beacon.errors import BadGateway, Conflict, Forbidden, NotFound
-from beacon.github import pulls
+from beacon.github import ci, pulls
 from beacon.github.client import GitHubClient, GitHubError, PrFile, PullRequest
 from beacon.models import (
     Assignment,
@@ -128,6 +129,8 @@ class ReviewPage:
     base_branch: str
     task: Task | None
     files: list[PrFile]
+    # The checks of the head commit, read live.
+    ci: CiReport
     comments: list[ReviewComment]
     reviews: list[CodeReview]
     # The session that last held the task: the one a question goes to.
@@ -256,6 +259,17 @@ async def read_with_files(client: GitHubClient, ref: PrRef) -> tuple[PullRequest
     return after, files
 
 
+async def read_checks(client: GitHubClient, ref: PrRef, found: PullRequest) -> CiReport:
+    return await ci.report(client, ref.repo, ref.number, found.head_sha, found.base_ref)
+
+
+async def keep_checks(db: AsyncSession, ref: PrRef, found: PullRequest, checks: CiReport) -> None:
+    """Keep what was just read for the list (the caller commits)."""
+    diff = Diff(found.head_sha, found.base_ref)
+    if await pulls.store_ci(db, ref.pull_id, diff, checks):
+        await pulls.announce(db, [ref.pull_id])
+
+
 async def refresh(db: AsyncSession, ref: PrRef, found: PullRequest) -> PullView:
     """The pull request and its task, locked, with what GitHub just said
     written down (announced when it changed; the caller commits)."""
@@ -291,13 +305,16 @@ async def page(
     """
     ref = await pr_ref(db, settings, pull_id)
     found, files = await read_with_files(client, ref)
+    checks = await read_checks(client, ref, found)
     view = await refresh(db, ref, found)
+    await keep_checks(db, ref, found, checks)
     return ReviewPage(
         pull=view.pull,
         head_sha=found.head_sha,
         base_branch=found.base_ref,
         task=view.task,
         files=files,
+        ci=checks,
         comments=await _comments(db, pull_id),
         reviews=await _reviews(db, pull_id),
         consult_session_id=(

@@ -41,8 +41,9 @@ pull request is read, linked, opened or reviewed.
 
 1. Create a GitHub App on the account that owns the repositories (Settings → Developer settings →
    GitHub Apps). No webhook (untick "Active"): Beacon runs on your network and polls instead.
-   Repository permissions: **Pull requests: read and write**, **Contents: read and write**, Metadata:
-   read. Merging needs write access to contents; with read only, reviews work and **Merge** fails with
+   Repository permissions: **Pull requests: read and write**, **Contents: read and write**,
+   **Checks: read**, **Commit statuses: read**, Metadata: read. Without the two CI permissions
+   everything else works and the checks read as unknown (see [CI checks](#ci-checks)). Merging needs write access to contents; with read only, reviews work and **Merge** fails with
    HTTP 403. If you change permissions later, also accept them on the installation's page, then
    `docker compose up -d --force-recreate app worker` so Beacon asks for a new token.
 2. Install it on the repositories whose pull requests you want in Beacon, or on all of them. The
@@ -129,6 +130,37 @@ whose pull request is seen merged (by either job or a review page view) moves to
 `task.status` by the system. A task edited to work in another repository (possible while it is queued)
 lets go of the pull request it had. Deleting a task keeps its pull request and the reviews on it.
 
+## CI checks
+
+Beacon reads the checks of a pull request's head commit: check runs (GitHub Actions and other Apps,
+"Checks: read") and commit statuses ("Commit statuses: read"). Which of them are **required** comes
+from the base branch's rulesets, the organisation's too (`GET .../rules/branches/{branch}`,
+"Metadata: read"), and its classic branch protection (`GET .../branches/{branch}`, "Contents: read").
+**An installation that predates this feature has to accept the two new permissions** on its settings
+page, then `docker compose up -d --force-recreate app worker`.
+
+A check is `queued`, `running`, `passed` (success or neutral), `failed` (failure, cancelled, timed
+out, action required, stale, startup failure) or `skipped`. A required check nothing has reported yet
+is `queued`. The state of the whole commit is, in this order: `failed` (any check), `pending`,
+`unknown` (check runs or statuses could not be read, or there are more than 300), `none`, `passed`.
+**Unknown is never shown as passed.**
+
+- **Merge is not offered** while a required check has failed or has not finished; the reason names it.
+  Optional checks never hold it back.
+- **When the required checks cannot be read**, each check's `required` is unknown and Beacon does not
+  hold the merge back. GitHub still enforces its rules, and its reason is shown (HTTP 405 or 409).
+  Rulesets that require a *workflow* rather than a check name are left to GitHub in the same way.
+- The panel shows icons only: on the review page one folded line with a count per state, which opens
+  into every check with its link; in the list one icon per pull request, a failed one linking to the
+  check. A refused Merge stays visible, unavailable, with the reason.
+- The review page reads the checks live on every view (`ci` in `GET /api/pulls/{pull_id}/review`); a
+  merge reads them again. The list shows what `github_pr_sync` or the last page view stored (`ci` in
+  `GET /api/pulls`; null: not read for the present head and base).
+- **Cost.** Per open pull request two requests a sync run (check runs, statuses), per base branch two
+  more, at most 50 pull requests of a repository per run, the longest unread first. All are
+  conditional (`ETag`), so unchanged checks cost none of the hourly limit. Without a permission the
+  refused requests do count.
+
 ## The review page
 
 `/pulls/<pull_id>` in the panel, reached from the list and from the task;
@@ -187,7 +219,7 @@ the tab bar that opens a sheet. A merged pull request has no bar, only a note th
   medium by default. One on a line of the diff becomes a line comment, any other goes into the review's
   text with its `file:line`. A finding you sent stays open; it says that it was sent.
 - **Merge** (`POST .../review/merge`) is offered (`merge`: `available`, `reason`) while the pull
-  request is open and not a draft, the newest submitted review approves its current head for its current
+  request is open and not a draft, no required check has failed or is unfinished, the newest submitted review approves its current head for its current
   base branch, no high finding of these changes is open and its task, if it has one, is in `review`. An
   approval from before Beacon kept the base branch does not count: approve again. The request names the
   commit and base branch the page showed, and is refused like a submit when either moved. GitHub gets the

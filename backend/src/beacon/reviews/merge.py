@@ -3,7 +3,8 @@
 **Approved here, on the head commit.** The merge is offered while the pull
 request is open (and no draft), the newest review the operator submitted from
 Beacon approves its current head for its current base branch, no finished review
-of that has a high finding open (one may have ended after the approval), and its
+of that has a high finding open (one may have ended after the approval), no
+required check has failed or is unfinished (``domain.checks``), and its
 task, if it has one, is in ``review``. The request names the head commit and the
 base branch the page showed, and the commit goes to
 GitHub with the merge: a push after the page was read is refused (409), by
@@ -26,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon import audit
 from beacon.auth.principals import Principal
 from beacon.config import Settings
+from beacon.domain.checks import CiReport
 from beacon.domain.reviews import PrState, ReviewEvent, ReviewState
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import BadGateway, Conflict
@@ -40,7 +42,9 @@ from beacon.reviews.service import (
     check_human,
     check_shown,
     from_github,
+    keep_checks,
     pr_ref,
+    read_checks,
     read_pull,
     refresh,
 )
@@ -64,7 +68,7 @@ class MergeIn(BaseModel):
 
 
 def refusal(
-    pull: Pull, task: Task | None, approval: CodeReview | None, open_high: int
+    pull: Pull, task: Task | None, approval: CodeReview | None, open_high: int, checks: CiReport
 ) -> str | None:
     """Why the pull request cannot be merged from Beacon now; None when it can.
     ``approval`` is its newest submitted review, ``open_high`` how many high
@@ -75,6 +79,9 @@ def refusal(
         return PULL_CLOSED
     if pull.draft:
         return PULL_DRAFT
+    # Before the approval: a red check is worth knowing before reviewing.
+    if checks.refusal is not None:
+        return checks.refusal
     if task is not None and task.status is not TaskStatus.REVIEW:
         return NOT_IN_REVIEW
     if approval is None or approval.event != ReviewEvent.APPROVE.value:
@@ -123,12 +130,15 @@ async def merge(
     check_human(actor)
     ref = await pr_ref(db, settings, pull_id)
     found = await read_pull(client, ref)
+    checks = await read_checks(client, ref, found)
     view = await refresh(db, ref, found)
+    await keep_checks(db, ref, found, checks)
     reason = refusal(
         view.pull,
         view.task,
         await _newest_submitted(db, pull_id),
         await run_rows.open_high(db, pull_id, view.pull.diff),
+        checks,
     )
     # What GitHub said is kept, and nothing is held while it merges.
     await db.commit()

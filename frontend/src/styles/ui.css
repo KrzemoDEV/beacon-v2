@@ -2655,3 +2655,10 @@
   color: var(--color-ink-muted);
   font: 400 12.5px / 1.45 var(--font-sans);
 }
+
+/* The CI state: an icon in its hue (the pull list and the review page's checks). */
+.ci-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--hue);
+}
