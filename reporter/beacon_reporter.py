@@ -121,6 +121,10 @@ def _float_env(name: str, default: float) -> float:
 # the hard limit above it.
 REQUEST_TIMEOUT_SECONDS = _float_env("BEACON_TIMEOUT", 2.0)
 HOOK_TIMEOUT_SECONDS = 10
+# The exception: the SessionStart of a session Beacon started for a task. Beacon hands the brief
+# out when it answers and does not send it again, so giving up early loses it. Below the hook's
+# own limit (HOOK_TIMEOUT_SECONDS; omp's extension gives this hook as long).
+TASK_START_TIMEOUT_SECONDS = 8.0
 # `waiting` runs every few seconds while an omp session is idle and is killed
 # by the extension soon after; a slow Beacon only means "ask again later", so
 # it never waits longer than this, whatever BEACON_TIMEOUT says.
@@ -621,6 +625,7 @@ def _request(
     body: dict[str, Any] | None = None,
     token: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    timeout: float | None = None,
 ) -> tuple[int, bytes]:
     headers = {"Content-Type": "application/json", **(extra_headers or {})}
     if token:
@@ -629,7 +634,7 @@ def _request(
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
     # nosemgrep: dynamic-urllib-use-detected -- configured Beacon server URL
     with urllib.request.urlopen(
-        request, timeout=REQUEST_TIMEOUT_SECONDS, context=tls_context()
+        request, timeout=timeout or REQUEST_TIMEOUT_SECONDS, context=tls_context()
     ) as response:
         return response.status, response.read()
 
@@ -765,6 +770,13 @@ def _switch(env: Any, name: str, default: bool) -> bool:
     return value.strip().lower() in ("1", "true", "yes", "on")
 
 
+def started_for_task(env: Any, session_id: Any) -> bool:
+    """Whether Beacon's agent started the session ``session_id`` for a task."""
+    if not isinstance(session_id, str) or session_id == "":
+        return False
+    return env.get("BEACON_TASK_SESSION") == session_id
+
+
 def capabilities(env: Any = None, session_id: Any = None) -> list[str]:
     """What this machine lets Beacon do, from ~/.beacon/env.
 
@@ -782,8 +794,7 @@ def capabilities(env: Any = None, session_id: Any = None) -> list[str]:
     """
     env = os.environ if env is None else env
     caps = []
-    for_task = isinstance(session_id, str) and session_id != ""
-    for_task = for_task and env.get("BEACON_TASK_SESSION") == session_id
+    for_task = started_for_task(env, session_id)
     if reporting_tool(env) == "omp":
         if _switch(env, "BEACON_OMP_CONTEXT", True):
             caps.append("context")
@@ -864,7 +875,11 @@ def send_event(args: argparse.Namespace, payload: dict[str, Any]) -> bool:
     # claims a task brief when it answers, so a brief sent to a reporter that
     # then drops it would be lost.
     headers = {"X-Beacon-Hook-Output": ",".join(caps)} if caps else None
-    status, body = _request("POST", f"{args.beacon_url.rstrip('/')}/events", event, token, headers)
+    timeout = None
+    if args.hook_type == "SessionStart" and started_for_task(os.environ, event["session_id"]):
+        timeout = max(REQUEST_TIMEOUT_SECONDS, TASK_START_TIMEOUT_SECONDS)
+    url = f"{args.beacon_url.rstrip('/')}/events"
+    status, body = _request("POST", url, event, token, headers, timeout)
     if status != 200:
         return False  # 204: nothing to say, the common case
 

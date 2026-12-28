@@ -1059,6 +1059,8 @@ export interface Job {
 	hook: HookType;
 	payload: Payload;
 	timers: Timers;
+	/** How long this hook may run, when longer than `timeoutMs`. */
+	timeoutMs?: number;
 	/** Set when a handler waits for this job: called once with Beacon's answer, or undefined. */
 	done?: (answer: HookAnswer | undefined) => void;
 }
@@ -1237,7 +1239,7 @@ async function readBounded(stream: ReadableStream<Uint8Array>, onOverflow: () =>
  * latter ignores `env`, and the reporter needs `BEACON_TOOL=omp`. Never throws.
  */
 export function runHook(job: Job, options: TransportOptions): Promise<string | undefined> {
-	return runScript(job.hook, job.payload, job.timers, options);
+	return runScript(job.hook, job.payload, job.timers, { ...options, timeoutMs: job.timeoutMs ?? options.timeoutMs });
 }
 
 /** `runHook` for any first argument of the script (a hook type, or the `@waiting` question). */
@@ -1541,7 +1543,10 @@ export interface ReporterOptions {
 	timeoutMs: number;
 	queueLimit: number;
 	shutdownMs: number;
-	/** The longest `before_agent_start` and `session_stop` wait for Beacon's answer. */
+	/**
+	 * The longest `before_agent_start` and `session_stop` wait for Beacon's answer. The first prompt
+	 * of a task session is the exception: see `waitMs`.
+	 */
 	answerWaitMs: number;
 	/** How often an idle session asks whether a reply waits, how long that question may take, and the shortest time between two wake-ups. */
 	wakePollMs: number;
@@ -1953,14 +1958,33 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		scheduleWake();
 	};
 
-	/** Makes `job` report its answer to the returned promise, which settles by `answerWaitMs`. */
+	// Per session id: its start's answer, held for its first prompt; and whether the model was told
+	// the session's Beacon id.
+	const openings = new Map<string, Opening>();
+	const identified = new Map<string, true>();
+
+	/**
+	 * How long the event of `job` waits for Beacon. A session Beacon started for a task has nothing
+	 * to do without the brief, which its start's answer brings, and nobody types a second prompt
+	 * that a late answer could ride on: its first prompt waits as long as the two hooks before it
+	 * may run (SessionStart, which gets twice the time in such a session, and the prompt's own).
+	 */
+	const waitMs = (job: Job): number => {
+		const firstOfTask =
+			job.hook === "UserPromptSubmit" &&
+			openings.get(job.sessionId)?.prompted === false &&
+			options.switches().BEACON_TASK_SESSION === job.sessionId;
+		return firstOfTask ? 3 * options.timeoutMs : options.answerWaitMs;
+	};
+
+	/** Makes `job` report its answer to the returned promise, which settles by `waitMs`. */
 	const waitFor = (job: Job): Promise<WaitedAnswer> => {
 		const { promise, resolve } = Promise.withResolvers<WaitedAnswer>();
 		let waiting = true;
 		const timer = job.timers.set(() => {
 			waiting = false;
 			resolve({ sessionId: job.sessionId, answer: undefined });
-		}, options.answerWaitMs);
+		}, waitMs(job));
 		job.done = (answer) => {
 			if (!waiting) {
 				if (answer) deliverLater(job, answer);
@@ -1972,11 +1996,6 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		};
 		return promise;
 	};
-
-	// Per session id: its start's answer, held for its first prompt; and whether the model was told
-	// the session's Beacon id.
-	const openings = new Map<string, Opening>();
-	const identified = new Map<string, true>();
 
 	/**
 	 * The SessionStart answer waits for the session's first prompt, which is the first moment a
@@ -2035,7 +2054,11 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		let answer: Promise<WaitedAnswer> | undefined;
 		for (const { hook, payload } of emissions) {
 			const job: Job = { sessionId: payload.session_id, hook, payload, timers };
-			if (hook === "SessionStart") holdForFirstPrompt(job);
+			if (hook === "SessionStart") {
+				holdForFirstPrompt(job);
+				// The reporter waits longer for this answer, the brief: see its TASK_START_TIMEOUT_SECONDS.
+				if (options.switches().BEACON_TASK_SESSION === job.sessionId) job.timeoutMs = 2 * options.timeoutMs;
+			}
 			if (hook === wait && capabilities(options.switches()).length > 0) answer = waitFor(job);
 			dispatcher.send(job);
 		}

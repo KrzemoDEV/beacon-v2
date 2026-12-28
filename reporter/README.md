@@ -6,7 +6,7 @@ shell hooks; an extension that `install --omp` sets up runs the same script for 
 [Other agents (omp)](#other-agents-omp) and [`docs/omp.md`](../docs/omp.md)).
 
 It never breaks the session it reports on. On the `report` path every error is swallowed, the exit
-code is always 0, and Beacon gets at most `BEACON_TIMEOUT` seconds (default 2).
+code is always 0, and Beacon gets at most `BEACON_TIMEOUT` seconds (default 2; 8 for the start of a task's session).
 
 ## Install on a machine
 
@@ -101,7 +101,7 @@ Revoke the machine in the panel as well.
 | `BEACON_MACHINE` | the name events carry; must match the enrolled name |
 | `BEACON_TOKEN_FILE` | this machine's token |
 | `BEACON_INGEST_SECRET` | alternative to a token: the server's shared secret (Beacon v1 setups) |
-| `BEACON_TIMEOUT` | seconds to wait for Beacon, default 2 |
+| `BEACON_TIMEOUT` | seconds to wait for Beacon, default 2; the `SessionStart` of a session started for a task waits at least 8, because its answer carries the brief |
 | `BEACON_TRANSCRIPT=1` | also send the last few conversation turns on Stop, Notification, PermissionRequest and failures |
 | `BEACON_TOOL_RESULTS=1` | also send one line of each command's output and of each failure, shown beside the step (off by default; see [step results](#step-results)) |
 | `BEACON_GIT=0` | do not send the repository's git remote, branch and HEAD (sent by default so Beacon can group sessions by project; any user or token in the remote URL is stripped first) |

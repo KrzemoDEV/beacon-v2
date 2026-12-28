@@ -759,6 +759,7 @@ class _FakeBeacon(http.server.BaseHTTPRequestHandler):
         routes = self.server.routes  # type: ignore[attr-defined]
         answer = routes.get(self.path.split("?")[0], self.server.answer)  # type: ignore[attr-defined]
         status, body, headers = (*answer, {})[:3]
+        time.sleep(self.server.delay)  # type: ignore[attr-defined]
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         for name, value in headers.items():
@@ -779,6 +780,7 @@ def fake_beacon() -> Iterator[http.server.HTTPServer]:
     server.seen = []  # type: ignore[attr-defined]
     server.answer = (204, None)  # type: ignore[attr-defined]
     server.routes = {}  # type: ignore[attr-defined]
+    server.delay = 0.0  # type: ignore[attr-defined]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield server
@@ -829,6 +831,21 @@ def test_a_forged_answer_prints_nothing(
     )
     done = _run_hook(fake_beacon, tmp_path, "SessionStart", {"session_id": "s"})
     assert (done.returncode, done.stdout) == (0, "")
+
+
+def test_a_task_sessions_start_waits_longer_for_its_brief(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    # Beacon hands a brief out when it answers: giving up early loses it.
+    fake_beacon.answer = (200, CONTEXT_ANSWER)  # type: ignore[attr-defined]
+    fake_beacon.delay = 1.0  # type: ignore[attr-defined]
+    env = {"BEACON_TIMEOUT": "0.2", "BEACON_TASK_SESSION": "s-task"}
+
+    task = _run_hook(fake_beacon, tmp_path, "SessionStart", {"session_id": "s-task"}, **env)
+    other = _run_hook(fake_beacon, tmp_path, "SessionStart", {"session_id": "s-other"}, **env)
+
+    assert task.stdout.splitlines() == [json.dumps(CONTEXT_ANSWER["hook_output"])]
+    assert (other.returncode, other.stdout) == (0, "")
 
 
 def test_no_capabilities_means_no_header_and_nothing_printed(
