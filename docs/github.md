@@ -41,7 +41,10 @@ pull request is read, linked, opened or reviewed.
 
 1. Create a GitHub App on the account that owns the repositories (Settings → Developer settings →
    GitHub Apps). No webhook (untick "Active"): Beacon runs on your network and polls instead.
-   Repository permissions: **Pull requests: read and write**, **Contents: read**, Metadata: read.
+   Repository permissions: **Pull requests: read and write**, **Contents: read and write**, Metadata:
+   read. Merging needs write access to contents; with read only, reviews work and **Merge** fails with
+   HTTP 403. If you change permissions later, also accept them on the installation's page, then
+   `docker compose up -d --force-recreate app worker` so Beacon asks for a new token.
 2. Install it on the repositories whose pull requests you want in Beacon, or on all of them. The
    installation id is the number at the end of the installation's settings page.
 3. Generate a private key and save it as `github-app.pem` in `./secrets` next to `compose.yaml` (or
