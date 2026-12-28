@@ -45,6 +45,11 @@ class Required:
     complete: bool
 
 
+# The key in ``denied`` for the Actions runs. Not a ``CiSource``: without them
+# the report is still complete, only less precise.
+_WORKFLOW_RUNS: Final = "workflow_runs"
+
+
 async def _try[T](call: Awaitable[T]) -> T | GitHubError:
     try:
         return await call
@@ -64,9 +69,9 @@ def _raise_fatal(*answers: object, unanswered: bool) -> None:
 
 
 async def _ask[T](
-    source: CiSource,
+    source: str,
     ask: Callable[[], Awaitable[list[T]]],
-    denied: set[CiSource],
+    denied: set[str],
     strict: bool,
 ) -> list[T] | None:
     """What ``ask`` reads; None when it failed. A source the App may not read
@@ -104,7 +109,7 @@ async def read(
     head_sha: str,
     required: Required,
     *,
-    denied: set[CiSource] | None = None,
+    denied: set[str] | None = None,
     strict: bool = False,
 ) -> CiReport:
     """The checks of ``head_sha``, the head of pull request ``number``.
@@ -123,10 +128,10 @@ async def read(
     workflows: list[WorkflowRun] = []
     # Asked for only when there is something to tell apart.
     if runs is not None and _repeats(runs):
-        answer = await _try(client.workflow_runs(repo, head_sha))
-        _raise_fatal(answer, unanswered=strict)
-        if not isinstance(answer, GitHubError):
-            workflows = answer
+        workflows = (
+            await _ask(_WORKFLOW_RUNS, lambda: client.workflow_runs(repo, head_sha), denied, strict)
+            or []
+        )
     page = client.pull_checks_url(repo, number)
     met: set[RequiredCheck] = set()
 

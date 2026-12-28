@@ -40,7 +40,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, BinaryIO, Final, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx2
 import jwt
@@ -478,7 +478,7 @@ class GitHubClient:
         # of each buying their own.
         self._token_lock = asyncio.Lock()
         # Page of a polled list -> (its ETag, what it held), see _read_page.
-        self._pages: dict[tuple[str, int], tuple[str, list[Any]]] = {}
+        self._pages: dict[tuple[str, str, int], tuple[str, list[Any]]] = {}
 
     @property
     def configured(self) -> bool:
@@ -921,15 +921,18 @@ class GitHubClient:
     async def _read_page[T](
         self, path: str, params: dict[str, str], page: int, parse: Callable[[object], list[T]]
     ) -> list[T]:
-        etag, held = self._pages.get((path, page), (None, []))
+        # The parameters are part of what was asked: without them one commit's
+        # Actions runs would replace another's ETag.
+        key = path, urlencode(params), page
+        etag, held = self._pages.get(key, (None, []))
         query = {**params, "per_page": str(LIST_PER_PAGE), "page": str(page)}
         answer = await self._authorised("GET", path, params=query, etag=etag)
         if answer.not_modified:
             return held
         items = parse(answer.body)
         if answer.etag is not None:
-            self._pages.pop((path, page), None)
-            self._pages[path, page] = (answer.etag, items)
+            self._pages.pop(key, None)
+            self._pages[key] = (answer.etag, items)
             if len(self._pages) > MAX_CACHED_PAGES:
                 del self._pages[next(iter(self._pages))]
         return items

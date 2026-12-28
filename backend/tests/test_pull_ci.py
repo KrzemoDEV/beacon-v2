@@ -14,7 +14,7 @@ from beacon.config import Settings
 from beacon.domain.checks import Check, CheckState, CiReport, CiSource, CiState
 from beacon.github import sync
 from beacon.github.client import GitHubClient
-from beacon.models import Pull
+from beacon.models import GitHubRepo, Pull
 from tests.board_helpers import fetch, run_db
 from tests.fakes.github_server import FakeGitHub, make_key_pair
 from tests.review_helpers import (
@@ -379,3 +379,39 @@ def test_a_repeated_check_name_is_told_apart_by_its_workflow(
 
     assert body["ci"]["state"] == expected
     assert body["ci"]["blocking"] is (expected == "failed")
+
+
+def test_an_open_pull_out_of_reach_shows_no_ci_state(
+    client: TestClient,
+    fake_and_settings: tuple[FakeGitHub, Settings],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake, settings = fake_and_settings
+    fake.repo(SLUG).check_runs[HEAD] = [run("tests", None, status="in_progress")]
+    use_fake(monkeypatch, fake)
+    work(settings, sync.SYNC_JOB)
+    assert listed(client) is not None
+
+    async def removed(db: AsyncSession) -> None:
+        await db.execute(update(GitHubRepo).values(installed=False))
+
+    run_db(settings, removed)
+
+    assert listed(client) is None
+
+
+def test_sync_asks_once_for_actions_runs_it_may_not_read(
+    fake_and_settings: tuple[FakeGitHub, Settings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, settings = fake_and_settings
+    fake.add_pull(SLUG, head="other", head_sha="b" * 40)
+    for sha in (HEAD, "b" * 40):
+        fake.repo(SLUG).check_runs[sha] = [
+            run("title", "success", run_id=n) | {"check_suite": {"id": n}} for n in (1, 2)
+        ]
+    fake.denied = {"actions"}
+    use_fake(monkeypatch, fake)
+
+    work(settings, sync.SYNC_JOB)
+
+    assert (asked(fake, "/check-runs"), asked(fake, "/actions/runs")) == (2, 1)

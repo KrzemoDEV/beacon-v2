@@ -61,7 +61,6 @@ from beacon.board import branches, leases
 from beacon.board import tasks as board_tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.domain.checks import CiSource
 from beacon.domain.reviews import Diff, PrState
 from beacon.domain.tasks import TERMINAL_TASK_STATUSES, TaskStatus
 from beacon.github import ci, pulls
@@ -130,7 +129,7 @@ class _CiRun:
     """What one sync run learned about reading checks."""
 
     # Sources the App may not read.
-    denied: set[CiSource] = field(default_factory=set)
+    denied: set[str] = field(default_factory=set)
     # Requests in a row without an answer.
     unanswered: int = 0
 

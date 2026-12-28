@@ -161,8 +161,9 @@ is `queued`. The state of the whole commit is, in this order: `failed` (any chec
   conditional (`ETag`), so unchanged checks cost none of the hourly limit. A refused request does
   count, so after a 403 a sync run stops asking for that source. A timeout or a server error ends the
   reading of that repository's checks for the run, and two in a row the reading of all checks; pull
-  requests are synced all the same. A merged or closed pull request last seen with checks running
-  shows no CI state in the list.
+  requests are synced all the same. The list shows no CI state for what the sync no longer reads: an
+  open pull request in a repository out of the App's reach, and a merged or closed one last seen
+  with checks running.
 - **A workflow triggered again** on the same commit (an edited title, a label, a reopen) leaves the old
   run listed. With "Actions: read" Beacon knows each run's workflow and event
   (`GET .../actions/runs?head_sha=`), and the newest suite of the same workflow and event replaces the
