@@ -2036,6 +2036,52 @@
         "title": "BriefStatus",
         "type": "string"
       },
+      "CheckOut": {
+        "description": "One check of the head commit. The name is other people's text.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CheckState"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "required",
+          "url"
+        ],
+        "title": "CheckOut",
+        "type": "object"
+      },
+      "CheckState": {
+        "enum": [
+          "queued",
+          "running",
+          "passed",
+          "failed",
+          "skipped"
+        ],
+        "title": "CheckState",
+        "type": "string"
+      },
       "ChoiceBlock": {
         "properties": {
           "answer": {
@@ -2370,6 +2416,61 @@
         ],
         "title": "ChunkSummary",
         "type": "object"
+      },
+      "CiOut": {
+        "description": "The checks of the head commit the page shows, read live from GitHub.",
+        "properties": {
+          "blocking": {
+            "title": "Blocking",
+            "type": "boolean"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/CheckOut"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CiState"
+          },
+          "unread": {
+            "items": {
+              "$ref": "#/components/schemas/CiSource"
+            },
+            "title": "Unread",
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "blocking",
+          "checks",
+          "unread"
+        ],
+        "title": "CiOut",
+        "type": "object"
+      },
+      "CiSource": {
+        "description": "What is read from GitHub, each with a permission of its own.",
+        "enum": [
+          "check_runs",
+          "commit_statuses",
+          "required_checks"
+        ],
+        "title": "CiSource",
+        "type": "string"
+      },
+      "CiState": {
+        "enum": [
+          "passed",
+          "failed",
+          "pending",
+          "none",
+          "unknown"
+        ],
+        "title": "CiState",
+        "type": "string"
       },
       "CloseResult": {
         "properties": {
@@ -7821,6 +7922,48 @@
         "title": "ProvenanceOut",
         "type": "object"
       },
+      "PullCiOut": {
+        "description": "The checks of the head commit, as Beacon last read them.",
+        "properties": {
+          "blocking": {
+            "title": "Blocking",
+            "type": "boolean"
+          },
+          "check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CiState"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "state",
+          "blocking",
+          "check",
+          "url"
+        ],
+        "title": "PullCiOut",
+        "type": "object"
+      },
       "PullCounts": {
         "properties": {
           "closed": {
@@ -8083,6 +8226,16 @@
           "base_branch": {
             "title": "Base Branch",
             "type": "string"
+          },
+          "ci": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PullCiOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "format": "date-time",
@@ -8742,6 +8895,9 @@
               }
             ]
           },
+          "ci": {
+            "$ref": "#/components/schemas/CiOut"
+          },
           "comments": {
             "items": {
               "$ref": "#/components/schemas/CommentOut"
@@ -8817,6 +8973,7 @@
           "pr",
           "files",
           "files_cut",
+          "ci",
           "merge",
           "consult_session_id"
         ],

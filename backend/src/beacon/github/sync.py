@@ -70,7 +70,6 @@ from beacon.github.client import (
     GitHubClient,
     GitHubError,
     GitHubUnanswered,
-    GitHubUnavailable,
     PullRequest,
     Repository,
     ends_run,

@@ -465,6 +465,53 @@ class FakeGitHub:
         files = repo.files.get(request.path_params["number"], [])
         return JSONResponse([_file_json(f) for f in _page(files, request)])
 
+    async def _permitted(
+        self, request: Request, what: str
+    ) -> tuple[Response | None, FakeRepo | None]:
+        answer, repo = await self._guard(request)
+        if repo is not None and what in self.denied:
+            message = "Resource not accessible by integration"
+            return JSONResponse({"message": message}, status_code=403), None
+        return answer, repo
+
+    async def _check_runs(self, request: Request) -> Response:
+        answer, repo = await self._permitted(request, "check-runs")
+        if repo is None:
+            return answer or Response(status_code=500)
+        runs = repo.check_runs.get(request.path_params["sha"], [])
+        return self._tagged(request, {"total_count": len(runs), "check_runs": _page(runs, request)})
+
+    async def _statuses(self, request: Request) -> Response:
+        answer, repo = await self._permitted(request, "status")
+        if repo is None:
+            return answer or Response(status_code=500)
+        statuses = repo.statuses.get(request.path_params["sha"], [])
+        return self._tagged(request, {"statuses": _page(statuses, request)})
+
+    async def _rules(self, request: Request) -> Response:
+        answer, repo = await self._permitted(request, "rules")
+        if repo is None:
+            return answer or Response(status_code=500)
+        contexts = repo.ruleset_checks.get(request.path_params["branch"], [])
+        checks = [{"context": c} for c in contexts]
+        rules = [{"type": "deletion"}]
+        if checks:
+            parameters = {"required_status_checks": checks}
+            rules.append({"type": "required_status_checks", "parameters": parameters})
+        return self._tagged(request, _page(rules, request))
+
+    async def _protection(self, request: Request) -> Response:
+        answer, repo = await self._permitted(request, "branches")
+        if repo is None:
+            return answer or Response(status_code=500)
+        contexts = repo.protected_checks.get(request.path_params["branch"], [])
+        required = {
+            "enforcement_level": "non_admins" if contexts else "off",
+            "contexts": contexts,
+            "checks": [{"context": c, "app_id": None} for c in contexts],
+        }
+        return self._tagged(request, {"protection": {"required_status_checks": required}})
+
     async def _commits(self, request: Request) -> Response:
         answer, repo = await self._guard(request)
         if repo is None:

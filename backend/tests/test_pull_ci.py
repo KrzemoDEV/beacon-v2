@@ -1,0 +1,227 @@
+"""The CI state of a pull request: what is read, what it says and what it forbids."""
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from beacon.config import Settings
+from beacon.domain.checks import Check, CheckState, CiReport, CiSource, CiState
+from beacon.github import sync
+from beacon.github.client import GitHubClient
+from beacon.models import Pull
+from tests.board_helpers import run_db
+from tests.fakes.github_server import FakeGitHub, make_key_pair
+from tests.review_helpers import (
+    HEAD,
+    PULL,
+    REVIEW_URL,
+    SLUG,
+    add_task,
+    github_on,
+    open_pull,
+    panel,
+    work,
+)
+
+
+def run(name: str, conclusion: str | None, *, status: str = "completed") -> dict[str, Any]:
+    url = f"https://github.com/{SLUG}/actions/runs/1/job/{name}"
+    return {"name": name, "status": status, "conclusion": conclusion, "html_url": url}
+
+
+@pytest.fixture
+def fake_and_settings(settings: Settings, tmp_path: Path) -> tuple[FakeGitHub, Settings]:
+    keys = make_key_pair()
+    on = github_on(settings, keys, tmp_path)
+    fake = FakeGitHub(public_key=keys[1])
+    open_pull(fake)
+    add_task(on)
+    return fake, on
+
+
+@pytest.fixture
+def fake(fake_and_settings: tuple[FakeGitHub, Settings]) -> FakeGitHub:
+    return fake_and_settings[0]
+
+
+@pytest.fixture
+def client(fake_and_settings: tuple[FakeGitHub, Settings]) -> Iterator[TestClient]:
+    with panel(fake_and_settings[1], fake_and_settings[0]) as client:
+        yield client
+
+
+def page(client: TestClient) -> dict[str, Any]:
+    response = client.get(REVIEW_URL)
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def listed(client: TestClient) -> dict[str, Any] | None:
+    ci: dict[str, Any] | None = client.get("/api/pulls").json()["pulls"][0]["ci"]
+    return ci
+
+
+def test_failed_required_check_is_shown_and_blocks_the_merge(
+    client: TestClient, fake: FakeGitHub
+) -> None:
+    repo = fake.repo(SLUG)
+    repo.check_runs[HEAD] = [run("lint", "success"), run("tests", "failure")]
+    repo.ruleset_checks["main"] = ["tests"]
+
+    body = page(client)
+
+    assert body["ci"]["state"] == "failed"
+    assert body["ci"]["blocking"] is True
+    first = body["ci"]["checks"][0]
+    assert (first["name"], first["state"], first["required"]) == ("tests", "failed", True)
+    assert first["url"].endswith("/job/tests")
+    assert body["merge"] == {"available": False, "reason": "required checks failed: 'tests'"}
+    assert listed(client) == {
+        "state": "failed",
+        "blocking": True,
+        "check": "tests",
+        "url": first["url"],
+    }
+    merge = client.post(
+        f"/api/pulls/{PULL}/review/merge", json={"head_sha": HEAD, "base_branch": "main"}
+    )
+    assert merge.status_code == 409
+    assert "tests" in merge.json()["detail"]
+
+
+@pytest.mark.parametrize("where", ["ruleset_checks", "protected_checks"])
+def test_required_check_nobody_reported_has_not_finished(
+    client: TestClient, fake: FakeGitHub, where: str
+) -> None:
+    getattr(fake.repo(SLUG), where)["main"] = ["build"]
+
+    body = page(client)
+
+    assert body["ci"]["state"] == "pending"
+    assert body["merge"]["reason"] == "required checks not finished: 'build'"
+
+
+def test_passed_required_checks_leave_the_merge_to_the_approval(
+    client: TestClient, fake: FakeGitHub
+) -> None:
+    repo = fake.repo(SLUG)
+    repo.check_runs[HEAD] = [run("tests", "success"), run("docs", "failure")]
+    repo.statuses[HEAD] = [
+        {"context": "deploy", "state": "success", "target_url": "https://x.test/"}
+    ]
+    repo.ruleset_checks["main"] = ["tests", "deploy"]
+    client.get(REVIEW_URL)
+    submitted = client.post(
+        f"/api/pulls/{PULL}/review/submit",
+        json={"head_sha": HEAD, "base_branch": "main", "event": "APPROVE"},
+    )
+    assert submitted.status_code == 200, submitted.text
+
+    body = page(client)
+
+    assert body["merge"] == {"available": True, "reason": None}
+    # An optional failure is still shown, and a link elsewhere is not passed on.
+    assert (body["ci"]["state"], body["ci"]["blocking"]) == ("failed", False)
+    deploy = next(c for c in body["ci"]["checks"] if c["name"] == "deploy")
+    assert deploy["url"] == f"https://github.com/{SLUG}/pull/1/checks"
+
+
+@pytest.mark.parametrize("denied", [{"check-runs"}, {"status"}, {"check-runs", "status"}])
+def test_without_permission_the_state_is_unknown(
+    client: TestClient, fake: FakeGitHub, denied: set[str]
+) -> None:
+    fake.denied = denied
+    fake.repo(SLUG).ruleset_checks["main"] = ["build"]
+
+    body = page(client)
+
+    assert body["ci"]["state"] == "unknown"
+    assert body["ci"]["blocking"] is False
+    summary = listed(client)
+    assert summary is not None and summary["state"] == "unknown"
+
+
+def test_unreadable_rules_leave_required_unknown(client: TestClient, fake: FakeGitHub) -> None:
+    fake.denied = {"rules"}
+    fake.repo(SLUG).check_runs[HEAD] = [run("tests", "failure")]
+
+    body = page(client)
+
+    assert body["ci"]["unread"] == ["required_checks"]
+    assert body["ci"]["checks"][0]["required"] is None
+    assert body["ci"]["blocking"] is False
+
+
+def test_merge_refused_by_github_shows_its_message(client: TestClient, fake: FakeGitHub) -> None:
+    client.get(REVIEW_URL)
+    client.post(
+        f"/api/pulls/{PULL}/review/submit",
+        json={"head_sha": HEAD, "base_branch": "main", "event": "APPROVE"},
+    )
+    # The reads of the merge go through; only the merge itself is refused.
+    refused = {"message": 'Required status check "tests"\n is failing.'}
+    fake.merge_refusal = (405, refused)
+
+    response = client.post(
+        f"/api/pulls/{PULL}/review/merge", json={"head_sha": HEAD, "base_branch": "main"}
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        'GitHub refused the request (HTTP 405): Required status check "tests" is failing.'
+    )
+
+
+def test_list_drops_the_state_of_another_commit(
+    client: TestClient, fake_and_settings: tuple[FakeGitHub, Settings]
+) -> None:
+    fake, settings = fake_and_settings
+    fake.repo(SLUG).check_runs[HEAD] = [run("tests", "success")]
+    page(client)
+    assert listed(client) is not None
+
+    async def push(db: AsyncSession) -> None:
+        await db.execute(update(Pull).values(head_sha="b" * 40))
+
+    run_db(settings, push)
+
+    assert listed(client) is None
+
+
+@pytest.mark.parametrize(
+    ("states", "expected"),
+    [
+        ([], CiState.NONE),
+        ([CheckState.PASSED, CheckState.SKIPPED], CiState.PASSED),
+        ([CheckState.PASSED, CheckState.QUEUED], CiState.PENDING),
+        ([CheckState.RUNNING, CheckState.FAILED], CiState.FAILED),
+    ],
+)
+def test_state_of_a_report(states: list[CheckState], expected: CiState) -> None:
+    checks = tuple(Check(f"c{i}", state, False, "u") for i, state in enumerate(states))
+
+    assert CiReport(checks).state is expected
+    assert CiReport(checks, frozenset({CiSource.CHECK_RUNS})).state is not CiState.PASSED
+
+
+def test_sync_stores_the_state_for_the_list(
+    client: TestClient,
+    fake_and_settings: tuple[FakeGitHub, Settings],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake, settings = fake_and_settings
+    fake.repo(SLUG).check_runs[HEAD] = [run("tests", None, status="in_progress")]
+
+    monkeypatch.setattr(sync, "shared", lambda s: GitHubClient(s, transport=fake.transport()))
+
+    work(settings, sync.SYNC_JOB)
+
+    summary = listed(client)
+    assert summary is not None
+    assert (summary["state"], summary["check"]) == ("pending", "tests")

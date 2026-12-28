@@ -24,8 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.auth.principals import Principal
 from beacon.board import leases, tasks
 from beacon.config import Settings
-from beacon.domain.diffs import commentable_lines
 from beacon.domain.checks import CiReport
+from beacon.domain.diffs import commentable_lines
 from beacon.domain.reviews import UNKNOWN_REPO, CommentSide, CommentState, Diff
 from beacon.errors import BadGateway, Conflict, Forbidden, NotFound
 from beacon.github import ci, pulls
