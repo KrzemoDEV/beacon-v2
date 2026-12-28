@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { AriaAttributes, MouseEvent, ReactNode } from "react";
 
 /**
  * An on/off setting that takes effect at once (a machine may start sessions, an
@@ -17,12 +17,16 @@ export function Switch({
   ...aria
 }: {
   checked: boolean;
-  onChange: (checked: boolean) => void;
+  /** `event` is for a switch that asks first: an overlay anchors to the element that was clicked. */
+  onChange: (checked: boolean, event: MouseEvent<HTMLButtonElement>) => void;
   /** The label: what the setting is ("Can start sessions"). Without it pass `aria-label`. */
   children?: ReactNode;
   size?: "md" | "lg";
   disabled?: boolean;
   "aria-label"?: string;
+  "aria-haspopup"?: AriaAttributes["aria-haspopup"];
+  "aria-expanded"?: boolean;
+  "aria-controls"?: string;
 }) {
   return (
     <button
@@ -33,7 +37,7 @@ export function Switch({
       disabled={disabled}
       className="ui-switch"
       data-size={size}
-      onClick={() => onChange(!checked)}
+      onClick={(event) => onChange(!checked, event)}
     >
       <span className="ui-switch-track" aria-hidden="true">
         <span className="ui-switch-knob" />
