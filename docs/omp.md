@@ -175,7 +175,7 @@ would take for a file.
 | Answer to | How it reaches the model | omp waits |
 |---|---|---|
 | `SessionStart` (digest, notes, a task brief, a reply) | as part of the session's first prompt, before the model is asked; an answer that comes after that prompt is added to the model's next request, starting no turn | never by itself (see the first prompt below) |
-| `UserPromptSubmit` (a withdrawn task, a reply) | as part of that prompt, before the model is asked | up to 1.5 s; up to 10 s for the first prompt of a session started for a task |
+| `UserPromptSubmit` (a withdrawn task, a reply) | as part of that prompt, before the model is asked | up to 1.5 s; up to 15 s for the first prompt of a session started for a task |
 | `Stop` (a task brief, a reply, or the ledger reminder) | omp runs one more turn with it (its stop-hook continuation). That turn's own `Stop` carries `stop_hook_active`, and Beacon never continues such a `Stop` again | up to 1.5 s |
 
 - **The first prompt of a session** (after omp starts, and after `/new`, a switch, fork or branch)
@@ -184,9 +184,11 @@ would take for a file.
   in the same queue, so waiting for its answer waits for the start's answer too: 0.16 to 0.27 s in
   our tests against a Beacon on the same machine, including an `omp -p` prompt and an rpc prompt sent
   right after start, whose model saw the start's answer.
-- **A session Beacon started for a task** waits up to 10 s with its first prompt, as long as its two
+- **A session Beacon started for a task** waits up to 15 s with its first prompt, as long as its two
   hooks may run: its task brief comes in the `SessionStart` answer, and nobody types a second prompt
-  that a late answer could ride on. The wait ends as soon as Beacon has answered.
+  that a late answer could ride on. The reporter gives that one request 8 s instead of
+  `BEACON_TIMEOUT`, and the extension lets its hook run 10 s. The wait ends as soon as Beacon has
+  answered.
 - **The identity note**: `Beacon session id of this omp session: <id>. The Beacon MCP tools
   (task_report, ledger_*, ...) take it as their `session_id` argument (`--session-id <id>` when you call one as a command).` It is written by the
   extension, not by Beacon, once per session id, and only when Beacon's MCP tools (`mcp__beacon_*`)

@@ -1301,7 +1301,8 @@ describe("Beacon's answers", () => {
 		const { dispatcher } = register(pi, options(hook.path, { switches: taskSession, answerWaitMs: 50 }));
 		fire("session_start", {}, ctx);
 		const prompt = fire("before_agent_start", { reason: "prompt", prompt: "first" }, ctx);
-		advance(1000);
+		// Past the ordinary deadline and the ordinary time a hook may run (5 s).
+		advance(7000);
 		writeFileSync(first, "");
 		expect(await prompt).toEqual({ message: { customType: "beacon", content: "the brief", display: true } });
 		const second = fire("before_agent_start", { reason: "prompt", prompt: "second" }, ctx);
