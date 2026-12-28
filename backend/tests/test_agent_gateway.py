@@ -117,6 +117,7 @@ def test_other_refusals_are_not_remembered(server: LiveServer, settings: Setting
     assert _agent(server, revoked_id)["refused_at"] is None
     assert _agent(server, idle_id)["refused_at"] is None
 
+
 def test_the_master_switch_refuses_every_agent(settings: Settings) -> None:
     with live_server(settings) as server:  # agent_enabled is False by default
         with server.client() as client:

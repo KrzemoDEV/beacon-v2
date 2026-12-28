@@ -1008,6 +1008,18 @@
             ],
             "title": "Platform"
           },
+          "refused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refused At"
+          },
           "state": {
             "enum": [
               "not_installed",
