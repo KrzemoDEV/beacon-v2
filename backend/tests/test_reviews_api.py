@@ -953,9 +953,12 @@ def test_a_merge_counts_when_github_does_not_answer_afterwards(
             (502, {}, {}),
         ]
     )
+    # The checks are read in between; the script is for the pull request's own.
+    fake.scripted_path = "/pulls/"
 
     assert client.post(f"{URL}/merge", json=SHOWN).status_code == 204
 
+    assert not fake.scripted
     assert (get_task(gh).status, get_pull(gh).state) == ("done", "merged")
 
 

@@ -139,7 +139,7 @@ function Review({
     <>
       <ReviewHeader page={page} task={task} phone={phone} />
       <ReviewBand page={page} start={start} form={form} params={params} phone={phone} />
-      <ChecksFold ci={page.ci} />
+      {page.ci && <ChecksFold ci={page.ci} />}
       <PurposeCard page={page} task={task} phone={phone} />
       <div className="rc-tabs">
         <UnderlineTabs label="Review sections" items={items} current={tab} phone={phone} />

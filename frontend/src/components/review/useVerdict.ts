@@ -63,7 +63,7 @@ export function useMerge(pullId: string, page: ReviewPage): MergeForm {
   });
   return {
     available: page.merge.available,
-    blocked: !page.merge.available && page.ci.blocking && page.pr.state === "open" ? sentence(page.merge.reason ?? "") : null,
+    blocked: !page.merge.available && page.ci?.blocking && page.pr.state === "open" ? sentence(page.merge.reason ?? "") : null,
     merge: () => send.mutate(shown),
     pending: send.isPending,
     error: send.error && !saidByMove(send.error, send.variables, shown) ? send.error.message : null,

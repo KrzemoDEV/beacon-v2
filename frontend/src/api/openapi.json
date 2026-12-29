@@ -8896,7 +8896,14 @@
             ]
           },
           "ci": {
-            "$ref": "#/components/schemas/CiOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CiOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "comments": {
             "items": {

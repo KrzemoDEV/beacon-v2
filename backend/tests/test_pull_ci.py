@@ -531,3 +531,38 @@ def test_a_new_run_that_ended_without_a_job_replaces_nothing(
     repo.ruleset_checks["main"] = ["tests"]
 
     assert page(client)["ci"]["state"] == "passed"
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+def test_a_rerun_of_the_older_run_is_the_one_that_counts(
+    client: TestClient, fake: FakeGitHub, cancelled: bool
+) -> None:
+    repo = fake.repo(SLUG)
+    # Run 11 was run again: the same suite, a check run newer than suite 12's.
+    repo.check_runs[HEAD] = [
+        in_suite(12, run("tests", "cancelled" if cancelled else "failure", run_id=2)),
+        in_suite(11, run("tests", "success", run_id=3)),
+    ]
+    repo.workflow_runs[HEAD] = [workflow_run(11), workflow_run(12)]
+    repo.ruleset_checks["main"] = ["tests"]
+
+    body = page(client)
+
+    assert (body["ci"]["state"], body["ci"]["blocking"]) == ("passed", False)
+
+
+def test_viewing_a_merged_pull_request_keeps_the_ci_state_it_had(
+    client: TestClient, fake: FakeGitHub
+) -> None:
+    repo = fake.repo(SLUG)
+    repo.check_runs[HEAD] = [run("tests", "success")]
+    page(client)
+    # What GitHub lists after the merge would be judged differently.
+    repo.check_runs[HEAD] = [run("tests", "failure")]
+    repo.pulls[0].merged = True
+
+    body = page(client)
+
+    assert body["ci"] is None
+    after = client.get("/api/pulls").json()["pulls"][0]
+    assert (after["state"], after["ci"]["state"]) == ("merged", "passed")

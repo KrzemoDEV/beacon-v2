@@ -68,7 +68,11 @@ class MergeIn(BaseModel):
 
 
 def refusal(
-    pull: Pull, task: Task | None, approval: CodeReview | None, open_high: int, checks: CiReport
+    pull: Pull,
+    task: Task | None,
+    approval: CodeReview | None,
+    open_high: int,
+    checks: CiReport | None,
 ) -> str | None:
     """Why the pull request cannot be merged from Beacon now; None when it can.
     ``approval`` is its newest submitted review, ``open_high`` how many high
@@ -80,7 +84,7 @@ def refusal(
     if pull.draft:
         return PULL_DRAFT
     # Before the approval: a red check is worth knowing before reviewing.
-    if checks.refusal is not None:
+    if checks is not None and checks.refusal is not None:
         return checks.refusal
     if task is not None and task.status is not TaskStatus.REVIEW:
         return NOT_IN_REVIEW

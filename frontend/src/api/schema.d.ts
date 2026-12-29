@@ -5241,7 +5241,7 @@ export interface components {
         /** ReviewPageOut */
         ReviewPageOut: {
             brief: components["schemas"]["BriefOut"] | null;
-            ci: components["schemas"]["CiOut"];
+            ci: components["schemas"]["CiOut"] | null;
             /** Comments */
             comments: components["schemas"]["CommentOut"][];
             /** Consult Session Id */

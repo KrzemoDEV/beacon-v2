@@ -153,7 +153,8 @@ is `queued`. The state of the whole commit is, in this order: `failed` (any chec
 - The panel shows icons only: on the review page one folded line with a count per state, which opens
   into every check with its link; in the list one icon per pull request, a failed one linking to the
   check. A refused Merge stays visible, unavailable, with the reason.
-- The review page reads the checks live on every view (`ci` in `GET /api/pulls/{pull_id}/review`); a
+- The review page reads the checks of an open pull request live on every view (`ci` in
+  `GET /api/pulls/{pull_id}/review`; null and not shown once it is merged or closed); a
   merge reads them again. The list shows what `github_pr_sync` or the last page view stored (`ci` in
   `GET /api/pulls`; null: not read for the present head and base).
 - **Cost.** Per open pull request three requests a sync run (check runs, statuses, Actions runs), per base branch two
@@ -168,7 +169,7 @@ is `queued`. The state of the whole commit is, in this order: `failed` (any chec
 - **A workflow triggered again** on the same commit (an edited title, a label, a reopen) leaves the old
   run listed. With "Actions: read" (`GET .../actions/runs?head_sha=`) a later run of the same
   workflow, event, branch and pull request replaces the earlier one whole: a job it has not reported
-  yet counts as not run. Where the pull request cannot be told (two open pull requests with one head
+  yet counts as not run. "Later" means executed later, so "Re-run" on an older run counts. Where the pull request cannot be told (two open pull requests with one head
   commit, or a fork's) nothing is replaced, so another pull request's run never hides a failure. A
   cancelled run with a newer one of the same name is left out with or without the permission (a
   concurrency group also cancels across events). Jobs of the same name in different workflows are

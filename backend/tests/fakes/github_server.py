@@ -189,6 +189,8 @@ class FakeGitHub:
     # Raw answers for the next repository requests, in order: (status, JSON
     # body, headers). Token exchanges go through, so a test need not count them.
     scripted: deque[tuple[int, Any, dict[str, str]]] = field(default_factory=deque)
+    # Only requests whose path holds this take a scripted answer.
+    scripted_path: str = ""
     # How long the download host waits before it answers.
     download_delay_seconds: float = 0.0
 
@@ -321,7 +323,8 @@ class FakeGitHub:
         )
         if self.down:
             return JSONResponse({"message": "Service Unavailable"}, status_code=503)
-        if self.scripted and not request.url.path.startswith("/app/"):
+        path = request.url.path
+        if self.scripted and not path.startswith("/app/") and self.scripted_path in path:
             status, body, headers = self.scripted.popleft()
             return JSONResponse(body, status_code=status, headers=headers)
         return None

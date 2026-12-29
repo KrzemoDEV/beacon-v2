@@ -26,7 +26,7 @@ from beacon.board import leases, tasks
 from beacon.config import Settings
 from beacon.domain.checks import CiReport
 from beacon.domain.diffs import commentable_lines
-from beacon.domain.reviews import UNKNOWN_REPO, CommentSide, CommentState, Diff
+from beacon.domain.reviews import UNKNOWN_REPO, CommentSide, CommentState, Diff, PrState
 from beacon.errors import BadGateway, Conflict, Forbidden, NotFound
 from beacon.github import ci, pulls
 from beacon.github.client import GitHubClient, GitHubError, PrFile, PullRequest
@@ -130,7 +130,7 @@ class ReviewPage:
     task: Task | None
     files: list[PrFile]
     # The checks of the head commit, read live.
-    ci: CiReport
+    ci: CiReport | None
     comments: list[ReviewComment]
     reviews: list[CodeReview]
     # The session that last held the task: the one a question goes to.
@@ -259,12 +259,21 @@ async def read_with_files(client: GitHubClient, ref: PrRef) -> tuple[PullRequest
     return after, files
 
 
-async def read_checks(client: GitHubClient, ref: PrRef, found: PullRequest) -> CiReport:
+async def read_checks(client: GitHubClient, ref: PrRef, found: PullRequest) -> CiReport | None:
+    """The checks of the head commit; None for a merged or closed pull request.
+    GitHub no longer ties its workflow runs to it, so replaced runs would count
+    again, and what was last read while it was open is what stays."""
+    if found.state is not PrState.OPEN:
+        return None
     return await ci.report(client, ref.repo, ref.number, found.head_sha, found.base_ref)
 
 
-async def keep_checks(db: AsyncSession, ref: PrRef, found: PullRequest, checks: CiReport) -> None:
+async def keep_checks(
+    db: AsyncSession, ref: PrRef, found: PullRequest, checks: CiReport | None
+) -> None:
     """Keep what was just read for the list (the caller commits)."""
+    if checks is None:
+        return
     diff = Diff(found.head_sha, found.base_ref)
     if await pulls.store_ci(db, ref.pull_id, diff, checks):
         await pulls.announce(db, [ref.pull_id])

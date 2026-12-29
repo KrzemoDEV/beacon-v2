@@ -320,7 +320,8 @@ class ReviewPageOut(ActivityOut):
     files: list[FileOut]
     # True when the pull request may have more files than Beacon reads.
     files_cut: bool
-    ci: CiOut
+    # None: the pull request is merged or closed, so its checks are not read.
+    ci: CiOut | None
     # Merge is offered once the newest review approves the current head.
     merge: MergeOut
     # The session a question goes to (the last one that held the pull request's
@@ -387,7 +388,7 @@ async def get_review(
         pr=pull,
         files=[FileOut.build(f) for f in page.files],
         files_cut=len(page.files) >= MAX_PR_FILES,
-        ci=CiOut.build(page.ci),
+        ci=None if page.ci is None else CiOut.build(page.ci),
         merge=MergeOut(available=not_mergeable is None, reason=not_mergeable),
         consult_session_id=page.consult_session_id,
     )

@@ -12,6 +12,7 @@ none of GitHub's hourly limit.
 
 import asyncio
 import logging
+import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final
@@ -187,40 +188,47 @@ def _origin(run: WorkflowRun) -> _Origin | None:
 
 def _replaced(runs: list[CheckRun], workflows: list[WorkflowRun]) -> set[int]:
     """The check suites a later run of the same origin replaced, whole: a job
-    the later one has not reported yet counts as not run."""
-    reported = {run.suite_id for run in runs}
-    newest: dict[_Origin, int] = {}
-    for workflow in sorted(workflows, key=lambda w: w.run_id):
+    the later one has not reported yet counts as not run. Later is by what was
+    executed, not by when the run was created: "Re-run" on an old run keeps its
+    id and suite, and only its check runs are new."""
+    last: dict[int, int] = {}
+    for run in runs:
+        if run.suite_id is not None:
+            last[run.suite_id] = max(run.run_id, last.get(run.suite_id, run.run_id))
+    newest: dict[_Origin, tuple[float, int, int]] = {}
+    for workflow in workflows:
         origin = _origin(workflow)
         # One that ended without a job (cancelled while queued, refused at
-        # startup) replaces nothing.
-        if origin and (workflow.suite_id in reported or workflow.status != "completed"):
-            newest[origin] = workflow.suite_id
+        # startup) replaces nothing; one still going with none yet is the latest.
+        if origin is None or (workflow.suite_id not in last and workflow.status == "completed"):
+            continue
+        rank = last.get(workflow.suite_id, math.inf), workflow.run_id, workflow.suite_id
+        newest[origin] = max(rank, newest.get(origin, rank))
     return {
         w.suite_id
         for w in workflows
-        if (origin := _origin(w)) in newest and w.suite_id != newest[origin]
+        if (origin := _origin(w)) in newest and w.suite_id != newest[origin][2]
     }
 
 
 def _latest(runs: list[CheckRun], workflows: list[WorkflowRun]) -> list[CheckRun]:
     """``runs`` without the replaced ones. GitHub's ``filter=latest`` is per
     check suite, so a workflow triggered again on a commit still lists the old
-    run. Where its workflow runs are known (``workflows``), see ``_replaced``. A
-    cancelled run with a newer one of its name is always left out; a failed one
-    may be another workflow's job, so it stays."""
+    run. Where its workflow runs are known (``workflows``), see ``_replaced``. Of
+    what is left, a cancelled run with a newer one of its name is left out; a
+    failed one may be another workflow's job, so it stays."""
+    replaced = _replaced(runs, workflows)
+    kept = [run for run in runs if run.suite_id not in replaced]
     newest: dict[tuple[int | None, str], int] = {}
-    for run in runs:
+    for run in kept:
         key = run.app_id, run.name
         newest[key] = max(run.run_id, newest.get(key, run.run_id))
-    replaced = _replaced(runs, workflows)
+    # A concurrency group also cancels the run of another event (push, then
+    # pull_request).
     return [
         run
-        for run in runs
-        if run.suite_id not in replaced
-        # A concurrency group also cancels the run of another event (push, then
-        # pull_request).
-        and (run.conclusion != "cancelled" or run.run_id == newest[run.app_id, run.name])
+        for run in kept
+        if run.conclusion != "cancelled" or run.run_id == newest[run.app_id, run.name]
     ]
 
 
