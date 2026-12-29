@@ -275,6 +275,8 @@ The rules:
 - **From Beacon's database**, never from GitHub, so a call costs none of the rate limit. `checked_at` says
   when the pull request was last read. The CI state has its own `checked_at` and `age_seconds`, and is
   `unknown` when the checks of the present head and base were not read. Unknown is not passed.
+  `readable` is false for a pull request Beacon can no longer reach on GitHub; an open one like that is
+  never reported as mergeable.
 - **Other people's words are data.** Titles, findings, comments and check names come in one fenced `text`
   that says so. A title, path or error is cut at 300 characters, a finding's failure, a comment or a
   review's text at 2,000. Each section has a limit (findings 20,000 characters, comments 12,000), the

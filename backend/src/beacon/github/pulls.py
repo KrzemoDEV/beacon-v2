@@ -129,6 +129,7 @@ async def store_ci(db: AsyncSession, pull_id: str, diff: Diff, report: CiReport)
             }
             for check in report.not_passed[:MAX_KEPT_CHECKS]
         ],
+        "not_kept": max(0, len(report.not_passed) - MAX_KEPT_CHECKS),
         "unread": sorted(source.value for source in report.unread),
     }
     same = and_(

@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
@@ -17,8 +18,8 @@ from beacon.domain.reviews import Diff
 from beacon.github import pulls
 from beacon.main import create_app
 from beacon.models import ReviewComment
-from beacon.reviews import mcp_tools
-from tests.board_helpers import add_project, add_session, fetch, run_db
+from beacon.reviews import mcp_tools, service
+from tests.board_helpers import add_project, add_session, fetch, in_db, run_db
 from tests.conftest import PASSWORD, enroll_machine
 from tests.fakes.github_server import make_key_pair
 from tests.review_helpers import (
@@ -247,6 +248,51 @@ def test_findings_of_an_older_commit_are_marked_outdated(
     }
 
 
+def test_a_push_stored_while_it_reads_outdates_what_was_found_before(
+    client: TestClient, on: Settings, token: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_run(on, "r1")
+    add_finding(on, "f1", "r1")
+    activity = service.activity
+
+    async def after_a_push(db: AsyncSession, pull_id: str) -> service.ReviewActivity:
+        async def push(other: AsyncSession) -> None:
+            await other.execute(sql("UPDATE pull_requests SET head_sha = :sha"), {"sha": OLD})
+
+        await in_db(on, push)
+        return await activity(db, pull_id)
+
+    monkeypatch.setattr(service, "activity", after_a_push)
+
+    seen = read(client, token)
+
+    assert seen["head_sha"] == OLD
+    assert seen["findings_outdated"] is True
+    assert seen["runs"][0]["status"] == "superseded"
+
+
+@pytest.mark.parametrize("repo", [REPO, "unknown/#7"])
+def test_an_open_pull_request_out_of_reach_cannot_be_merged(
+    client: TestClient, on: Settings, token: str, repo: str
+) -> None:
+    add_review(on, "rev-1")
+    assert read(client, token)["merge_available"] is True
+    assert listed(client, token)[0]["readable"] is True
+
+    fetch(on, "UPDATE pull_requests SET repo = :repo RETURNING 1", repo=repo)
+    fetch(
+        on,
+        "INSERT INTO github_repos (repo, github_id, installed) VALUES (:repo, 7, false) "
+        "RETURNING 1",
+        repo=repo,
+    )
+
+    seen = read(client, token)
+    assert (seen["readable"], seen["merge_available"]) == (False, False)
+    assert "Merge is not available: Beacon " in seen["text"]
+    assert listed(client, token)[0]["readable"] is False
+
+
 # --- CI -------------------------------------------------------------------------------------
 
 
@@ -284,6 +330,26 @@ def test_ci_names_the_checks_that_did_not_pass_and_its_age(
     assert "check failed, required: tests https://github.com/x/2" in seen["text"]
     assert "check running, optional: docs https://github.com/x/3" in seen["text"]
     assert "build" not in seen["text"]
+
+
+@pytest.mark.parametrize(("name", "all_kept_fit"), [("job", True), ("j" * 290, False)])
+def test_checks_that_were_not_kept_are_counted_as_left_out(
+    client: TestClient, on: Settings, token: str, name: str, all_kept_fit: bool
+) -> None:
+    keep_ci(
+        on,
+        *(
+            Check(f"{n}-{name}", CheckState.FAILED, False, "https://github.com/x")
+            for n in range(45)
+        ),
+    )
+
+    text = read(client, token)["text"]
+
+    shown = text.count("check failed, optional: ")
+    assert (shown == pulls.MAX_KEPT_CHECKS) is all_kept_fit
+    assert text.count("[Beacon left out") == 1
+    assert f"[Beacon left out {45 - shown} more checks" in text
 
 
 def test_blocking_checks_stored_without_their_names_still_hold_the_merge_back(

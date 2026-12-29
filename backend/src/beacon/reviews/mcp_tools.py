@@ -74,6 +74,7 @@ TEXT_INTRO: Final = (
 
 # For checks stored before their refusal was kept with them; the next sync replaces those.
 CHECKS_BLOCK: Final = "a required check failed or has not finished"
+OUT_OF_REACH: Final = "Beacon can no longer read the pull request on GitHub"
 
 # A Beacon page of a pull request, on whatever address the panel is reached at:
 # only the id is read, nothing is fetched.
@@ -114,6 +115,8 @@ class OperatorReviewRead(BaseModel):
 
 class ListedPull(BaseModel):
     pull_id: str
+    # False: Beacon can no longer read it on GitHub, so what is here may be old.
+    readable: bool
     number: int
     # None: Beacon does not know which repository it is in.
     repository: str | None
@@ -167,6 +170,8 @@ class SubmittedRead(BaseModel):
 
 class PullReview(BaseModel):
     pull_id: str
+    # False: Beacon can no longer read it on GitHub, so what is here may be old.
+    readable: bool
     number: int
     repository: str | None
     url: str
@@ -233,9 +238,11 @@ async def pr_review(
     against the code. A `draft` comment was not submitted by the operator yet.
     Read-only: findings are dismissed, and reviews submitted, by the operator."""
     row = await _find(call, session_project(call), pull_request)
-    pull = row.pull
+    # Read again with its reviews: a push may have been stored since ``_find``, and
+    # everything below is judged against the head commit the answer names.
+    held = await service.activity(call.db, row.pull.pull_id)
+    pull = held.pull
     now = pull.diff
-    held = await service.activity(call.db, pull.pull_id)
     found = await runs.reviews_of(call.db, call.settings, pull, now)
     task = await call.db.get(Task, row.task_id) if row.task_id is not None else None
     stored = listing.current_ci(pull, readable=row.readable)
@@ -244,7 +251,7 @@ async def pr_review(
         task,
         merge.newest_submitted(held.reviews),
         await run_rows.open_high(call.db, pull.pull_id, now),
-        _checks_refusal(stored),
+        _github_refusal(row, stored),
     )
     still_open = [f for f in found.findings if f.state == FindingState.OPEN.value]
     text = "\n".join(
@@ -253,7 +260,12 @@ async def pr_review(
             f"Author: {_line(pull.author or 'unknown')}",
             f"Branches: {_line(pull.head_branch)} into {_line(pull.base_branch)}",
             *([] if not_mergeable is None else [f"Merge is not available: {_line(not_mergeable)}"]),
-            *_section("checks", CHECKS_BUDGET, _checks(stored)),
+            *_section(
+                "checks",
+                CHECKS_BUDGET,
+                _checks(stored),
+                left_out=0 if stored is None else stored.get("not_kept", 0),
+            ),
             *_section("run errors", RUNS_BUDGET, _run_errors(run for run, *_ in found.runs)),
             *_section("reviews", REVIEWS_BUDGET, _review_words(held.reviews)),
             *_section("findings", FINDINGS_BUDGET, _findings(found.findings)),
@@ -264,6 +276,7 @@ async def pr_review(
     tag = f"BEACON-{directives.new_directive_id()}-PULL"
     return PullReview(
         pull_id=pull.pull_id,
+        readable=row.readable,
         number=pull.number,
         repository=_repository(pull),
         url=pull.url,
@@ -340,6 +353,7 @@ def _listed(row: listing.ListedPull) -> ListedPull:
     pull, reviewed, review = row.pull, row.reviewed, row.review
     return ListedPull(
         pull_id=pull.pull_id,
+        readable=row.readable,
         number=pull.number,
         repository=_repository(pull),
         title=pull.title,
@@ -383,7 +397,11 @@ def _ci(pull: Pull, stored: dict[str, Any] | None) -> CiRead:
     )
 
 
-def _checks_refusal(stored: dict[str, Any] | None) -> str | None:
+def _github_refusal(row: listing.ListedPull, stored: dict[str, Any] | None) -> str | None:
+    """Why GitHub's side does not allow a merge: Beacon cannot reach the pull
+    request there, or its checks hold it back."""
+    if not row.readable:
+        return OUT_OF_REACH
     if stored is None or not stored["blocking"]:
         return None
     refusal: str | None = stored.get("refusal")
@@ -408,12 +426,13 @@ def _words(text: str) -> str:
     return "\n".join(f"    {line}" for line in cut(kept.strip(), MAX_WORDS).splitlines())
 
 
-def _section(name: str, budget: int, entries: Iterable[str]) -> Iterator[str]:
-    """The entries that fit in ``budget`` characters, in order, and how many did not."""
-    left_out = 0
+def _section(name: str, budget: int, entries: Iterable[str], *, left_out: int = 0) -> Iterator[str]:
+    """The entries that fit in ``budget`` characters, in order, and how many did
+    not, on top of the ``left_out`` ones that are not among ``entries``."""
     for entry in entries:
+        # Stays negative once one did not fit, so the order has no gaps.
         budget -= len(entry) + 1
-        if budget >= 0 and not left_out:
+        if budget >= 0:
             yield entry
         else:
             left_out += 1
