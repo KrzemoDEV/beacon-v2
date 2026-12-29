@@ -100,4 +100,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 3000), Handler).serve_forever()
+    # Plain HTTP on purpose: a test fixture, reachable only inside the smoke test's network.
+    ThreadingHTTPServer(("0.0.0.0", 3000), Handler).serve_forever()  # NOSONAR(S5332)
