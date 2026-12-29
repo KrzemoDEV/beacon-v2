@@ -2,11 +2,12 @@ name: omp extension
 
 # The omp extensions (reporter/beacon-omp.ts, and the guard of the machine agent's code reviews) are
 # TypeScript that runs under Bun inside omp, and their tests share nothing with the backend, so a
-# pull request runs them only when it touches one of them (or this file); main always runs them.
+# pull request runs them only when it touches one of them (or this file); develop always runs them.
 on:
   push:
-    branches: [main]
+    branches: [develop]
   pull_request:
+    branches-ignore: [main]
     paths:
       - "reporter/beacon-omp*"
       - "agent/src/beacon_agent/review_guard.ts"
@@ -16,7 +17,7 @@ on:
 permissions:
   contents: read
 
-# See ci.yml: a newer push to a pull request replaces the run in progress; main is never cancelled.
+# See ci.yml: a newer push to a pull request replaces the run in progress; develop is never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
