@@ -228,7 +228,7 @@ minutes), that `/api/sessions`, `/events` and `/mcp` refuse a caller without a c
 an unknown API path is a real 404 and that `/install.sh` is a script. With the password it also
 checks that the three actions which start or type into a session cannot be set to `auto`, and that
 the install command names the address you used. It changes nothing, and exits non-zero if
-anything failed. `docker/smoke-test.sh` runs it on every change.
+anything failed. `docker/smoke-test.sh` runs it before every release.
 
 ## Run a release
 
