@@ -41,8 +41,9 @@ pull request is read, linked, opened or reviewed.
 
 1. Create a GitHub App on the account that owns the repositories (Settings → Developer settings →
    GitHub Apps). No webhook (untick "Active"): Beacon runs on your network and polls instead.
-   Repository permissions: **Pull requests: read and write**, **Contents: read and write**, Metadata:
-   read. Merging needs write access to contents; with read only, reviews work and **Merge** fails with
+   Repository permissions: **Pull requests: read and write**, **Contents: read and write**,
+   **Checks: read**, **Commit statuses: read**, **Actions: read**, Metadata: read. Without the CI
+   permissions everything else works; without the first two the checks read as unknown (see [CI checks](#ci-checks)). Merging needs write access to contents; with read only, reviews work and **Merge** fails with
    HTTP 403. If you change permissions later, also accept them on the installation's page, then
    `docker compose up -d --force-recreate app worker` so Beacon asks for a new token.
 2. Install it on the repositories whose pull requests you want in Beacon, or on all of them. The
@@ -129,6 +130,52 @@ whose pull request is seen merged (by either job or a review page view) moves to
 `task.status` by the system. A task edited to work in another repository (possible while it is queued)
 lets go of the pull request it had. Deleting a task keeps its pull request and the reviews on it.
 
+## CI checks
+
+Beacon reads the checks of a pull request's head commit: check runs (GitHub Actions and other Apps,
+"Checks: read") and commit statuses ("Commit statuses: read"). Which of them are **required** comes
+from the base branch's rulesets, the organisation's too (`GET .../rules/branches/{branch}`,
+"Metadata: read"), and its classic branch protection (`GET .../branches/{branch}`, "Contents: read").
+**An installation that predates this feature has to accept the three new permissions** on its settings
+page, then `docker compose up -d --force-recreate app worker`.
+
+A check is `queued`, `running`, `passed` (success or neutral), `failed` (failure, cancelled, timed
+out, action required, stale, startup failure) or `skipped`. A required check nothing has reported yet
+is `queued`. The state of the whole commit is, in this order: `failed` (any check), `pending`,
+`unknown` (check runs or statuses could not be read, or there are more than 300), `none`, `passed`.
+**Unknown is never shown as passed.**
+
+- **Merge is not offered** while a required check has failed or has not finished; the reason names it.
+  Optional checks never hold it back.
+- **When the required checks cannot be read**, each check's `required` is unknown and Beacon does not
+  hold the merge back. GitHub still enforces its rules, and its reason is shown (HTTP 405 or 409).
+  Rulesets that require a *workflow* rather than a check name are left to GitHub in the same way.
+- The panel shows icons only: on the review page one folded line with a count per state, which opens
+  into every check with its link; in the list one icon per pull request, a failed one linking to the
+  check. A refused Merge stays visible, unavailable, with the reason.
+- The review page reads the checks of an open pull request live on every view (`ci` in
+  `GET /api/pulls/{pull_id}/review`; null and not shown once it is merged or closed); a
+  merge reads them again. The list shows what `github_pr_sync` or the last page view stored (`ci` in
+  `GET /api/pulls`; null: not read for the present head and base).
+- **Cost.** Per open pull request three requests a sync run (check runs, statuses, Actions runs), per base branch two
+  more, at most 50 pull requests of a repository per run, the longest unread first. All are
+  conditional (`ETag`), so unchanged checks cost none of the hourly limit. A refused request does
+  count, so after a 403 a sync run stops asking for that source (for rulesets and branch protection:
+  for that repository). CI is read after every repository's pull requests, and stops 240 s into the
+  run; what is left is read first next time. A timeout or a server error ends the reading of that
+  repository's checks for the run, and two in a row the reading of all checks. The list shows no CI state for what the sync no longer reads: an
+  open pull request in a repository out of the App's reach, and a merged or closed one last seen
+  with checks running.
+- **A workflow triggered again** on the same commit (an edited title, a label, a reopen) leaves the old
+  run listed. With "Actions: read" (`GET .../actions/runs?head_sha=`) a later run of the same
+  workflow, event, branch and pull request replaces the earlier one whole: a job it has not reported
+  yet counts as not run. "Later" goes by when the latest attempt began (`run_started_at`), so "Re-run" on an older run
+  counts. Where the pull request cannot be told (two open pull requests with one head
+  commit, or a fork's) nothing is replaced, so another pull request's run never hides a failure. A
+  cancelled run with a newer one of the same name is left out with or without the permission (a
+  concurrency group also cancels across events). Jobs of the same name in different workflows are
+  always listed apart.
+
 ## The review page
 
 `/pulls/<pull_id>` in the panel, reached from the list and from the task;
@@ -187,7 +234,7 @@ the tab bar that opens a sheet. A merged pull request has no bar, only a note th
   medium by default. One on a line of the diff becomes a line comment, any other goes into the review's
   text with its `file:line`. A finding you sent stays open; it says that it was sent.
 - **Merge** (`POST .../review/merge`) is offered (`merge`: `available`, `reason`) while the pull
-  request is open and not a draft, the newest submitted review approves its current head for its current
+  request is open and not a draft, no required check has failed or is unfinished, the newest submitted review approves its current head for its current
   base branch, no high finding of these changes is open and its task, if it has one, is in `review`. An
   approval from before Beacon kept the base branch does not count: approve again. The request names the
   commit and base branch the page showed, and is refused like a submit when either moved. GitHub gets the

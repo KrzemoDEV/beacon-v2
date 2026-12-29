@@ -96,6 +96,10 @@ class Pull(Base):
     closed_at: Mapped[datetime | None] = mapped_column(Timestamp)
     # When Beacon last read it.
     checked_at: Mapped[datetime] = mapped_column(Timestamp)
+    # The summary of its checks (github.pulls.store_ci), with the head commit
+    # and base branch they are of; None: not read yet.
+    ci: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    ci_checked_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     __table_args__ = (
         UniqueConstraint("repo", "number", name="uq_pull_requests_repo_number"),

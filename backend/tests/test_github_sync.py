@@ -471,7 +471,7 @@ def test_a_used_up_limit_or_a_refused_token_ends_the_poll(
     # Not the repository's fault: it is not reported, and is first next time.
     assert unreadable(gh) == []
     poll(gh)
-    assert [r.path for r in fake.api_requests()[3:]] == [
+    assert [r.path for r in fake.api_requests()[3:5]] == [
         "/repos/acme/aaa/pulls",
         "/repos/acme/widgets/pulls",
     ]

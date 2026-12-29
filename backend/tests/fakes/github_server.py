@@ -12,6 +12,9 @@ the way GitHub does (checked against GitHub's REST documentation):
   a request that names it (``If-None-Match``);
 * ``GET|POST /repos/{owner}/{repo}/pulls[/{number}]``;
 * ``GET /repos/{owner}/{repo}/pulls/{number}/files?per_page=&page=``;
+* ``GET /repos/{owner}/{repo}/commits/{sha}/check-runs|status``,
+  ``GET /repos/{owner}/{repo}/rules/branches/{branch}`` and
+  ``.../branches/{branch}``, with ETags; ``denied`` answers them 403;
 * ``POST /repos/{owner}/{repo}/pulls/{number}/reviews``;
 * ``GET /repos/{owner}/{repo}/git/ref/heads/{branch}``;
 * ``GET /repos/{owner}/{repo}/tarball/{sha}``: a 302 to a signed URL on the
@@ -136,6 +139,14 @@ class FakeRepo:
     tarballs: dict[str, bytes] = field(default_factory=dict)
     # branch -> the commit at its tip; a branch not named here is at DEFAULT_HEAD.
     heads: dict[str, str] = field(default_factory=dict)
+    # commit sha -> its check runs and its commit statuses, as GitHub's JSON.
+    check_runs: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    statuses: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    # commit sha -> its Actions runs, as GitHub's JSON.
+    workflow_runs: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    # branch -> the contexts its rulesets, and its classic protection, require.
+    ruleset_checks: dict[str, list[str]] = field(default_factory=dict)
+    protected_checks: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -168,9 +179,18 @@ class FakeGitHub:
     down: bool = False
     # Repositories the App is not installed on: "owner/name".
     hidden: set[str] = field(default_factory=set)
+    # Permissions the installation has not accepted: "check-runs", "status",
+    # "rules" or "branches" answer 403.
+    denied: set[str] = field(default_factory=set)
+    # The same names, answered 502 instead.
+    unanswered: set[str] = field(default_factory=set)
+    # What the next merge is answered with instead: (status, JSON body).
+    merge_refusal: tuple[int, Any] | None = None
     # Raw answers for the next repository requests, in order: (status, JSON
     # body, headers). Token exchanges go through, so a test need not count them.
     scripted: deque[tuple[int, Any, dict[str, str]]] = field(default_factory=deque)
+    # Only requests whose path holds this take a scripted answer.
+    scripted_path: str = ""
     # How long the download host waits before it answers.
     download_delay_seconds: float = 0.0
 
@@ -191,6 +211,27 @@ class FakeGitHub:
                 Route(
                     "/repos/{owner}/{repo}/pulls/{number:int}/commits",
                     self._commits,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/repos/{owner}/{repo}/commits/{sha}/check-runs",
+                    self._check_runs,
+                    methods=["GET"],
+                ),
+                Route("/repos/{owner}/{repo}/actions/runs", self._workflow_runs, methods=["GET"]),
+                Route(
+                    "/repos/{owner}/{repo}/commits/{sha}/status",
+                    self._statuses,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/repos/{owner}/{repo}/rules/branches/{branch:path}",
+                    self._rules,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/repos/{owner}/{repo}/branches/{branch:path}",
+                    self._protection,
                     methods=["GET"],
                 ),
                 Route("/repos/{owner}/{repo}/compare/{span:path}", self._compare, methods=["GET"]),
@@ -282,7 +323,8 @@ class FakeGitHub:
         )
         if self.down:
             return JSONResponse({"message": "Service Unavailable"}, status_code=503)
-        if self.scripted and not request.url.path.startswith("/app/"):
+        path = request.url.path
+        if self.scripted and not path.startswith("/app/") and self.scripted_path in path:
             status, body, headers = self.scripted.popleft()
             return JSONResponse(body, status_code=status, headers=headers)
         return None
@@ -431,6 +473,62 @@ class FakeGitHub:
         files = repo.files.get(request.path_params["number"], [])
         return JSONResponse([_file_json(f) for f in _page(files, request)])
 
+    async def _permitted(
+        self, request: Request, what: str
+    ) -> tuple[Response | None, FakeRepo | None]:
+        answer, repo = await self._guard(request)
+        if repo is not None and what in self.denied:
+            message = "Resource not accessible by integration"
+            return JSONResponse({"message": message}, status_code=403), None
+        if repo is not None and what in self.unanswered:
+            return JSONResponse({"message": "Bad Gateway"}, status_code=502), None
+        return answer, repo
+
+    async def _check_runs(self, request: Request) -> Response:
+        answer, repo = await self._permitted(request, "check-runs")
+        if repo is None:
+            return answer or Response(status_code=500)
+        runs = repo.check_runs.get(request.path_params["sha"], [])
+        return self._tagged(request, {"total_count": len(runs), "check_runs": _page(runs, request)})
+
+    async def _workflow_runs(self, request: Request) -> Response:
+        answer, repo = await self._permitted(request, "actions")
+        if repo is None:
+            return answer or Response(status_code=500)
+        runs = repo.workflow_runs.get(request.query_params["head_sha"], [])
+        return self._tagged(request, {"workflow_runs": _page(runs, request)})
+
+    async def _statuses(self, request: Request) -> Response:
+        answer, repo = await self._permitted(request, "status")
+        if repo is None:
+            return answer or Response(status_code=500)
+        statuses = repo.statuses.get(request.path_params["sha"], [])
+        return self._tagged(request, {"statuses": _page(statuses, request)})
+
+    async def _rules(self, request: Request) -> Response:
+        answer, repo = await self._permitted(request, "rules")
+        if repo is None:
+            return answer or Response(status_code=500)
+        contexts = repo.ruleset_checks.get(request.path_params["branch"], [])
+        checks = [{"context": c} for c in contexts]
+        rules = [{"type": "deletion"}]
+        if checks:
+            parameters = {"required_status_checks": checks}
+            rules.append({"type": "required_status_checks", "parameters": parameters})
+        return self._tagged(request, _page(rules, request))
+
+    async def _protection(self, request: Request) -> Response:
+        answer, repo = await self._permitted(request, "branches")
+        if repo is None:
+            return answer or Response(status_code=500)
+        contexts = repo.protected_checks.get(request.path_params["branch"], [])
+        required = {
+            "enforcement_level": "non_admins" if contexts else "off",
+            "contexts": contexts,
+            "checks": [{"context": c, "app_id": None} for c in contexts],
+        }
+        return self._tagged(request, {"protection": {"required_status_checks": required}})
+
     async def _commits(self, request: Request) -> Response:
         answer, repo = await self._guard(request)
         if repo is None:
@@ -484,6 +582,9 @@ class FakeGitHub:
         pull = self._find(repo, request.path_params["number"])
         if pull is None:
             return JSONResponse({"message": "Not Found"}, status_code=404)
+        if self.merge_refusal is not None:
+            status, refused = self.merge_refusal
+            return JSONResponse(refused, status_code=status)
         if pull.merged or pull.state != "open":
             return JSONResponse({"message": "Pull Request is not mergeable"}, status_code=405)
         body = self.requests[-1].body or {}

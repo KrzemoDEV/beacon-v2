@@ -115,6 +115,20 @@
   color: var(--color-ink-muted);
 }
 
+.pl-marks {
+  align-items: center;
+}
+/* Above the row's stretched link, with a target of its own. */
+.pl-ci {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+}
+
 /* Beside a sidebar there is less room: the tags go under the text. */
 @media (max-width: 1180px) {
   .pl-row {

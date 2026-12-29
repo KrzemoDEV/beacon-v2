@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError, api, type ReviewEvent, type ReviewFinding, type ReviewPage } from "../../api/client";
-import { countFindings, currentDrafts, isReviewing, liveFindings, useRefreshReview } from "../../reviews";
+import { countFindings, currentDrafts, isReviewing, liveFindings, sentence, useRefreshReview } from "../../reviews";
 import { useRefreshTasks } from "../../tasks";
 
 /** The author pushed (`head`, the new commit), or sent the pull request to another branch (`base`), or both. */
@@ -42,6 +42,8 @@ export const VERDICTS: { value: ReviewEvent; label: string; description: string 
 /** Merging the pull request from Beacon, offered once the newest review approves its head. */
 export type MergeForm = {
   available: boolean;
+  /** Why the checks do not allow it: Merge is then shown, unavailable, with this. */
+  blocked: string | null;
   merge: () => void;
   pending: boolean;
   error: string | null;
@@ -61,6 +63,7 @@ export function useMerge(pullId: string, page: ReviewPage): MergeForm {
   });
   return {
     available: page.merge.available,
+    blocked: !page.merge.available && page.ci?.blocking && page.pr.state === "open" ? sentence(page.merge.reason ?? "") : null,
     merge: () => send.mutate(shown),
     pending: send.isPending,
     error: send.error && !saidByMove(send.error, send.variables, shown) ? send.error.message : null,

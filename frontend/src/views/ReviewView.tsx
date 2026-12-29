@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useParams } from "react-router";
 import { ApiError, type ReviewPage, type TaskDetail } from "../api/client";
+import { ChecksFold } from "../components/review/ChecksFold";
 import { CommentsTab } from "../components/review/CommentsTab";
 import { FilesTab } from "../components/review/FilesTab";
 import { PurposeCard } from "../components/review/PurposeCard";
@@ -138,6 +139,7 @@ function Review({
     <>
       <ReviewHeader page={page} task={task} phone={phone} />
       <ReviewBand page={page} start={start} form={form} params={params} phone={phone} />
+      {page.ci && <ChecksFold ci={page.ci} />}
       <PurposeCard page={page} task={task} phone={phone} />
       <div className="rc-tabs">
         <UnderlineTabs label="Review sections" items={items} current={tab} phone={phone} />

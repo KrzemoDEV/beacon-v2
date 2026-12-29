@@ -36,11 +36,14 @@ recently searched first, a bounded batch per run.
 **What a run costs.** One request per 100 repositories and one per repository
 (per 100 open pull requests), which GitHub does not count when nothing changed
 (``GitHubClient``, the ETags); then one per pull request that left the list,
-and one to three per task in review without an open pull request.
+and one to three per task in review without an open pull request. The CI
+state of the open ones costs two requests per pull request and two per base
+branch, conditional too (``github.ci``).
 
 Both do nothing while ``BEACON_GITHUB_ENABLED`` is off.
 """
 
+import asyncio
 import logging
 import re
 from collections.abc import Collection, Sequence
@@ -48,7 +51,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Select, and_, delete, or_, select, union, update
+from sqlalchemy import Select, and_, delete, func, or_, select, union, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -59,18 +62,18 @@ from beacon.board import branches, leases
 from beacon.board import tasks as board_tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
-from beacon.domain.reviews import PrState
+from beacon.domain.reviews import Diff, PrState
 from beacon.domain.tasks import TERMINAL_TASK_STATUSES, TaskStatus
-from beacon.github import pulls
+from beacon.github import ci, pulls
 from beacon.github.client import (
     HTTP_UNPROCESSABLE,
     MAX_REPOS,
     GitHubClient,
     GitHubError,
     GitHubUnanswered,
-    GitHubUnavailable,
     PullRequest,
     Repository,
+    ends_run,
     shared,
 )
 from beacon.models import GitHubRepo, ProjectRepo, Pull, Task
@@ -87,6 +90,9 @@ BATCH = 50
 MAX_BODY_CHARS: Final = 4000
 # Repositories in a row GitHub gave no usable answer for: then it is GitHub.
 MAX_UNANSWERED: Final = 2
+# CI is read last and cut off this long after the run started (the job has 300 s),
+# so it never takes the time of the pull requests.
+CI_DEADLINE_SECONDS: Final = 240
 
 NOT_INSTALLED: Final = "the GitHub App is not installed on it"
 
@@ -302,16 +308,18 @@ async def github_pr_sync(ctx: JobContext) -> None:
 
 
 async def _sync_all(db: AsyncSession, client: GitHubClient, settings: Settings) -> None:
+    deadline = asyncio.get_running_loop().time() + CI_DEADLINE_SECONDS
     names = await _follow(db, settings, await client.installation_repos())
     every_name = [name for known in names.values() for name in known]
     to_search = (await db.scalars(_unlinked(every_name).limit(BATCH))).all()
     await db.commit()
     unanswered = 0
+    listed: list[str] = []
     for repo, known in names.items():
         try:
             await _sync_repo(db, client, repo, known, to_search)
         except GitHubError as exc:
-            if _ends_run(exc):
+            if ends_run(exc):
                 raise
             log.warning("the pull requests of %s were not read: %s", repo, exc.message)
             await _record_read(db, repo, exc.message)
@@ -320,15 +328,9 @@ async def _sync_all(db: AsyncSession, client: GitHubClient, settings: Settings) 
                 raise
         else:
             await _record_read(db, repo, None)
+            listed.append(repo)
             unanswered = 0
-
-
-def _ends_run(exc: GitHubError) -> bool:
-    """No other request would work now either: GitHub is off, there is no
-    token (or it is refused), or the rate limit is used up."""
-    if isinstance(exc, GitHubUnanswered):
-        return False
-    return isinstance(exc, GitHubUnavailable) or exc.status == 401
+    await _read_checks(db, client, listed, deadline=deadline)
 
 
 async def _sync_repo(
@@ -372,7 +374,7 @@ async def _sync_repo(
             # Marked first: one that never answers must not stay ahead of the others.
             await pulls.mark_checked(db, repo, [number])
             await db.commit()
-            if _ends_run(exc):
+            if ends_run(exc):
                 raise
             if isinstance(exc, GitHubUnanswered):
                 unanswered = exc
@@ -385,6 +387,92 @@ async def _sync_repo(
     await _search(db, client, names, to_search)
     if unanswered is not None:
         raise unanswered
+
+
+async def _read_checks(
+    db: AsyncSession, client: GitHubClient, repos: Sequence[str], *, deadline: float
+) -> None:
+    """Keep the CI state of the open pull requests of ``repos``, the longest
+    unread first, at most ``BATCH`` of a repository. No transaction is open
+    while GitHub answers.
+
+    A request without an answer leaves that repository's other checks for the
+    next run, ``MAX_UNANSWERED`` in a row the checks of all of them, and so does
+    reaching ``deadline`` (event loop time).
+
+    Raises:
+        GitHubError: as ``ends_run``.
+    """
+    nth = func.row_number().over(
+        partition_by=Pull.repo, order_by=(Pull.ci_checked_at.asc().nulls_first(), Pull.number)
+    )
+    ranked = (
+        select(
+            Pull.pull_id,
+            Pull.repo,
+            Pull.number,
+            Pull.head_sha,
+            Pull.base_branch,
+            Pull.ci_checked_at,
+            nth.label("nth"),
+        )
+        .where(Pull.repo.in_(repos), Pull.state == PrState.OPEN.value)
+        .subquery()
+    )
+    rows = (
+        await db.execute(
+            select(ranked)
+            .where(ranked.c.nth <= BATCH)
+            .order_by(ranked.c.ci_checked_at.asc().nulls_first(), ranked.c.repo, ranked.c.number)
+        )
+    ).all()
+    await db.commit()
+    # Sources the App may not read, found out once a run.
+    denied: set[str] = set()
+    # Read once per base branch and run.
+    required: dict[tuple[str, str], ci.Required] = {}
+    silent: set[str] = set()
+    # Pull requests in a row without an answer.
+    unanswered = 0
+    for row in rows:
+        repo, number, base = row.repo, row.number, row.base_branch
+        if repo in silent:
+            continue
+        try:
+            async with asyncio.timeout_at(deadline):
+                if (repo, base) not in required:
+                    required[repo, base] = await ci.read_required(
+                        client, repo, base, denied=denied, strict=True
+                    )
+                report = await ci.read(
+                    client,
+                    repo,
+                    number,
+                    row.head_sha,
+                    required[repo, base],
+                    denied=denied,
+                    strict=True,
+                )
+        except TimeoutError:
+            log.warning("out of time: the other checks are left for the next run")
+            return
+        except GitHubUnanswered as exc:
+            log.warning("the checks of %s#%s were not read: %s", repo, number, exc.message)
+            silent.add(repo)
+            report = ci.unknown()
+        except GitHubError as exc:
+            if ends_run(exc):
+                raise
+            # A branch or commit Beacon does not accept: this one stays unknown.
+            log.warning("the checks of %s#%s were not read: %s", repo, number, exc.message)
+            report = ci.unknown()
+        # Stored either way: one that never answers goes to the back of the queue.
+        if await pulls.store_ci(db, row.pull_id, Diff(row.head_sha, base), report):
+            await pulls.announce(db, [row.pull_id])
+        await db.commit()
+        unanswered = unanswered + 1 if repo in silent else 0
+        if unanswered == MAX_UNANSWERED:
+            return
 
 
 async def _search(
@@ -404,7 +492,7 @@ async def _search(
         try:
             await sync_task(db, client, task)
         except GitHubError as exc:
-            if isinstance(exc, GitHubUnanswered) or _ends_run(exc):
+            if isinstance(exc, GitHubUnanswered) or ends_run(exc):
                 raise
             log.warning("pull request sync of task %s failed: %s", task_id, exc.message)
 

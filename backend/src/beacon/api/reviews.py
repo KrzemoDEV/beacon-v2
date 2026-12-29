@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 from beacon.api.deps import CurrentUser, Db, GitHubDep, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
 from beacon.api.pulls import PullOut
+from beacon.domain.checks import CheckState, CiReport, CiSource, CiState
 from beacon.domain.reviews import (
     BriefStatus,
     CommentAuthor,
@@ -259,6 +260,41 @@ class MergeOut(BaseModel):
     reason: str | None
 
 
+class CheckOut(BaseModel):
+    """One check of the head commit. The name is other people's text."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    state: CheckState
+    # None: which checks the base branch requires could not be read.
+    required: bool | None
+    # A page on the GitHub host.
+    url: str
+
+
+class CiOut(BaseModel):
+    """The checks of the head commit the page shows, read live from GitHub."""
+
+    # unknown: they could not all be read, so nothing says they passed.
+    state: CiState
+    # A required check failed or has not finished: Merge is not offered.
+    blocking: bool
+    # Required ones first.
+    checks: list[CheckOut]
+    # What GitHub did not let Beacon read (the App's permissions, an error).
+    unread: list[CiSource]
+
+    @classmethod
+    def build(cls, report: CiReport) -> "CiOut":
+        return cls(
+            state=report.state,
+            blocking=report.refusal is not None,
+            checks=[CheckOut.model_validate(c) for c in report.checks],
+            unread=sorted(report.unread),
+        )
+
+
 class ActivityOut(BaseModel):
     """What Beacon itself holds of the review, read from the database alone
     (no call to GitHub): for polling while a review is open."""
@@ -284,6 +320,8 @@ class ReviewPageOut(ActivityOut):
     files: list[FileOut]
     # True when the pull request may have more files than Beacon reads.
     files_cut: bool
+    # None: the pull request is merged or closed, so its checks are not read.
+    ci: CiOut | None
     # Merge is offered once the newest review approves the current head.
     merge: MergeOut
     # The session a question goes to (the last one that held the pull request's
@@ -340,6 +378,7 @@ async def get_review(
         page.task,
         merge.newest_submitted(page.reviews),
         await run_rows.open_high(db, pull_id, now),
+        page.ci,
     )
     pull = PullOut.build(page.pull, None if page.task is None else page.task.task_id)
     # What was read with the files, not what the sync may have stored since.
@@ -349,6 +388,7 @@ async def get_review(
         pr=pull,
         files=[FileOut.build(f) for f in page.files],
         files_cut=len(page.files) >= MAX_PR_FILES,
+        ci=None if page.ci is None else CiOut.build(page.ci),
         merge=MergeOut(available=not_mergeable is None, reason=not_mergeable),
         consult_session_id=page.consult_session_id,
     )

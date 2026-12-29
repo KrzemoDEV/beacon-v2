@@ -209,6 +209,7 @@ export function pull(overrides: Partial<PullSummary> = {}): PullSummary {
     readable: true,
     review: null,
     reviewed: null,
+    ci: null,
     ...overrides,
   };
 }

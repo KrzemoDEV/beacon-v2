@@ -712,3 +712,28 @@ def test_rate_limit_is_unavailable(gh_settings: Settings, fake: FakeGitHub) -> N
 
     with pytest.raises(GitHubUnavailable, match="rate limit"):
         run(gh_settings, fake, lambda c: c.find_pull(REPO, BRANCH))
+
+
+def test_each_commits_actions_runs_keep_their_own_etag(
+    gh_settings: Settings, fake: FakeGitHub
+) -> None:
+    first, second = "a" * 40, "b" * 40
+    for suite, sha in enumerate((first, second)):
+        fake.repo(SLUG).workflow_runs[sha] = [
+            {
+                "id": suite,
+                "check_suite_id": suite,
+                "workflow_id": 1,
+                "event": "push",
+                "status": "completed",
+                "run_started_at": "2026-01-01T00:00:00Z",
+            }
+        ]
+
+    async def go(client: GitHubClient) -> None:
+        for sha in (first, second, first, second):
+            await client.workflow_runs(REPO, sha)
+
+    run(gh_settings, fake, go)
+
+    assert [r.status for r in fake.api_requests()] == [200, 200, 304, 304]
