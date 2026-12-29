@@ -260,6 +260,30 @@ def test_statuses_cut_at_the_limit_are_unknown(client: TestClient, fake: FakeGit
     assert body["ci"]["blocking"] is False
 
 
+def workflow_run(
+    suite: int,
+    *,
+    workflow: int = 1,
+    event: str = "pull_request",
+    status: str = "completed",
+    pulls: tuple[int, ...] = (1,),
+) -> dict[str, Any]:
+    """An Actions run whose check suite is ``suite``; a later one has a higher id."""
+    return {
+        "id": suite,
+        "check_suite_id": suite,
+        "workflow_id": workflow,
+        "event": event,
+        "status": status,
+        "head_branch": "work",
+        "pull_requests": [{"number": n} for n in pulls],
+    }
+
+
+def in_suite(suite: int, check: dict[str, Any]) -> dict[str, Any]:
+    return check | {"check_suite": {"id": suite}}
+
+
 def use_fake(monkeypatch: pytest.MonkeyPatch, fake: FakeGitHub) -> None:
     monkeypatch.setattr(sync, "shared", lambda s: GitHubClient(s, transport=fake.transport()))
 
@@ -369,7 +393,7 @@ def test_a_repeated_check_name_is_told_apart_by_its_workflow(
         run("title", "success", run_id=2) | {"check_suite": {"id": 12}},
     ]
     repo.workflow_runs[HEAD] = [
-        {"check_suite_id": suite, "workflow_id": workflow, "event": event}
+        workflow_run(suite, workflow=workflow, event=event)
         for suite, (workflow, event) in zip((11, 12), workflows, strict=True)
     ]
     repo.ruleset_checks["main"] = ["title"]
@@ -425,10 +449,7 @@ def test_a_run_cancelled_by_another_event_does_not_count(
         run("tests", "cancelled", run_id=1) | {"check_suite": {"id": 11}},
         run("tests", "success", run_id=2) | {"check_suite": {"id": 12}},
     ]
-    repo.workflow_runs[HEAD] = [
-        {"check_suite_id": 11, "workflow_id": 1, "event": "push"},
-        {"check_suite_id": 12, "workflow_id": 1, "event": "pull_request"},
-    ]
+    repo.workflow_runs[HEAD] = [workflow_run(11, event="push"), workflow_run(12)]
     repo.ruleset_checks["main"] = ["tests"]
 
     body = page(client)
@@ -463,3 +484,50 @@ def test_sync_asks_once_per_repository_for_required_checks_it_may_not_read(
 
     asked_rules = [r.path for r in fake.api_requests() if "/rules/branches/" in r.path]
     assert len(asked_rules) == 1
+
+
+def test_a_run_for_another_pull_request_does_not_hide_a_failure(
+    client: TestClient, fake: FakeGitHub
+) -> None:
+    repo = fake.repo(SLUG)
+    repo.check_runs[HEAD] = [
+        in_suite(11, run("tests", "failure", run_id=1)),
+        in_suite(12, run("tests", "success", run_id=2)),
+    ]
+    # One head, two pull requests: GitHub ties each run to both.
+    repo.workflow_runs[HEAD] = [workflow_run(n, pulls=(1, 2)) for n in (11, 12)]
+    repo.ruleset_checks["main"] = ["tests"]
+
+    body = page(client)
+
+    assert (body["ci"]["state"], body["ci"]["blocking"]) == ("failed", True)
+
+
+@pytest.mark.parametrize("old", ["success", "failure"])
+def test_a_job_the_new_run_has_not_reported_yet_is_not_finished(
+    client: TestClient, fake: FakeGitHub, old: str
+) -> None:
+    repo = fake.repo(SLUG)
+    repo.check_runs[HEAD] = [
+        in_suite(11, run("build", "success", run_id=1)),
+        in_suite(11, run("tests", old, run_id=2)),
+        in_suite(12, run("build", None, status="in_progress", run_id=3)),
+    ]
+    repo.workflow_runs[HEAD] = [workflow_run(11), workflow_run(12, status="in_progress")]
+    repo.ruleset_checks["main"] = ["tests"]
+
+    body = page(client)
+
+    assert body["ci"]["state"] == "pending"
+    assert body["merge"]["reason"] == "required checks not finished: 'tests'"
+
+
+def test_a_new_run_that_ended_without_a_job_replaces_nothing(
+    client: TestClient, fake: FakeGitHub
+) -> None:
+    repo = fake.repo(SLUG)
+    repo.check_runs[HEAD] = [in_suite(11, run("tests", "success", run_id=1))]
+    repo.workflow_runs[HEAD] = [workflow_run(11), workflow_run(12)]
+    repo.ruleset_checks["main"] = ["tests"]
+
+    assert page(client)["ci"]["state"] == "passed"

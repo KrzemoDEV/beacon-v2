@@ -720,7 +720,13 @@ def test_each_commits_actions_runs_keep_their_own_etag(
     first, second = "a" * 40, "b" * 40
     for suite, sha in enumerate((first, second)):
         fake.repo(SLUG).workflow_runs[sha] = [
-            {"check_suite_id": suite, "workflow_id": 1, "event": "push"}
+            {
+                "id": suite,
+                "check_suite_id": suite,
+                "workflow_id": 1,
+                "event": "push",
+                "status": "completed",
+            }
         ]
 
     async def go(client: GitHubClient) -> None:

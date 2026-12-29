@@ -156,7 +156,7 @@ is `queued`. The state of the whole commit is, in this order: `failed` (any chec
 - The review page reads the checks live on every view (`ci` in `GET /api/pulls/{pull_id}/review`); a
   merge reads them again. The list shows what `github_pr_sync` or the last page view stored (`ci` in
   `GET /api/pulls`; null: not read for the present head and base).
-- **Cost.** Per open pull request two requests a sync run (check runs, statuses), per base branch two
+- **Cost.** Per open pull request three requests a sync run (check runs, statuses, Actions runs), per base branch two
   more, at most 50 pull requests of a repository per run, the longest unread first. All are
   conditional (`ETag`), so unchanged checks cost none of the hourly limit. A refused request does
   count, so after a 403 a sync run stops asking for that source (for rulesets and branch protection:
@@ -166,11 +166,13 @@ is `queued`. The state of the whole commit is, in this order: `failed` (any chec
   open pull request in a repository out of the App's reach, and a merged or closed one last seen
   with checks running.
 - **A workflow triggered again** on the same commit (an edited title, a label, a reopen) leaves the old
-  run listed. With "Actions: read" Beacon knows each run's workflow and event
-  (`GET .../actions/runs?head_sha=`), and the newest suite of the same workflow and event replaces the
-  older ones, whatever they concluded. A cancelled run with a newer one of the same name is left out
-  with or without it (a concurrency group also cancels across events). Jobs of the same name in different workflows are
-  always listed apart, so a failed one is never hidden. The request is made only when a name repeats.
+  run listed. With "Actions: read" (`GET .../actions/runs?head_sha=`) a later run of the same
+  workflow, event, branch and pull request replaces the earlier one whole: a job it has not reported
+  yet counts as not run. Where the pull request cannot be told (two open pull requests with one head
+  commit, or a fork's) nothing is replaced, so another pull request's run never hides a failure. A
+  cancelled run with a newer one of the same name is left out with or without the permission (a
+  concurrency group also cancels across events). Jobs of the same name in different workflows are
+  always listed apart.
 
 ## The review page
 

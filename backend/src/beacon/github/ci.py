@@ -134,8 +134,8 @@ async def read(
     if statuses is None or len(statuses) >= MAX_CHECKS:
         unread.add(CiSource.STATUSES)
     workflows: list[WorkflowRun] = []
-    # Asked for only when there is something to tell apart.
-    if runs is not None and _repeats(runs):
+    # Also with no name twice: a run triggered again may not have reported a job yet.
+    if runs:
         workflows = (
             await _ask(_WORKFLOW_RUNS, lambda: client.workflow_runs(repo, head_sha), denied, strict)
             or []
@@ -169,39 +169,59 @@ async def read(
     return CiReport(tuple(checks), frozenset(unread))
 
 
-def _repeats(runs: list[CheckRun]) -> bool:
-    """Whether a name of one App is in more than one check suite."""
-    suites: dict[tuple[int | None, str], int | None] = {}
-    return any(suites.setdefault((r.app_id, r.name), r.suite_id) != r.suite_id for r in runs)
+type _Origin = tuple[int, str, str | None, tuple[int, ...]]
+
+
+def _origin(run: WorkflowRun) -> _Origin | None:
+    """What a newer run has to share with an older one to replace it: the
+    workflow, the event, the branch and, for a pull request event, the pull
+    request. None when that cannot be told (two pull requests with one head, or
+    a fork's): another pull request's run must not hide a failure."""
+    pulls: tuple[int, ...] = ()
+    if run.event.startswith("pull_request"):
+        if len(run.pulls) != 1:
+            return None
+        pulls = run.pulls
+    return run.workflow_id, run.event, run.branch, pulls
+
+
+def _replaced(runs: list[CheckRun], workflows: list[WorkflowRun]) -> set[int]:
+    """The check suites a later run of the same origin replaced, whole: a job
+    the later one has not reported yet counts as not run."""
+    reported = {run.suite_id for run in runs}
+    newest: dict[_Origin, int] = {}
+    for workflow in sorted(workflows, key=lambda w: w.run_id):
+        origin = _origin(workflow)
+        # One that ended without a job (cancelled while queued, refused at
+        # startup) replaces nothing.
+        if origin and (workflow.suite_id in reported or workflow.status != "completed"):
+            newest[origin] = workflow.suite_id
+    return {
+        w.suite_id
+        for w in workflows
+        if (origin := _origin(w)) in newest and w.suite_id != newest[origin]
+    }
 
 
 def _latest(runs: list[CheckRun], workflows: list[WorkflowRun]) -> list[CheckRun]:
     """``runs`` without the replaced ones. GitHub's ``filter=latest`` is per
     check suite, so a workflow triggered again on a commit still lists the old
-    run. Where its workflow and event are known (``workflows``), only the newest
-    suite of them counts. A cancelled run with a newer one of its name is always
-    left out; a failed one may be another workflow's job, so it stays."""
-    origin = {w.suite_id: (w.workflow_id, w.event) for w in workflows}
-    # Name -> the newest run, and -> the suite of the newest run per origin.
+    run. Where its workflow runs are known (``workflows``), see ``_replaced``. A
+    cancelled run with a newer one of its name is always left out; a failed one
+    may be another workflow's job, so it stays."""
     newest: dict[tuple[int | None, str], int] = {}
-    suite: dict[tuple[str, tuple[int, str]], tuple[int, int | None]] = {}
     for run in runs:
         key = run.app_id, run.name
         newest[key] = max(run.run_id, newest.get(key, run.run_id))
-        if run.suite_id in origin:
-            of = run.name, origin[run.suite_id]
-            suite[of] = max((run.run_id, run.suite_id), suite.get(of, (run.run_id, run.suite_id)))
-
-    def counts(run: CheckRun) -> bool:
+    replaced = _replaced(runs, workflows)
+    return [
+        run
+        for run in runs
+        if run.suite_id not in replaced
         # A concurrency group also cancels the run of another event (push, then
         # pull_request).
-        if run.conclusion == "cancelled" and run.run_id != newest[run.app_id, run.name]:
-            return False
-        if run.suite_id not in origin:
-            return True
-        return run.suite_id == suite[run.name, origin[run.suite_id]][1]
-
-    return [run for run in runs if counts(run)]
+        and (run.conclusion != "cancelled" or run.run_id == newest[run.app_id, run.name])
+    ]
 
 
 def unknown() -> CiReport:

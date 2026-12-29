@@ -222,10 +222,17 @@ class CheckRun:
 
 @dataclass(frozen=True, slots=True)
 class WorkflowRun:
+    # GitHub's; a later run has a higher one.
+    run_id: int
     # The check suite its jobs' check runs are in.
     suite_id: int
     workflow_id: int
     event: str
+    status: str
+    branch: str | None
+    # The open pull requests GitHub ties the run to: every one with that head,
+    # not only the one that started it; none for a fork's.
+    pulls: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,7 +349,15 @@ class _Suite(BaseModel):
     id: int
 
 
+class _PullNumber(BaseModel):
+    number: int
+
+
 class _WorkflowRun(BaseModel):
+    id: int
+    status: str
+    head_branch: str | None = None
+    pull_requests: list[_PullNumber] = []
     workflow_id: int
     check_suite_id: int
     event: str
@@ -675,7 +690,15 @@ class GitHubClient:
 
         def runs(answer: object) -> list[WorkflowRun]:
             return [
-                WorkflowRun(r.check_suite_id, r.workflow_id, r.event)
+                WorkflowRun(
+                    run_id=r.id,
+                    suite_id=r.check_suite_id,
+                    workflow_id=r.workflow_id,
+                    event=r.event,
+                    status=r.status,
+                    branch=r.head_branch,
+                    pulls=tuple(p.number for p in r.pull_requests),
+                )
                 for r in _parse(_WorkflowRuns, answer).workflow_runs
             ]
 
