@@ -5,11 +5,13 @@ alone (the sync keeps it current, ``github.sync``), so the page needs no GitHub.
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any, Literal
 
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.domain.checks import CiState
 from beacon.domain.reviews import (
     UNKNOWN_REPO,
     Diff,
@@ -36,6 +38,9 @@ from beacon.reviews import run_rows
 _READABLE = and_(GitHubRepo.installed.is_not(False), Pull.repo.not_like(f"{UNKNOWN_REPO}%"))
 
 
+ReviewedState = Literal["reviewing", "waiting", "done", "failed"]
+
+
 @dataclass(frozen=True, slots=True)
 class Reviewed:
     """The runs over one diff of a pull request: the present one, or, while it
@@ -51,6 +56,14 @@ class Reviewed:
     # The findings of the done ones that are open, and how many are high.
     open: int
     high: int
+
+    @property
+    def state(self) -> ReviewedState:
+        if self.running:
+            return "reviewing"
+        if self.waiting:
+            return "waiting"
+        return "done" if self.done else "failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +88,21 @@ class Unreachable:
     reason: str
 
 
+def current_ci(pull: Pull, *, readable: bool) -> dict[str, Any] | None:
+    """The stored CI summary (``github.pulls.store_ci``) while it still speaks for
+    the pull request; None is unknown, not passed.
+
+    None when nothing was read for the present head and base, and for what the
+    sync no longer reads: an open one out of reach, whose state may have changed,
+    and a merged or closed one last seen with checks running, which would never end."""
+    stored = pull.ci
+    if stored is None or Diff(stored["head_sha"], stored["base_branch"]) != pull.diff:
+        return None
+    if pull.state == PrState.OPEN.value:
+        return stored if readable else None
+    return None if stored["state"] == CiState.PENDING else stored
+
+
 async def list_pulls(
     db: AsyncSession,
     *,
@@ -82,6 +110,8 @@ async def list_pulls(
     state: PrState | None = None,
     project_id: str | None = None,
     no_project: bool = False,
+    pull_id: str | None = None,
+    number: int | None = None,
 ) -> tuple[list[ListedPull], bool]:
     """The pull requests, newest update first, at most ``limit``, and whether
     there are more. Three queries, however many pull requests there are.
@@ -98,6 +128,10 @@ async def list_pulls(
         query = query.where(Pull.project_id == project_id)
     if no_project:
         query = query.where(Pull.project_id.is_(None))
+    if pull_id is not None:
+        query = query.where(Pull.pull_id == pull_id)
+    if number is not None:
+        query = query.where(Pull.number == number)
     order = (Pull.updated_at.desc(), Pull.pull_id)
     rows = (await db.execute(query.order_by(*order).limit(limit + 1))).all()
     shown = rows[:limit]

@@ -38,6 +38,8 @@ MAX_BRANCH_CHARS: Final = 255
 # A live update names at most this many pull requests (a notification has a
 # size limit); more is "any of them".
 MAX_ANNOUNCED: Final = 100
+# Checks that did not pass, kept by name with a pull request.
+MAX_KEPT_CHECKS: Final = 30
 
 
 def _columns(pull: PullRequest) -> dict[str, Any]:
@@ -115,8 +117,19 @@ async def store_ci(db: AsyncSession, pull_id: str, diff: Diff, report: CiReport)
         "base_branch": diff.base_branch,
         "state": report.state.value,
         "blocking": report.refusal is not None,
+        "refusal": report.refusal,
         "check": None if headline is None else headline.name,
         "url": None if headline is None else headline.url,
+        "not_passed": [
+            {
+                "name": check.name,
+                "state": check.state.value,
+                "required": check.required,
+                "url": check.url,
+            }
+            for check in report.not_passed[:MAX_KEPT_CHECKS]
+        ],
+        "unread": sorted(source.value for source in report.unread),
     }
     same = and_(
         Pull.pull_id == pull_id,

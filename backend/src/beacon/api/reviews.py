@@ -378,7 +378,7 @@ async def get_review(
         page.task,
         merge.newest_submitted(page.reviews),
         await run_rows.open_high(db, pull_id, now),
-        page.ci,
+        None if page.ci is None else page.ci.refusal,
     )
     pull = PullOut.build(page.pull, None if page.task is None else page.task.task_id)
     # What was read with the files, not what the sync may have stored since.

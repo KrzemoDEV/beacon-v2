@@ -11,6 +11,8 @@ The operator's side:
 * ``consult.py``: asking the session that did the work about a line.
 * ``listing.py``: the list of pull requests.
 
+The sessions' side: ``mcp_tools.py``, which only reads.
+
 The reviewers' side, on the operator's machines:
 
 * ``runs.py``: starting reviews and sending them to a machine; ``run_rows.py``:

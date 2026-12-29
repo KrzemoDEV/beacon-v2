@@ -6,7 +6,7 @@ The review of one pull request is in ``reviews.py``.
 
 from collections import defaultdict
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict
@@ -84,7 +84,7 @@ class PullReviewedOut(BaseModel):
 
     # reviewing: a run is on a machine or gets its brief written; waiting: for a
     # machine; done: none is open and at least one finished; failed: all did.
-    state: Literal["reviewing", "waiting", "done", "failed"]
+    state: listing.ReviewedState
     # How many were started, how many of them are not over, and how many failed.
     # A failed one whose reviewer finished a later run is not counted. Only when
     # all finished do no findings mean that none was found.
@@ -100,15 +100,7 @@ class PullReviewedOut(BaseModel):
     @classmethod
     def build(cls, found: listing.Reviewed, now: Diff) -> "PullReviewedOut":
         return cls(
-            state=(
-                "reviewing"
-                if found.running
-                else "waiting"
-                if found.waiting
-                else "done"
-                if found.done
-                else "failed"
-            ),
+            state=found.state,
             runs=found.running + found.waiting + found.done + found.failed,
             open_runs=found.running + found.waiting,
             failed_runs=found.failed,
@@ -129,21 +121,9 @@ class PullCiOut(BaseModel):
     url: str | None
 
     @classmethod
-    def build(
-        cls, stored: dict[str, Any] | None, now: Diff, state: PrState, *, readable: bool
-    ) -> "PullCiOut | None":
-        """None when nothing was read for the present head and base, and for what
-        the sync no longer reads: an open one out of reach, whose state may have
-        changed, and a merged or closed one last seen with checks running, which
-        would never end."""
-        if stored is None or Diff(stored["head_sha"], stored["base_branch"]) != now:
-            return None
-        if state is PrState.OPEN:
-            if not readable:
-                return None
-        elif stored["state"] == CiState.PENDING:
-            return None
-        return cls.model_validate(stored)
+    def build(cls, row: listing.ListedPull) -> "PullCiOut | None":
+        stored = listing.current_ci(row.pull, readable=row.readable)
+        return None if stored is None else cls.model_validate(stored)
 
 
 class PullSummary(PullOut):
@@ -196,7 +176,7 @@ def _summary(row: listing.ListedPull) -> PullSummary:
     out.readable = row.readable
     out.review = None if row.review is None else PullReviewOut.build(row.review, now)
     out.reviewed = None if row.reviewed is None else PullReviewedOut.build(row.reviewed, now)
-    out.ci = PullCiOut.build(row.pull.ci, now, PrState(row.pull.state), readable=row.readable)
+    out.ci = PullCiOut.build(row)
     return out
 
 

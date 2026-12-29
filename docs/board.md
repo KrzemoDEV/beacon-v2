@@ -375,6 +375,9 @@ everyone else's work. v2 gives a session these tools and keeps that property:
   held is refused. It uses the operator's default model,
   never replaces a spec the owner edited, and counts toward `BEACON_SPEC_GENERATE_PER_HOUR` like a
   panel request. See [`specs.md`](specs.md).
+- **`pr_list`** and **`pr_review`** (session principal) read the pull requests of the session's
+  project and their reviews. They only read, and are offered while GitHub is on. See
+  [Reading a review through MCP](github.md#reading-a-review-through-mcp).
 - **`task_create`** files a new task for work the session found outside its own (a bug next to
   its change, a missing test). See [Tasks a session files](#tasks-a-session-files).
 
@@ -395,6 +398,11 @@ orchestrator, never taken by a session.
   [Acceptance criteria](#acceptance-criteria)).
 
 Every call is audited as `mcp.<tool>`; a claim also writes `task.claim`.
+
+None of these tools has to be named anywhere to be offered: omp and Claude Code read the list from the
+server when they connect. A session that is already running may need to reconnect to see a new one. If
+Claude Code asks before each call, allow it in its own permission rules, by its name there
+(`mcp__beacon__pr_review`).
 
 ### Tasks a session files
 
