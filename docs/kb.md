@@ -210,7 +210,7 @@ whole files or the repository: the material does not grow with the pull request.
 
 The change is found in this order, the first that answers wins: the pull request or range you
 gave; the task the proposing session held when it proposed (its pull request); the pull request of
-the entry's branch; the entry's commit compared with the base branch; else the draft is written
+the entry's branch; the entry's commit compared with the repository's default branch; else the draft is written
 without code and the model is told so. GitHub being off or failing never fails a draft.
 
 A ledger entry the model cites but was not sent, or a path it names that is not among the changed

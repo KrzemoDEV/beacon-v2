@@ -43,7 +43,7 @@ export function TaskForm({
   const [acceptance, setAcceptance] = useState(task?.acceptance ?? "");
   const [projectId, setProjectId] = useState(task?.project_id ?? "");
   const [repo, setRepo] = useState(task?.repo ?? "");
-  const [baseBranch, setBaseBranch] = useState(task?.base_branch ?? "main");
+  const [baseBranch, setBaseBranch] = useState(task?.base_branch ?? "");
   const [machine, setMachine] = useState(task?.machine ?? "");
   const [priority, setPriority] = useState<Priority>(priorityLevel(task?.priority ?? 0));
   // A task made elsewhere may have a priority outside P0 to P3: it keeps it until the person chooses one.
@@ -158,8 +158,8 @@ export function TaskForm({
             value={baseBranch}
             onChange={setBaseBranch}
             maxLength={200}
-            placeholder="main"
-            hint="The task's branch starts from here."
+            placeholder="default branch"
+            hint="The task's branch starts from here. Empty: the repository's default branch."
           />
         </>
       )}
@@ -283,7 +283,7 @@ function inputsOf(task: TaskDetail | undefined): string {
     task?.acceptance ?? "",
     task?.project_id ?? "",
     task?.repo ?? "",
-    task?.base_branch ?? "main",
+    task?.base_branch ?? "",
     task?.machine ?? "",
     priorityLevel(task?.priority ?? 0),
     task?.max_attempts ?? 3,

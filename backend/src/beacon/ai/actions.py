@@ -48,7 +48,7 @@ class CreateTask(Payload):
         default=None,
         description=(
             "The branch the task's own branch is cut from and its pull request targets "
-            "(default main). Only for a project that has a repository."
+            "(default: the repository's default branch). Only for a project that has a repository."
         ),
     )
 

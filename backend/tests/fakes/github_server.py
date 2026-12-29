@@ -126,6 +126,7 @@ class FakeFile:
 class FakeRepo:
     # GitHub's, which a rename does not change.
     id: int = 0
+    default_branch: str = "main"
     branches: set[str] = field(default_factory=set)
     pulls: list[FakePull] = field(default_factory=list)
     files: dict[int, list[FakeFile]] = field(default_factory=dict)
@@ -384,8 +385,13 @@ class FakeGitHub:
         if not self._authorised(request):
             return JSONResponse({"message": "Bad credentials"}, status_code=401)
         names = sorted(set(self.repos) - self.hidden)
-        chunk = [{"id": self.repos[name].id, "full_name": name} for name in _page(names, request)]
+        chunk = [self.listed(name) for name in _page(names, request)]
         return self._tagged(request, {"total_count": len(names), "repositories": chunk})
+
+    def listed(self, slug: str) -> dict[str, Any]:
+        """The repository as the installation's list has it."""
+        repo = self.repos[slug]
+        return {"id": repo.id, "full_name": slug, "default_branch": repo.default_branch}
 
     def _tagged(self, request: Request, body: Any) -> Response:
         """``body`` with its ETag, or a 304 when the request names that one."""
