@@ -28,6 +28,7 @@ from beacon import project_counts, projects
 from beacon.ai import fence
 from beacon.ai.client import AiClient
 from beacon.ai.fence import EventFact, SessionFacts, TranscriptFacts, TurnFact
+from beacon.board import dependencies
 from beacon.board import tasks as board_tasks
 from beacon.clock import utcnow
 from beacon.config import Settings
@@ -404,12 +405,18 @@ async def list_tasks(ctx: ToolContext, args: ListTasksArgs) -> ToolOutput:
     project_id = await _project_id(ctx.db, args.project)
     tasks, live = await board_tasks.list_tasks(ctx.db, status=args.status, project_id=project_id)
     slugs = dict((await ctx.db.execute(select(Project.project_id, Project.slug))).all())
-    items = [_task_item(task, slugs, live.get(task.task_id)) for task in tasks]
+    waits_for = await dependencies.of_tasks(ctx.db, [task.task_id for task in tasks])
+    items = [
+        _task_item(task, slugs, live.get(task.task_id), waits_for.get(task.task_id, []))
+        for task in tasks
+    ]
     result = page(items, cursor_offset(args.cursor))
     return untrusted(result, f"{len(result['items'])} of {len(items)} tasks", label="tasks")
 
 
-def _task_item(task: Task, slugs: dict[str, str], lease: Any) -> dict[str, Any]:
+def _task_item(
+    task: Task, slugs: dict[str, str], lease: Any, waits_for: list[dependencies.Dependency]
+) -> dict[str, Any]:
     return {
         "id": task.task_id,
         "title": task.title,
@@ -418,7 +425,7 @@ def _task_item(task: Task, slugs: dict[str, str], lease: Any) -> dict[str, Any]:
         "project": slugs.get(task.project_id) if task.project_id else None,
         "machine": task.machine,
         "attempts": f"{task.attempts}/{task.max_attempts}",
-        "depends_on": task.depends_on,
+        "depends_on": [d.task_id for d in waits_for],
         "held_by_session": lease.session_id if lease is not None else None,
         "result": fence.clip(task.result, 400),
     }

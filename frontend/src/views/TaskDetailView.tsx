@@ -7,6 +7,7 @@ import { replyTarget, TaskReplyButton, TaskReplyCard, type ReplyTarget } from ".
 import { GavelIcon, LinkIcon } from "../components/tasks/icons";
 import { judgePath } from "../components/tasks/TaskCard";
 import { AttemptsCard, BranchCard, GrantsCard, HeldCard } from "../components/tasks/TaskSideCards";
+import { RelatedTasksCard } from "../components/tasks/RelatedTasks";
 import { TaskCriteria } from "../components/tasks/TaskCriteria";
 import { TaskHeader } from "../components/tasks/TaskHeader";
 import { TaskSpecBlock } from "../components/tasks/TaskSpecBlock";
@@ -18,14 +19,14 @@ import { BackLink, Callout, Card, EmptyState, LinkButton, Skeleton } from "../co
 import { useProjects, useSessions } from "../queries";
 import { safeHttpUrl } from "../reviews";
 import { ago } from "../sessions";
-import { useIsDeleting, useNow, useTask, useTaskAssignments } from "../tasks";
+import { useIsDeleting, useNow, useTask, useTaskAssignments, waitingOn } from "../tasks";
 import { useIsMobile } from "../useIsMobile";
 
 /**
  * One task: its head card (the page's `h1`), what it needs from you (blocked, or ready to judge),
  * the result once there is one, the brief, the acceptance criteria with their ticks, the execution
- * spec and a reply to the session, and in the side column who holds it, its tool grants, its branch
- * and its attempts. The route's handle says the page draws its own heading (routes.tsx), so the
+ * spec and a reply to the session, and in the side column who holds it (or what it waits for), the
+ * tasks linked to it, its tool grants, its branch and its attempts. The route's handle says the page draws its own heading (routes.tsx), so the
  * shell shows only the kind of page.
  */
 export function TaskDetailView() {
@@ -136,6 +137,7 @@ function Detail({ task, mobile }: { task: TaskDetail; mobile: boolean }) {
       <ResultCard task={task} flat={flat} />
       <BriefCard task={task} flat={flat} />
       <TaskCriteria task={task} flat={flat} />
+      {mobile && <RelatedTasksCard task={task} flat />}
       <TaskSpecBlock task={task} sent={sent} />
       {!mobile && reply && <TaskReplyCard target={reply} />}
     </>
@@ -143,6 +145,7 @@ function Detail({ task, mobile }: { task: TaskDetail; mobile: boolean }) {
   const side = (
     <>
       <HeldCard task={task} session={session} now={now} flat={flat} />
+      <RelatedTasksCard task={task} flat={flat} />
       <GrantsCard task={task} now={now} flat={flat} />
       <BranchCard task={task} flat={flat} />
       <AttemptsCard task={task} attempts={attempts} now={now} flat={flat} />
@@ -155,7 +158,7 @@ function Detail({ task, mobile }: { task: TaskDetail; mobile: boolean }) {
       {mobile ? (
         <>
           <PhoneActions task={task} replyTo={reply} />
-          {task.assignment && <HeldCard task={task} session={session} now={now} flat />}
+          {(task.assignment || waitingOn(task).length > 0) && <HeldCard task={task} session={session} now={now} flat />}
           {main}
           <GrantsCard task={task} now={now} flat />
           <BranchCard task={task} flat />

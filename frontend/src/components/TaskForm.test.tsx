@@ -80,7 +80,7 @@ describe("creating a task", () => {
       machine: null,
       priority: 0,
       max_attempts: 3,
-      depends_on: null,
+      depends_on: [],
       permitted_tools: null,
       spec_id: null,
     });
@@ -107,6 +107,33 @@ describe("creating a task", () => {
 
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ priority: 2, machine: "studio", max_attempts: 4, permitted_tools: ["Bash"] });
+  });
+
+  test("several tasks to wait for are chosen at once and one is taken back", async () => {
+    const sent: unknown[] = [];
+    setup({
+      ...creating(sent),
+      "GET /api/tasks": () => json(200, [task({ task_id: "a", title: "Plan" }), task({ task_id: "b", title: "Build" })]),
+      "GET /api/tasks/counts": () =>
+        json(200, {
+          by_status: { queued: 2, assigned: 0, in_progress: 0, blocked: 0, review: 0, done: 0, failed: 0, cancelled: 0 },
+          by_project: [],
+        }),
+    });
+    const user = userEvent.setup();
+    const dialog = await open(user);
+    await write(user, dialog);
+
+    await user.click(within(dialog).getByRole("button", { name: "Add task" }));
+    const picker = await screen.findByRole("dialog", { name: "This task waits for" });
+    await user.click(within(picker).getByRole("checkbox", { name: /Plan/ }));
+    await user.click(within(picker).getByRole("checkbox", { name: /Build/ }));
+    await user.click(within(picker).getByRole("button", { name: "Done" }));
+    await user.click(await within(dialog).findByRole("button", { name: "Do not wait for Plan" }));
+    await user.click(within(dialog).getByRole("button", { name: "Create task" }));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ depends_on: ["b"] });
   });
 
   test("a pattern or allow-everything is refused as a tool before anything is sent", async () => {

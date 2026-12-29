@@ -18,6 +18,7 @@ import {
   statusCounts,
   taskRef,
   useNow,
+  dependencyChoices,
   waitingOn,
 } from "./tasks";
 import { lease, task } from "./test/fakes";
@@ -120,15 +121,37 @@ test("a preset is recognised by its first day, open-ended", () => {
   expect(presetOf({ from: "2026-11-10", to: "" }, now)).toBeNull();
 });
 
-test("a task waits only for a dependency that is not done", () => {
-  const dep = task({ task_id: "dep", title: "The first step", status: "in_progress" });
-  const byId = new Map([[dep.task_id, dep]]);
-  expect(waitingOn(task({ depends_on: "dep" }), byId)).toEqual({ id: "dep", title: "The first step" });
-  expect(waitingOn(task({ depends_on: "gone" }), byId)).toEqual({ id: "gone", title: null });
-  expect(waitingOn(task({ depends_on: null }), byId)).toBeNull();
-  expect(waitingOn(task({ depends_on: "dep", status: "review" }), byId)).toBeNull();
-  const done = new Map([["dep", { ...dep, status: "done" as const }]]);
-  expect(waitingOn(task({ depends_on: "dep" }), done)).toBeNull();
+test("only a queued task waits", () => {
+  const waiting_for = [{ task_id: "dep", title: "The first step", status: "in_progress" as const }];
+  expect(waitingOn(task({ waiting_for }))).toEqual(waiting_for);
+  expect(waitingOn(task({ waiting_for, status: "review" }))).toEqual([]);
+});
+
+describe("dependencyChoices", () => {
+  const board = [
+    task({ task_id: "self", project_id: "p1" }),
+    task({ task_id: "other", title: "Other project", project_id: "p2" }),
+    task({ task_id: "later", title: "Waits for self", project_id: "p1" }),
+    task({ task_id: "own", title: "Own project", project_id: "p1" }),
+    task({ task_id: "closed", title: "Done", project_id: "p1", status: "done" }),
+  ];
+  const of = { taskId: "self", projectId: "p1", chosen: [], known: [], after: new Set(["later"]) };
+
+  test("offers open tasks, the project's own first, never the task itself or what waits for it", () => {
+    expect(dependencyChoices(board, of).map((c) => c.task_id)).toEqual(["own", "other"]);
+  });
+
+  test("keeps what is chosen now, even closed or missing from the board", () => {
+    const known = [{ task_id: "old", title: "Off the board", status: "done" as const }];
+    const choices = dependencyChoices(board, { ...of, chosen: ["closed", "old", "gone"], known });
+    expect(choices.map((c) => [c.task_id, c.title])).toEqual([
+      ["closed", "Done"],
+      ["old", "Off the board"],
+      ["gone", "gone"],
+      ["own", "Own project"],
+      ["other", "Other project"],
+    ]);
+  });
 });
 
 describe("leaseFraction", () => {

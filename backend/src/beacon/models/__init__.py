@@ -28,6 +28,7 @@ from beacon.models.board import (
     Directive,
     ExecutionSpec,
     Task,
+    TaskDependency,
     TaskStart,
     ToolGrant,
 )
@@ -174,6 +175,7 @@ __all__ = [
     "RevokedLogin",
     "SeenRemote",
     "Task",
+    "TaskDependency",
     "TaskStart",
     "Timestamp",
     "ToolGrant",

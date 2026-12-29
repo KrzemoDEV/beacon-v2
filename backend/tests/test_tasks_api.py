@@ -34,6 +34,7 @@ def _create(client: TestClient, **fields: Any) -> dict[str, Any]:
         ("POST", "/api/tasks/x/release"),
         ("POST", "/api/tasks/x/status"),
         ("GET", "/api/tasks/x/assignments"),
+        ("GET", "/api/tasks/x/related"),
         ("PUT", "/api/tasks/x/criteria/1"),
     ],
 )
@@ -82,7 +83,7 @@ def test_bad_input_is_400_404_or_422(user_client: TestClient) -> None:
     bad_tool = user_client.post("/api/tasks", json={**BRIEF, "permitted_tools": ["Bash*"]})
     assert bad_tool.status_code == 400
     assert "no patterns" in bad_tool.json()["detail"]
-    assert user_client.post("/api/tasks", json={**BRIEF, "depends_on": "nope"}).status_code == 404
+    assert user_client.post("/api/tasks", json={**BRIEF, "depends_on": ["nope"]}).status_code == 404
     assert user_client.post("/api/tasks", json={"title": "t"}).status_code == 422
     assert user_client.get("/api/tasks/nope").status_code == 404
 

@@ -5,8 +5,9 @@ import { taskApi, type SpecEdit } from "../api/tasks";
 import { useAiStatus } from "../chat";
 import { useMachines, useProjects } from "../queries";
 import { taskSpecKey, useDraftSpec } from "../taskSpecs";
-import { priorityHint, priorityLevel, taskRef, useRefreshTasks, useTasks, type Priority } from "../tasks";
+import { priorityHint, priorityLevel, taskRef, useRefreshTasks, useRelatedTasks, useTasks, type Priority } from "../tasks";
 import { SpecPanel } from "./tasks/SpecPanel";
+import { DependsOnField } from "./tasks/DependsOnField";
 import { ToolChips } from "./tasks/ToolChips";
 import { useDiscardConfirm } from "./project/DiscardSheet";
 import { FullscreenModal, MarkdownEditor, MarkdownHelp, NumberStepper, SegmentedTabs, Select, TextField, TitleInput } from "./ui";
@@ -36,6 +37,8 @@ export function TaskForm({
   const projects = (useProjects().data ?? []).filter((p) => p.archived_at === null || p.project_id === task?.project_id);
   const machines = (useMachines().data ?? []).filter((m) => m.revoked_at === null);
   const allTasks = useTasks().data ?? [];
+  const related = useRelatedTasks(task?.task_id ?? null).data;
+  const after = new Set(related?.after.map((t) => t.task_id));
   const ai = useAiStatus().data;
 
   const [title, setTitle] = useState(task?.title ?? "");
@@ -49,7 +52,7 @@ export function TaskForm({
   // A task made elsewhere may have a priority outside P0 to P3: it keeps it until the person chooses one.
   const [priorityTouched, setPriorityTouched] = useState(false);
   const [maxAttempts, setMaxAttempts] = useState(task?.max_attempts ?? 3);
-  const [dependsOn, setDependsOn] = useState(task?.depends_on ?? "");
+  const [dependsOn, setDependsOn] = useState<string[]>(task?.depends_on ?? []);
   const [tools, setTools] = useState<string[]>(task?.permitted_tools ?? []);
 
   // The branch fields belong to a project that has repositories, and (as on the server) can be set
@@ -92,7 +95,7 @@ export function TaskForm({
         project_id: projectId || null,
         machine: machine || null,
         max_attempts: maxAttempts,
-        depends_on: dependsOn || null,
+        depends_on: dependsOn,
         permitted_tools: tools.length > 0 ? tools : null,
       };
       if (branchFields) {
@@ -101,7 +104,7 @@ export function TaskForm({
         fields.base_branch = baseBranch.trim() || null;
       }
       if (task) return api.updateTask(task.task_id, priorityTouched ? { ...fields, priority } : fields);
-      const body: TaskSpec = { ...fields, title, brief, max_attempts: maxAttempts, priority, spec_id: draft?.status === "done" ? draft.spec_id : null };
+      const body: TaskSpec = { ...fields, title, brief, depends_on: dependsOn, max_attempts: maxAttempts, priority, spec_id: draft?.status === "done" ? draft.spec_id : null };
       return api.createTask(body);
     },
     onSuccess: async (saved) => {
@@ -129,13 +132,8 @@ export function TaskForm({
   ];
   const machineNames = machines.map((m) => m.name);
   if (machine && !machineNames.includes(machine)) machineNames.push(machine);
-  const dependencyOptions = [
-    { value: "", label: "none" },
-    ...allTasks
-      .filter((t) => t.task_id !== task?.task_id && t.status !== "cancelled" && t.status !== "failed")
-      .map((t) => ({ value: t.task_id, label: taskRef(t.task_id), meta: t.title })),
-  ];
-  if (dependsOn && !dependencyOptions.some((o) => o.value === dependsOn)) dependencyOptions.push({ value: dependsOn, label: taskRef(dependsOn), meta: "" });
+  // Titles for the chips and the picker: the board's, and those of an old dependency it no longer lists.
+  const knownTasks = [...(related?.before ?? []), ...allTasks];
 
   const assignment = (
     <section className="tk-assignment" aria-labelledby="tk-assignment-title">
@@ -185,7 +183,14 @@ export function TaskForm({
         <p className="tk-field-hint">{priorityHint(priority)}</p>
       </div>
       <NumberStepper label="Max attempts" value={maxAttempts} onChange={setMaxAttempts} min={1} max={20} suffix="attempts before it fails" />
-      <Select label="Depends on" value={dependsOn} onChange={setDependsOn} options={dependencyOptions} searchable={dependencyOptions.length > 8} stacked />
+      <DependsOnField
+        taskId={task?.task_id}
+        projectId={projectId || null}
+        value={dependsOn}
+        known={knownTasks}
+        after={after}
+        onChange={setDependsOn}
+      />
       <ToolChips tools={tools} onChange={setTools} />
     </section>
   );
@@ -287,7 +292,7 @@ function inputsOf(task: TaskDetail | undefined): string {
     task?.machine ?? "",
     priorityLevel(task?.priority ?? 0),
     task?.max_attempts ?? 3,
-    task?.depends_on ?? "",
+    task?.depends_on ?? [],
     task?.permitted_tools ?? [],
   ]);
 }

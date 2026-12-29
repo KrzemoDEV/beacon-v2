@@ -26,7 +26,7 @@ from beacon.agents.start import start_task_session
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
 from beacon.api.task_specs import SpecOut, spec_out
-from beacon.board import deletion, grants, leases, permissions, task_starts
+from beacon.board import deletion, dependencies, grants, leases, permissions, task_starts
 from beacon.board import tasks as board_tasks
 from beacon.board.directives import SpecSent
 from beacon.board.tasks import TaskPatch, TaskSpec
@@ -118,6 +118,12 @@ class StartSessionOut(BaseModel):
     session_id: str
 
 
+class WaitingForOut(BaseModel):
+    task_id: str
+    title: str
+    status: TaskStatus
+
+
 class TaskSummary(BaseModel):
     task_id: str
     title: str
@@ -125,7 +131,10 @@ class TaskSummary(BaseModel):
     machine: str | None
     status: TaskStatus
     priority: int
-    depends_on: str | None
+    # The tasks it waits for, oldest first, and those of them not done yet:
+    # while there is one, no session can get the task.
+    depends_on: list[str]
+    waiting_for: list[WaitingForOut]
     attempts: int
     max_attempts: int
     permitted_tools: list[str] | None
@@ -369,6 +378,7 @@ def _summary_fields(
     mark: specs_store.BoardMark | None,
     pending_start: TaskStart | None,
     pull: Pull | None,
+    waits_for: list[dependencies.Dependency],
 ) -> dict[str, object]:
     return {
         "task_id": task.task_id,
@@ -377,7 +387,12 @@ def _summary_fields(
         "machine": task.machine,
         "status": task.status,
         "priority": task.priority,
-        "depends_on": task.depends_on,
+        "depends_on": [d.task_id for d in waits_for],
+        "waiting_for": [
+            WaitingForOut(task_id=d.task_id, title=d.title, status=d.status)
+            for d in waits_for
+            if d.status is not TaskStatus.DONE
+        ],
         "attempts": task.attempts,
         "max_attempts": task.max_attempts,
         "permitted_tools": task.permitted_tools,
@@ -424,8 +439,9 @@ async def task_detail(db: AsyncSession, task_id: str, settings: Settings) -> Tas
     last_start = await task_starts.latest_start(db, task_id)
     pending = last_start if last_start is not None and last_start.outcome is None else None
     pull = await db.get(Pull, task.pull_id, populate_existing=True) if task.pull_id else None
+    waits_for = (await dependencies.of_tasks(db, [task_id])).get(task_id, [])
     return TaskDetail(
-        **_summary_fields(task, assignment, found, _mark(specs), pending, pull),
+        **_summary_fields(task, assignment, found, _mark(specs), pending, pull, waits_for),
         last_start=None if last_start is None else _start_out(last_start),
         brief=task.brief,
         acceptance=task.acceptance,
@@ -472,7 +488,7 @@ async def list_tasks(
 ) -> list[TaskSummary]:
     """The board's order: live work before finished work, each newest
     created first, then most urgent first. ``created_from`` (inclusive) and
-    ``created_to`` (exclusive) keep the tasks created in that window. Six
+    ``created_to`` (exclusive) keep the tasks created in that window. Seven
     queries in total, however many tasks there are (never one per task)."""
     tasks, live = await board_tasks.list_tasks(
         db,
@@ -489,6 +505,7 @@ async def list_tasks(
     }
     marks = await specs_store.board_marks(db, [task.task_id for task in tasks])
     starts = await task_starts.open_starts(db, [task.task_id for task in tasks])
+    waits_for = await dependencies.of_tasks(db, [task.task_id for task in tasks])
     pull_ids = [task.pull_id for task in tasks if task.pull_id is not None]
     pulls = {p.pull_id: p for p in await db.scalars(select(Pull).where(Pull.pull_id.in_(pull_ids)))}
     return [
@@ -500,6 +517,7 @@ async def list_tasks(
                 marks.get(task.task_id),
                 starts.get(task.task_id),
                 pulls.get(task.pull_id) if task.pull_id is not None else None,
+                waits_for.get(task.task_id, []),
             )
         )
         for task in tasks
