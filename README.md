@@ -729,7 +729,8 @@ the limits that come with them.
   refused, and responses carry a content security policy and `X-Frame-Options: DENY`. The API's
   `/docs` and `/openapi.json` are not served.
 - **Machines:** a per-machine token created at enrollment (only its SHA-256 is stored, and you
-  can revoke it), or a session-bound HMAC-SHA256 token minted from the shared
+  can revoke it; the optional machine agent has a second one, which opens nothing else), or a
+  session-bound HMAC-SHA256 token minted from the shared
   `BEACON_INGEST_SECRET`, byte-compatible with Beacon v1's reporter and valid for a few minutes.
   Signatures and tokens are compared in constant time. Whoever holds the shared secret can report
   as **any machine name that was never enrolled**; a name enrolled once (revoked or not) belongs
@@ -793,8 +794,9 @@ the limits that come with them.
   with it.
 - Treat a machine token as a credential for every project its repositories map to
   ([`docs/ledger.md`](docs/ledger.md)).
-- The machine agent uses the reporter's token; it has no credential of its own yet
-  ([`docs/agent.md`](docs/agent.md)).
+- The machine agent's credential is apart from the reporter's token, so either can be replaced alone.
+  Sessions run as the same user and can read both
+  ([`docs/agent.md`](docs/agent.md#the-agents-credential)).
 - Beacon serves plain HTTP on its port, which compose publishes on `127.0.0.1` only. For other
   machines, put a TLS proxy in front ([`docs/operations.md`](docs/operations.md)).
 - Never point the chat at an "abliterated" (refusal-removed) model: it reads text that other
@@ -1243,7 +1245,8 @@ Design and safety notes: [`docs/ai.md`](docs/ai.md).
 
 `beacon-agent` ([`agent/`](agent/README.md)) runs on a connected machine, opens one outbound
 WebSocket to Beacon and, when Beacon asks, lists, starts, feeds and stops Claude Code sessions
-there (headless with `claude -p`, or interactive in tmux). It is off three times over: Beacon's
+there (headless with `claude -p`, or interactive in tmux). It logs in with a credential you issue
+for that machine (`docker compose exec app beacon-agent-credential issue <machine>`). It is off three times over: Beacon's
 `BEACON_AGENT_ENABLED`, each machine's own agent switch (`PATCH /api/machines/{id}/agent`, panel
 login only, audited) and the agent's `allowed_roots` on the machine must all allow it. The agent
 checks every action again on the machine (allowed directories, the tool rules its own

@@ -24,6 +24,7 @@ from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.domain.agents import AgentActionKind
 from beacon.errors import Invalid
+from beacon.machines import hash_token
 from beacon.models import AgentAction, AuditEntry, Machine
 from tests.agent_helpers import (
     LiveServer,
@@ -37,7 +38,7 @@ from tests.agent_helpers import (
 )
 from tests.ai_helpers import execute
 from tests.board_helpers import fetch
-from tests.conftest import enroll_machine
+from tests.conftest import enroll_machine, issue_agent_credential
 
 SESSION = "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c"
 
@@ -408,11 +409,16 @@ class _Socket:
         self.application_state = WebSocketState.DISCONNECTED
 
 
+# What each machine's agent logs in with, for the connections made by hand below.
+_credential_hashes: dict[str, str] = {}
+
+
 def _machine(client: TestClient) -> str:
     """An enrolled machine with its agent switched on."""
     enroll_machine(client)
     machine_id: str = client.get("/api/machines").json()[0]["machine_id"]
     assert client.patch(f"/api/machines/{machine_id}/agent", json={"enabled": True}).is_success
+    _credential_hashes[machine_id] = hash_token(issue_agent_credential(client, machine_id))
     return machine_id
 
 
@@ -424,6 +430,7 @@ def _connection(machine_id: str, socket: _Socket) -> Connection:
         websocket=socket,  # type: ignore[arg-type]  # a stand-in with the two methods used
         platform="linux",
         capabilities={},
+        token_hash=_credential_hashes[machine_id],
     )
 
 
@@ -685,3 +692,27 @@ def test_an_action_queued_while_the_machine_is_disabled_is_dropped(
                 return response.status_code, (await db.get_one(AgentAction, action_id)).state
 
     assert asyncio.run(scenario()) == (200, "expired")
+
+
+def test_a_socket_with_a_replaced_credential_gets_no_action(
+    user_client: TestClient, settings: Settings
+) -> None:
+    """Between the new credential and the old socket's close: the action waits
+    for the agent that connects with the new one."""
+    machine_id = _machine(user_client)
+    old = _credential_hashes[machine_id]
+    _credential_hashes[machine_id] = hash_token(issue_agent_credential(user_client, machine_id))
+
+    async def scenario() -> tuple[int, int, str]:
+        async with db_sessions(settings) as sessions:
+            action_id = await _store(sessions, machine_id, state="queued", expires_in=60)
+            before, after = _Socket(), _Socket()
+            stale = _connection(machine_id, before)
+            stale.token_hash = old
+            await dispatch.deliver_to(sessions, stale)
+            await dispatch.deliver_to(sessions, _connection(machine_id, after))
+            async with sessions() as db:
+                row = await db.get_one(AgentAction, action_id)
+            return len(before.frames), len(after.frames), row.state
+
+    assert asyncio.run(scenario()) == (0, 1, "sent")

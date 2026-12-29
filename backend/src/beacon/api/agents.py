@@ -1,4 +1,4 @@
-"""The machine agent in the panel: the per-machine opt-in and its actions."""
+"""The machine agent in the panel: the per-machine opt-in, its credential and its actions."""
 
 from datetime import datetime
 from typing import Annotated, Any
@@ -7,8 +7,8 @@ from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from beacon import audit
-from beacon.agents import dispatch
+from beacon import audit, machines
+from beacon.agents import credentials, dispatch
 from beacon.agents.protocol import CLOSE_DISABLED, MAX_TEXT, MODEL, Tool
 from beacon.agents.start import start_project_session
 from beacon.agents.wake import request_close
@@ -37,9 +37,7 @@ async def set_agent_enabled(
 
     Human only, audited. Idempotent: setting the current value changes and
     records nothing."""
-    row = await db.get(Machine, machine_id)
-    if row is None:
-        raise NotFound("unknown machine")
+    row = await machines.lock_current(db, machine_id)
     if body.enabled and row.revoked_at is not None:
         raise Conflict("this machine is revoked; enroll it again first")
     if row.agent_enabled != body.enabled:
@@ -62,6 +60,39 @@ async def set_agent_enabled(
             await dispatch.refuse_open_for_machine(db, machine_id, utcnow())
             await request_close(db, machine_id, CLOSE_DISABLED)
         await db.commit()
+    return await machine_summary(db, row, settings)
+
+
+class AgentCredential(BaseModel):
+    # Shown once: Beacon keeps only its hash. `beacon-agent set-token` stores it.
+    token: str
+    issued_at: datetime
+
+
+@router.post(
+    "/machines/{machine_id}/agent/credential",
+    response_model=AgentCredential,
+    status_code=status.HTTP_201_CREATED,
+)
+async def issue_agent_credential(
+    machine_id: UrlText, db: Db, actor: HumanPrincipal
+) -> AgentCredential:
+    """A new credential for this machine's agent; the old one, if any, stops
+    working at once. The reporter's token is not touched."""
+    now = utcnow()
+    _, token = await credentials.issue(db, machine_id, actor, now)
+    await db.commit()
+    return AgentCredential(token=token, issued_at=now)
+
+
+@router.delete("/machines/{machine_id}/agent/credential", response_model=MachineSummary)
+async def revoke_agent_credential(
+    machine_id: UrlText, db: Db, settings: SettingsDep, actor: HumanPrincipal
+) -> MachineSummary:
+    """Stop accepting this machine's agent credential; its reporter goes on.
+    Idempotent."""
+    row = await credentials.revoke(db, machine_id, actor, utcnow())
+    await db.commit()
     return await machine_summary(db, row, settings)
 
 

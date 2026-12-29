@@ -905,6 +905,25 @@
         "title": "AgentActionOut",
         "type": "object"
       },
+      "AgentCredential": {
+        "properties": {
+          "issued_at": {
+            "format": "date-time",
+            "title": "Issued At",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "issued_at"
+        ],
+        "title": "AgentCredential",
+        "type": "object"
+      },
       "AgentStatus": {
         "description": "The Machines page's Agent column for one machine.",
         "properties": {
@@ -957,6 +976,18 @@
               }
             ],
             "title": "Connected At"
+          },
+          "credential_issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Issued At"
           },
           "disconnected_at": {
             "anyOf": [
@@ -15108,9 +15139,93 @@
         ]
       }
     },
+    "/api/machines/{machine_id}/agent/credential": {
+      "delete": {
+        "description": "Stop accepting this machine's agent credential; its reporter goes on.\nIdempotent.",
+        "operationId": "revoke_agent_credential_api_machines__machine_id__agent_credential_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Agent Credential",
+        "tags": [
+          "agents"
+        ]
+      },
+      "post": {
+        "description": "A new credential for this machine's agent; the old one, if any, stops\nworking at once. The reporter's token is not touched.",
+        "operationId": "issue_agent_credential_api_machines__machine_id__agent_credential_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCredential"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Issue Agent Credential",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/machines/{machine_id}/revoke": {
       "post": {
-        "description": "Stop accepting this machine's token. Idempotent; the first revocation\ntime is kept.",
+        "description": "Stop accepting this machine's token and its agent's credential.\nIdempotent; the first revocation time is kept.",
         "operationId": "revoke_machine_api_machines__machine_id__revoke_post",
         "parameters": [
           {

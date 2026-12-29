@@ -415,7 +415,7 @@ def test_a_redirect_is_not_followed(tmp_path: Path, fake_omp: Path) -> None:
 
     result, elsewhere = run(scenario())
     assert result["error"] == "Beacon answered HTTP 302 to the review's bundle"
-    assert elsewhere.requests == []  # so the machine token did not get there
+    assert elsewhere.requests == []  # so the credential did not get there
 
 
 def test_the_result_is_sent_again_while_beacon_is_down(tmp_path: Path, fake_omp: Path) -> None:

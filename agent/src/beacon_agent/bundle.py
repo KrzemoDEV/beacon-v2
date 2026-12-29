@@ -2,7 +2,7 @@
 answer's schema and the pull request's snapshot) comes in, the result goes out.
 
 The address is always the configured ``beacon_url``: nothing Beacon sends names
-one, and a redirect is refused, so the machine token goes nowhere else. The
+one, and a redirect is refused, so the agent credential goes nowhere else. The
 archive is unpacked by hand, file by file: only plain files and directories, only
 below the review's own directory, and never more than the limits here.
 
@@ -93,7 +93,7 @@ def _open(
     try:
         token = config.read_token()
     except ConfigError:
-        raise TransferFailed("the machine token cannot be read", transient=False) from None
+        raise TransferFailed("the agent credential cannot be read", transient=False) from None
     request = urllib.request.Request(
         f"{config.beacon_url}/api/agent/reviews/{run_id}/{what}",
         data=body,

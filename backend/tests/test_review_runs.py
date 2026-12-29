@@ -139,7 +139,7 @@ def post_result(client: TestClient, machine: Reviewer, run_id: str, body: Any) -
 def answer(on: Settings, machine: Reviewer, **result: Any) -> None:
     """The machine's answer on its socket to the last action sent to it."""
     action_id = fetch(on, "SELECT action_id FROM agent_actions ORDER BY created_at DESC")[0][0]
-    conn = Connection(machine.machine_id, "studio", "c", None, "darwin", {})  # type: ignore[arg-type]
+    conn = Connection(machine.machine_id, "studio", "c", None, "darwin", {}, "")  # type: ignore[arg-type]
 
     async def go() -> None:
         engine = create_engine(on.database_url)

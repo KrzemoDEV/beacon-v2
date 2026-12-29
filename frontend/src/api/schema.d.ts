@@ -877,6 +877,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/machines/{machine_id}/agent/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue Agent Credential
+         * @description A new credential for this machine's agent; the old one, if any, stops
+         *     working at once. The reporter's token is not touched.
+         */
+        post: operations["issue_agent_credential_api_machines__machine_id__agent_credential_post"];
+        /**
+         * Revoke Agent Credential
+         * @description Stop accepting this machine's agent credential; its reporter goes on.
+         *     Idempotent.
+         */
+        delete: operations["revoke_agent_credential_api_machines__machine_id__agent_credential_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/machines/{machine_id}/revoke": {
         parameters: {
             query?: never;
@@ -888,8 +914,8 @@ export interface paths {
         put?: never;
         /**
          * Revoke Machine
-         * @description Stop accepting this machine's token. Idempotent; the first revocation
-         *     time is kept.
+         * @description Stop accepting this machine's token and its agent's credential.
+         *     Idempotent; the first revocation time is kept.
          */
         post: operations["revoke_machine_api_machines__machine_id__revoke_post"];
         delete?: never;
@@ -2795,6 +2821,16 @@ export interface components {
             /** State */
             state: string;
         };
+        /** AgentCredential */
+        AgentCredential: {
+            /**
+             * Issued At
+             * Format: date-time
+             */
+            issued_at: string;
+            /** Token */
+            token: string;
+        };
         /**
          * AgentStatus
          * @description The Machines page's Agent column for one machine.
@@ -2812,6 +2848,8 @@ export interface components {
             close_code?: number | null;
             /** Connected At */
             connected_at?: string | null;
+            /** Credential Issued At */
+            credential_issued_at?: string | null;
             /** Disconnected At */
             disconnected_at?: string | null;
             /** Enabled */
@@ -7802,6 +7840,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentActionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_agent_credential_api_machines__machine_id__agent_credential_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCredential"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_agent_credential_api_machines__machine_id__agent_credential_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineSummary"];
                 };
             };
             /** @description Validation Error */

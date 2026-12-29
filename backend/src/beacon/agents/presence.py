@@ -50,6 +50,9 @@ class AgentStatus(BaseModel):
     close_code: int | None = None
     # When an agent was last turned away because the machine's switch is off.
     refused_at: datetime | None = None
+    # When the agent's current credential was issued; None: it has none, so
+    # no agent of this machine can connect.
+    credential_issued_at: datetime | None = None
 
     @classmethod
     def build(
@@ -61,6 +64,7 @@ class AgentStatus(BaseModel):
                 available=available,
                 state="not_installed",
                 refused_at=machine.agent_refused_at,
+                credential_issued_at=machine.agent_token_issued_at,
             )
         online = is_online(conn, now)
         return cls(
@@ -78,6 +82,7 @@ class AgentStatus(BaseModel):
             last_heartbeat_at=conn.last_heartbeat_at,
             close_code=conn.close_code,
             refused_at=machine.agent_refused_at,
+            credential_issued_at=machine.agent_token_issued_at,
         )
 
 

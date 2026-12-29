@@ -22,7 +22,7 @@ from beacon_agent.actions.base import Executor
 from beacon_agent.config import Config
 from beacon_agent.connection import Agent
 
-TOKEN = "bm_test-token"
+TOKEN = "ba_test-token"
 
 
 def make_config(tmp_path: Path, port: int = 1, **values: Any) -> Config:
@@ -134,6 +134,5 @@ def make_agent(cfg: Config, executor: Executor | None = None, **kwargs: Any) -> 
         cfg,
         executor or Executor(),
         ActionLog(cfg.log_file, cfg.results_file),
-        token=cfg.read_token(),
         **kwargs,
     )
