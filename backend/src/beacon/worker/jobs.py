@@ -17,6 +17,7 @@ that lost its lease cannot overwrite what the new owner is doing.
 """
 
 import math
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -93,6 +94,8 @@ _CLAIM = text(
                AND attempts < max_attempts
                AND run_after <= now()
                AND (locked_until IS NULL OR locked_until < now())
+               AND (CAST(:only AS text[]) IS NULL OR kind = ANY(CAST(:only AS text[])))
+               AND kind <> ALL(CAST(:skip AS text[]))
              ORDER BY run_after
              LIMIT 1
                FOR UPDATE SKIP LOCKED
@@ -102,9 +105,21 @@ _CLAIM = text(
 )
 
 
-async def claim(db: AsyncSession, lease_seconds: float) -> ClaimedJob | None:
-    """Lease the oldest due job, or None if there is none (the caller commits)."""
-    row = (await db.execute(_CLAIM, {"lease": lease_seconds})).one_or_none()
+async def claim(
+    db: AsyncSession,
+    lease_seconds: float,
+    *,
+    only: Collection[str] | None = None,
+    skip: Collection[str] = (),
+) -> ClaimedJob | None:
+    """Lease the oldest due job, or None if there is none (the caller commits).
+    ``only`` limits it to these kinds; ``skip`` leaves kinds out."""
+    values = {
+        "lease": lease_seconds,
+        "only": None if only is None else list(only),
+        "skip": list(skip),
+    }
+    row = (await db.execute(_CLAIM, values)).one_or_none()
     if row is None:
         return None
     return ClaimedJob(

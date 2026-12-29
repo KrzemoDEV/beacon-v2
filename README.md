@@ -999,6 +999,9 @@ to a project that has no partitions yet (one Beacon did not create itself), whic
 
 **Check the worker.** The second service, `worker`, runs background jobs and the chat's turns from the
 same image (`beacon-worker`). It waits for the app and refuses to run against an older schema.
+What you ask for in the panel (an ADR draft or page, a task spec, a review brief) runs in a lane of
+its own, so a slow background job does not hold it up; a periodic job is not queued again while its
+previous run is still open.
 `/api/health` shows when it was last seen (`worker_seen_at`), and
 `docker compose exec worker beacon-worker enqueue noop` checks it end to end.
 

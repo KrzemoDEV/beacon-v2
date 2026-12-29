@@ -100,7 +100,7 @@ async def generate(
     return prompts.parse(answer, fitted.sources)
 
 
-@handler(service.GENERATE_JOB, timeout=service.GENERATE_TIMEOUT_SECONDS)
+@handler(service.GENERATE_JOB, timeout=service.GENERATE_TIMEOUT_SECONDS, requested=True)
 async def task_spec_generate(ctx: JobContext) -> None:
     db = ctx.db
     job = _Payload.model_validate(ctx.payload)

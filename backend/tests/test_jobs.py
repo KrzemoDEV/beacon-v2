@@ -20,7 +20,15 @@ from beacon.db import create_engine, create_session_factory
 from beacon.models import Job, WorkerHeartbeat
 from beacon.worker import jobs
 from beacon.worker.main import SchemaNotAtHead, Worker, check_schema, healthcheck
-from beacon.worker.registry import Handler, JobContext, handler, handlers, schedule, timeouts
+from beacon.worker.registry import (
+    Handler,
+    JobContext,
+    handler,
+    handlers,
+    requested_kinds,
+    schedule,
+    timeouts,
+)
 from tests.conftest import run_migrations
 
 # The built-in job kinds register on import, as they do in the worker.
@@ -65,6 +73,12 @@ async def expire_lease(factory: async_sessionmaker[AsyncSession], job_id: int) -
             text("UPDATE jobs SET locked_until = now() - interval '1 second' WHERE id = :id"),
             {"id": job_id},
         )
+        await db.commit()
+
+
+async def close_open_jobs(factory: async_sessionmaker[AsyncSession]) -> None:
+    async with factory() as db:
+        await db.execute(text("UPDATE jobs SET finished_at = now() WHERE finished_at IS NULL"))
         await db.commit()
 
 
@@ -171,6 +185,7 @@ def test_a_periodic_interval_comes_from_the_workers_settings(settings: Settings)
         worker = Worker(factory, fast)
         for now in (1000.0, 1004.0, 1005.0):  # slots 200, 200, 201 of 5 s
             await worker.schedule_due(now=now)
+            await close_open_jobs(factory)  # an open run would hold back the next slot
         async with factory() as db:
             keys = await db.scalars(
                 select(Job.dedupe_key).where(Job.kind == "lease_sweep").order_by(Job.id)
@@ -178,6 +193,32 @@ def test_a_periodic_interval_comes_from_the_workers_settings(settings: Settings)
             return list(keys.all())
 
     assert run(fast, work) == ["periodic:lease_sweep:200", "periodic:lease_sweep:201"]
+
+
+def test_a_periodic_job_never_stacks_up(settings: Settings) -> None:
+    """While a run is open (waiting, running or backing off) later slots add
+    nothing; once it has ended, the current slot is still scheduled."""
+
+    async def work(factory: async_sessionmaker[AsyncSession]) -> tuple[list[Any], list[Any]]:
+        worker = Worker(factory, settings.model_copy(update={"lease_sweep_interval_seconds": 5}))
+
+        async def keys() -> list[str | None]:
+            async with factory() as db:
+                found = await db.scalars(
+                    select(Job.dedupe_key).where(Job.kind == "lease_sweep").order_by(Job.id)
+                )
+                return list(found.all())
+
+        for now in (1000.0, 1005.0, 1010.0):
+            await worker.schedule_due(now=now)
+        while_open = await keys()
+        await close_open_jobs(factory)
+        await worker.schedule_due(now=1011.0)  # still slot 202
+        return while_open, await keys()
+
+    while_open, after = run(settings, work)
+    assert while_open == ["periodic:lease_sweep:200"]
+    assert after == ["periodic:lease_sweep:200", "periodic:lease_sweep:202"]
 
 
 @pytest.fixture
@@ -189,14 +230,67 @@ def test_handlers() -> Any:
         kind: str,
         fn: Handler,
         timeout: float | None = None,
+        requested: bool = False,
     ) -> None:
-        handler(kind, timeout=timeout)(fn)
+        handler(kind, timeout=timeout, requested=requested)(fn)
         added.append(kind)
 
     yield register
     for kind in added:
         handlers.pop(kind)
         timeouts.pop(kind, None)
+        requested_kinds.discard(kind)
+
+
+@pytest.mark.parametrize("slow_is_requested", [False, True])
+def test_a_slow_job_holds_up_only_its_own_lane(
+    settings: Settings, tmp_path: Path, test_handlers: Any, slow_is_requested: bool
+) -> None:
+    """A job the operator asked for runs while a background job is stuck, and
+    the other way round; the next job of the stuck lane waits its turn."""
+    configured = settings.model_copy(
+        update={"worker_heartbeat_file": tmp_path / "hb", "worker_poll_seconds": 0.05}
+    )
+    release, other_ran = asyncio.Event(), asyncio.Event()
+
+    async def slow(ctx: JobContext) -> None:
+        await release.wait()
+
+    async def quick(ctx: JobContext) -> None:
+        other_ran.set()
+
+    test_handlers("test_slow", slow, requested=slow_is_requested)
+    test_handlers("test_behind_slow", slow, requested=slow_is_requested)
+    test_handlers("test_other_lane", quick, requested=not slow_is_requested)
+
+    async def work(factory: async_sessionmaker[AsyncSession]) -> Job:
+        await add(factory, "test_slow")
+        behind = await add(factory, "test_behind_slow")
+        await add(factory, "test_other_lane")
+        assert behind is not None
+        worker = Worker(factory, configured)
+        task = asyncio.create_task(worker.run())
+        try:
+            await asyncio.wait_for(other_ran.wait(), timeout=5)
+            return await row(factory, behind)
+        finally:
+            worker.stopping.set()
+            release.set()
+            await asyncio.wait_for(task, timeout=5)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("beacon.worker.main.schedule", {})
+        behind = run(configured, work)
+    assert behind.attempts == 0
+
+
+def test_what_the_operator_asks_for_has_its_own_lane() -> None:
+    assert requested_kinds == {
+        "kb.adr_draft",
+        "kb.create_adr",
+        "review_brief",
+        "task_spec_generate",
+    }
 
 
 def test_run_once_finishes_retries_and_rolls_back(settings: Settings, test_handlers: Any) -> None:

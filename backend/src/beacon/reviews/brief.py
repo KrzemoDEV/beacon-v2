@@ -228,7 +228,7 @@ async def request(db: AsyncSession, settings: Settings, pull: Pull) -> RunBrief:
     return RunBrief.WAITING
 
 
-@handler(JOB, timeout=JOB_TIMEOUT_SECONDS)
+@handler(JOB, timeout=JOB_TIMEOUT_SECONDS, requested=True)
 async def review_brief(ctx: JobContext) -> None:
     db, settings = ctx.db, ctx.settings
     job = _Payload.model_validate(ctx.payload)

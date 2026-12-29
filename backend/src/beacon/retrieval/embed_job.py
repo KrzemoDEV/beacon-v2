@@ -28,9 +28,11 @@ from beacon.worker.registry import JobContext, periodic
 
 log = logging.getLogger(__name__)
 
-BATCH = 32
-# Batches per run: the job's whole transaction commits at the end, so a run
-# stays short (and a failure late in a run keeps the batches before it).
+# Small on purpose: a proxy in front of the embedder may cut a request off after
+# 30 s, and a CPU embedder needs about that long for 32 full chunks. A batch that
+# does not fit fails the same way on every retry.
+BATCH = 8
+# Batches per run, so a run stays short. Each one is committed on its own.
 MAX_BATCHES = 8
 
 
@@ -61,6 +63,11 @@ async def embed_batch(db: AsyncSession, ai: AiClient, settings: Settings) -> int
 async def drain(
     db: AsyncSession, ai: AiClient, settings: Settings, max_batches: int = MAX_BATCHES
 ) -> int:
+    """Embed up to ``max_batches`` batches; returns how many rows.
+
+    Commits after each batch, unlike other handlers: a run that fails or is
+    cancelled at its time limit keeps what it finished, and no row stays
+    locked while later batches are embedded."""
     done = 0
     for number in range(max_batches):
         try:
@@ -72,6 +79,7 @@ async def drain(
             # Keep what the earlier batches did; the next run retries.
             log.warning("embedding stopped after %s rows: %s", done, exc)
             break
+        await db.commit()
         done += count
         if count < BATCH:
             break
