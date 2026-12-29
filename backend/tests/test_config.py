@@ -82,12 +82,12 @@ def test_the_default_staleness_takes_the_same_bounds_as_a_projects() -> None:
     )
 
 
-def test_the_default_database_url_carries_no_password() -> None:
+def test_the_default_database_url_carries_no_credentials() -> None:
     # The field's default, not Settings(): that would read the environment.
     url = make_url(Settings.model_fields["database_url"].default)
-    assert url.password is None
-    # libpq's PGPASSWORD / ~/.pgpass fill it in; the rest stays usable for local development.
-    assert (url.username, url.host, url.database) == ("beacon", "localhost", "beacon")
+    assert (url.username, url.password) == (None, None)
+    # PGUSER and PGPASSWORD (or ~/.pgpass) fill them in; the rest points at a local database.
+    assert (url.host, url.port, url.database) == ("localhost", 5432, "beacon")
 
 
 def test_the_environment_sets_the_database_url(monkeypatch: pytest.MonkeyPatch) -> None:

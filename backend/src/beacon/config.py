@@ -56,9 +56,9 @@ class Settings(BaseSettings):
 
     # SQLAlchemy URL. The "+asyncpg" part selects the async driver; Alembic
     # uses the same URL, so there is exactly one place to configure the DB.
-    # The default has no password on purpose: set the whole URL (compose does),
-    # or let asyncpg take the password from PGPASSWORD or ~/.pgpass.
-    database_url: str = "postgresql+asyncpg://beacon@localhost:5432/beacon"
+    # The default has no user or password on purpose: set the whole URL (compose
+    # does), or let asyncpg read PGUSER and PGPASSWORD (or ~/.pgpass).
+    database_url: str = "postgresql+asyncpg://localhost:5432/beacon"
 
     # How long /api/health waits for the database before reporting it down.
     db_health_timeout_seconds: float = 2.0
