@@ -12,6 +12,8 @@ import type {
   PullSummary,
   SessionSummary,
   SessionMessage,
+  RelatedTask,
+  RelatedTasks,
   TaskDetail,
 } from "../api/client";
 import type { LedgerEntry } from "../api/ledger";
@@ -151,7 +153,8 @@ export function task(overrides: Partial<TaskDetail> = {}): TaskDetail {
     machine: null,
     status: "queued",
     priority: 0,
-    depends_on: null,
+    depends_on: [],
+    waiting_for: [],
     attempts: 0,
     max_attempts: 3,
     permitted_tools: null,
@@ -184,6 +187,15 @@ export function task(overrides: Partial<TaskDetail> = {}): TaskDetail {
     last_start: null,
     ...overrides,
   };
+}
+
+/** What `GET /api/tasks/{id}/related` answers for a task nothing is linked to. */
+export function related(overrides: Partial<RelatedTasks> = {}): RelatedTasks {
+  return { before: [], after: [], filed_from: null, filed: [], truncated: false, ...overrides };
+}
+
+export function relatedTask(overrides: Partial<RelatedTask> = {}): RelatedTask {
+  return { task_id: "r1", title: "Linked task", status: "queued", created_at: "2026-11-21T12:00:00Z", through: null, ...overrides };
 }
 
 /** A pull request without a task, as a review page (`pr`) or the list carries it. */

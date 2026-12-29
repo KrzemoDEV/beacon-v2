@@ -67,7 +67,7 @@ def test_offered_only_when_the_board_is_on_and_takes_only_what_the_task_says(
     # The session says what the task is; project, machine, priority and
     # tools are not its to choose, so they are not arguments at all.
     properties = set(tools["task_create"]["inputSchema"]["properties"])
-    assert properties == {"title", "brief", "acceptance", "session_id"}
+    assert properties == {"title", "brief", "acceptance", "depends_on", "session_id"}
 
     off_token = enroll_machine(user_client, name="other-box")
     off = {t["name"] for t in rpc(user_client, off_token, "tools/list").json()["result"]["tools"]}
@@ -149,6 +149,7 @@ def test_a_session_without_a_project_is_refused(
         {"brief": " \n "},
         {"brief": "x" * (board_tasks.MAX_FILED_BRIEF + 1)},
         {"acceptance": "x" * (board_tasks.MAX_ACCEPTANCE + 1)},
+        {"depends_on": ["a\x00b"]},
     ],
 )
 def test_invalid_content_is_refused(

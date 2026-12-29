@@ -17,10 +17,10 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-from beacon.board.tasks import Acceptance, Branch, Brief, Priority, Repo, Title
+from beacon.board.dependencies import MAX_DEPENDENCIES
+from beacon.board.tasks import Acceptance, Branch, Brief, DependsOn, Ident, Priority, Repo, Title
 from beacon.domain.actions import HARD_FLOOR, ActionName
 
-Ident = Annotated[str, Field(min_length=1, max_length=200)]
 Slug = Annotated[str, Field(min_length=1, max_length=100)]
 Text = Annotated[str, Field(min_length=1, max_length=2000)]
 
@@ -51,6 +51,25 @@ class CreateTask(Payload):
             "(default: the repository's default branch). Only for a project that has a repository."
         ),
     )
+    depends_on: DependsOn = Field(
+        default=[],
+        description="Ids of existing tasks (list_tasks) that must be done before this one starts.",
+    )
+    depends_on_proposals: DependsOn = Field(
+        default=[],
+        description=(
+            "For a plan of several new tasks: the proposal_ids of earlier create_task "
+            "proposals from this conversation whose tasks must be done first. Those "
+            "proposals must have run before this one."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def few_dependencies(self) -> "CreateTask":
+        # Checked here, before the operator sees a card that could only fail.
+        if len(self.depends_on) + len(self.depends_on_proposals) > MAX_DEPENDENCIES:
+            raise ValueError(f"a task can wait for {MAX_DEPENDENCIES} others at most")
+        return self
 
 
 class AssignTask(Payload):

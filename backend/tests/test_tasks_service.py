@@ -125,7 +125,7 @@ def test_an_unknown_project_or_dependency_is_not_found(settings: Settings) -> No
     with pytest.raises(NotFound):
         create(settings, project_id="nope")
     with pytest.raises(NotFound):
-        create(settings, depends_on="nope")
+        create(settings, depends_on=["nope"])
 
 
 def test_only_board_actors_may_create(settings: Settings) -> None:
@@ -216,11 +216,11 @@ def test_required_fields_cannot_be_cleared(settings: Settings) -> None:
 
 def test_a_dependency_cycle_is_refused(settings: Settings) -> None:
     a = create(settings, title="a")
-    b = create(settings, title="b", depends_on=a)
+    b = create(settings, title="b", depends_on=[a])
     with pytest.raises(Invalid):
-        _patch(settings, a, depends_on=b)
+        _patch(settings, a, depends_on=[b])
     with pytest.raises(Invalid):
-        _patch(settings, a, depends_on=a)
+        _patch(settings, a, depends_on=[a])
 
 
 # --- assign ----------------------------------------------------------------------
@@ -273,7 +273,7 @@ def test_dependency_must_be_done_at_assign_time(settings: Settings) -> None:
     add_session(settings)
     add_session(settings, "s2")
     first = create(settings, title="first")
-    second = create(settings, title="second", depends_on=first)
+    second = create(settings, title="second", depends_on=[first])
     with pytest.raises(Conflict, match="not done"):
         assign(settings, second)
     assign(settings, first, "s2")

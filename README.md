@@ -178,10 +178,13 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
   A phone shows one lane at a time and opens on Review while a task waits.
 - **New task** is a full-screen editor: a title, the brief and the acceptance criteria as
   Markdown (`- [ ] …` becomes checkboxes the session ticks and you check in review), and the
-  assignment (project, machine, priority, attempts, dependency, permitted tools). A model can
+  assignment (project, machine, priority, attempts, dependencies, permitted tools). A model can
   write an **execution spec** from the brief, the project's ledger, knowledge base and
   repository ([`docs/specs.md`](docs/specs.md)). On a task's page **Move to…** changes its status
   in one step, with an optional note.
+- **Order.** A task can wait for several others and cannot be assigned until all of them are done.
+  Its page lists its **Related tasks**: everything before and after it in the order the work runs,
+  and the tasks filed while a session worked on it.
 
 <details>
 <summary>Closer look: a lease on a card, and the review lane</summary>

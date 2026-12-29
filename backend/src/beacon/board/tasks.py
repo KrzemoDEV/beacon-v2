@@ -16,7 +16,9 @@ rule lives in exactly one place. Like ``beacon.projects``, every function:
 **Locking order.** Every writer locks the task row first (``FOR UPDATE``,
 ``lock_task``), then touches its assignment, grants and directives. One
 order everywhere means two writers on the same task queue up instead of
-deadlocking. The lease sweep never waits at all (``SKIP LOCKED``).
+deadlocking. An edit of what a task waits for takes the lock of the whole
+dependency graph before the row (``dependencies.py``). The lease sweep never
+waits at all (``SKIP LOCKED``).
 """
 
 from collections.abc import Sequence
@@ -24,13 +26,13 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
-from sqlalchemy import ColumnElement, case, func, or_, select
+from sqlalchemy import ColumnElement, case, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, machines, projects
 from beacon.auth.principals import Principal
-from beacon.board import branches, grants
+from beacon.board import branches, dependencies, grants
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.db import violated_constraint
@@ -74,6 +76,18 @@ def _brief_not_blank(value: str) -> str:
     return value
 
 
+def _no_nul(value: str) -> str:
+    # Postgres cannot store it, so an id that holds one would fail as a 500.
+    if "\x00" in value:
+        raise ValueError("must not contain a NUL character")
+    return value
+
+
+def _each_once(value: list[str]) -> list[str]:
+    # dict keys are unique and keep their order.
+    return list(dict.fromkeys(value))
+
+
 # Annotated[type, ...] attaches validation to a type, so TaskSpec and
 # TaskPatch share the same rules by sharing the type.
 Title = Annotated[str, Field(min_length=1, max_length=MAX_TITLE), AfterValidator(_title_not_blank)]
@@ -85,7 +99,11 @@ Acceptance = Annotated[str, Field(max_length=MAX_ACCEPTANCE)]
 Priority = Annotated[int, Field(ge=-1000, le=1000)]
 MaxAttempts = Annotated[int, Field(ge=1, le=20)]
 Tools = Annotated[list[Annotated[str, Field(max_length=200)]], Field(max_length=grants.MAX_TOOLS)]
-Ident = Annotated[str, Field(min_length=1, max_length=200)]
+Ident = Annotated[str, Field(min_length=1, max_length=200), AfterValidator(_no_nul)]
+# The tasks a task waits for: all of them must be done before it starts.
+DependsOn = Annotated[
+    list[Ident], Field(max_length=dependencies.MAX_DEPENDENCIES), AfterValidator(_each_once)
+]
 # A repository in any spelling ``normalize_remote`` understands, and a branch
 # name. These only bound the input; the rules are in ``branches.settle``.
 Repo = Annotated[str, Field(min_length=1, max_length=MAX_REMOTE)]
@@ -100,7 +118,7 @@ class TaskSpec(BaseModel):
     project_id: Ident | None = None
     machine: Ident | None = None
     priority: Priority = 0
-    depends_on: Ident | None = None
+    depends_on: DependsOn = []
     acceptance: Acceptance | None = None
     max_attempts: MaxAttempts = 3
     # Exact tool names the session may be granted while it holds the task.
@@ -133,7 +151,8 @@ class TaskPatch(BaseModel):
     project_id: Ident | None = None
     machine: Ident | None = None
     priority: Priority | None = None
-    depends_on: Ident | None = None
+    # The whole new list; [] when the task should wait for nothing.
+    depends_on: DependsOn | None = None
     acceptance: Acceptance | None = None
     max_attempts: MaxAttempts | None = None
     permitted_tools: Tools | None = None
@@ -153,10 +172,12 @@ class FiledTask(BaseModel):
     title: Title
     brief: FiledBrief
     acceptance: Acceptance | None = None
+    # Only tasks of the session's own project.
+    depends_on: DependsOn = []
 
 
 # Fields that may not be cleared with null.
-_REQUIRED = frozenset({"title", "brief", "priority", "max_attempts"})
+_REQUIRED = frozenset({"title", "brief", "priority", "max_attempts", "depends_on"})
 # Fields that are not set as they come: together with the project they
 # decide the task's branch (_branch_changes).
 _BRANCH_FIELDS = frozenset({"repo", "base_branch"})
@@ -216,27 +237,6 @@ async def check_project(db: AsyncSession, project_id: str | None) -> None:
     projects.require_active(project)
 
 
-async def _check_dependency(db: AsyncSession, task_id: str | None, depends_on: str) -> None:
-    """``depends_on`` exists and following the chain never comes back to
-    ``task_id`` (a cycle would make both tasks unassignable forever).
-
-    The parent is read ``FOR SHARE``: a delete of it (``deletion.py``, which
-    holds its lock) either finishes first, and the parent is gone (404), or
-    waits for this transaction and then sees the new dependent (409). An
-    unlocked read would pass, and the insert's foreign key would fail later."""
-    parent = select(Task.task_id).where(Task.task_id == depends_on).with_for_update(read=True)
-    if await db.scalar(parent) is None:
-        raise NotFound(f"no task {depends_on!r} to depend on")
-    seen: set[str] = set()
-    current: str | None = depends_on
-    # `seen` stops the walk on an older cycle, which is not this edit's doing.
-    while current is not None and current not in seen:
-        if current == task_id:
-            raise Invalid("a task cannot depend on itself, directly or through others")
-        seen.add(current)
-        current = await db.scalar(select(Task.depends_on).where(Task.task_id == current))
-
-
 async def create_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Task:
     """Queue a new task.
 
@@ -271,12 +271,13 @@ async def file_task(
     stays with the operator: the task is queued in the session's own project
     and repository, pinned to no machine (only pinned tasks can be claimed,
     so no session can take it), with no tool grants and the default
-    priority. A human or the orchestrator reads it on the board, then
-    assigns or cancels it. The brief ends with a note naming the session
-    and the task it held, if any.
+    priority. It may say which tasks of its own project come first. A human
+    or the orchestrator reads it on the board, then assigns or cancels it.
+    The brief ends with a note naming the session and the task it held.
 
     Raises:
         Forbidden: not a session, or a session that belongs to no project.
+        NotFound: ``depends_on`` names a task the project does not have.
         TooManyRequests: this session filed ``task_create_per_hour`` tasks
             in the last hour.
     """
@@ -284,14 +285,24 @@ async def file_task(
         raise Forbidden("only a session can file a task")
     if session.project_id is None:
         raise Forbidden("this session belongs to no Beacon project (map its repository first)")
-    # FOR UPDATE on the session's row: concurrent calls of one session queue
-    # up here, so they cannot all pass the limit below at once. No task row
-    # is locked in this transaction, so this cannot deadlock with a writer
-    # that locks a task first.
+    # Concurrent calls of one session queue up here, so they cannot all pass
+    # the limit below at once. An advisory lock, not the session's row: ingest
+    # and archiving lock that row first and a task second, the opposite of
+    # what follows, and the two would deadlock.
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext('beacon.task_create'), hashtext(:session))"),
+        {"session": session.session_id},
+    )
+    await dependencies.lock_named(db, filed.depends_on, project_id=session.project_id)
+    # The task the session holds, kept from a delete until the new row points at it.
+    origin = await db.scalar(
+        select(Task.task_id)
+        .join(Assignment, Assignment.task_id == Task.task_id)
+        .where(Assignment.session_id == session.session_id, Assignment.released_at.is_(None))
+        .with_for_update(read=True, key_share=True, of=Task)
+    )
     remote = await db.scalar(
-        select(AgentSession.git_remote)
-        .where(AgentSession.session_id == session.session_id)
-        .with_for_update()
+        select(AgentSession.git_remote).where(AgentSession.session_id == session.session_id)
     )
     filed_last_hour = await db.scalar(
         select(func.count())
@@ -308,28 +319,29 @@ async def file_task(
             f"over {limit} tasks an hour from one session; "
             "note the rest in your report or the ledger"
         )
-    origin = await db.scalar(
-        select(Assignment.task_id).where(
-            Assignment.session_id == session.session_id, Assignment.released_at.is_(None)
-        )
-    )
     spec = TaskSpec(
         title=filed.title,
         brief=filed.brief + _filed_note(session.session_id, origin),
         acceptance=filed.acceptance,
         project_id=session.project_id,
+        depends_on=filed.depends_on,
         # The session's project owns this repository (that is how the
         # session got its project), so the task's branch starts there.
         repo=remote,
     )
-    task = await _insert_task(db, session, spec)
+    task = await _insert_task(db, session, spec, origin=origin)
     audit.record(
         db,
         session,
         "task.create",
         target=task.task_id,
         payload={**spec.model_dump(), "origin_task_id": origin},
-        detail=audit.detail("filed by a session", project=spec.project_id, origin=origin),
+        detail=audit.detail(
+            "filed by a session",
+            project=spec.project_id,
+            depends_on=len(spec.depends_on) or None,
+            origin=origin,
+        ),
     )
     await announce(db, task)
     return task
@@ -346,7 +358,7 @@ def _create_detail(spec: TaskSpec) -> str | None:
         project=spec.project_id,
         machine=machine,
         priority=spec.priority,
-        depends_on=spec.depends_on,
+        depends_on=len(spec.depends_on) or None,
         spec=spec.spec_id,
         pinned=True if spec.machine is not None and machine is None else None,
     )
@@ -357,13 +369,15 @@ def _filed_note(session_id: str, origin: str | None) -> str:
     return f"\n\n---\nFiled by Beacon session {session_id} {doing}."
 
 
-async def _insert_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Task:
+async def _insert_task(
+    db: AsyncSession, actor: Principal, spec: TaskSpec, *, origin: str | None = None
+) -> Task:
     """Add ``spec`` as a queued task created by ``actor``. The caller has
-    already decided that ``actor`` may; this checks what the spec names."""
+    already decided that ``actor`` may; this checks what the spec names.
+    ``origin``: the task the session held while it filed this one."""
     tools = grants.normalise_tools(spec.permitted_tools)
     await check_project(db, spec.project_id)
-    if spec.depends_on is not None:
-        await _check_dependency(db, None, spec.depends_on)
+    await dependencies.lock_named(db, spec.depends_on)
 
     task_id = new_id()
     branch = await branches.settle(
@@ -382,7 +396,6 @@ async def _insert_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Ta
         machine=spec.machine,
         status=TaskStatus.QUEUED,
         priority=spec.priority,
-        depends_on=spec.depends_on,
         acceptance=spec.acceptance,
         acceptance_checks=[],
         attempts=0,
@@ -392,6 +405,7 @@ async def _insert_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Ta
         updated_at=now,
         created_by_kind=actor.kind,
         created_by_id=actor.id,
+        origin_task_id=origin,
         **branches.columns(branch),
     )
     try:
@@ -405,6 +419,7 @@ async def _insert_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Ta
         # The project was deleted after check_project read it: the same
         # refusal as one moment later.
         raise NotFound(f"no project {spec.project_id!r}") from None
+    await dependencies.replace(db, task_id, spec.depends_on)
     return task
 
 
@@ -459,20 +474,23 @@ async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: T
     if "permitted_tools" in sent:
         _check_tools_actor(actor, patch.permitted_tools)
 
+    if patch.depends_on is not None:
+        # Both before the task's own row: dependencies.py says why.
+        await dependencies.lock_graph(db)
+        await dependencies.lock_named(db, patch.depends_on)
     task = await lock_task(db, task_id)
     changes: dict[str, Any] = {}
-    for name in sorted(sent - _BRANCH_FIELDS):
+    for name in sorted(sent - _BRANCH_FIELDS - {"depends_on"}):
         value = getattr(patch, name)
         if name == "permitted_tools":
             value = grants.normalise_tools(value)
         elif name == "project_id":
             await check_project(db, value)
-        elif name == "depends_on" and value is not None:
-            await _check_dependency(db, task_id, value)
         if getattr(task, name) != value:
             changes[name] = value
     changes.update(await _branch_changes(db, task, patch))
-    if not changes:
+    depends_on = await _new_dependencies(db, task_id, patch)
+    if not changes and depends_on is None:
         return task  # an empty or no-op PATCH changes nothing and audits nothing
 
     if "acceptance" in changes:
@@ -489,6 +507,9 @@ async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: T
         setattr(task, name, value)
     task.updated_at = utcnow()
     await db.flush()
+    if depends_on is not None:
+        await dependencies.replace(db, task_id, depends_on)
+        changes["depends_on"] = depends_on  # for the audit row
     audit.record(
         db,
         actor,
@@ -500,6 +521,18 @@ async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: T
     )
     await announce(db, task)
     return task
+
+
+async def _new_dependencies(db: AsyncSession, task_id: str, patch: TaskPatch) -> list[str] | None:
+    """The checked list an edit gives the task, or None when it changes
+    nothing. The caller has locked the graph and the named tasks."""
+    if patch.depends_on is None:
+        return None
+    current = (await dependencies.of_tasks(db, [task_id])).get(task_id, [])
+    if {d.task_id for d in current} == set(patch.depends_on):
+        return None
+    await dependencies.check_no_circle(db, task_id, patch.depends_on)
+    return patch.depends_on
 
 
 async def list_tasks(

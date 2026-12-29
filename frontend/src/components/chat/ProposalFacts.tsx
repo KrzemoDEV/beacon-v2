@@ -21,6 +21,7 @@ const OWN_ROW: readonly string[] = [
   "brief",
   "text",
   "prompt",
+  "depends_on",
 ];
 
 /**
@@ -82,8 +83,9 @@ export function ProposalFacts({ proposal }: { proposal: Proposal }) {
     return value && <Fact label={label} value={value} />;
   };
   const rest = Object.entries(payload).filter(
-    ([key, value]) => !OWN_ROW.includes(key) && value !== null && value !== "",
+    ([key, value]) => !OWN_ROW.includes(key) && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0),
   );
+  const dependsOn = Array.isArray(payload.depends_on) ? payload.depends_on.filter((id) => typeof id === "string") : [];
   const result = resultLine(proposal);
 
   return (
@@ -104,6 +106,9 @@ export function ProposalFacts({ proposal }: { proposal: Proposal }) {
       {own("text", "Message")}
       {own("prompt", "Prompt")}
       {own("brief", "Brief")}
+      {dependsOn.map((id) => (
+        <Fact key={id} label="Waits for" value={<TaskFact taskId={id} />} />
+      ))}
       {rest.map(([key, value]) => (
         <Fact
           key={key}

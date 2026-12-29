@@ -49,7 +49,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from beacon.ai import roles
-from beacon.board import directive_render, directives, leases
+from beacon.board import dependencies, directive_render, directives, leases
 from beacon.board import tasks as board_tasks
 from beacon.config import Settings
 from beacon.domain.tasks import TaskStatus
@@ -95,8 +95,8 @@ class ListedTask(BaseModel):
     title: str
     priority: int
     project_id: str | None
-    # Another task that must be done before this one can start.
-    depends_on: str | None
+    # The tasks that must all be done before this one can start.
+    depends_on: list[str]
     attempts: int
     max_attempts: int
     # False for a task with tool grants: only the operator can assign it.
@@ -140,6 +140,7 @@ async def task_list(call: ToolCall) -> TaskList:
         call.db, status=TaskStatus.QUEUED, machine=machine, limit=MAX_LISTED
     )
     rated = await specs_store.ratings(call.db, [t.task_id for t in tasks])
+    waits_for = await dependencies.of_tasks(call.db, [t.task_id for t in tasks])
     unrated = specs_store.Rating(complexity=None, model_tier=None)
     return TaskList(
         tasks=[
@@ -148,7 +149,7 @@ async def task_list(call: ToolCall) -> TaskList:
                 title=t.title,
                 priority=t.priority,
                 project_id=t.project_id,
-                depends_on=t.depends_on,
+                depends_on=[d.task_id for d in waits_for.get(t.task_id, [])],
                 attempts=t.attempts,
                 max_attempts=t.max_attempts,
                 claimable=not t.permitted_tools,
@@ -504,13 +505,24 @@ async def task_create(
         board_tasks.Acceptance | None,
         Field(description="How a reviewer can tell the work is done, e.g. a test that passes."),
     ] = None,
+    depends_on: Annotated[
+        board_tasks.DependsOn,
+        Field(
+            description=(
+                "Ids of tasks of your project that must be done before this one can start, "
+                "e.g. your own task, or one you filed before."
+            )
+        ),
+    ] = [],  # noqa: B006  (never mutated; pydantic copies it)
 ) -> CreatedTask:
     """File a new task for work you found that is outside the task you are
     doing: a bug next to your change, a missing test, a needed follow-up. It
     goes on the operator's board in this session's project, unassigned; it is
     not yours, and no session can claim it. Carry on with your own task."""
     try:
-        filed = board_tasks.FiledTask(title=title, brief=brief, acceptance=acceptance)
+        filed = board_tasks.FiledTask(
+            title=title, brief=brief, acceptance=acceptance, depends_on=depends_on
+        )
         task = await board_tasks.file_task(call.db, call.principal, filed, settings=call.settings)
     except DomainError as exc:
         raise ToolRefused.of(exc) from None

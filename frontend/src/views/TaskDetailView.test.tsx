@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import type { TaskDetail } from "../api/client";
-import { FakeEventSource, json, lease, project, renderWithProviders, routeFetch, session, task } from "../test/fakes";
+import { FakeEventSource, json, lease, project, related, relatedTask, renderWithProviders, routeFetch, session, task } from "../test/fakes";
 import { aiStatus } from "../test/fakes";
 import { stubViewport } from "../test/viewport";
 
@@ -32,6 +32,7 @@ function serve(overrides: Partial<TaskDetail> = {}, extra: Routes = {}) {
   const fetchMock = routeFetch({
     "GET /api/tasks/t1": () => json(200, current.value),
     "GET /api/tasks/t1/assignments": () => json(200, []),
+    "GET /api/tasks/t1/related": () => json(200, related()),
     "GET /api/tasks": () => json(200, [current.value]),
     "GET /api/sessions": () => json(200, [session({ session_id: "s1", status: "working", machine: "mac-mini" })]),
     "GET /api/sessions/s1/messages": () => json(200, []),
@@ -776,5 +777,175 @@ describe("review fixes", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit task" })).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("button", { name: /More actions/ })).toHaveFocus());
+  });
+});
+
+describe("related tasks", () => {
+  const chain = related({
+    before: [
+      relatedTask({ task_id: "root", title: "Agree the rule", status: "done", through: "dep" }),
+      relatedTask({ task_id: "dep", title: "Round the lines", status: "in_progress" }),
+      relatedTask({ task_id: "font", title: "Embed the font", status: "done" }),
+    ],
+    after: [relatedTask({ task_id: "next", title: "Resend drafts" })],
+    filed: [relatedTask({ task_id: "found", title: "Found on the way" })],
+  });
+  const linked = { "GET /api/tasks/t1/related": () => json(200, chain) };
+  const waiting: Partial<TaskDetail> = {
+    depends_on: ["dep", "font"],
+    waiting_for: [{ task_id: "dep", title: "Round the lines", status: "in_progress" }],
+  };
+  const card = () => screen.findByRole("region", { name: "Related tasks" });
+
+  test("lists the chain in working order, with this task in its place", async () => {
+    serve(waiting, linked);
+    renderWithProviders("/tasks/t1");
+
+    const section = await card();
+    const before = await within(section).findByRole("list", { name: "Before this task" });
+    expect(within(before).getAllByRole("link").map((a) => a.textContent)).toEqual(["Agree the rule", "Round the lines", "Embed the font"]);
+    expect(within(before).getByText("through dep")).toBeInTheDocument();
+    expect(within(section).getByText("this task")).toBeInTheDocument();
+    const after = within(section).getByRole("list", { name: "After this task" });
+    expect(within(after).getByRole("link", { name: "Resend drafts" })).toHaveAttribute("href", "/tasks/next");
+    expect(within(section).getByRole("list", { name: "Filed from this task" })).toHaveTextContent("Found on the way");
+    expect(section).toHaveTextContent("1 of 3 before it still open");
+    // Only a direct dependency can be taken away from here.
+    const remove = within(section).getAllByRole("button", { name: /Do not wait for/ });
+    expect(remove.map((b) => b.getAttribute("aria-label"))).toEqual(["Do not wait for Round the lines", "Do not wait for Embed the font"]);
+  });
+
+  test("the page says what the task waits for, and Assign is off", async () => {
+    serve(waiting, linked);
+    renderWithProviders("/tasks/t1");
+
+    const note = await screen.findByRole("region", { name: "Not assigned" });
+    expect(note).toHaveTextContent("Waits for dep (in progress). No session can take it until that is done.");
+    expect(screen.getByRole("button", { name: "Assign" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("removing one sends the rest of the list", async () => {
+    const sent: unknown[] = [];
+    serve(waiting, {
+      ...linked,
+      "PATCH /api/tasks/t1": (init) => {
+        sent.push(JSON.parse(String(init?.body)));
+        return json(200, task({ task_id: "t1" }));
+      },
+    });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+    await user.click(await screen.findByRole("button", { name: "Do not wait for Round the lines" }));
+    await waitFor(() => expect(sent).toEqual([{ depends_on: ["font"] }]));
+  });
+
+  test("removing the last one keeps the focus on the card, and no other edit starts meanwhile", async () => {
+    let links = related({ before: [relatedTask({ task_id: "dep", title: "Round the lines" })] });
+    let finish = () => undefined as void;
+    const { current } = serve(
+      { depends_on: ["dep"] },
+      {
+        "GET /api/tasks/t1/related": () => json(200, links),
+        "PATCH /api/tasks/t1": () =>
+          new Promise<Response>((resolve) => {
+            finish = () => {
+              links = related();
+              current.value = task({ task_id: "t1", project_id: "p1" });
+              resolve(json(200, current.value));
+            };
+          }),
+      },
+    );
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+    await user.click(await screen.findByRole("button", { name: "Do not wait for Round the lines" }));
+
+    const add = screen.getByRole("button", { name: "Add dependency" });
+    await waitFor(() => expect(add).toHaveAttribute("aria-disabled", "true"));
+    screen.getByRole("button", { name: "Do not wait for Round the lines" }).focus();
+    act(() => finish());
+    const empty = await screen.findByText(/Nothing comes before or after this task/);
+    await waitFor(() => expect(empty.parentElement).toHaveFocus());
+    expect(add).not.toHaveAttribute("aria-disabled");
+  });
+
+  test("Add dependency chooses several at once; a refusal stays in the dialog", async () => {
+    const sent: unknown[] = [];
+    let refuse = true;
+    serve(waiting, {
+      ...linked,
+      "GET /api/tasks": () =>
+        json(200, [
+          task({ task_id: "t1", project_id: "p1" }),
+          task({ task_id: "next", title: "Resend drafts", project_id: "p1" }),
+          task({ task_id: "new1", title: "Snapshot tests", project_id: "p1" }),
+          task({ task_id: "new2", title: "Archive templates", project_id: "p1" }),
+        ]),
+      "PATCH /api/tasks/t1": (init) => {
+        sent.push(JSON.parse(String(init?.body)));
+        return refuse ? json(400, { detail: "a task cannot depend on itself" }) : json(200, task({ task_id: "t1" }));
+      },
+    });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+    await user.click(await screen.findByRole("button", { name: "Add dependency" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "This task waits for" });
+    expect(await within(dialog).findByRole("checkbox", { name: /Snapshot tests/ })).not.toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: /Round the lines/ })).toBeChecked();
+    // It waits for this task already: the two would wait for each other.
+    expect(within(dialog).queryByRole("checkbox", { name: /Resend drafts/ })).not.toBeInTheDocument();
+
+    await user.type(within(dialog).getByRole("searchbox", { name: "Search tasks" }), "snap");
+    expect(within(dialog).getAllByRole("checkbox")).toHaveLength(1);
+    await user.click(within(dialog).getByRole("checkbox", { name: /Snapshot tests/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("a task cannot depend on itself");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+
+    refuse = false;
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const list = { depends_on: ["dep", "font", "new1"] };
+    expect(sent).toEqual([list, list]);
+  });
+
+  test("the order of a finished task is not edited", async () => {
+    serve({ depends_on: ["dep"], status: "done" }, linked);
+    renderWithProviders("/tasks/t1");
+    const section = await card();
+    await within(section).findByRole("list", { name: "Before this task" });
+    expect(within(section).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  test("a task with no links says what to do", async () => {
+    serve();
+    renderWithProviders("/tasks/t1");
+    expect(await screen.findByText(/Nothing comes before or after this task/)).toBeInTheDocument();
+  });
+
+  test("on a phone the page shows the chain once and what it waits for", async () => {
+    stubViewport(true);
+    serve(waiting, linked);
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+    expect(await screen.findAllByRole("region", { name: "Related tasks" })).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "Not assigned" })).toHaveTextContent("Waits for dep");
+    await user.click(await screen.findByRole("button", { name: "Add dependency" }));
+    expect(await screen.findByRole("dialog", { name: "This task waits for" })).toBeInTheDocument();
+    // Not the search field: the keyboard would cover the list.
+    expect(screen.getByRole("group", { name: "Tasks to wait for" })).toHaveFocus();
+  });
+
+  test("a failed read says so and can be tried again", async () => {
+    let fail = true;
+    serve({}, { "GET /api/tasks/t1/related": () => (fail ? json(500, { detail: "boom" }) : json(200, chain)) });
+    const user = userEvent.setup();
+    renderWithProviders("/tasks/t1");
+    const section = await card();
+    expect(await within(section).findByText("Could not load the related tasks")).toBeInTheDocument();
+    fail = false;
+    await user.click(within(section).getByRole("button", { name: "Try again" }));
+    expect(await within(section).findByRole("link", { name: "Resend drafts" })).toBeInTheDocument();
   });
 });

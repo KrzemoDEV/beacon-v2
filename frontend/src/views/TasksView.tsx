@@ -27,7 +27,6 @@ import {
   useNow,
   useTaskCounts,
   useTasks,
-  waitingOn,
   type Column,
 } from "../tasks";
 import { useIsMobile } from "../useIsMobile";
@@ -79,7 +78,6 @@ export function TasksView() {
         : projects.find((p) => p.slug === chosen.value)?.project_id;
 
   const lanes = groupByLane(filterByProject(tasks, filterId), sort, (id) => projects.find((p) => p.project_id === id)?.slug);
-  const byId = new Map(tasks.map((t) => [t.task_id, t]));
   const by = counts ? statusCounts(counts, filterId) : undefined;
   // The server's totals when it has sent them, else what the list holds.
   const totals = by ? laneTotals(by) : { queued: lanes.queued.length, active: lanes.active.length, review: lanes.review.length, closed: lanes.closed.length };
@@ -162,7 +160,6 @@ export function TasksView() {
             now={now}
             session={task.assignment ? sessions.get(task.assignment.session_id) : undefined}
             slug={task.project_id ? projects.find((p) => p.project_id === task.project_id)?.slug : undefined}
-            waitingOn={waitingOn(task, byId)}
             onAssigned={() => undefined}
           />
         ))}
