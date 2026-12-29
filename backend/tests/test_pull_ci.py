@@ -415,3 +415,51 @@ def test_sync_asks_once_for_actions_runs_it_may_not_read(
     work(settings, sync.SYNC_JOB)
 
     assert (asked(fake, "/check-runs"), asked(fake, "/actions/runs")) == (2, 1)
+
+
+def test_a_run_cancelled_by_another_event_does_not_count(
+    client: TestClient, fake: FakeGitHub
+) -> None:
+    repo = fake.repo(SLUG)
+    repo.check_runs[HEAD] = [
+        run("tests", "cancelled", run_id=1) | {"check_suite": {"id": 11}},
+        run("tests", "success", run_id=2) | {"check_suite": {"id": 12}},
+    ]
+    repo.workflow_runs[HEAD] = [
+        {"check_suite_id": 11, "workflow_id": 1, "event": "push"},
+        {"check_suite_id": 12, "workflow_id": 1, "event": "pull_request"},
+    ]
+    repo.ruleset_checks["main"] = ["tests"]
+
+    body = page(client)
+
+    assert (body["ci"]["state"], body["ci"]["blocking"]) == ("passed", False)
+
+
+def test_sync_lists_every_repository_when_there_is_no_time_for_checks(
+    fake_and_settings: tuple[FakeGitHub, Settings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, settings = fake_and_settings
+    fake.add_pull("acme/other", head="work", head_sha="b" * 40)
+    use_fake(monkeypatch, fake)
+    monkeypatch.setattr(sync, "CI_DEADLINE_SECONDS", 0)
+
+    work(settings, sync.SYNC_JOB)
+
+    rows = fetch(settings, "SELECT ci FROM pull_requests")
+    assert [row.ci for row in rows] == [None, None]
+    assert [row.error for row in fetch(settings, "SELECT error FROM github_repos")] == [None, None]
+
+
+def test_sync_asks_once_per_repository_for_required_checks_it_may_not_read(
+    fake_and_settings: tuple[FakeGitHub, Settings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, settings = fake_and_settings
+    fake.add_pull(SLUG, head="other", base="release", head_sha="b" * 40)
+    fake.denied = {"rules"}
+    use_fake(monkeypatch, fake)
+
+    work(settings, sync.SYNC_JOB)
+
+    asked_rules = [r.path for r in fake.api_requests() if "/rules/branches/" in r.path]
+    assert len(asked_rules) == 1

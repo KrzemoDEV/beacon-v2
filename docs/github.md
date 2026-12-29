@@ -159,16 +159,17 @@ is `queued`. The state of the whole commit is, in this order: `failed` (any chec
 - **Cost.** Per open pull request two requests a sync run (check runs, statuses), per base branch two
   more, at most 50 pull requests of a repository per run, the longest unread first. All are
   conditional (`ETag`), so unchanged checks cost none of the hourly limit. A refused request does
-  count, so after a 403 a sync run stops asking for that source. A timeout or a server error ends the
-  reading of that repository's checks for the run, and two in a row the reading of all checks; pull
-  requests are synced all the same. The list shows no CI state for what the sync no longer reads: an
+  count, so after a 403 a sync run stops asking for that source (for rulesets and branch protection:
+  for that repository). CI is read after every repository's pull requests, and stops 240 s into the
+  run; what is left is read first next time. A timeout or a server error ends the reading of that
+  repository's checks for the run, and two in a row the reading of all checks. The list shows no CI state for what the sync no longer reads: an
   open pull request in a repository out of the App's reach, and a merged or closed one last seen
   with checks running.
 - **A workflow triggered again** on the same commit (an edited title, a label, a reopen) leaves the old
   run listed. With "Actions: read" Beacon knows each run's workflow and event
   (`GET .../actions/runs?head_sha=`), and the newest suite of the same workflow and event replaces the
-  older ones, whatever they concluded. Without it, or for another App's checks, only a cancelled run
-  with a newer one of the same name is left out. Jobs of the same name in different workflows are
+  older ones, whatever they concluded. A cancelled run with a newer one of the same name is left out
+  with or without it (a concurrency group also cancels across events). Jobs of the same name in different workflows are
   always listed apart, so a failed one is never hidden. The request is made only when a name repeats.
 
 ## The review page

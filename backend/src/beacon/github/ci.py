@@ -89,17 +89,25 @@ async def _ask[T](
 
 
 async def read_required(
-    client: GitHubClient, repo: str, base: str, *, strict: bool = False
+    client: GitHubClient,
+    repo: str,
+    base: str,
+    *,
+    denied: set[str] | None = None,
+    strict: bool = False,
 ) -> Required:
     """The checks ``base`` requires, by its rulesets and its branch protection.
-    ``strict``: an unanswered request is raised, not reported as unread."""
-    rules, protection = await asyncio.gather(
-        _try(client.ruleset_checks(repo, base)), _try(client.protection_checks(repo, base))
+    ``strict``: an unanswered request is raised, not reported as unread.
+    ``denied``: as ``_ask``; kept per repository, since GitHub refuses these for
+    one repository (a plan without rulesets), not for the whole installation."""
+    denied = set() if denied is None else denied
+    answers = await asyncio.gather(
+        _ask(f"rules:{repo}", lambda: client.ruleset_checks(repo, base), denied, strict),
+        _ask(f"protection:{repo}", lambda: client.protection_checks(repo, base), denied, strict),
     )
-    _raise_fatal(rules, protection, unanswered=strict)
-    read = [a for a in (rules, protection) if not isinstance(a, GitHubError)]
+    read = [answer for answer in answers if answer is not None]
     checks = dict.fromkeys(check for answer in read for check in answer)
-    return Required(tuple(checks), complete=len(read) == 2)
+    return Required(tuple(checks), complete=len(read) == len(answers))
 
 
 async def read(
@@ -171,8 +179,8 @@ def _latest(runs: list[CheckRun], workflows: list[WorkflowRun]) -> list[CheckRun
     """``runs`` without the replaced ones. GitHub's ``filter=latest`` is per
     check suite, so a workflow triggered again on a commit still lists the old
     run. Where its workflow and event are known (``workflows``), only the newest
-    suite of them counts. Otherwise only a cancelled run with a newer one of its
-    name is left out: a failed one may be another workflow's job."""
+    suite of them counts. A cancelled run with a newer one of its name is always
+    left out; a failed one may be another workflow's job, so it stays."""
     origin = {w.suite_id: (w.workflow_id, w.event) for w in workflows}
     # Name -> the newest run, and -> the suite of the newest run per origin.
     newest: dict[tuple[int | None, str], int] = {}
@@ -185,9 +193,13 @@ def _latest(runs: list[CheckRun], workflows: list[WorkflowRun]) -> list[CheckRun
             suite[of] = max((run.run_id, run.suite_id), suite.get(of, (run.run_id, run.suite_id)))
 
     def counts(run: CheckRun) -> bool:
-        if run.suite_id in origin:
-            return run.suite_id == suite[run.name, origin[run.suite_id]][1]
-        return run.conclusion != "cancelled" or run.run_id == newest[run.app_id, run.name]
+        # A concurrency group also cancels the run of another event (push, then
+        # pull_request).
+        if run.conclusion == "cancelled" and run.run_id != newest[run.app_id, run.name]:
+            return False
+        if run.suite_id not in origin:
+            return True
+        return run.suite_id == suite[run.name, origin[run.suite_id]][1]
 
     return [run for run in runs if counts(run)]
 
