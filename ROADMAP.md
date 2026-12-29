@@ -168,8 +168,9 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 - The `worker` Compose service; the worker refuses to run against an older schema (#5, #8).
 - `/api/health` reports the version, the database and when the worker was last seen.
 - `docker/smoke-test.sh` starts the built image with Compose and checks it, in CI and locally.
-- `.github/workflows/image.yml` publishes the image for amd64 and arm64 to the GitHub container
-  registry after CI is green on `main`, and for version tags, so Compose can pull instead of build.
+- `.github/workflows/release.yml` makes every merge to `main` a release: the image for amd64 and arm64 in
+  the GitHub container registry, so Compose can pull instead of build, a version tag and a GitHub release
+  ([`docs/branches-and-releases.md`](docs/branches-and-releases.md)).
 - `docker/backup.sh` and `docker/restore-test.sh` dump the database and prove the dump restores,
   `scripts/acceptance.sh` runs the automated acceptance items, and Compose rotates the logs
   ([`docs/operations.md`](docs/operations.md)). The smoke test runs all three.
@@ -211,11 +212,9 @@ system can support.
 
 ### Deployment and the release
 
-- A changelog. A release workflow and the version number (`2.0.0`) are in; a version tag publishes
-  the image and a GitHub release ([`docs/operations.md`](docs/operations.md#cut-a-release)).
+- A changelog. Until then the notes of a GitHub release list its pull requests.
 - The manual part of the acceptance checklist, run once on the whole system against the running
-  image, with a real model endpoint, a real knowledge base and real agent sessions. The release
-  tag waits for it.
+  image, with a real model endpoint, a real knowledge base and real agent sessions.
 
 ## Non-goals
 
