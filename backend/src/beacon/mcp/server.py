@@ -74,6 +74,18 @@ class ToolCall:
     settings: Settings
 
 
+def session_project(call: ToolCall) -> str:
+    """The project of the calling session, as the server derived it.
+
+    Raises:
+        ToolRefused: the session belongs to none.
+    """
+    project_id = call.principal.project_id
+    if project_id is None:
+        raise ToolRefused("this session belongs to no Beacon project (map its repository first)")
+    return project_id
+
+
 ToolFn = Callable[..., Awaitable[Any]]
 # Decides from the settings whether a tool is offered at all.
 ToolEnabled = Callable[[Settings], bool]

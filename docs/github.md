@@ -156,7 +156,8 @@ is `queued`. The state of the whole commit is, in this order: `failed` (any chec
 - The review page reads the checks of an open pull request live on every view (`ci` in
   `GET /api/pulls/{pull_id}/review`; null and not shown once it is merged or closed); a
   merge reads them again. The list shows what `github_pr_sync` or the last page view stored (`ci` in
-  `GET /api/pulls`; null: not read for the present head and base).
+  `GET /api/pulls`; null: not read for the present head and base). With the state it keeps the names of
+  up to 30 checks that did not pass, for [`pr_review`](#reading-a-review-through-mcp).
 - **Cost.** Per open pull request three requests a sync run (check runs, statuses, Actions runs), per base branch two
   more, at most 50 pull requests of a repository per run, the longest unread first. All are
   conditional (`ETag`), so unchanged checks cost none of the hourly limit. A refused request does
@@ -247,6 +248,40 @@ the tab bar that opens a sheet. A merged pull request has no bar, only a note th
   page's header (`POST .../review/consult` without `path`; a `line` needs a `path`). Only the
   question (at most 4,000 characters) and a one-line reference go, never the diff. Its answer
   appears in that session's transcript; the page links to it.
+
+## Reading a review through MCP
+
+A session asked to "check the review and fix it" reads it with two tools of Beacon's MCP server, offered
+while GitHub is on:
+
+- **`pr_list`**: the open pull requests of its project (at most 50, newest update first), with number,
+  repository, title, head commit, how the reviews by Beacon's reviewers and your own stand, and the CI
+  state.
+- **`pr_review`**: one of them, open or not, named by its `pull_id`, its number or the URL of its page in
+  Beacon. It has the head commit, the runs (status, commit, error), the findings (severity, state, place,
+  title, failure, run) and whether they are outdated, your submitted reviews, the comments, the checks that
+  did not pass, and why it cannot be merged. A number that two repositories of the project share is
+  refused with the ids to choose from.
+
+The rules:
+
+- **Read only.** No tool submits, approves, dismisses, merges or starts a review. Each call writes its
+  audit row (`mcp.pr_list`, `mcp.pr_review`) and nothing else.
+- **The session's own project only.** Another project's pull request answers "no such pull request",
+  like one that does not exist. A machine's token without a session, or a session without a project, is
+  refused.
+- **Your drafts are included**, marked `draft, not submitted`, so a session can work on them before you
+  send the review. Discarded ones are not.
+- **From Beacon's database**, never from GitHub, so a call costs none of the rate limit. `checked_at` says
+  when the pull request was last read. The CI state has its own `checked_at` and `age_seconds`, and is
+  `unknown` when the checks of the present head and base were not read. Unknown is not passed.
+  `readable` is false for a pull request Beacon can no longer reach on GitHub; an open one like that is
+  never reported as mergeable.
+- **Other people's words are data.** Titles, findings, comments and check names come in one fenced `text`
+  that says so. A title, path or error is cut at 300 characters, a finding's failure, a comment or a
+  review's text at 2,000. Each section has a limit (findings 20,000 characters, comments 12,000), the
+  whole text 54,000; the open and worst findings and the newest comments come first, and the text says
+  how many were left out.
 
 ## Reviews by an agent
 

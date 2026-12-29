@@ -323,6 +323,9 @@ its task files it with `task_create` (`title`, `brief`, optional `acceptance`; o
 are on): it lands on the operator's board in the session's project, unassigned, and no session can
 claim it.
 
+A session reads the pull requests of its project and their reviews with `pr_list` and `pr_review`
+(offered when the server's GitHub connection is on); they change nothing.
+
 To check the endpoint by hand (stateless, so no `initialize` is needed first):
 
 ```sh

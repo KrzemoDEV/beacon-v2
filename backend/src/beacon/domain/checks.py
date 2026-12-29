@@ -69,6 +69,14 @@ class CiReport:
         return CiState.PASSED if self.checks else CiState.NONE
 
     @property
+    def not_passed(self) -> list[Check]:
+        """The failed ones, then the unfinished ones."""
+        return [
+            *self._in(CheckState.FAILED),
+            *self._in(CheckState.QUEUED, CheckState.RUNNING),
+        ]
+
+    @property
     def headline(self) -> Check | None:
         """The check the state is about, a required one first; None unless one
         failed or has not finished."""
