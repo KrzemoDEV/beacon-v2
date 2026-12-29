@@ -1,11 +1,12 @@
 name: Agent
 
 # The machine agent has its own tests and shares no code with the backend, so a pull request runs
-# them only when it touches the agent (or this file); main always runs them.
+# them only when it touches the agent (or this file); develop always runs them.
 on:
   push:
-    branches: [main]
+    branches: [develop]
   pull_request:
+    branches-ignore: [main]
     paths:
       - "agent/**"
       - ".github/workflows/agent.yml"
@@ -13,7 +14,7 @@ on:
 permissions:
   contents: read
 
-# See ci.yml: a newer push to a pull request replaces the run in progress; main is never cancelled.
+# See ci.yml: a newer push to a pull request replaces the run in progress; develop is never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

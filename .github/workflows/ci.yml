@@ -1,16 +1,20 @@
 name: CI
 
+# Tests run on a pull request into develop, and on develop after the merge. A pull request from
+# develop into main runs nothing here: its commit is the tip of develop, so it carries the checks of
+# that push (docs/branches-and-releases.md).
 on:
   push:
-    branches: [main]
+    branches: [develop]
   pull_request:
+    branches-ignore: [main]
 
 permissions:
   contents: read
 
 # A newer push to the same pull request replaces the run in progress: its result is stale, and a
 # queued job of it would only delay the new one (hosted macOS runners are the scarce kind). Runs
-# on main are never cancelled, so every merge keeps its own result.
+# on develop are never cancelled, so the commit a release takes keeps its result.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -202,26 +206,28 @@ jobs:
       TS_OIDC_CLIENT_ID: ${{ secrets.TS_OIDC_CLIENT_ID }}
       TS_OIDC_AUDIENCE: ${{ secrets.TS_OIDC_AUDIENCE }}
 
-  # The required status check. Named like the check of the shared gate.yml, which the
-  # organisation's ruleset for this repository requires.
+  # The required status check, on develop and on main. Named like the check of the shared gate.yml,
+  # which the organisation's ruleset for this repository requires. It covers every job above: nothing
+  # is tested again between develop and a release.
   quality-gate:
     name: gate / quality-gate
-    needs: [scans, backend, frontend, sonar]
+    needs: [backend, reporter-py39, reporter-windows, public-repo-scan, frontend, image, scans, sonar]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Verdict
         env:
-          SCANS: ${{ needs.scans.result }}
+          NEEDS: ${{ toJSON(needs) }}
           CODE: ${{ needs.scans.outputs.code }}
-          BACKEND: ${{ needs.backend.result }}
-          FRONTEND: ${{ needs.frontend.result }}
           SONAR: ${{ needs.sonar.result }}
           TRUSTED: ${{ github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: |
-          echo "scans=$SCANS code=$CODE backend=$BACKEND frontend=$FRONTEND sonar=$SONAR trusted=$TRUSTED"
-          [ "$SCANS" = success ] || { echo "::error::security scans: $SCANS"; exit 1; }
+          jq -r 'to_entries[] | "\(.key)=\(.value.result)"' <<<"$NEEDS"
+          echo "code=$CODE trusted=$TRUSTED"
+          # SonarQube is judged on its own: it is skipped where it cannot run.
+          red=$(jq -r '[to_entries[] | select(.key != "sonar" and .value.result != "success") | .key] | join(", ")' <<<"$NEEDS")
+          [ -z "$red" ] || { echo "::error::not green: $red"; exit 1; }
           if [ "$CODE" = true ] && [ "$TRUSTED" = true ]; then
-            [ "$SONAR" = success ] || { echo "::error::SonarQube: $SONAR (backend=$BACKEND, frontend=$FRONTEND)"; exit 1; }
+            [ "$SONAR" = success ] || { echo "::error::SonarQube: $SONAR"; exit 1; }
           fi

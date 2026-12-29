@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/KrzemoDEV/beacon-v2/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/KrzemoDEV/beacon-v2/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/KrzemoDEV/beacon-v2/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/KrzemoDEV/beacon-v2/actions/workflows/ci.yml/badge.svg?branch=develop"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/KrzemoDEV/beacon-v2"></a>
   <img alt="Status: pre-release" src="https://img.shields.io/badge/status-pre--release-orange">
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white">
@@ -841,7 +841,7 @@ released or deployed.
 | omp (oh-my-pi) sessions | ✅ Merged, opt-in | `install --omp` sets up an extension that reports through the same reporter, and Beacon's MCP server. Notes, digests, (opt-in) task briefs and replies reach omp sessions; no permission grants or answers to omp's approval prompts. [`docs/omp.md`](docs/omp.md) |
 | Replies to a session from the panel | ✅ Merged, opt-in | A reply is delivered on the session's next hook. An idle omp or Claude Code session is woken with one constant message, so the reply arrives within seconds; it needs `BEACON_DIRECTIVES=1` or `BEACON_OMP_DIRECTIVES=1` on the machine. [`docs/board.md`](docs/board.md#replying-to-a-session) |
 | Adapters for further agent CLIs | 🔜 Planned | Claude Code and omp are wired. The ledger already takes entries from any agent. |
-| Packaging, upgrade path, operator docs, a release | 🟡 Mostly merged | Version `2.0.0` is set, a version tag publishes the image and a GitHub release, and backups, the restore test and the acceptance script exist. The tag itself waits for the manual acceptance run. |
+| Packaging, upgrade path, operator docs, a release | 🟡 Mostly merged | Every merge to `main` publishes a version, its image and a GitHub release ([`docs/branches-and-releases.md`](docs/branches-and-releases.md)), and backups, the restore test and the acceptance script exist. The manual acceptance run is still open. |
 | Panel redesign ("dark signal"): every page, on a phone too | ✅ Merged | Checked by tests, a build and a headless browser against a fake API; not yet against a live deployment. |
 
 The full list, with pull request numbers, non-goals and open questions: [`ROADMAP.md`](ROADMAP.md).
@@ -950,13 +950,14 @@ panel report with their own token. The port is published on this host only
 (`BEACON_BIND_ADDRESS=127.0.0.1`): before other machines connect, put a TLS proxy in front
 ([`docs/operations.md`](docs/operations.md), "Reaching Beacon from other machines").
 
-**Pull the image instead of building it.** After CI is green, every merge to `main` publishes an
-amd64 and arm64 image to `ghcr.io/krzemodev/beacon-v2` as `latest` and `sha-<short commit>`, and
-a version tag `vX.Y.Z` publishes that tag. Skip `docker compose build`, set
+**Pull the image instead of building it.** Every merge to `main` is a release
+([`docs/branches-and-releases.md`](docs/branches-and-releases.md)): it publishes an amd64 and arm64
+image to `ghcr.io/krzemodev/beacon-v2` as `vX.Y.Z`, `latest` and `sha-<short commit>`. Skip
+`docker compose build`, set
 `BEACON_IMAGE=ghcr.io/krzemodev/beacon-v2:latest` in `.env`, and update by hand with
 `docker compose pull app worker && docker compose up -d --no-build`. Nothing pulls on its own.
 `latest` moves with `main` and the app migrates the database when it starts, so back up first
-(`docker/backup.sh`) or pin a `sha-…` tag when the data matters. Backups, the restore test, log
+(`docker/backup.sh`) or pin a `vX.Y.Z` tag when the data matters. Backups, the restore test, log
 rotation and the automated acceptance checks: [`docs/operations.md`](docs/operations.md).
 
 **Connect a machine.** Open **Machines → Add machine** in the panel and run the command it shows
@@ -1313,6 +1314,9 @@ cd frontend && npm run api:schema && npm run api:types
 
 Things to know before changing code:
 
+- Work on a `feat/`, `fix/` or `change/` branch from `develop` and merge it back there; `main` takes only
+  `develop`, and every merge to it is a release
+  ([`docs/branches-and-releases.md`](docs/branches-and-releases.md)).
 - Backend tests start a throwaway Postgres + pgvector container through
   [testcontainers](https://testcontainers.com/), so Docker must be running.
 - Every schema change is an Alembic migration with a working `downgrade()`; a round-trip test

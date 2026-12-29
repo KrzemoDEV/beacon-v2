@@ -1,0 +1,26 @@
+name: main policy
+
+# main takes only this repository's `develop` (docs/branches-and-releases.md): whatever reaches main
+# is released without another test run, and only a pull request into develop is tested.
+on:
+  pull_request:
+    branches: [main]
+    # `edited`: the base of a pull request can be changed to main later.
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  only-develop:
+    name: only develop
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The pull request comes from develop
+        env:
+          HEAD: ${{ github.event.pull_request.head.repo.full_name }}:${{ github.head_ref }}
+        run: |
+          if [ "${HEAD}" != "${GITHUB_REPOSITORY}:develop" ]; then
+            echo "::error::main takes only develop, not ${HEAD}. Change the base of this pull request to develop, then close and reopen it so that CI runs."
+            exit 1
+          fi
