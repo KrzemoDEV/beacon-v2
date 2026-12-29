@@ -267,6 +267,7 @@ def workflow_run(
     event: str = "pull_request",
     status: str = "completed",
     pulls: tuple[int, ...] = (1,),
+    started: int | None = None,
 ) -> dict[str, Any]:
     """An Actions run whose check suite is ``suite``; a later one has a higher id."""
     return {
@@ -275,6 +276,8 @@ def workflow_run(
         "workflow_id": workflow,
         "event": event,
         "status": status,
+        # The minute its latest attempt began; by default the order of creation.
+        "run_started_at": f"2026-01-01T00:{suite if started is None else started:02}:00Z",
         "head_branch": "work",
         "pull_requests": [{"number": n} for n in pulls],
     }
@@ -543,7 +546,7 @@ def test_a_rerun_of_the_older_run_is_the_one_that_counts(
         in_suite(12, run("tests", "cancelled" if cancelled else "failure", run_id=2)),
         in_suite(11, run("tests", "success", run_id=3)),
     ]
-    repo.workflow_runs[HEAD] = [workflow_run(11), workflow_run(12)]
+    repo.workflow_runs[HEAD] = [workflow_run(11, started=13), workflow_run(12)]
     repo.ruleset_checks["main"] = ["tests"]
 
     body = page(client)
@@ -566,3 +569,21 @@ def test_viewing_a_merged_pull_request_keeps_the_ci_state_it_had(
     assert body["ci"] is None
     after = client.get("/api/pulls").json()["pulls"][0]
     assert (after["state"], after["ci"]["state"]) == ("merged", "passed")
+
+
+def test_a_job_an_older_run_starts_late_does_not_replace_the_newer_run(
+    client: TestClient, fake: FakeGitHub
+) -> None:
+    repo = fake.repo(SLUG)
+    repo.check_runs[HEAD] = [
+        in_suite(12, run("build", "failure", run_id=3)),
+        in_suite(11, run("build", "success", run_id=2)),
+        # Run 11's dependent job, created after everything run 12 reported.
+        in_suite(11, run("tests", "success", run_id=6)),
+    ]
+    repo.workflow_runs[HEAD] = [workflow_run(11), workflow_run(12)]
+    repo.ruleset_checks["main"] = ["build"]
+
+    body = page(client)
+
+    assert (body["ci"]["state"], body["ci"]["blocking"]) == ("failed", True)

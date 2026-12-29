@@ -12,9 +12,9 @@ none of GitHub's hourly limit.
 
 import asyncio
 import logging
-import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Final
 
 from beacon.domain.checks import Check, CheckState, CiReport, CiSource
@@ -188,21 +188,18 @@ def _origin(run: WorkflowRun) -> _Origin | None:
 
 def _replaced(runs: list[CheckRun], workflows: list[WorkflowRun]) -> set[int]:
     """The check suites a later run of the same origin replaced, whole: a job
-    the later one has not reported yet counts as not run. Later is by what was
-    executed, not by when the run was created: "Re-run" on an old run keeps its
-    id and suite, and only its check runs are new."""
-    last: dict[int, int] = {}
-    for run in runs:
-        if run.suite_id is not None:
-            last[run.suite_id] = max(run.run_id, last.get(run.suite_id, run.run_id))
-    newest: dict[_Origin, tuple[float, int, int]] = {}
+    the later one has not reported yet counts as not run. Later is by when the
+    latest attempt began: "Re-run" on an old run counts, and a dependent job
+    that an older run only now starts does not."""
+    reported = {run.suite_id for run in runs}
+    newest: dict[_Origin, tuple[datetime, int, int]] = {}
     for workflow in workflows:
         origin = _origin(workflow)
         # One that ended without a job (cancelled while queued, refused at
-        # startup) replaces nothing; one still going with none yet is the latest.
-        if origin is None or (workflow.suite_id not in last and workflow.status == "completed"):
+        # startup) replaces nothing.
+        if origin is None or (workflow.suite_id not in reported and workflow.status == "completed"):
             continue
-        rank = last.get(workflow.suite_id, math.inf), workflow.run_id, workflow.suite_id
+        rank = workflow.started_at, workflow.run_id, workflow.suite_id
         newest[origin] = max(rank, newest.get(origin, rank))
     return {
         w.suite_id

@@ -726,6 +726,7 @@ def test_each_commits_actions_runs_keep_their_own_etag(
                 "workflow_id": 1,
                 "event": "push",
                 "status": "completed",
+                "run_started_at": "2026-01-01T00:00:00Z",
             }
         ]
 

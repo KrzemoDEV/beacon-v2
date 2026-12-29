@@ -169,7 +169,8 @@ is `queued`. The state of the whole commit is, in this order: `failed` (any chec
 - **A workflow triggered again** on the same commit (an edited title, a label, a reopen) leaves the old
   run listed. With "Actions: read" (`GET .../actions/runs?head_sha=`) a later run of the same
   workflow, event, branch and pull request replaces the earlier one whole: a job it has not reported
-  yet counts as not run. "Later" means executed later, so "Re-run" on an older run counts. Where the pull request cannot be told (two open pull requests with one head
+  yet counts as not run. "Later" goes by when the latest attempt began (`run_started_at`), so "Re-run" on an older run
+  counts. Where the pull request cannot be told (two open pull requests with one head
   commit, or a fork's) nothing is replaced, so another pull request's run never hides a failure. A
   cancelled run with a newer one of the same name is left out with or without the permission (a
   concurrency group also cancels across events). Jobs of the same name in different workflows are

@@ -229,6 +229,8 @@ class WorkflowRun:
     workflow_id: int
     event: str
     status: str
+    # When its latest attempt began ("Re-run" keeps the ids and resets this).
+    started_at: datetime
     branch: str | None
     # The open pull requests GitHub ties the run to: every one with that head,
     # not only the one that started it; none for a fork's.
@@ -356,6 +358,7 @@ class _PullNumber(BaseModel):
 class _WorkflowRun(BaseModel):
     id: int
     status: str
+    run_started_at: datetime
     head_branch: str | None = None
     pull_requests: list[_PullNumber] = []
     workflow_id: int
@@ -696,6 +699,7 @@ class GitHubClient:
                     workflow_id=r.workflow_id,
                     event=r.event,
                     status=r.status,
+                    started_at=r.run_started_at,
                     branch=r.head_branch,
                     pulls=tuple(p.number for p in r.pull_requests),
                 )
