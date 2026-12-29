@@ -107,7 +107,7 @@ class TaskSpec(BaseModel):
     permitted_tools: Tools | None = None
     # For a task of a project that owns repositories: which one (needed
     # only when there are several) and the branch the work starts from
-    # (default ``main``). See ``branches.py``.
+    # (default: the repository's default branch). See ``branches.py``.
     repo: Repo | None = None
     base_branch: Branch | None = None
     # A draft execution spec generated in the New task dialog

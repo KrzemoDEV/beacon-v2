@@ -21,7 +21,7 @@ from beacon.github.client import (
 from beacon.kb import adr_code
 from beacon.kb.adr_code import ChangeTrail, resolve
 from beacon.ledger.queries import Entry
-from beacon.models import Assignment, Task
+from beacon.models import Assignment, GitHubRepo, Task
 from tests.board_helpers import add_project, add_session, run_db
 from tests.review_helpers import pull_row
 
@@ -350,18 +350,23 @@ def test_the_entrys_branch_finds_its_pull(settings: Settings) -> None:
     assert github.calls[0] == ("find_pull", REPO, "feature/y")
 
 
-def test_the_entrys_commit_is_compared_with_the_default_base(settings: Settings) -> None:
+def test_the_entrys_commit_is_compared_with_the_default_branch(settings: Settings) -> None:
     setup(settings)
+
+    async def on_github(db: AsyncSession) -> None:
+        db.add(GitHubRepo(repo=REPO, github_id=1, installed=True, default_branch="develop"))
+
+    run_db(settings, on_github)
     sha = "c" * 40
     github = FakeGitHub(
-        compares={("main", sha): Comparison(head_sha=sha, commits=["fix"], files=[FILE])}
+        compares={("develop", sha): Comparison(head_sha=sha, commits=["fix"], files=[FILE])}
     )
 
     trail = trail_of(settings, github, entry(git_repo=REPO, git_branch="no-pull", git_commit=sha))
 
     assert (trail.how, trail.base, trail.head_sha, trail.commits, trail.files) == (
         "commit",
-        "main",
+        "develop",
         sha,
         ("fix",),
         (FILE,),

@@ -15,7 +15,7 @@ asked, Beacon looks for it, in this order (the first hit wins):
 3. the entry's own branch (``git_repo`` + ``git_branch``): the newest pull
    request from it;
 4. the entry's own commit (``git_repo`` + ``git_commit``): what the commit
-   adds to the default base branch.
+   adds to the repository's default branch.
 
 Otherwise there is no change, and ``notes`` says so. Only the project's own
 repositories are read: an entry's ``git_repo`` names one only when the
@@ -38,7 +38,7 @@ from typing import Any, Final, Literal
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.board.branches import DEFAULT_BASE_BRANCH
+from beacon.board.branches import default_branch
 from beacon.domain.reviews import valid_branch
 from beacon.github.client import (
     Comparison,
@@ -169,7 +169,9 @@ async def resolve(
             if trail is not None:
                 return trail
         if entry.git_commit is not None:
-            return await _commit(github, found, entry.git_repo, entry.git_commit)
+            async with db.begin():
+                base = await default_branch(db, entry.git_repo)
+            return await _compare(github, found, "commit", entry.git_repo, base, entry.git_commit)
 
     if task is not None:
         return found.trail("task", repo=task.repo)
@@ -293,10 +295,6 @@ async def _branch(
         found.notes.append(f"the pull request of the entry's branch was not read: {_why(exc)}")
         return found.trail("branch", repo=repo)
     return _with_pull(found, "branch", repo, pull, files=tuple(files), commits=tuple(commits))
-
-
-async def _commit(github: GitHubClient, found: _Found, repo: str, commit: str) -> ChangeTrail:
-    return await _compare(github, found, "commit", repo, DEFAULT_BASE_BRANCH, commit)
 
 
 async def _compare(

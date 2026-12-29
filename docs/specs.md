@@ -97,7 +97,7 @@ GitHub or the model answers.
   when an embedding model is set) and the titles of its accepted ADRs and canonical pages. Each
   page is one source, `KB · <title>`.
 - The repository the work lands in, at the head of the task's base branch (a draft: the project's
-  only repository, at `main`), **whole files** (owner decision D5), whichever model you chose: the
+  only repository, at its default branch), **whole files** (owner decision D5), whichever model you chose: the
   files the task names (by path, or by a file name few files share), their tests and the files
   that import them, the files whose path holds the task's words, and the list of every path. A
   file in which the secret scanner finds a private key or anything that looks like a credential is

@@ -9,7 +9,8 @@ and for an edit alike:
 
 * the project owns repositories: ``repo`` is the one named, which must be one
   of the project's own, or the project's only one when none is named;
-  ``base_branch`` is the one named, or ``main``;
+  ``base_branch`` is the one named, or the repository's default branch on
+  GitHub (``default_branch``);
 * no project, or a project that owns no repository: the task has no branch,
   and naming a ``repo`` or a ``base_branch`` is refused rather than ignored.
 
@@ -23,13 +24,15 @@ from dataclasses import asdict, dataclass
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from beacon.domain.remotes import normalize_remote
 from beacon.domain.reviews import valid_branch, work_branch
 from beacon.errors import Invalid
-from beacon.models import ProjectRepo, Task
+from beacon.models import GitHubRepo, ProjectRepo, Task
 
-DEFAULT_BASE_BRANCH = "main"
+# The default branch of a repository the GitHub sync has not read.
+UNREAD_DEFAULT_BRANCH = "main"
 # The longest branch name ``valid_branch`` accepts, to bound the input early.
 MAX_BRANCH = 200
 # The worker job that finds (or opens) the pull request of a task's branch
@@ -82,11 +85,29 @@ async def settle(
                 "so it takes no repo or base_branch"
             )
         return None
+    chosen = _pick_repo(owned, repo)
+    if base_branch is None:
+        base_branch = await default_branch(db, chosen)
     return TaskBranch(
-        repo=_pick_repo(owned, repo),
+        repo=chosen,
         base_branch=_check_base(base_branch),
         work_branch=work_branch(task_id),
     )
+
+
+async def default_branch(db: AsyncSession, repo: str) -> str:
+    """The default branch of ``repo`` as the last GitHub sync read it, under
+    whatever name GitHub has the repository now; ``main`` when it never did
+    (GitHub is off, or the App does not see the repository)."""
+    named = aliased(GitHubRepo)
+    found = await db.scalar(
+        select(GitHubRepo.default_branch)
+        .join(named, named.github_id == GitHubRepo.github_id)
+        .where(named.repo == repo, GitHubRepo.default_branch.is_not(None))
+        .order_by(GitHubRepo.installed.desc(), (GitHubRepo.repo == repo).desc())
+        .limit(1)
+    )
+    return found or UNREAD_DEFAULT_BRANCH
 
 
 async def _repos_of(db: AsyncSession, project_id: str | None) -> list[str]:
@@ -113,8 +134,7 @@ def _pick_repo(owned: list[str], named: str | None) -> str:
     return remote
 
 
-def _check_base(named: str | None) -> str:
-    base = DEFAULT_BASE_BRANCH if named is None else named
+def _check_base(base: str) -> str:
     if not valid_branch(base):
         raise Invalid(
             "base_branch is not a branch name Beacon accepts: letters, digits, '.', '_', "

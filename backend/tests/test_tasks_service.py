@@ -19,6 +19,7 @@ from beacon.config import Settings
 from beacon.domain.status import SessionStatus
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import Conflict, DomainError, Forbidden, Invalid, NotFound
+from beacon.models import GitHubRepo
 from tests.board_helpers import (
     add_project,
     add_session,
@@ -553,8 +554,49 @@ def test_a_task_of_a_one_repo_project_gets_its_own_branch_off_main(settings: Set
     assert _branch(settings, task_id) == (REPO, "main", f"beacon/{task_id}")
 
 
+def _on_github(
+    settings: Settings, repo: str, github_id: int, default: str | None, *, installed: bool = True
+) -> None:
+    async def go(db: AsyncSession) -> None:
+        db.add(
+            GitHubRepo(repo=repo, github_id=github_id, installed=installed, default_branch=default)
+        )
+
+    run_db(settings, go)
+
+
+def test_an_unnamed_base_branch_is_the_default_one_of_the_chosen_repo(settings: Settings) -> None:
+    add_project(settings, repos=[REPO, OTHER_REPO])
+    _on_github(settings, REPO, 1, "develop")
+    _on_github(settings, OTHER_REPO, 2, "trunk")
+
+    task_id = create(settings, project_id="p1", repo=REPO)
+    assert _branch(settings, task_id)[1] == "develop"
+
+    # Cleared in an edit: the default again, of the repository it moves to.
+    _patch(settings, task_id, repo=OTHER_REPO, base_branch=None)
+    assert _branch(settings, task_id)[:2] == (OTHER_REPO, "trunk")
+
+
+def test_a_renamed_repo_has_the_default_branch_of_its_present_name(settings: Settings) -> None:
+    add_project(settings, repos=[REPO])
+    _on_github(settings, REPO, 1, "main", installed=False)
+    _on_github(settings, "github.com/example/renamed", 1, "develop")
+
+    assert _branch(settings, create(settings, project_id="p1"))[1] == "develop"
+
+
+def test_a_repo_whose_default_branch_was_not_read_is_taken_to_use_main(settings: Settings) -> None:
+    add_project(settings, repos=[REPO])
+    # The App never saw it: no id, and another such row must not answer for it.
+    _on_github(settings, "github.com/example/seen", 1, "develop")
+
+    assert _branch(settings, create(settings, project_id="p1"))[1] == "main"
+
+
 def test_the_base_branch_given_for_a_new_task_is_kept(settings: Settings) -> None:
     add_project(settings, repos=[REPO])
+    _on_github(settings, REPO, 1, "develop")
 
     task_id = create(settings, project_id="p1", repo=REPO, base_branch="release/1.2")
 

@@ -22,8 +22,7 @@ flowchart LR
 | `change/<name>` | `develop` | `develop` | Everything else: refactoring, docs, CI, dependencies. |
 
 Tools name their own branches: `beacon/<task>` (a Beacon task) and `dependabot/...`. They go to
-`develop` as well. Set the **Base branch** of a Beacon task for this repository to `develop`: Beacon
-takes `main` when none is named.
+`develop` as well: it is the default branch, which a Beacon task starts from when none is named.
 
 ## Rules
 

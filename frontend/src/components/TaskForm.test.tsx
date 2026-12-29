@@ -140,7 +140,7 @@ describe("creating a task", () => {
     expect(sent[0]).toMatchObject({ project_id: "p2", repo: "northwind/api", base_branch: "develop" });
   });
 
-  test("a project with one repository says so and sends no repository, only the branch", async () => {
+  test("a project with one repository says so, and what is not chosen is left to the server", async () => {
     const sent: unknown[] = [];
     setup(creating(sent));
     const user = userEvent.setup();
@@ -152,7 +152,7 @@ describe("creating a task", () => {
     await user.click(within(dialog).getByRole("button", { name: "Create task" }));
 
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ project_id: "p1", repo: null, base_branch: "main" });
+    expect(sent[0]).toMatchObject({ project_id: "p1", repo: null, base_branch: null });
   });
 
   test("a task without a project has no branch fields", async () => {
