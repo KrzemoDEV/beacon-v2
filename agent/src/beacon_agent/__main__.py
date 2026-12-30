@@ -4,6 +4,7 @@ beacon-agent run          connect to Beacon and serve (what the service runs)
 beacon-agent check        read the config and say what the agent would do
 beacon-agent status       is the running agent connected, what does it run
 beacon-agent reconnect    make the running agent reconnect now
+beacon-agent set-token    store the agent's credential (asked for, or on stdin)
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import getpass
 import json
 import logging
 import signal
@@ -28,7 +30,7 @@ def describe(config: Config) -> list[str]:
     """What ``check`` prints about the configuration, one line each."""
     lines = [
         f"Beacon:          {config.beacon_url} ({config.ws_url})",
-        f"Machine token:   {config.token_file}",
+        f"Credential:      {config.token_file}",
         f"Agent directory: {config.home}",
     ]
     if config.allowed_roots:
@@ -78,12 +80,11 @@ def _config(args: argparse.Namespace) -> Config:
     return load(Path(args.config) if args.config else None)
 
 
-async def _run(config: Config, token: str) -> Outcome:
+async def _run(config: Config) -> Outcome:
     agent = Agent(
         config,
         build_executor(config),
         ActionLog(config.log_file, config.results_file),
-        token=token,
     )
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGINT, signal.SIGTERM):
@@ -100,16 +101,16 @@ def cmd_run(args: argparse.Namespace) -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     # websockets logs every request header at DEBUG, the Authorization
-    # header (the machine token) included: never let --verbose print it.
+    # header (the agent credential) included: never let --verbose print it.
     logging.getLogger("websockets").setLevel(logging.INFO)
     try:
         config = _config(args)
-        token = config.read_token()
+        config.read_token()  # say at once that it is missing, not only when connecting
     except ConfigError as exc:
         logging.error("%s", exc)
         return 1
     try:
-        outcome = asyncio.run(_run(config, token))
+        outcome = asyncio.run(_run(config))
     except KeyboardInterrupt:
         return 0
     # Only an explicit stop (SIGINT, SIGTERM) gets here: a takeover by
@@ -144,9 +145,31 @@ def cmd_reconnect(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         print(f"beacon-agent: {exc}", file=sys.stderr)
         return 1
+    _ask_to_reconnect(config)
+    print("Asked the running agent to reconnect now (it checks once a second while waiting).")
+    return 0
+
+
+def _ask_to_reconnect(config: Config) -> None:
     config.home.mkdir(parents=True, exist_ok=True)
     (config.home / "reconnect").touch()
-    print("Asked the running agent to reconnect now (it checks once a second while waiting).")
+
+
+def cmd_set_token(args: argparse.Namespace) -> int:
+    # Never an argument: other users can see a process's command line, and the
+    # shell would keep it in its history.
+    try:
+        config = _config(args)
+        if sys.stdin.isatty():
+            token = getpass.getpass("Agent credential (ba_..., not shown): ")
+        else:
+            token = sys.stdin.readline()
+        config.write_token(token.strip())
+    except ConfigError as exc:
+        print(f"beacon-agent: {exc}", file=sys.stderr)
+        return 1
+    _ask_to_reconnect(config)
+    print(f"Stored in {config.token_file}. A running agent that waits uses it within a second.")
     return 0
 
 
@@ -164,6 +187,8 @@ def build_parser() -> argparse.ArgumentParser:
     status.set_defaults(func=cmd_status)
     reconnect = sub.add_parser("reconnect", help="make the running agent reconnect now")
     reconnect.set_defaults(func=cmd_reconnect)
+    set_token = sub.add_parser("set-token", help="store the agent's credential")
+    set_token.set_defaults(func=cmd_set_token)
     return parser
 
 

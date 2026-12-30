@@ -183,7 +183,8 @@ it exists. The requests waiting for you are counted in the **Review** badge (`ad
    `base...head` range. `kb.adr_draft` (one attempt, 300 s) reads the material, asks the model and
    stores the draft: `awaiting_draft` → `generating` → `drafted`; a failure goes back with its error.
    Generations count toward `BEACON_ADR_GENERATE_PER_HOUR` (default 30, 429 beyond); a lost one is
-   failed by `kb.adr_housekeeping` after 15 minutes.
+   failed by `kb.adr_housekeeping`: once the worker has given up on its job, or after 15 minutes when
+   the job is gone. One whose job still waits or runs is not lost.
 2. **Edit** the fields (title, context, options with pros and cons, decision, consequences, open
    questions). Regenerating over your edits asks you to confirm first. The draft is marked
    **stale** when the task's pull request got new commits since it was written.
@@ -210,7 +211,7 @@ whole files or the repository: the material does not grow with the pull request.
 
 The change is found in this order, the first that answers wins: the pull request or range you
 gave; the task the proposing session held when it proposed (its pull request); the pull request of
-the entry's branch; the entry's commit compared with the base branch; else the draft is written
+the entry's branch; the entry's commit compared with the repository's default branch; else the draft is written
 without code and the model is told so. GitHub being off or failing never fails a draft.
 
 A ledger entry the model cites but was not sent, or a path it names that is not among the changed

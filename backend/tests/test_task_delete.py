@@ -204,7 +204,7 @@ def test_a_task_a_session_holds_is_refused_until_released(
 
 def test_a_task_another_depends_on_is_refused(user_client: TestClient, settings: Settings) -> None:
     first = create(settings)
-    create(settings, title="second", depends_on=first)
+    create(settings, title="second", depends_on=[first])
 
     refused(user_client, first, "task_has_dependents")
 
@@ -299,7 +299,9 @@ def test_a_task_created_to_depend_on_a_task_being_deleted_is_a_404_not_a_500(
     settings: Settings,
 ) -> None:
     first = create(settings)
-    spec = board_tasks.TaskSpec(title="second", brief="Builds on the first task.", depends_on=first)
+    spec = board_tasks.TaskSpec(
+        title="second", brief="Builds on the first task.", depends_on=[first]
+    )
 
     async def create_dependent(db: AsyncSession) -> None:
         await board_tasks.create_task(db, OWNER, spec)

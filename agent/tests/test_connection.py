@@ -108,10 +108,10 @@ def test_refused_upgrade_waits_the_auth_backoff(tmp_path: Path, status: int) -> 
 
     early, detail = asyncio.run(scenario())
     assert early == 1
-    assert ("ask its operator" if status == 403 else "re-enroll") in detail
+    assert ("ask its operator" if status == 403 else "set-token") in detail
 
 
-@pytest.mark.parametrize(("code", "word"), [(4401, "re-enroll"), (4403, "ask its operator")])
+@pytest.mark.parametrize(("code", "word"), [(4401, "set-token"), (4403, "ask its operator")])
 def test_close_4401_and_4403_wait_the_auth_backoff(tmp_path: Path, code: int, word: str) -> None:
     async def revoke(beacon: FakeBeacon, ws: ServerConnection) -> None:
         await ws.close(code, "no")
@@ -335,3 +335,28 @@ def test_list_sessions_returns_the_managed_sessions(tmp_path: Path) -> None:
         still_running.wait()
     assert result["ok"] is True
     assert [s["session_id"][:4] for s in result["result"]["sessions"]] == ["3f0c"]
+
+
+def test_a_credential_that_goes_missing_is_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file is read for every connection; while it is unusable the agent
+    waits as if refused, and a new one is used without a restart."""
+    monkeypatch.setattr(connection, "AUTH_BACKOFF", 60)
+
+    async def scenario() -> FakeBeacon:
+        async with FakeBeacon(FakeBeacon.collect) as beacon:
+            cfg = make_config(tmp_path, beacon.port)
+            cfg.token_file.write_bytes(b"\xff\xfe")
+            agent = make_agent(cfg)
+            run = asyncio.create_task(agent.run_forever())
+            await _until(lambda: agent.status.state == "waiting")
+            assert beacon.attempts == 0
+            cfg.write_token("ba_second")
+            (cfg.home / "reconnect").touch()
+            await _until(lambda: beacon.connections == 1)
+            agent.stop()
+            await asyncio.wait_for(run, 5)
+            return beacon
+
+    assert asyncio.run(scenario()).headers[0]["Authorization"] == "Bearer ba_second"

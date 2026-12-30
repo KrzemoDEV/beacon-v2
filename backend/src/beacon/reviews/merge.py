@@ -27,7 +27,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon import audit
 from beacon.auth.principals import Principal
 from beacon.config import Settings
-from beacon.domain.checks import CiReport
 from beacon.domain.reviews import PrState, ReviewEvent, ReviewState
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import BadGateway, Conflict
@@ -72,11 +71,12 @@ def refusal(
     task: Task | None,
     approval: CodeReview | None,
     open_high: int,
-    checks: CiReport | None,
+    checks_refusal: str | None,
 ) -> str | None:
     """Why the pull request cannot be merged from Beacon now; None when it can.
     ``approval`` is its newest submitted review, ``open_high`` how many high
-    findings of its current changes are open."""
+    findings of its current changes are open, ``checks_refusal`` what its checks
+    say against it (``CiReport.refusal``)."""
     if pull.state == PrState.MERGED.value:
         return PULL_MERGED
     if pull.state == PrState.CLOSED.value:
@@ -84,8 +84,8 @@ def refusal(
     if pull.draft:
         return PULL_DRAFT
     # Before the approval: a red check is worth knowing before reviewing.
-    if checks is not None and checks.refusal is not None:
-        return checks.refusal
+    if checks_refusal is not None:
+        return checks_refusal
     if task is not None and task.status is not TaskStatus.REVIEW:
         return NOT_IN_REVIEW
     if approval is None or approval.event != ReviewEvent.APPROVE.value:
@@ -142,7 +142,7 @@ async def merge(
         view.task,
         await _newest_submitted(db, pull_id),
         await run_rows.open_high(db, pull_id, view.pull.diff),
-        checks,
+        None if checks is None else checks.refusal,
     )
     # What GitHub said is kept, and nothing is held while it merges.
     await db.commit()

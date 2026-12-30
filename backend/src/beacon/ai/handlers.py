@@ -78,6 +78,10 @@ async def create_task(ctx: ActionContext, payload: actions.CreateTask) -> Create
         )
         if project_id is None:
             raise NotFound(f"no project with slug {payload.project!r}")
+    earlier = [
+        await _task_from_proposal(ctx.db, ctx.proposal.conversation_id, proposal_id)
+        for proposal_id in payload.depends_on_proposals
+    ]
     spec = tasks.TaskSpec(
         title=payload.title,
         brief=payload.brief,
@@ -87,6 +91,7 @@ async def create_task(ctx: ActionContext, payload: actions.CreateTask) -> Create
         acceptance=payload.acceptance,
         repo=payload.repo,
         base_branch=payload.base_branch,
+        depends_on=list(dict.fromkeys([*payload.depends_on, *earlier])),
         # Never set here: granting tools is the operator's call alone.
         permitted_tools=None,
     )

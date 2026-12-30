@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { api, type Assignment, type Grant, type SessionSummary, type TaskDetail } from "../../api/client";
 import { safeHttpUrl } from "../../reviews";
 import { ago } from "../../sessions";
-import { countdown, shortId, taskRef, useRefreshTasks } from "../../tasks";
+import { countdown, shortId, taskRef, useRefreshTasks, waitingOn } from "../../tasks";
 import { specSentLine } from "../../taskSpecs";
 import { useIsMobile } from "../../useIsMobile";
 import { BanIcon, CheckIcon, ClockIcon, LockIcon, PulseIcon } from "../icons";
@@ -25,6 +25,7 @@ import {
 import { judgePath } from "./TaskCard";
 import { HistoryIcon, PullRequestIcon } from "./icons";
 import { LeaseBar } from "./TaskBits";
+import { WaitsFor } from "./WaitsFor";
 import { useKeepFocusWhenRemoved } from "../useKeepFocus";
 import { TaskSection } from "./TaskSection";
 
@@ -55,6 +56,21 @@ export function HeldCard({
           <p className="tk-side-text" role="status">
             Starting a session on {task.pending_start.machine}&hellip; The task goes to it, with its brief, when it first reports.
           </p>
+        </TaskSection>
+      );
+    }
+    const waiting = waitingOn(task);
+    if (waiting.length > 0) {
+      return (
+        <TaskSection
+          id={titleId}
+          tone="idle"
+          icon={<PulseIcon />}
+          title="Not assigned"
+          caption={waiting.length === 1 ? "Waits for another task" : "Waits for other tasks"}
+          flat={flat}
+        >
+          <WaitsFor waiting={waiting} show="status" />
         </TaskSection>
       );
     }

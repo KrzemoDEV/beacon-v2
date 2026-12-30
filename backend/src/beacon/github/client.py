@@ -135,6 +135,7 @@ class Repository:
     github_id: int
     # A normalised remote (``github.com/owner/name``).
     name: str
+    default_branch: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,8 +268,12 @@ class _Repo(BaseModel):
     full_name: str
 
 
+class _InstalledRepo(_Repo):
+    default_branch: str
+
+
 class _Repos(BaseModel):
-    repositories: list[_Repo]
+    repositories: list[_InstalledRepo]
 
 
 class _User(BaseModel):
@@ -515,7 +520,11 @@ class GitHubClient:
 
         def repos(answer: object) -> list[Repository]:
             return [
-                Repository(github_id=r.id, name=f"{host}/{r.full_name}".lower())
+                Repository(
+                    github_id=r.id,
+                    name=f"{host}/{r.full_name}".lower(),
+                    default_branch=r.default_branch,
+                )
                 for r in _parse(_Repos, answer).repositories
             ]
 

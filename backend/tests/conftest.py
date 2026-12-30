@@ -350,3 +350,12 @@ def enroll_machine(client: TestClient, name: str = "mac-mini") -> str:
     machine_token: str = response.json()["token"]
     _enrolled_tokens[name] = machine_token
     return machine_token
+
+
+def issue_agent_credential(client: TestClient, machine_id: str) -> str:
+    """The credential a machine's agent logs in with (``ba_``), as the operator
+    issues it (``client`` must be logged in)."""
+    response = client.post(f"/api/machines/{machine_id}/agent/credential")
+    assert response.status_code == 201, response.text
+    token: str = response.json()["token"]
+    return token

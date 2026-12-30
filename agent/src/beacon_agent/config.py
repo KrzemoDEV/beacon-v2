@@ -4,7 +4,7 @@
 Example::
 
     beacon_url = "https://beacon.example"
-    token_file = "/home/me/.beacon/token"      # the reporter's machine token
+    token_file = ""                            # optional; default: "token" beside this file
     allowed_roots = ["/home/me/src"]           # empty: every start is refused
     allowed_tools = ["Read", "Edit", "Bash(npm test *)"]  # empty: any tool rule is refused
     max_concurrent = 2
@@ -18,7 +18,10 @@ Example::
     tls_allow_legacy_ca = false
     allow_insecure_http = false                 # see below
 
-``beacon_url`` must be ``https://``: the socket carries the machine token
+``token_file`` holds the agent's own credential (``ba_...``), written by
+``beacon-agent set-token``. It is never the reporter's ``~/.beacon/token``.
+
+``beacon_url`` must be ``https://``: the socket carries the agent credential
 and the commands that start sessions, so on a plain ``http://`` connection
 anyone on the network path could read the one and forge the other. Only a
 loopback address (Beacon on this machine) is accepted over ``http://``
@@ -38,15 +41,21 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from beacon_agent.private import write_private
+
 DEFAULT_MAX_CONCURRENT = 2
 DEFAULT_MAX_REVIEWS = 2
 TRUE = ("1", "true", "yes", "on")
+TOKEN_PREFIX = "ba_"
+REPORTER_PREFIX = "bm_"
+TOKEN = re.compile(TOKEN_PREFIX + r"[A-Za-z0-9_-]{1,200}")
 
 
 class ConfigError(Exception):
@@ -124,14 +133,41 @@ class Config:
     def read_token(self) -> str:
         try:
             token = self.token_file.read_text(encoding="utf-8").strip()
-        except OSError as exc:
-            raise ConfigError(f"cannot read the machine token {self.token_file}: {exc}") from exc
-        if not token.startswith("bm_"):
+        except (OSError, UnicodeDecodeError) as exc:
             raise ConfigError(
-                f"{self.token_file} does not hold a machine token (bm_...); "
-                "install the reporter with an enrollment token first"
+                f"cannot read the agent credential {self.token_file}: {exc}; "
+                "store one with `beacon-agent set-token`"
+            ) from exc
+        if token.startswith(REPORTER_PREFIX):
+            raise ConfigError(
+                f"{self.token_file} holds the reporter's token, which Beacon no longer accepts "
+                "from an agent: remove token_file from config.toml, then store the agent's own "
+                "credential with `beacon-agent set-token`"
+            )
+        if not token.startswith(TOKEN_PREFIX):
+            raise ConfigError(
+                f"{self.token_file} does not hold an agent credential ({TOKEN_PREFIX}...); "
+                "store one with `beacon-agent set-token`"
             )
         return token
+
+    def write_token(self, token: str) -> None:
+        """Store the agent's credential, readable by this user only."""
+        # No other character can be in one, and a line break would end up in a header.
+        if not TOKEN.fullmatch(token):
+            raise ConfigError(f"that is not an agent credential ({TOKEN_PREFIX}...)")
+        try:
+            # A config from before the agent had its own credential names the
+            # reporter's file: overwriting that would cut the reporter off.
+            held = self.token_file.read_bytes() if self.token_file.exists() else b""
+            if held.lstrip().startswith(REPORTER_PREFIX.encode()):
+                raise ConfigError(
+                    f"{self.token_file} is the reporter's token and stays as it is: remove "
+                    "token_file from config.toml first"
+                )
+            write_private(self.token_file, token + "\n")
+        except OSError as exc:
+            raise ConfigError(f"cannot write {self.token_file}: {exc}") from exc
 
 
 def _path(value: Any, name: str, *, absolute: bool = True) -> Path | None:
@@ -164,13 +200,13 @@ def load(path: Path | None = None, *, env: dict[str, str] | None = None) -> Conf
         raise ConfigError("allow_insecure_http must be true or false")
     if url.startswith("http://") and not insecure and not is_loopback(url):
         raise ConfigError(
-            "beacon_url must be https:// (the connection carries the machine token and "
+            "beacon_url must be https:// (the connection carries the agent credential and "
             "the commands that start sessions); set allow_insecure_http = true only for "
             "a network you trust"
         )
     token_file = _path(raw.get("token_file"), "token_file")
     if token_file is None:
-        token_file = Path.home() / ".beacon" / "token"
+        token_file = path.parent / "token"
     roots_raw = raw.get("allowed_roots", [])
     if not isinstance(roots_raw, list):
         raise ConfigError("allowed_roots must be a list of absolute paths")

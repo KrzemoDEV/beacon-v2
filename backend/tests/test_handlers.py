@@ -361,6 +361,7 @@ def agent_answers(
         websocket=None,  # type: ignore[arg-type]  # apply_result never writes to it
         platform="linux",
         capabilities={},
+        token_hash="",
     )
     message = proto.ActionResult.model_validate(
         {"action_id": action.action_id, "ok": error is None, "result": result, "error": error}
@@ -684,3 +685,39 @@ def test_start_session_needs_a_known_project_folder(
     assert out.status == "failed"
     assert out.error is not None and out.error.startswith(error)
     assert sent_actions(agent_on) == []
+
+
+def test_create_task_after_existing_tasks_and_earlier_proposals(settings: Settings) -> None:
+    cid = new_conversation(settings)
+    existing = create(settings, title="existing")
+    first = run_action(
+        settings, ActionName.CREATE_TASK, {"title": "one", "brief": "B"}, conversation_id=cid
+    )
+    arguments = {
+        "title": "two",
+        "brief": "B",
+        "depends_on": [existing],
+        "depends_on_proposals": [first.proposal_id],
+    }
+    out = run_action(settings, ActionName.CREATE_TASK, arguments, conversation_id=cid)
+
+    assert out.status == "executed", out.error
+    assert out.result is not None and first.result is not None
+    rows = fetch(settings, "SELECT task_id, depends_on FROM task_dependencies")
+    assert {(r.task_id, r.depends_on) for r in rows} == {
+        (out.result["task_id"], existing),
+        (out.result["task_id"], first.result["task_id"]),
+    }
+    # Another conversation's proposal is not one this chat can build on.
+    stranger = run_action(settings, ActionName.CREATE_TASK, arguments)
+    assert stranger.status == "failed"
+    assert stranger.error is not None and "in this conversation" in stranger.error
+
+
+def test_create_task_bounds_both_lists_of_dependencies_together() -> None:
+    lists = {
+        "depends_on": [f"t{n}" for n in range(15)],
+        "depends_on_proposals": [f"p{n}" for n in range(6)],
+    }
+    with pytest.raises(ValueError, match="20 others at most"):
+        actions.parse(ActionName.CREATE_TASK, {"title": "T", "brief": "B", **lists})

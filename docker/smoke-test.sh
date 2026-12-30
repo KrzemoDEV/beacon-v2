@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Acceptance check against the real image, started by compose: the things a
 # green test suite on a checkout cannot prove (packaging, entrypoint, env
-# wiring, cookies over real HTTP). Used by CI; runnable locally too:
+# wiring, cookies over real HTTP). Run by release.yml before it publishes; locally:
 #   docker/smoke-test.sh
 # It runs as its own compose project with a throwaway env file, so it never
 # touches your .env or a development stack, and removes everything at the end.
@@ -565,7 +565,10 @@ step "the machine agent: off by default, the socket refuses before the upgrade"
 WS_UPGRADE=(-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13'
   -H 'Sec-WebSocket-Key: c21va2UtdGVzdC1rZXkxMg==')
 expect_code 401 "${WS_UPGRADE[@]}" "$URL/api/agent/ws"
-expect_code 403 "${WS_UPGRADE[@]}" -H "Authorization: Bearer $MACHINE_TOKEN" "$URL/api/agent/ws"
+# The reporter's token is not the agent's: refused as unknown, whatever the switches say.
+expect_code 401 "${WS_UPGRADE[@]}" -H "Authorization: Bearer $MACHINE_TOKEN" "$URL/api/agent/ws"
+AGENT_TOKEN=$(compose exec -T app beacon-agent-credential issue smoke-machine)
+expect_code 403 "${WS_UPGRADE[@]}" -H "Authorization: Bearer $AGENT_TOKEN" "$URL/api/agent/ws"
 curl -fsS -b "$JAR" "$URL/api/machines" | grep -q '"agent":{"enabled":false,"available":false'
 
 step "the automated acceptance items (scripts/acceptance.sh) pass against this stack"

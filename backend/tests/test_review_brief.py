@@ -240,6 +240,7 @@ def test_a_brief_the_worker_lost_does_not_hold_the_review_back(
 ) -> None:
     add_pull(on)
     start(client)
+    fetch(on, "DELETE FROM jobs WHERE kind = 'review_brief' RETURNING 1")
 
     work(on, "review_runs", now=(datetime.now(UTC) + timedelta(minutes=16)).isoformat())
     # The machine is connected now, not in a quarter of an hour.
@@ -248,6 +249,28 @@ def test_a_brief_the_worker_lost_does_not_hold_the_review_back(
     body = shown(client)
     assert (body["brief"]["status"], body["brief"]["error"]) == ("failed", brief.LOST)
     assert body["runs"][0]["status"] == "running"
+
+
+@pytest.mark.parametrize("claimed", [False, True], ids=["waiting", "being-written"])
+def test_a_brief_whose_job_is_still_open_is_not_lost(
+    client: TestClient, on: Settings, model: FakeOpenAI, claimed: bool
+) -> None:
+    add_pull(on)
+    model.script.append(Reply(content=json.dumps(ANSWER)))
+    start(client)
+    if claimed:
+        fetch(
+            on,
+            "UPDATE jobs SET attempts = 1, locked_until = now() + interval '1 minute' "
+            "WHERE kind = 'review_brief' RETURNING 1",
+        )
+
+    work(on, "review_runs", now=(datetime.now(UTC) + timedelta(minutes=16)).isoformat())
+
+    assert shown(client)["brief"]["status"] == "open"
+    write_brief(on)
+    body = shown(client)
+    assert (body["brief"]["status"], body["runs"][0]["brief"]) == ("done", "with")
 
 
 def test_a_second_review_of_a_commit_uses_the_brief_there_is(

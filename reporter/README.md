@@ -45,7 +45,8 @@ Beacon uses a private CA and the machine's Python is 3.13 or newer, put
 `keyUsage` extension, and the installer remembers the setting in `~/.beacon/env`.
 
 Running the command again with a new token re-installs. The machine's old credential is revoked,
-and the hook entries are replaced, not duplicated.
+and the hook entries are replaced, not duplicated. A machine agent ([`docs/agent.md`](../docs/agent.md))
+has a credential of its own: a re-install does not touch it, and the agent stays switched on.
 
 With `--omp` the install does three more things for omp, and only then: it keeps `beacon-omp.ts` in
 `~/.beacon`, copies it to `extensions/beacon.ts` in omp's agent directory (`~/.omp/agent`, or where
@@ -322,6 +323,9 @@ takes no task id, so a session cannot see or touch other work. A session that fi
 its task files it with `task_create` (`title`, `brief`, optional `acceptance`; offered when briefs
 are on): it lands on the operator's board in the session's project, unassigned, and no session can
 claim it.
+
+A session reads the pull requests of its project and their reviews with `pr_list` and `pr_review`
+(offered when the server's GitHub connection is on); they change nothing.
 
 To check the endpoint by hand (stateless, so no `initialize` is needed first):
 

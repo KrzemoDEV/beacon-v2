@@ -1,4 +1,4 @@
-"""Machine credentials: enrollment tokens and per-machine reporter tokens.
+"""Machine credentials: enrollment tokens, reporter tokens and agent tokens.
 
 How a machine joins:
 
@@ -9,6 +9,12 @@ How a machine joins:
    sends as ``Authorization: Bearer`` with every event.
 3. The panel lists machines and can revoke one; its token stops working on
    the next event.
+
+A machine that runs ``beacon-agent`` has a second credential, the **agent
+token**, which the operator issues (``agents/credentials.py``). It opens only
+what the agent uses, the machine token everything else, and neither stands in
+for the other. Enrolling a machine again replaces the machine token and keeps
+the agent token; revoking the machine stops both.
 
 Only SHA-256 hashes of tokens are stored, so a copy of the database does not
 hand out working credentials. A fast hash is enough here (unlike passwords,
@@ -30,6 +36,7 @@ from pydantic import AfterValidator
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.errors import Conflict, NotFound
 from beacon.ids import new_id
 from beacon.ingest.redaction import one_line
 from beacon.models import Enrollment, Machine
@@ -42,6 +49,7 @@ LAST_SEEN_RESOLUTION = timedelta(seconds=60)
 
 ENROLLMENT_PREFIX = "be_"
 MACHINE_PREFIX = "bm_"
+AGENT_PREFIX = "ba_"
 
 # Machine names end up in event payloads, tokens (`|` is the HMAC separator)
 # and the reporter's env file. Enrollment enforces it; the audit log names a
@@ -104,14 +112,21 @@ async def redeem_enrollment(
 
     # Re-installing a machine reuses its name: retire the old credential
     # rather than refusing, so "run the install command again" always works.
-    retired = list(
-        await db.scalars(
-            update(Machine)
-            .where(Machine.name == name, Machine.revoked_at.is_(None))
-            .values(revoked_at=now)
-            .returning(Machine.machine_id)
-        )
+    # At most one is live (uq_machines_live_name).
+    old = await db.scalar(
+        select(Machine).where(Machine.name == name, Machine.revoked_at.is_(None)).with_for_update()
     )
+    # The agent's credential and switch move to the new row: a new reporter
+    # token must not stop the agent. Whoever enrolls does not learn the credential.
+    agent_token_hash, agent_token_issued_at, agent_enabled = None, None, False
+    if old is not None:
+        agent_token_hash = old.agent_token_hash
+        agent_token_issued_at = old.agent_token_issued_at
+        agent_enabled = old.agent_enabled
+        old.revoked_at = now
+        old.agent_token_hash = None
+        old.agent_token_issued_at = None
+        await db.flush()  # before the INSERT: both the name and the hash are unique
     token_clear = new_token(MACHINE_PREFIX)
     machine = Machine(
         machine_id=new_id(),
@@ -121,6 +136,9 @@ async def redeem_enrollment(
         arch=arch,
         token_hash=hash_token(token_clear),
         enrolled_at=now,
+        agent_token_hash=agent_token_hash,
+        agent_token_issued_at=agent_token_issued_at,
+        agent_enabled=agent_enabled,
     )
     db.add(machine)
     await db.flush()  # write the machine now so the enrollment can point at it
@@ -129,14 +147,41 @@ async def redeem_enrollment(
         .where(Enrollment.enrollment_id == enrollment_id)
         .values(machine_id=machine.machine_id)
     )
-    return machine, token_clear, retired
+    return machine, token_clear, [old.machine_id] if old is not None else []
 
 
 async def authenticate(db: AsyncSession, token: str) -> Machine | None:
-    """The live machine this token belongs to, or None."""
+    """The live machine this reporter token belongs to, or None (an agent token included)."""
     return await db.scalar(
         select(Machine).where(Machine.token_hash == hash_token(token), Machine.revoked_at.is_(None))
     )
+
+
+async def authenticate_agent(db: AsyncSession, token: str) -> Machine | None:
+    """The live machine whose agent this token belongs to, or None (a reporter token included)."""
+    return await db.scalar(
+        select(Machine).where(
+            Machine.agent_token_hash == hash_token(token), Machine.revoked_at.is_(None)
+        )
+    )
+
+
+async def lock_current(db: AsyncSession, machine_id: str) -> Machine:
+    """The machine's row, locked, for a change to what it may do.
+
+    Raises NotFound, and Conflict when the machine was enrolled again: its
+    agent's credential and switch are on the new row then, so a revoke or a
+    disable of the old one would report success and stop nothing."""
+    row = await db.get(Machine, machine_id, with_for_update=True)
+    if row is None:
+        raise NotFound("unknown machine")
+    if row.revoked_at is not None:
+        live = select(Machine.machine_id).where(
+            Machine.name == row.name, Machine.revoked_at.is_(None)
+        )
+        if await db.scalar(live) is not None:
+            raise Conflict(f"{row.name} was enrolled again; change its current entry instead")
+    return row
 
 
 async def name_is_enrolled(db: AsyncSession, name: str) -> bool:

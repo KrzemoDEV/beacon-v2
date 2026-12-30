@@ -178,10 +178,13 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
   A phone shows one lane at a time and opens on Review while a task waits.
 - **New task** is a full-screen editor: a title, the brief and the acceptance criteria as
   Markdown (`- [ ] …` becomes checkboxes the session ticks and you check in review), and the
-  assignment (project, machine, priority, attempts, dependency, permitted tools). A model can
+  assignment (project, machine, priority, attempts, dependencies, permitted tools). A model can
   write an **execution spec** from the brief, the project's ledger, knowledge base and
   repository ([`docs/specs.md`](docs/specs.md)). On a task's page **Move to…** changes its status
   in one step, with an optional note.
+- **Order.** A task can wait for several others and cannot be assigned until all of them are done.
+  Its page lists its **Related tasks**: everything before and after it in the order the work runs,
+  and the tasks filed while a session worked on it.
 
 <details>
 <summary>Closer look: a lease on a card, and the review lane</summary>
@@ -729,7 +732,8 @@ the limits that come with them.
   refused, and responses carry a content security policy and `X-Frame-Options: DENY`. The API's
   `/docs` and `/openapi.json` are not served.
 - **Machines:** a per-machine token created at enrollment (only its SHA-256 is stored, and you
-  can revoke it), or a session-bound HMAC-SHA256 token minted from the shared
+  can revoke it; the optional machine agent has a second one, which opens nothing else), or a
+  session-bound HMAC-SHA256 token minted from the shared
   `BEACON_INGEST_SECRET`, byte-compatible with Beacon v1's reporter and valid for a few minutes.
   Signatures and tokens are compared in constant time. Whoever holds the shared secret can report
   as **any machine name that was never enrolled**; a name enrolled once (revoked or not) belongs
@@ -793,8 +797,9 @@ the limits that come with them.
   with it.
 - Treat a machine token as a credential for every project its repositories map to
   ([`docs/ledger.md`](docs/ledger.md)).
-- The machine agent uses the reporter's token; it has no credential of its own yet
-  ([`docs/agent.md`](docs/agent.md)).
+- The machine agent's credential is apart from the reporter's token, so either can be replaced alone.
+  Sessions run as the same user and can read both
+  ([`docs/agent.md`](docs/agent.md#the-agents-credential)).
 - Beacon serves plain HTTP on its port, which compose publishes on `127.0.0.1` only. For other
   machines, put a TLS proxy in front ([`docs/operations.md`](docs/operations.md)).
 - Never point the chat at an "abliterated" (refusal-removed) model: it reads text that other
@@ -999,6 +1004,9 @@ to a project that has no partitions yet (one Beacon did not create itself), whic
 
 **Check the worker.** The second service, `worker`, runs background jobs and the chat's turns from the
 same image (`beacon-worker`). It waits for the app and refuses to run against an older schema.
+What you ask for in the panel (an ADR draft or page, a task spec, a review brief) runs in a lane of
+its own, so a slow background job does not hold it up; a periodic job is not queued again while its
+previous run is still open.
 `/api/health` shows when it was last seen (`worker_seen_at`), and
 `docker compose exec worker beacon-worker enqueue noop` checks it end to end.
 
@@ -1243,7 +1251,8 @@ Design and safety notes: [`docs/ai.md`](docs/ai.md).
 
 `beacon-agent` ([`agent/`](agent/README.md)) runs on a connected machine, opens one outbound
 WebSocket to Beacon and, when Beacon asks, lists, starts, feeds and stops Claude Code sessions
-there (headless with `claude -p`, or interactive in tmux). It is off three times over: Beacon's
+there (headless with `claude -p`, or interactive in tmux). It logs in with a credential you issue
+for that machine (`docker compose exec app beacon-agent-credential issue <machine>`). It is off three times over: Beacon's
 `BEACON_AGENT_ENABLED`, each machine's own agent switch (`PATCH /api/machines/{id}/agent`, panel
 login only, audited) and the agent's `allowed_roots` on the machine must all allow it. The agent
 checks every action again on the machine (allowed directories, the tool rules its own
@@ -1326,9 +1335,9 @@ Things to know before changing code:
 - Unknown `/api/*` paths must stay real 404s, never the panel's `index.html`
   ([`spa.py`](backend/src/beacon/spa.py)).
 - CI also runs the agent's suite on Linux, macOS and Windows, the omp extensions' tests under Bun
-  (`bun test reporter/beacon-omp.test.ts agent/tests/review_guard.test.ts`), checks that the generated API schema and types are
-  current, and starts the built image with Compose
-  ([`docker/smoke-test.sh`](docker/smoke-test.sh)).
+  (`bun test reporter/beacon-omp.test.ts agent/tests/review_guard.test.ts`), and checks that the generated API schema and types are
+  current. The image is built only for a release, which first starts it with Compose and checks it
+  ([`docker/smoke-test.sh`](docker/smoke-test.sh)); run that script yourself after a change to the image.
 
 ## License and contributions
 

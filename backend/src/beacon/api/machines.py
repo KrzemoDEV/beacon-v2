@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon import audit, machines
 from beacon.agents import dispatch, presence
 from beacon.agents.presence import AgentStatus
-from beacon.agents.protocol import CLOSE_REVOKED
+from beacon.agents.protocol import CLOSE_GOING_AWAY, CLOSE_REVOKED
 from beacon.agents.wake import request_close
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.params import UrlText
@@ -265,11 +265,9 @@ async def list_machines(db: Db, settings: SettingsDep) -> list[MachineSummary]:
 async def revoke_machine(
     machine_id: UrlText, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> MachineSummary:
-    """Stop accepting this machine's token. Idempotent; the first revocation
-    time is kept."""
-    row = await db.get(Machine, machine_id)
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown machine")
+    """Stop accepting this machine's token and its agent's credential.
+    Idempotent; the first revocation time is kept."""
+    row = await machines.lock_current(db, machine_id)
     if row.revoked_at is None:
         row.revoked_at = utcnow()
         audit.record(
@@ -343,7 +341,9 @@ async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
                 detail=audit.detail("replaced by a new enrollment", name=machine.name),
             )
             await dispatch.refuse_open_for_machine(db, old_id, machine.enrolled_at)
-            await request_close(db, old_id, CLOSE_REVOKED)
+            # Not 4401: the agent's credential moved to the new machine, so it
+            # should connect again at once instead of waiting as if refused.
+            await request_close(db, old_id, CLOSE_GOING_AWAY)
             await notify(db, "machine", {"machine_id": old_id, "change": "revoked"})
         audit.record(
             db,

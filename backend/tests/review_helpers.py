@@ -35,7 +35,7 @@ from beacon.models import (
 )
 from beacon.worker.registry import handlers, job_context
 from tests.board_helpers import fetch, run_db
-from tests.conftest import PASSWORD, enroll_machine
+from tests.conftest import PASSWORD, enroll_machine, issue_agent_credential
 from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, github_settings
 
 REPO = "github.com/acme/widgets"
@@ -268,8 +268,9 @@ def connect_reviewer(
 ) -> Reviewer:
     """Enroll a machine, switch its agent on and record it as connected. No
     socket: what Beacon sends it stays in ``agent_actions``."""
-    token = enroll_machine(client, name)
+    enroll_machine(client, name)
     machine_id = fetch(settings, "SELECT machine_id FROM machines WHERE name = :n", n=name)[0][0]
+    token = issue_agent_credential(client, machine_id)
     client.patch(f"/api/machines/{machine_id}/agent", json={"enabled": True}).raise_for_status()
 
     async def go(db: AsyncSession) -> None:

@@ -22,8 +22,7 @@ flowchart LR
 | `change/<name>` | `develop` | `develop` | Everything else: refactoring, docs, CI, dependencies. |
 
 Tools name their own branches: `beacon/<task>` (a Beacon task) and `dependabot/...`. They go to
-`develop` as well. Set the **Base branch** of a Beacon task for this repository to `develop`: Beacon
-takes `main` when none is named.
+`develop` as well: it is the default branch, which a Beacon task starts from when none is named.
 
 ## Rules
 
@@ -31,7 +30,8 @@ takes `main` when none is named.
 2. A pull request into `develop` runs every test, the security scans and SonarQube
    ([`ci.yml`](../.github/workflows/ci.yml)), and is merged only when `gate / quality-gate` is green.
    The machine agent's and the omp extension's tests run when a pull request touches them. They are
-   not part of that check, so look at them before you merge.
+   not part of that check, so look at them before you merge. No image is built: after a change to
+   the `Dockerfile`, `compose.yaml` or `docker/`, run `docker/smoke-test.sh` yourself.
 3. A commit subject starts with its type: `feat:`, `fix:`, `docs:`, `ci:`, `refactor:`, `test:` or
    `chore:`. The type decides the next version (below).
 4. Only `develop` goes into `main` (the check `only develop`,
@@ -52,12 +52,15 @@ gh pr create --base main --head develop --title "Release" --body ""
 
 [`release.yml`](../.github/workflows/release.yml) then
 
-1. works out the version;
-2. builds the amd64 and arm64 image and pushes it to `ghcr.io/<owner>/beacon-v2` as `vX.Y.Z`,
+1. builds the image and checks it ([`docker/smoke-test.sh`](../docker/smoke-test.sh)); a failure
+   stops the release;
+2. works out the version;
+3. builds the amd64 and arm64 image and pushes it to `ghcr.io/<owner>/beacon-v2` as `vX.Y.Z`,
    `latest` and `sha-<short commit>`;
-3. creates the tag and the GitHub release `vX.Y.Z`, whose notes list the merged pull requests.
+4. creates the tag and the GitHub release `vX.Y.Z`, whose notes list the merged pull requests.
 
-If it fails halfway, run it again: the same commit gets the same version.
+If it fails halfway, run it again: the same commit gets the same version. If the image itself is
+broken, nothing was published: merge a `fix/` branch into `develop` and release again.
 
 Nothing is installed anywhere: a host is upgraded by hand ([`operations.md`](operations.md#upgrade)).
 

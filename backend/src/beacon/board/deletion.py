@@ -27,8 +27,8 @@ Refused (409, with a stable code) while:
 
 * a session holds the task (``task_held``): the owner releases or cancels
   it first, so the session is told the work is no longer its own;
-* another task depends on it (``task_has_dependents``): ``depends_on`` is
-  ``RESTRICT`` so a plan never loses a step under it.
+* another task depends on it (``task_has_dependents``): ``task_dependencies``
+  is ``RESTRICT`` so a plan never loses a step under it.
 
 **Concurrency.** Everything that leases the task (``assign_task``,
 ``claim_task``) or starts work on it (a spec generation) takes the task's row
@@ -50,7 +50,7 @@ from beacon.board.tasks import lock_task
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.tasks import HELD_TASK_STATUSES
 from beacon.errors import Conflict, Forbidden
-from beacon.models import Directive, Embedding, Task
+from beacon.models import Directive, Embedding, TaskDependency
 from beacon.realtime.bus import notify
 
 
@@ -69,7 +69,9 @@ async def delete_task(db: AsyncSession, actor: Principal, task_id: str) -> None:
     task = await lock_task(db, task_id)
     if task.status in HELD_TASK_STATUSES or await live_assignment(db, task_id) is not None:
         raise Conflict("a session holds this task: release or cancel it first", code="task_held")
-    dependent = await db.scalar(select(Task.task_id).where(Task.depends_on == task_id).limit(1))
+    dependent = await db.scalar(
+        select(TaskDependency.task_id).where(TaskDependency.depends_on == task_id).limit(1)
+    )
     if dependent is not None:
         raise Conflict(
             f"task {dependent} depends on this one: change or delete it first",

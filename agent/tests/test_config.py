@@ -1,3 +1,4 @@
+import io
 from pathlib import Path
 
 import pytest
@@ -5,6 +6,7 @@ import pytest
 from beacon_agent import config
 from beacon_agent.__main__ import main
 from beacon_agent.config import ConfigError
+from tests.test_private import assert_private
 
 
 def write(tmp_path: Path, **values: object) -> Path:
@@ -85,27 +87,30 @@ def test_missing_file(tmp_path: Path) -> None:
         config.load(tmp_path / "nope.toml", env={})
 
 
-def test_token_must_be_a_machine_token(tmp_path: Path) -> None:
+def test_token_must_be_an_agent_credential(tmp_path: Path) -> None:
     loaded = config.load(write(tmp_path), env={})
     (tmp_path / "token").write_text("be_enrollment\n")
-    with pytest.raises(ConfigError, match="machine token"):
+    with pytest.raises(ConfigError, match="agent credential"):
         loaded.read_token()
-    (tmp_path / "token").write_text("bm_abc\n")
-    assert loaded.read_token() == "bm_abc"
+    (tmp_path / "token").write_text("bm_reporter\n")
+    with pytest.raises(ConfigError, match="reporter's token"):
+        loaded.read_token()
+    (tmp_path / "token").write_text("ba_abc\n")
+    assert loaded.read_token() == "ba_abc"
 
 
 def test_check_prints_what_it_would_do(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    (tmp_path / "token").write_text("bm_abc\n")
+    (tmp_path / "token").write_text("ba_abc\n")
     path = write(tmp_path)
     assert main(["--config", str(path), "check"]) == 0
     out = capsys.readouterr().out
     assert "every start_session is refused" in out
-    assert "bm_abc" not in out  # never print the credential
+    assert "ba_abc" not in out  # never print the credential
 
 
 def test_check_fails_without_a_token(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--config", str(write(tmp_path)), "check"]) == 1
-    assert "cannot read the machine token" in capsys.readouterr().err
+    assert "cannot read the agent credential" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -125,7 +130,7 @@ def test_plain_http_to_this_machine_is_accepted(tmp_path: Path, url: str) -> Non
 def test_plain_http_elsewhere_needs_the_operators_choice(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (tmp_path / "token").write_text("bm_abc\n")
+    (tmp_path / "token").write_text("ba_abc\n")
     path = write(tmp_path, beacon_url="http://beacon.example", allow_insecure_http=True)
 
     assert config.load(path, env={}).allow_insecure_http
@@ -136,7 +141,7 @@ def test_plain_http_elsewhere_needs_the_operators_choice(
 def test_check_lists_the_tools_a_session_may_be_given(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (tmp_path / "token").write_text("bm_abc\n")
+    (tmp_path / "token").write_text("ba_abc\n")
     assert main(["--config", str(write(tmp_path)), "check"]) == 0
     assert "every start that asks for a tool rule is refused" in capsys.readouterr().out
     path = write(tmp_path, allowed_tools=["Read", "Bash(npm test *)"])
@@ -147,7 +152,7 @@ def test_check_lists_the_tools_a_session_may_be_given(
 def test_code_reviews_are_off_until_the_owner_switches_them_on(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (tmp_path / "token").write_text("bm_abc\n")
+    (tmp_path / "token").write_text("ba_abc\n")
     path = write(tmp_path)
     assert config.load(path, env={}).reviews is False
     assert main(["--config", str(path), "check"]) == 0
@@ -155,3 +160,42 @@ def test_code_reviews_are_off_until_the_owner_switches_them_on(
     path = write(tmp_path, reviews=True, max_reviews=3)
     assert main(["--config", str(path), "check"]) == 0
     assert "Code reviews:    on, at most 3 at once" in capsys.readouterr().out
+
+
+def test_set_token_stores_the_credential_beside_the_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = write(tmp_path, token_file="")
+    monkeypatch.setattr("sys.stdin", io.StringIO("ba_new\n"))
+
+    assert main(["--config", str(path), "set-token"]) == 0
+
+    assert config.load(path, env={}).read_token() == "ba_new"
+    assert_private(tmp_path / "token")
+    assert (tmp_path / "reconnect").exists()  # a waiting agent tries at once
+    printed = capsys.readouterr()
+    assert "ba_new" not in printed.out + printed.err
+
+
+@pytest.mark.parametrize("given", ["", "bm_reporter", "ba_", "ba_a b", "ba_ż"])
+def test_set_token_takes_only_an_agent_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
+    path = write(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO(given + "\n"))
+    assert main(["--config", str(path), "set-token"]) == 1
+    assert not (tmp_path / "token").exists()
+
+
+def test_set_token_never_overwrites_the_reporters_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A config from before the agent had its own credential names that file."""
+    (tmp_path / "token").write_text("bm_reporter\n")
+    path = write(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO("ba_new\n"))
+
+    assert main(["--config", str(path), "set-token"]) == 1
+
+    assert (tmp_path / "token").read_text() == "bm_reporter\n"
+    assert "remove token_file" in capsys.readouterr().err

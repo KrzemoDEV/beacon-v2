@@ -163,8 +163,6 @@ SESSION_ROUTES = {
     # The installer's "whose token is this?" (machines.whoami).
     ("GET", "/machine"),
     ("GET", "/api/machine"),
-    # A machine's report about a review it runs (here: refused for its shape).
-    ("POST", "/api/agent/reviews/x/result"),
     # MCP (its tools check the session themselves).
     ("POST", "/mcp"),
     # The ledger as a session sees it: its own project's, read and append.
@@ -227,6 +225,26 @@ def test_a_machine_token_reaches_only_the_routes_meant_for_machines(settings: Se
     assert SESSION_ROUTES - reached == set(), sorted(SESSION_ROUTES - reached)
 
 
+def test_an_agent_credential_reaches_only_the_reviews_it_runs(settings: Settings) -> None:
+    """The other half of the split: the agent's own credential is no reporter
+    token. Not for ingest, MCP or the ledger, not even with a seen session."""
+    from tests.conftest import issue_agent_credential
+    from tests.ledger_helpers import login
+
+    app = create_app(settings)
+    with TestClient(app) as client:
+        _machine_world(client)
+        login(client)
+        (machine,) = client.get("/api/machines").json()
+        token = issue_agent_credential(client, machine["machine_id"])
+        client.cookies.clear()
+        reached = _machine_reached(app, client, token)
+    assert reached == {
+        # 422: no body. (The bundle answers 403 here, for another reason: no GitHub.)
+        ("POST", "/api/agent/reviews/x/result"),
+    }
+
+
 def test_the_machine_matrix_catches_a_route_with_the_wrong_dependency(
     settings: Settings,
 ) -> None:
@@ -277,28 +295,34 @@ def _ws_refusal(client: TestClient, headers: dict[str, str | bytes]) -> int:
 
 
 def test_the_agent_socket_refuses_every_wrong_credential(settings: Settings) -> None:
-    """Each credential that is not an enabled machine's own token, and a
-    valid one while a switch is off, is refused before the upgrade."""
-    from tests.conftest import auth_for, enroll_machine
+    """Each credential that is not an enabled machine's agent credential, and
+    a valid one while a switch is off, is refused before the upgrade."""
+    from tests.conftest import auth_for, enroll_machine, issue_agent_credential
     from tests.ledger_helpers import login
 
     on = settings.model_copy(update={"agent_enabled": True})
     with TestClient(create_app(on)) as client:
         login(client)
-        disabled_token = enroll_machine(client, "disabled-box")
-        token = enroll_machine(client, "enabled-box")
-        revoked_token = enroll_machine(client, "revoked-box")
+        enroll_machine(client, "disabled-box")
+        reporter_token = enroll_machine(client, "enabled-box")
+        enroll_machine(client, "revoked-box")
         machines = {m["name"]: m["machine_id"] for m in client.get("/api/machines").json()}
+        disabled_token = issue_agent_credential(client, machines["disabled-box"])
+        token = issue_agent_credential(client, machines["enabled-box"])
+        revoked_token = issue_agent_credential(client, machines["revoked-box"])
         for name in ("enabled-box", "revoked-box"):
             client.patch(f"/api/machines/{machines[name]}/agent", json={"enabled": True})
         client.post(f"/api/machines/{machines['revoked-box']}/revoke")
         cookie_only = _ws_refusal(client, {})
         client.cookies.clear()
         statuses = {
-            "unknown token": _ws_refusal(client, {"Authorization": "Bearer bm_unknown"}),
+            "unknown token": _ws_refusal(client, {"Authorization": "Bearer ba_unknown"}),
+            "the reporter's token": _ws_refusal(
+                client, {"Authorization": f"Bearer {reporter_token}"}
+            ),
             "revoked machine": _ws_refusal(client, {"Authorization": f"Bearer {revoked_token}"}),
             "v1 shared-secret token": _ws_refusal(client, dict(auth_for(make_event()))),
-            "hostile bytes": _ws_refusal(client, {"Authorization": b"Bearer bm_\xff\xfe\x7f"}),
+            "hostile bytes": _ws_refusal(client, {"Authorization": b"Bearer ba_\xff\xfe\x7f"}),
             "not a bearer": _ws_refusal(client, {"Authorization": f"Basic {token}"}),
             "machine switch off": _ws_refusal(
                 client, {"Authorization": f"Bearer {disabled_token}"}
@@ -310,6 +334,7 @@ def test_the_agent_socket_refuses_every_wrong_credential(settings: Settings) -> 
     assert cookie_only == 401
     assert statuses == {
         "unknown token": 401,
+        "the reporter's token": 401,
         "revoked machine": 401,
         "v1 shared-secret token": 401,
         "hostile bytes": 401,

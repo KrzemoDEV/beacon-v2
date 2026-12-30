@@ -230,6 +230,10 @@ async def _claim(db: AsyncSession, conn: Connection, row: AgentAction, now: date
     if machine is None or machine.revoked_at is not None or not machine.agent_enabled:
         await _expire(db, row, now, "the machine's agent was disabled or revoked")
         return None
+    if machine.agent_token_hash != conn.token_hash:
+        # The credential was replaced and this socket is about to close; the
+        # action goes to the agent that connects with the new one.
+        return None
     if row.state == AgentActionState.QUEUED.value:
         row.state = AgentActionState.SENT.value
         row.sent_at = now

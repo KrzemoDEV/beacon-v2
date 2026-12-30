@@ -143,6 +143,10 @@ class Machine(Base):
     # When an agent was last refused because the switch above is off; cleared
     # when the switch changes. Lets the panel say that one is waiting.
     agent_refused_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # The agent's own credential, apart from the reporter's token above; NULL
+    # until the operator issues one. Re-enrolling moves it to the new row.
+    agent_token_hash: Mapped[str | None] = mapped_column(Text, unique=True)
+    agent_token_issued_at: Mapped[datetime | None] = mapped_column(Timestamp)
     # What the reporter says the machine runs ("macOS 15.1", "arm64"): sent at
     # enrollment and with each SessionStart, cleaned and length-capped on the way in.
     os: Mapped[str | None] = mapped_column(Text)

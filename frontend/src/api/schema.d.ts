@@ -877,6 +877,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/machines/{machine_id}/agent/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue Agent Credential
+         * @description A new credential for this machine's agent; the old one, if any, stops
+         *     working at once. The reporter's token is not touched.
+         */
+        post: operations["issue_agent_credential_api_machines__machine_id__agent_credential_post"];
+        /**
+         * Revoke Agent Credential
+         * @description Stop accepting this machine's agent credential; its reporter goes on.
+         *     Idempotent.
+         */
+        delete: operations["revoke_agent_credential_api_machines__machine_id__agent_credential_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/machines/{machine_id}/revoke": {
         parameters: {
             query?: never;
@@ -888,8 +914,8 @@ export interface paths {
         put?: never;
         /**
          * Revoke Machine
-         * @description Stop accepting this machine's token. Idempotent; the first revocation
-         *     time is kept.
+         * @description Stop accepting this machine's token and its agent's credential.
+         *     Idempotent; the first revocation time is kept.
          */
         post: operations["revoke_machine_api_machines__machine_id__revoke_post"];
         delete?: never;
@@ -2181,7 +2207,7 @@ export interface paths {
          * List Tasks
          * @description The board's order: live work before finished work, each newest
          *     created first, then most urgent first. ``created_from`` (inclusive) and
-         *     ``created_to`` (exclusive) keep the tasks created in that window. Six
+         *     ``created_to`` (exclusive) keep the tasks created in that window. Seven
          *     queries in total, however many tasks there are (never one per task).
          */
         get: operations["list_tasks_api_tasks_get"];
@@ -2336,6 +2362,23 @@ export interface paths {
          * @description End a grant now. Idempotent.
          */
         delete: operations["revoke_grant_api_tasks__task_id__grants__grant_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/related": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Related Tasks */
+        get: operations["related_tasks_api_tasks__task_id__related_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2795,6 +2838,16 @@ export interface components {
             /** State */
             state: string;
         };
+        /** AgentCredential */
+        AgentCredential: {
+            /**
+             * Issued At
+             * Format: date-time
+             */
+            issued_at: string;
+            /** Token */
+            token: string;
+        };
         /**
          * AgentStatus
          * @description The Machines page's Agent column for one machine.
@@ -2812,6 +2865,8 @@ export interface components {
             close_code?: number | null;
             /** Connected At */
             connected_at?: string | null;
+            /** Credential Issued At */
+            credential_issued_at?: string | null;
             /** Disconnected At */
             disconnected_at?: string | null;
             /** Enabled */
@@ -5158,6 +5213,33 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** RelatedTaskOut */
+        RelatedTaskOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            status: components["schemas"]["TaskStatus"];
+            /** Task Id */
+            task_id: string;
+            /** Through */
+            through: string | null;
+            /** Title */
+            title: string;
+        };
+        /** RelatedTasksOut */
+        RelatedTasksOut: {
+            /** After */
+            after: components["schemas"]["RelatedTaskOut"][];
+            /** Before */
+            before: components["schemas"]["RelatedTaskOut"][];
+            /** Filed */
+            filed: components["schemas"]["RelatedTaskOut"][];
+            filed_from: components["schemas"]["RelatedTaskOut"] | null;
+            /** Truncated */
+            truncated: boolean;
+        };
         /** RepoAdd */
         RepoAdd: {
             /** Remote Url */
@@ -5829,7 +5911,7 @@ export interface components {
             /** Criteria Total */
             criteria_total: number;
             /** Depends On */
-            depends_on: string | null;
+            depends_on: string[];
             /** Grants */
             grants: components["schemas"]["GrantOut"][];
             last_start: components["schemas"]["TaskStartOut"] | null;
@@ -5874,6 +5956,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Waiting For */
+            waiting_for: components["schemas"]["WaitingForOut"][];
             /** Work Branch */
             work_branch: string | null;
         };
@@ -5895,7 +5979,7 @@ export interface components {
             /** Brief */
             brief?: string | null;
             /** Depends On */
-            depends_on?: string | null;
+            depends_on?: string[] | null;
             /** Machine */
             machine?: string | null;
             /** Max Attempts */
@@ -5922,8 +6006,11 @@ export interface components {
             base_branch?: string | null;
             /** Brief */
             brief: string;
-            /** Depends On */
-            depends_on?: string | null;
+            /**
+             * Depends On
+             * @default []
+             */
+            depends_on: string[];
             /** Machine */
             machine?: string | null;
             /**
@@ -6011,7 +6098,7 @@ export interface components {
             /** Criteria Total */
             criteria_total: number;
             /** Depends On */
-            depends_on: string | null;
+            depends_on: string[];
             /** Machine */
             machine: string | null;
             /** Max Attempts */
@@ -6049,6 +6136,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Waiting For */
+            waiting_for: components["schemas"]["WaitingForOut"][];
             /** Work Branch */
             work_branch: string | null;
         };
@@ -6203,6 +6292,14 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** WaitingForOut */
+        WaitingForOut: {
+            status: components["schemas"]["TaskStatus"];
+            /** Task Id */
+            task_id: string;
+            /** Title */
+            title: string;
         };
         /** WaitingReplies */
         WaitingReplies: {
@@ -7802,6 +7899,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentActionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_agent_credential_api_machines__machine_id__agent_credential_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCredential"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_agent_credential_api_machines__machine_id__agent_credential_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineSummary"];
                 };
             };
             /** @description Validation Error */
@@ -10515,6 +10674,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    related_tasks_api_tasks__task_id__related_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelatedTasksOut"];
+                };
             };
             /** @description Validation Error */
             422: {

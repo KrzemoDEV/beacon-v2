@@ -114,6 +114,7 @@ def answer(
                 websocket=None,  # type: ignore[arg-type]
                 platform="linux",
                 capabilities=ABLE,
+                token_hash="",
             )
             error = None if ok else proto.ActionError(code=code, message=message)
             final = proto.ActionResult(action_id=action_id, ok=ok, result=result, error=error)

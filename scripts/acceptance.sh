@@ -7,7 +7,7 @@
 # Without a password only what anyone can ask is checked: health, that the doors are shut, and
 # that unknown paths are real 404s. With the panel password it also logs in and checks the
 # things behind the login. It changes nothing: it reads, and tries two writes that must be refused.
-# docker/smoke-test.sh runs it against the stack it starts, so it is tested on every change.
+# docker/smoke-test.sh runs it against the stack it starts, so it is tested before every release.
 #
 # Each line is `pass`, `FAIL` or `skip`; the exit status is non-zero if anything failed.
 set -uo pipefail
