@@ -9,6 +9,10 @@
                                       `now` from their payload, e.g. the
                                       ledger's partition job)
 
+Jobs run in two lanes, one job at a time in each: what somebody asked for in
+the panel (``requested=True`` in the registry) and everything else. A slow or
+failing background job therefore never keeps the operator waiting.
+
 Beside the jobs it runs the chat's turns (``beacon/ai/runner.py``), when AI is
 configured.
 
@@ -28,6 +32,7 @@ import sys
 import time
 import traceback
 from collections.abc import AsyncGenerator
+from enum import Enum, auto
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -47,7 +52,9 @@ from beacon.worker.registry import (
     JobContext,
     handlers,
     job_context,
+    open_periodic,
     periodic_key,
+    requested_kinds,
     schedule,
     timeouts,
 )
@@ -67,6 +74,13 @@ class SchemaNotAtHead(Exception):
 
 class JobTimedOut(Exception):
     pass
+
+
+class Lane(Enum):
+    """Which jobs a loop of the worker claims."""
+
+    BACKGROUND = auto()
+    REQUESTED = auto()
 
 
 async def call_with_timeout(fn: Handler, ctx: JobContext, seconds: float) -> None:
@@ -99,7 +113,7 @@ async def check_schema(db: AsyncSession, settings: Settings) -> None:
 
 
 class Worker:
-    """One worker loop. Several may run against one database."""
+    """One worker process. Several may run against one database."""
 
     def __init__(self, sessions: async_sessionmaker[AsyncSession], settings: Settings) -> None:
         self.sessions = sessions
@@ -116,28 +130,45 @@ class Worker:
 
         The slot number goes into ``dedupe_key``, which is unique in the
         table, so two workers enqueueing the same slot add one row.
+
+        A job whose previous run is still open is left out, so a job that is
+        slower than its interval, or keeps failing, never fills the queue with
+        copies of itself. Its slot is not remembered either: the run is added
+        as soon as the previous one has ended.
         """
         now = time.time() if now is None else now
-        added: dict[str, int] = {}
+        due: dict[str, int] = {}
+        for item in schedule.values():
+            if not item.when(self.settings):
+                continue
+            slot = int(now // item.every(self.settings))
+            if self._scheduled.get(item.name) != slot:
+                due[item.name] = slot
+        if not due:
+            return
         async with self.sessions() as db:
-            for item in schedule.values():
-                if not item.when(self.settings):
-                    continue
-                slot = int(now // item.every(self.settings))
-                if self._scheduled.get(item.name) == slot:
-                    continue
-                await jobs.enqueue(db, item.name, dedupe_key=periodic_key(item.name, slot))
-                added[item.name] = slot
+            still_open = await open_periodic(db, due.keys())
+            added = {name: slot for name, slot in due.items() if name not in still_open}
+            for name, slot in added.items():
+                await jobs.enqueue(db, name, dedupe_key=periodic_key(name, slot))
             await db.commit()
         # Remembered only after the commit: if it fails, the rows do not exist
         # and the next loop has to try these slots again.
         self._scheduled.update(added)
 
-    async def run_once(self) -> bool:
-        """Claim and run one job. False when nothing was due."""
+    async def run_once(self, lane: Lane | None = None) -> bool:
+        """Claim and run one job, of ``lane`` or of any. False when nothing
+        was due."""
         async with self.sessions() as db:
             exhausted = await jobs.fail_exhausted(db)
-            job = await jobs.claim(db, self.settings.job_lease_seconds)
+            job = await jobs.claim(
+                db,
+                self.settings.job_lease_seconds,
+                only=requested_kinds if lane is Lane.REQUESTED else None,
+                # Not "only the other known kinds": a job of an unknown kind
+                # has to be claimed too, to be failed.
+                skip=requested_kinds if lane is Lane.BACKGROUND else (),
+            )
             await db.commit()
         for job_id, kind in exhausted:
             log.error("job %s (%s) failed: %s", job_id, kind, jobs.LEASE_EXPIRED_ERROR)
@@ -182,7 +213,7 @@ class Worker:
     @contextlib.asynccontextmanager
     async def _keeping_alive(self, job: jobs.ClaimedJob) -> AsyncGenerator[None]:
         done = asyncio.Event()
-        task = asyncio.create_task(self._keep_alive(job, done))
+        task = asyncio.create_task(self._keep_alive(job, done), name=f"keep-alive-{job.id}")
         try:
             yield
         finally:
@@ -239,11 +270,21 @@ class Worker:
 
     async def run(self) -> None:
         log.info("worker started; job kinds: %s", ", ".join(sorted(handlers)))
+        # Returns when both loops have: each finishes its running job first.
+        async with asyncio.TaskGroup() as lanes:
+            for lane in Lane:
+                lanes.create_task(self._serve(lane), name=f"lane-{lane.name.lower()}")
+        log.info("worker stopped")
+
+    async def _serve(self, lane: Lane) -> None:
+        """One lane's loop: its jobs one after another until told to stop."""
         while not self.stopping.is_set():
             await self.beat()
             try:
-                await self.schedule_due()
-                worked = await self.run_once()
+                # One loop schedules; every periodic job is a background job.
+                if lane is Lane.BACKGROUND:
+                    await self.schedule_due()
+                worked = await self.run_once(lane)
             except Exception:
                 # A database blip must not kill the process; try again soon.
                 log.exception("worker loop error")
@@ -255,7 +296,6 @@ class Worker:
                     await asyncio.wait_for(
                         self.stopping.wait(), timeout=self.settings.worker_poll_seconds
                     )
-        log.info("worker stopped")
 
 
 async def _run(settings: Settings) -> int:

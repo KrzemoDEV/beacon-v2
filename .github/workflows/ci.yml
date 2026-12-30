@@ -24,7 +24,9 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The test suite alone takes 18 to 30 minutes, depending on the runner. A hung test does not
+    # wait for this limit: pytest stops it after 120 s (pyproject.toml).
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: backend

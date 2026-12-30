@@ -358,10 +358,12 @@ class Settings(BaseSettings):
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.
     worker_poll_seconds: float = Field(default=2.0, gt=0)
-    # A claimed job is leased this long, renewed while it runs; a worker that
-    # dies mid-job loses it and another worker retries it after the lease runs
-    # out.
-    job_lease_seconds: float = Field(default=300, gt=0)
+    # A claimed job is leased this long, renewed at least every 15 s while it
+    # runs; a worker that dies mid-job loses it and another worker retries it
+    # after the lease runs out. Until then a periodic job is not scheduled
+    # again, so keep it short: 60 s is also when `healthcheck` calls a silent
+    # worker dead.
+    job_lease_seconds: float = Field(default=60, gt=0)
     # How long one attempt of a job may run, unless the job or its kind says
     # otherwise.
     job_timeout_seconds: float = Field(default=300, gt=0)

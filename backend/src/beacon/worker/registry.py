@@ -16,6 +16,10 @@ import, so importing a job module does not parse the environment.
 ``timeout`` is how many seconds one attempt of that kind may run. It is
 optional, and a job enqueued with its own ``timeout_seconds`` overrides it.
 
+``requested=True`` marks a kind that somebody is waiting for (a click in the
+panel, mostly a model call). The worker runs those in a lane of their own, so
+a slow background job never holds them up, nor they it.
+
 ``when`` makes a periodic job conditional on the settings: the KB poller is
 scheduled only when a KB is configured, so a deployment without one has no
 ``kb.*`` job rows at all.
@@ -26,7 +30,7 @@ commit: the worker commits the handler's writes together with marking the
 job finished, so a job either happened completely or will be retried.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from typing import Any
@@ -90,14 +94,20 @@ handlers: Registry[str, Handler] = Registry("job kind")
 schedule: Registry[str, Periodic] = Registry("periodic job")
 # Only the kinds that set their own timeout.
 timeouts: dict[str, float] = {}
+# The kinds that run in the worker's "requested" lane.
+requested_kinds: set[str] = set()
 
 
-def handler(kind: str, *, timeout: float | None = None) -> Callable[[Handler], Handler]:
+def handler(
+    kind: str, *, timeout: float | None = None, requested: bool = False
+) -> Callable[[Handler], Handler]:
     def decorator(fn: Handler) -> Handler:
         checked = check_timeout(timeout) if timeout is not None else None
         handlers.add(kind, fn)
         if checked is not None:
             timeouts[kind] = checked
+        if requested:
+            requested_kinds.add(kind)
         return fn
 
     return decorator
@@ -117,8 +127,8 @@ def periodic(
     timeout: float | None = None,
     when: Callable[[Settings], bool] = _always,
 ) -> Callable[[Handler], Handler]:
-    """A handler that the worker also enqueues every ``every`` seconds
-    (while ``when(settings)`` is true)."""
+    """A handler that the worker also enqueues every ``every`` seconds (while
+    ``when(settings)`` is true), unless its previous run is still open."""
     interval = every if callable(every) else _fixed(every)
 
     def decorator(fn: Handler) -> Handler:
@@ -135,13 +145,30 @@ def periodic_key(name: str, slot: int) -> str:
     return f"periodic:{name}:{slot}"
 
 
+async def open_periodic(db: AsyncSession, names: Collection[str]) -> set[str]:
+    """Which of these periodic jobs have a scheduled run that has not ended
+    (waiting, running or backing off). Only the schedule's own runs count, by
+    their key: a kind may also be queued on demand, with a payload."""
+    found = await db.scalars(
+        select(Job.kind)
+        .where(
+            Job.kind.in_(names),
+            Job.dedupe_key.startswith("periodic:"),
+            Job.finished_at.is_(None),
+            Job.failed_at.is_(None),
+        )
+        .distinct()
+    )
+    return set(found)
+
+
 async def run_now(db: AsyncSession, name: str, *, now: datetime) -> bool:
     """Queue a run of periodic job ``name`` for ``now`` (the caller commits),
     unless one is already waiting or running: then nothing is added and a
     burst of requests is one run. True when this call queued the run.
 
-    The run has a key of its own, never a periodic slot's, so the worker
-    still enqueues every slot, and a request made after the last run has
+    The run has a key of its own, never a periodic slot's, so it takes no
+    slot's place, and a request made after the last run has
     finished queues a new one. Two requests at once are serialised by an
     advisory lock held until the caller commits."""
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"run_now:{name}"))))

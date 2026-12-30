@@ -21,7 +21,7 @@ from datetime import timedelta
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import ColumnElement, delete, exists, func, or_, select, text, update
+from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
@@ -39,7 +39,7 @@ from beacon.realtime.bus import notify
 from beacon.specs import store
 from beacon.specs.content import OPEN_STATUSES, SpecEdit, SpecStatus, inputs_sha
 from beacon.specs.tiers import tier_for
-from beacon.worker.jobs import enqueue
+from beacon.worker.jobs import enqueue, is_open
 
 GENERATE_JOB: Final = "task_spec_generate"
 # Gathering the context and one model call; the worker stops an attempt
@@ -47,8 +47,8 @@ GENERATE_JOB: Final = "task_spec_generate"
 GENERATE_TIMEOUT_SECONDS: Final = 300
 # The audit action of a requested generation; the hourly limit counts them.
 GENERATE_ACTION: Final = "task.spec_generate"
-# A generation without progress for this long was lost by the worker (it
-# died, or the job timed out): the next request or the hourly sweep fails it.
+# A generation without progress for this long, and without an open job, was
+# lost by the worker: the next request or the sweep fails it.
 STALE_AFTER: Final = timedelta(minutes=15)
 
 AI_OFF: Final = "AI is off (BEACON_AI_BASE_URL is not set)"
@@ -288,18 +288,14 @@ async def fail_stale(db: AsyncSession, *, task_id: str | None = None) -> int:
 
     Lost: the worker gave up on its job (it died or was restarted on the
     last attempt), or no progress for ``STALE_AFTER`` (the last progress is
-    ``started_at``, else ``created_at``), which also covers a job row that
-    is gone."""
+    ``started_at``, else ``created_at``) and no open job, which covers a job
+    row that is gone. While its job waits or runs, a generation is only slow."""
     now = utcnow()
     last_progress = func.coalesce(ExecutionSpec.started_at, ExecutionSpec.created_at)
-    given_up = exists().where(
-        Job.kind == GENERATE_JOB,
-        Job.payload["spec_id"].astext == ExecutionSpec.spec_id,
-        Job.failed_at.is_not(None),
-    )
-    statement = update(ExecutionSpec).where(
-        _is_open(), or_(last_progress < now - STALE_AFTER, given_up)
-    )
+    own_job = Job.payload["spec_id"].astext == ExecutionSpec.spec_id
+    given_up = exists().where(Job.kind == GENERATE_JOB, own_job, Job.failed_at.is_not(None))
+    abandoned = and_(last_progress < now - STALE_AFTER, ~is_open(GENERATE_JOB, own_job))
+    statement = update(ExecutionSpec).where(_is_open(), or_(abandoned, given_up))
     if task_id is not None:
         statement = statement.where(ExecutionSpec.task_id == task_id)
     failed = (

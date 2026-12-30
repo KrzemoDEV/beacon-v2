@@ -361,7 +361,8 @@ head commit and base branch and used again.
   judged by; a quote that is not in them is dropped.
 - It is sent only when `BEACON_OPENROUTER_PURPOSES` names `beacon.review`, and only to providers that
   neither keep nor train on it. Lines that look like credentials are withheld.
-- Off, failed or late (15 minutes): the review runs without it, and the page says so.
+- Off, failed or lost (15 minutes old and its job no longer open): the review runs without it, and the
+  page says so. While the job waits its turn or runs, the review waits for it.
 
 | Setting | Default | |
 |---|---|---|

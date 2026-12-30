@@ -107,7 +107,7 @@ async def kb_write(ctx: JobContext) -> None:
     await writer.run(ctx.db, kb, now=ctx.now, zone=render_log.local_zone(), settings=ctx.settings)
 
 
-@handler(adr_drafts.JOB, timeout=adr_drafts.TIMEOUT_SECONDS)
+@handler(adr_drafts.JOB, timeout=adr_drafts.TIMEOUT_SECONDS, requested=True)
 async def kb_adr_draft(ctx: JobContext) -> None:
     db = ctx.db
     draft_id = int(ctx.payload["draft_id"])
@@ -133,7 +133,7 @@ async def kb_adr_housekeeping(ctx: JobContext) -> None:
         log.info("adr drafts: %d lost generations failed", failed)
 
 
-@handler(adr.JOB, timeout=120)
+@handler(adr.JOB, timeout=120, requested=True)
 async def kb_create_adr(ctx: JobContext) -> None:
     await adr.run_request(
         ctx.db,

@@ -3,6 +3,7 @@ embedder."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -12,7 +13,7 @@ from beacon.ai.client import AiClient, AiFailed
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.retrieval import chunk, embed_job, enqueue, search
-from beacon.worker.registry import schedule
+from beacon.worker.registry import schedule, timeouts
 from tests.ai_helpers import add_event, execute
 from tests.board_helpers import add_session, create, fetch, run_db
 from tests.fakes.openai_server import FakeOpenAI
@@ -295,8 +296,8 @@ def test_the_backlog_drains(ai_settings: Settings, fake_ai: FakeOpenAI) -> None:
     assert backlog(prefixed) == 40
     assert drain(prefixed) == 40
     assert backlog(prefixed) == 0
-    # Two batches of at most 32, documents without the query prefix.
-    assert [len(r["input"]) for r in fake_ai.embed_requests] == [32, 8]
+    # Small batches, documents without the query prefix.
+    assert [len(r["input"]) for r in fake_ai.embed_requests] == [8] * 5
     assert all(not t.startswith("Instruct") for r in fake_ai.embed_requests for t in r["input"])
     # The indexer's calls read "beacon.kb-index" in the traces, not "beacon.search".
     assert {r["user"] for r in fake_ai.embed_requests} == {"beacon.kb-index"}
@@ -337,12 +338,72 @@ def test_a_failure_after_a_batch_keeps_that_batch(
         return await real(self, texts, **options)
 
     monkeypatch.setattr(AiClient, "embed", flaky)
-    assert drain(ai_settings) == 32
-    assert backlog(ai_settings) == 8
+    assert drain(ai_settings) == 8
+    assert backlog(ai_settings) == 32
+
+
+def test_a_run_out_of_time_keeps_its_finished_batches(
+    ai_settings: Settings, fake_ai: FakeOpenAI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker cancels a run at its time limit and rolls back: what was
+    already embedded must stay."""
+    queue(ai_settings, 20)
+    real = AiClient.embed
+    calls = 0
+
+    async def hangs_on_the_second(self: AiClient, texts: list[str], **options: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise asyncio.CancelledError
+        return await real(self, texts, **options)
+
+    monkeypatch.setattr(AiClient, "embed", hangs_on_the_second)
+    with pytest.raises(asyncio.CancelledError):
+        drain(ai_settings)
+    assert backlog(ai_settings) == 12
+
+
+@pytest.mark.parametrize("batch_seconds", [12, 20, 30])
+def test_a_slow_embedder_ends_the_run_before_its_time_limit(
+    ai_settings: Settings,
+    fake_ai: FakeOpenAI,
+    monkeypatch: pytest.MonkeyPatch,
+    batch_seconds: int,
+) -> None:
+    """A run that makes progress stops by itself, as a success, and leaves the
+    rest to the next one. The clock is the test's own: a batch only moves it."""
+    waiting = 80
+    queue(ai_settings, waiting)
+    real = AiClient.embed
+    clock = 1000.0
+
+    async def slow(self: AiClient, texts: list[str], **options: Any) -> Any:
+        nonlocal clock
+        clock += batch_seconds
+        return await real(self, texts, **options)
+
+    monkeypatch.setattr(AiClient, "embed", slow)
+    monkeypatch.setattr(embed_job, "time", SimpleNamespace(monotonic=lambda: clock), raising=False)
+
+    done = drain(ai_settings)
+
+    assert clock - 1000.0 < timeouts["embed_backlog"]
+    # More than one batch, and what was embedded is stored.
+    assert embed_job.BATCH < done < waiting
+    assert backlog(ai_settings) == waiting - done
+
+
+def test_a_fast_embedder_drains_more_than_a_few_batches_in_a_run(
+    ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    """Runs start once a minute, so what a run leaves behind waits that long."""
+    queue(ai_settings, 80)
+    assert drain(ai_settings) == 80
 
 
 def test_two_workers_never_embed_the_same_row(ai_settings: Settings, fake_ai: FakeOpenAI) -> None:
-    queue(ai_settings, 64)
+    queue(ai_settings, 2 * embed_job.BATCH)
 
     async def go() -> list[int]:
         engine = create_engine(ai_settings.database_url)
@@ -364,9 +425,9 @@ def test_two_workers_never_embed_the_same_row(ai_settings: Settings, fake_ai: Fa
             await ai.close()
             await engine.dispose()
 
-    assert asyncio.run(go()) == [32, 32]
+    assert asyncio.run(go()) == [embed_job.BATCH, embed_job.BATCH]
     texts = [t for r in fake_ai.embed_requests for t in r["input"]]
-    assert len(texts) == 64 and len(set(texts)) == 64
+    assert len(texts) == len(set(texts)) == 2 * embed_job.BATCH
     assert backlog(ai_settings) == 0
 
 

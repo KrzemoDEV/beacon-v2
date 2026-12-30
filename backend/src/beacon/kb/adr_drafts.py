@@ -30,7 +30,7 @@ job commits mid-way. Generations are limited per hour
 from datetime import datetime, timedelta
 from typing import Final
 
-from sqlalchemy import exists, func, or_, select, text, update
+from sqlalchemy import and_, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, projects
@@ -44,7 +44,7 @@ from beacon.kb import adr, events
 from beacon.kb.adr_content import MAX_ERROR_CHARS, AdrDraftContent
 from beacon.kb.adr_generate import GENERATE_TIMEOUT_SECONDS, DraftInputs, Generated
 from beacon.models import AuditEntry, Job, KbAdrDraft, KbAdrRequest, Project, Pull, Task
-from beacon.worker.jobs import enqueue
+from beacon.worker.jobs import enqueue, is_open
 
 JOB: Final = "kb.adr_draft"
 # Reading the change trail and one model call; the worker stops an attempt
@@ -54,7 +54,8 @@ TIMEOUT_SECONDS: Final = GENERATE_TIMEOUT_SECONDS
 GENERATE_ACTION: Final = "kb.adr_draft_generate"
 EDIT_ACTION: Final = "kb.adr_draft_edit"
 PUBLISH_ACTION: Final = "kb.adr_publish"
-# A generation without progress for this long was lost by the worker.
+# A generation without progress for this long, and without an open job, was
+# lost by the worker.
 STALE_AFTER: Final = timedelta(minutes=15)
 
 AI_OFF: Final = "AI is off (BEACON_AI_BASE_URL is not set)"
@@ -308,18 +309,17 @@ async def fail_stale(db: AsyncSession, *, request_id: int | None = None) -> int:
     """Fail the lost generations (of one request, or all); returns how many.
 
     Lost: the worker gave up on its job, or no progress for ``STALE_AFTER``
-    (since ``started_at``, else ``created_at``), which also covers a job row
-    that is gone. The caller holds the request's lock when ``request_id`` is
-    given; the sweep locks each request itself."""
+    (since ``started_at``, else ``created_at``) and no open job, which covers
+    a job row that is gone. While its job waits or runs, a generation is only
+    slow. The caller holds the request's lock when ``request_id`` is given;
+    the sweep locks each request itself."""
     now = utcnow()
     last_progress = func.coalesce(KbAdrDraft.started_at, KbAdrDraft.created_at)
-    given_up = exists().where(
-        Job.kind == JOB,
-        Job.payload["draft_id"].as_integer() == KbAdrDraft.id,
-        Job.failed_at.is_not(None),
-    )
+    own_job = Job.payload["draft_id"].as_integer() == KbAdrDraft.id
+    given_up = exists().where(Job.kind == JOB, own_job, Job.failed_at.is_not(None))
+    abandoned = and_(last_progress < now - STALE_AFTER, ~is_open(JOB, own_job))
     statement = select(KbAdrDraft.id).where(
-        KbAdrDraft.status == "generating", or_(last_progress < now - STALE_AFTER, given_up)
+        KbAdrDraft.status == "generating", or_(abandoned, given_up)
     )
     if request_id is not None:
         statement = statement.where(KbAdrDraft.request_id == request_id)

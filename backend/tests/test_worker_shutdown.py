@@ -18,7 +18,7 @@ from beacon import plugins
 from beacon.config import Settings
 from beacon.models import Job
 from beacon.worker import jobs
-from beacon.worker.main import Worker, _run
+from beacon.worker.main import Lane, Worker, _run
 from beacon.worker.registry import Handler, JobContext
 from tests.test_jobs import add, row, run, sessions, test_handlers  # noqa: F401  (fixture)
 
@@ -33,15 +33,17 @@ def no_periodic_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def other_tasks_after_each_job(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Count the tasks besides the current one the moment a job has been run.
-    Looking later would hide a keep-alive task that is still winding down."""
+def keep_alives_after_each_job(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count the keep-alive tasks left the moment a job has been run. Looking
+    later would hide one that is still winding down."""
     counts: list[int] = []
     original = Worker.run_once
 
-    async def counting(self: Worker) -> bool:
-        worked = await original(self)
-        counts.append(len(asyncio.all_tasks()) - 1)
+    async def counting(self: Worker, lane: Lane | None = None) -> bool:
+        worked = await original(self, lane)
+        if worked:
+            names = [task.get_name() for task in asyncio.all_tasks()]
+            counts.append(sum(name.startswith("keep-alive") for name in names))
         return worked
 
     monkeypatch.setattr(Worker, "run_once", counting)
@@ -90,7 +92,7 @@ def test_a_stop_request_lets_the_running_job_finish(
     settings: Settings,
     tmp_path: Path,
     test_handlers: Any,  # noqa: F811
-    other_tasks_after_each_job: list[int],
+    keep_alives_after_each_job: list[int],
 ) -> None:
     configured = short_lease(settings, tmp_path)
     holder: dict[str, Worker] = {}
@@ -109,7 +111,7 @@ def test_a_stop_request_lets_the_running_job_finish(
     run(configured, work)
     assert configured.worker_heartbeat_file.exists()
     # The keep-alive task had ended when the job returned.
-    assert other_tasks_after_each_job == [0]
+    assert keep_alives_after_each_job == [0]
 
 
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
@@ -117,7 +119,7 @@ def test_a_real_signal_lets_the_running_job_finish(
     settings: Settings,
     tmp_path: Path,
     test_handlers: Any,  # noqa: F811
-    other_tasks_after_each_job: list[int],
+    keep_alives_after_each_job: list[int],
     sig: signal.Signals,
 ) -> None:
     """The same, through the signal handlers that `_run` installs."""
@@ -139,7 +141,7 @@ def test_a_real_signal_lets_the_running_job_finish(
 
     assert asyncio.run(go()) == 0  # a clean exit
     assert configured.worker_heartbeat_file.exists()
-    assert other_tasks_after_each_job == [0]
+    assert keep_alives_after_each_job == [0]
 
 
 def test_a_loop_told_to_stop_before_it_starts_claims_nothing(

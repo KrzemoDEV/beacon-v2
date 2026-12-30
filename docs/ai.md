@@ -267,8 +267,10 @@ all but the last 12 messages into a summary.
 `embed_enqueue` (every 5 min) cuts transcripts, tasks, `shared` ledger entries (never `private`
 ones), chat summaries and the KB pages their owner marked `visibility: shared` into windows of at
 most 1,200 characters with 150 of overlap (650 for a KB page, which is handed over whole) and
-queues them; the same text is stored once. `embed_backlog` (every minute) embeds 32 at a time with
-`FOR UPDATE SKIP LOCKED`; when the embedder fails the job is retried with backoff and the rows wait.
+queues them; the same text is stored once. `embed_backlog` (every minute) embeds 8 at a time with
+`FOR UPDATE SKIP LOCKED` and stores each batch as it is done. A run embeds at most 256 chunks and starts
+batches for at most 45 s, and leaves the rest to the next run; when the embedder fails the job is
+retried with backoff and the rows wait. A proxy's timeout for the embedding model has to fit one batch of 8 chunks.
 `GET /api/ai/status` shows the backlog.
 
 `search_history` asks for the 50 nearest chunks by cosine distance and the 50 best full-text matches
