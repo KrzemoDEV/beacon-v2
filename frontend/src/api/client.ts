@@ -20,6 +20,8 @@ export type UnassignedRepo = components["schemas"]["UnassignedRepo"];
 export type ProjectCreate = components["schemas"]["ProjectCreate"];
 export type TaskSummary = components["schemas"]["TaskSummary"];
 export type TaskDetail = components["schemas"]["TaskDetail"];
+export type RelatedTasks = components["schemas"]["RelatedTasksOut"];
+export type RelatedTask = components["schemas"]["RelatedTaskOut"];
 export type TaskStatus = components["schemas"]["TaskStatus"];
 export type TaskCounts = components["schemas"]["TaskCounts"];
 export type TaskSpec = components["schemas"]["TaskSpec"];
@@ -310,6 +312,8 @@ export const api = {
   task: (taskId: string) => request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}`),
   taskAssignments: (taskId: string) =>
     request<Assignment[]>(`/api/tasks/${encodeURIComponent(taskId)}/assignments`),
+  relatedTasks: (taskId: string) =>
+    request<RelatedTasks>(`/api/tasks/${encodeURIComponent(taskId)}/related`),
   createTask: (body: TaskSpec) =>
     request<TaskDetail>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
   // Only the fields present change; `null` clears an optional one.

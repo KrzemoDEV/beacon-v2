@@ -167,7 +167,7 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 
 - The `worker` Compose service; the worker refuses to run against an older schema (#5, #8).
 - `/api/health` reports the version, the database and when the worker was last seen.
-- `docker/smoke-test.sh` starts the built image with Compose and checks it, in CI and locally.
+- `docker/smoke-test.sh` starts the built image with Compose and checks it, before every release and locally.
 - `.github/workflows/release.yml` makes every merge to `main` a release: the image for amd64 and arm64 in
   the GitHub container registry, so Compose can pull instead of build, a version tag and a GitHub release
   ([`docs/branches-and-releases.md`](docs/branches-and-releases.md)).

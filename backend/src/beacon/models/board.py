@@ -36,10 +36,6 @@ class Task(Base):
     machine: Mapped[str | None] = mapped_column(Text)
     status: Mapped[TaskStatus] = mapped_column(task_status)
     priority: Mapped[int] = mapped_column(Integer, server_default=text("0"))
-    # RESTRICT: a task others depend on cannot disappear under them.
-    depends_on: Mapped[str | None] = mapped_column(
-        Text, ForeignKey("tasks.task_id", ondelete="RESTRICT")
-    )
     acceptance: Mapped[str | None] = mapped_column(Text)
     # The ticks of the acceptance criteria (domain/criteria.py): a list of
     # {n, text_sha, session_at, session_id, owner_at}, one per criterion
@@ -58,6 +54,11 @@ class Task(Base):
     updated_at: Mapped[datetime] = mapped_column(Timestamp)
     created_by_kind: Mapped[str] = mapped_column(Text)
     created_by_id: Mapped[str] = mapped_column(Text)
+    # The task a session held when it filed this one (None: it held none, a
+    # person or the orchestrator made it, or that task was deleted).
+    origin_task_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("tasks.task_id", ondelete="SET NULL")
+    )
     # The code-review flow (docs/github.md), for a task of a project with a
     # repository: the repository (a normalised remote, one of the project's),
     # the branch the work starts from, and the branch Beacon names for it
@@ -78,6 +79,8 @@ class Task(Base):
         Index("ix_tasks_board", "status", text("priority DESC"), "created_at"),
         # A project's tasks: the project page and its Knowledge tab's counts.
         Index("ix_tasks_project_id", "project_id"),
+        # The tasks filed from a task.
+        Index("ix_tasks_origin_task_id", "origin_task_id"),
         # A pull request is one task's at most: its branch names the task.
         Index("uq_tasks_pull_id", "pull_id", unique=True),
         CheckConstraint("max_attempts >= 1", name="max_attempts_positive"),
@@ -88,6 +91,27 @@ class Task(Base):
             " OR (repo IS NOT NULL AND base_branch IS NOT NULL AND work_branch IS NOT NULL)",
             name="branch_fields_together",
         ),
+    )
+
+
+class TaskDependency(Base):
+    """``task_id`` waits for ``depends_on``: it is assigned only when that
+    task is done. A task may wait for several (board/dependencies.py)."""
+
+    __tablename__ = "task_dependencies"
+
+    task_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("tasks.task_id", ondelete="CASCADE"), primary_key=True
+    )
+    # RESTRICT: a task others depend on cannot disappear under them.
+    depends_on: Mapped[str] = mapped_column(
+        Text, ForeignKey("tasks.task_id", ondelete="RESTRICT"), primary_key=True
+    )
+
+    __table_args__ = (
+        # What waits for a task: its page, and the check before a delete.
+        Index("ix_task_dependencies_depends_on", "depends_on"),
+        CheckConstraint("task_id <> depends_on", name="not_on_itself"),
     )
 
 

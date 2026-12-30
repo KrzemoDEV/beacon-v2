@@ -134,7 +134,7 @@ The model never writes. It has seven write tools, each a typed payload that refu
 
 | Action | What it does once approved |
 |---|---|
-| `create_task` | Queues a task on the board (never sets `permitted_tools`). |
+| `create_task` | Queues a task on the board (never sets `permitted_tools`). Can name the tasks that must be done first, also those of earlier `create_task` proposals of the same conversation, which must have run. |
 | `assign_task` | Gives a queued task to a live session; can name the `create_task` proposal of the same conversation instead of a task id. |
 | `answer_permission` | Lets a session use one tool from its task's allowlist, briefly (human only). |
 | `ack_session` | Acknowledges a session's alert as of when the model looked. |

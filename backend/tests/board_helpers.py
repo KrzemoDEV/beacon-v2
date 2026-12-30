@@ -132,11 +132,13 @@ def task_row(settings: Settings, task_id: str) -> Any:
     return run_db(settings, go)
 
 
-async def _until_a_write_waits(db: AsyncSession) -> None:
+async def until_a_write_waits(db: AsyncSession) -> None:
     """Return once another connection waits for a lock (``pg_stat_activity``),
     or fail after 10 s: the deadline, not a sleep, decides the ordering."""
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
+        # Postgres keeps one picture of the activity per transaction: ask for a new one.
+        await db.execute(text("SELECT pg_stat_clear_snapshot()"))
         waiting = await db.scalar(
             text(
                 "SELECT count(*) FROM pg_stat_activity "
@@ -186,7 +188,7 @@ def race_behind(
             async with factory() as holding, factory() as watching:
                 await holder(holding)
                 pending = asyncio.ensure_future(run_waiter())
-                await _until_a_write_waits(watching)
+                await until_a_write_waits(watching)
                 await holding.commit()
                 try:
                     await pending

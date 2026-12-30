@@ -135,8 +135,8 @@ describe("the lanes", () => {
   test("a queued card names what it waits for and says when a spec is missing", async () => {
     board([
       task({ task_id: "plan", title: "Terraform plan for staging", status: "in_progress", assignment: lease({ task_id: "plan" }) }),
-      task({ task_id: "bump", title: "Bump the Postgres image", depends_on: "plan" }),
-      task({ task_id: "after-done", title: "Follow up", depends_on: "old" }),
+      task({ task_id: "bump", title: "Bump the Postgres image", depends_on: ["plan"], waiting_for: [{ task_id: "plan", title: "Terraform plan for staging", status: "in_progress" }] }),
+      task({ task_id: "after-done", title: "Follow up", depends_on: ["old"] }),
       task({ task_id: "old", title: "Old one", status: "done" }),
     ]);
     renderWithProviders("/tasks");
@@ -145,7 +145,27 @@ describe("the lanes", () => {
     expect(waiting).toHaveTextContent("Waits for plan · Terraform plan for staging");
     expect(within(waiting).getByRole("link", { name: "plan" })).toHaveAttribute("href", "/tasks/plan");
     expect(within(waiting).getByText("no spec yet")).toBeInTheDocument();
-    expect(screen.getByRole("article", { name: "Follow up" })).not.toHaveTextContent("Waits for");
+    // It would be refused: the button is off and says why.
+    const off = within(waiting).getByRole("button", { name: "Assign Bump the Postgres image" });
+    expect(off).toHaveAttribute("aria-disabled", "true");
+    expect(off).toHaveAccessibleDescription("Waits for plan");
+    const free = screen.getByRole("article", { name: "Follow up" });
+    expect(free).not.toHaveTextContent("Waits for");
+    expect(within(free).getByRole("button", { name: "Assign Follow up" })).not.toHaveAttribute("aria-disabled");
+  });
+
+  test("a queued card that waits for several tasks names them all", async () => {
+    board([
+      task({
+        title: "Release",
+        waiting_for: [
+          { task_id: "a", title: "One", status: "queued" },
+          { task_id: "b", title: "Two", status: "blocked" },
+        ],
+      }),
+    ]);
+    renderWithProviders("/tasks");
+    expect(await screen.findByRole("article", { name: "Release" })).toHaveTextContent("Waits for 2 tasks: a, b");
   });
 
   test("a review card is judged on the code review page, and opens a safe pull request only", async () => {

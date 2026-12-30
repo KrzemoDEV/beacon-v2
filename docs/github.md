@@ -19,9 +19,12 @@ review page), `api/machine_reviews.py` (what a machine fetches and reports), `do
 
 | Project | `repo` | `base_branch` | Task branch |
 |---|---|---|---|
-| Owns one repository | that one (or name it) | the one you name, else `main` | `beacon/<task_id>` |
-| Owns several | required: one of the project's | the one you name, else `main` | `beacon/<task_id>` |
+| Owns one repository | that one (or name it) | the one you name, else the repository's default branch | `beacon/<task_id>` |
+| Owns several | required: one of the project's | the one you name, else the repository's default branch | `beacon/<task_id>` |
 | Owns none, or no project | refused if given | refused if given | none |
+
+The default branch is the one GitHub had at the last sync; for a repository the App does not see, or
+with GitHub off, Beacon takes `main`.
 
 You set them when you create the task (panel form, `POST /api/tasks`, or the chat's `create_task`)
 and may change them only while the task is `queued` (`PATCH /api/tasks/{task_id}`; 409 later).
@@ -373,7 +376,7 @@ head commit and base branch and used again.
 | Table | What it holds |
 |---|---|
 | `pull_requests` | each pull request Beacon has seen: its id here, repository and number (unique), project, title, author, link, state, draft, from a fork, base and head branch, head commit, GitHub's times, and when Beacon last read it |
-| `github_repos` | the repositories Beacon knows: name, GitHub's id (two names with one id are a renamed repository), whether the App sees it, when it was last read, and the reason when its pull requests cannot be read |
+| `github_repos` | the repositories Beacon knows: name, GitHub's id (two names with one id are a renamed repository), whether the App sees it, its default branch, when it was last read, and the reason when its pull requests cannot be read |
 | `tasks` | `repo`, `base_branch`, `work_branch` (all or none), `pull_id` (its pull request), `pull_searched_at` |
 | `projects` | `review_guidelines` (at most 20,000 characters) |
 | `review_comments` | of a pull request: drafts, submitted and discarded comments, with their commit, file, line, side and author (`human`; `reviewer_model` on submitted ones from when a model drafted comments) |

@@ -54,6 +54,25 @@ the list carries `result_excerpt`: the first 200 characters of its result on one
 of a `blocked` task, for example), and its execution spec's `spec_complexity` and `spec_status`
 ([`specs.md`](specs.md)).
 
+## Order of tasks
+
+A task may wait for others (`depends_on`, up to 20 task ids; the panel's **Depends on**). It can be
+queued before they are finished, but no session gets it (assign, start or `task_claim`: 409) until
+**every one** of them is `done`; a failed or cancelled one keeps it waiting until you change the
+list. `PATCH /api/tasks/{task_id}` takes the whole new list, `[]` for none. A list that would make
+tasks wait for each other in a circle is refused (400), also when two edits at the same moment would
+each add half of it: one edit of the order runs at a time.
+
+Each task the API returns carries `depends_on` (the ids) and `waiting_for` (id, title and status of
+those not done yet). While that list is not empty the panel names them on the card and on the task's
+page, and Assign is off.
+
+`GET /api/tasks/{task_id}/related` is the task page's **Related tasks**: `before` (everything that
+must be done first) and `after` (everything that waits for it), however many steps away, each in the
+order the work runs, with `through` naming the task in between; `filed_from`, the task a session held
+when it filed this one, and `filed`, the tasks filed from this one. `before` and `after` list the
+nearest 100, `filed` the newest 100 (`truncated` says one was longer).
+
 ## Acceptance criteria
 
 A task's criteria are the task-list items of its `acceptance` text: a line that, at any indent,
@@ -344,7 +363,7 @@ Beacon v1 kept worker sessions blind to the board: a session that could list tas
 everyone else's work. v2 gives a session these tools and keeps that property:
 
 - **`task_list`** lists the queued tasks the operator **pinned to the caller's machine**, best
-  first (title, priority, project, dependency, attempts, whether the session may claim it, and the
+  first (title, priority, project, dependencies, attempts, whether the session may claim it, and the
   complexity and model tier of the task's execution spec, None while it has none). It never shows
   the brief, and never a task pinned to another machine or to none. It is **machine-wide**: a
   task of another project pinned to the same machine is listed too (with its `project_id`). The
@@ -363,7 +382,7 @@ everyone else's work. v2 gives a session these tools and keeps that property:
   principal) and returns the brief, fenced as data like the one a hook delivers. The task goes
   straight to `in_progress`, so no hook delivers the brief a second time. All the checks of an
   assignment apply (the session is live, in the task's project, holds no other task, the task's
-  dependency is done and attempts remain). A task pinned to another machine, or to none, answers
+  dependencies are done and attempts remain). A task pinned to another machine, or to none, answers
   "no task", exactly like an id that does not exist. A task with permitted tools cannot be
   claimed: handing out tools stays with the operator.
 - **`task_report`** reports on the caller's own task.
@@ -408,7 +427,7 @@ Claude Code asks before each call, allow it in its own permission rules, by its 
 
 A session that runs into work outside its task files it with `task_create` instead of doing it
 or forgetting it. The session decides only what the task says (`title`, `brief`, optional
-`acceptance`); everything that decides who runs it, and with what, stays with you. Every brief
+`acceptance` and `depends_on`); everything that decides who runs it, and with what, stays with you. Every brief
 Beacon delivers (by a hook or `task_claim`) ends next to the `task_report` line by pointing the
 session at `task_create` for such work, and at `ledger_append` for what the next agent on the
 project should know (a finding, a proposed decision, an open question, a handoff).
@@ -421,8 +440,11 @@ The rules:
   claim it; it has no permitted tools and priority 0. It waits on the board until you (or the
   orchestrator) assign it, edit it or cancel it. Read its brief before you assign it: it was
   written by an agent, not by you;
-- Beacon appends a note to the brief naming the session and the task it held at the time, so
-  the work can be traced back. The agent's own brief is limited to 5,500 characters to leave
+- it may name tasks that must be done first (`depends_on`), only of its own project: any other id
+  answers "no task", like one that does not exist;
+- Beacon appends a note to the brief naming the session and the task it held at the time, and
+  links the two tasks (`filed_from` in [Order of tasks](#order-of-tasks)), so the work can be
+  traced back. The agent's own brief is limited to 5,500 characters to leave
   room for it;
 - `created_by_kind` is `session`, the audit row is `task.create` stamped with the session;
 - one session may file `BEACON_TASK_CREATE_PER_HOUR` (10) tasks an hour; more are refused.
