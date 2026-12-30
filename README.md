@@ -1329,9 +1329,9 @@ Things to know before changing code:
 - Unknown `/api/*` paths must stay real 404s, never the panel's `index.html`
   ([`spa.py`](backend/src/beacon/spa.py)).
 - CI also runs the agent's suite on Linux, macOS and Windows, the omp extensions' tests under Bun
-  (`bun test reporter/beacon-omp.test.ts agent/tests/review_guard.test.ts`), checks that the generated API schema and types are
-  current, and starts the built image with Compose
-  ([`docker/smoke-test.sh`](docker/smoke-test.sh)).
+  (`bun test reporter/beacon-omp.test.ts agent/tests/review_guard.test.ts`), and checks that the generated API schema and types are
+  current. The image is built only for a release, which first starts it with Compose and checks it
+  ([`docker/smoke-test.sh`](docker/smoke-test.sh)); run that script yourself after a change to the image.
 
 ## License and contributions
 
