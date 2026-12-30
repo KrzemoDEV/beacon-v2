@@ -112,8 +112,8 @@ ENTRY_RULES: tuple[Rule, ...] = (
     Rule("aws-access-key", re.compile(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b")),
     Rule("slack-token", re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}")),
     Rule("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
-    # Beacon's own machine and enrollment tokens.
-    Rule("beacon-token", re.compile(r"\b(bm|be)_[A-Za-z0-9_-]{20,}")),
+    # Beacon's own machine, agent and enrollment tokens.
+    Rule("beacon-token", re.compile(r"\b(bm|ba|be)_[A-Za-z0-9_-]{20,}")),
     # Other providers' key prefixes. The lookbehind is "not alphanumeric"
     # rather than \b so a prefix after "_" (STRIPE_KEY_sk_live_...) still hits.
     Rule("stripe-key", re.compile(r"(?<![A-Za-z0-9])[sr]k_live_[A-Za-z0-9]{16,}")),

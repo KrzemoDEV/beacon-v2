@@ -333,6 +333,7 @@ def test_the_newer_connection_keeps_the_presence_row(
                     websocket=None,  # type: ignore[arg-type]  # never touched here
                     platform="darwin",
                     capabilities={},
+                    token_hash="",
                 )
                 await agents._record_connect(conn, hello, 1)
         finally:

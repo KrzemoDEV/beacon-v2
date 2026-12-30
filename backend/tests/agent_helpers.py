@@ -107,13 +107,15 @@ def live_server(settings: Settings) -> AbstractContextManager[LiveServer]:
 
 
 def enroll(client: httpx.Client, name: str = "studio", *, enable: bool = True) -> tuple[str, str]:
-    """Enroll a machine; returns (machine_id, bm_ token)."""
+    """Enroll a machine and issue its agent's credential; returns (machine_id, ba_ token)."""
     enrollment = client.post("/api/enrollments").json()["token"]
     body = client.post("/enroll", json={"token": enrollment, "machine": name}).json()
     if enable:
         response = client.patch(f"/api/machines/{body['machine_id']}/agent", json={"enabled": True})
         assert response.status_code == 200, response.text
-    return body["machine_id"], body["token"]
+    issued = client.post(f"/api/machines/{body['machine_id']}/agent/credential")
+    assert issued.status_code == 201, issued.text
+    return body["machine_id"], issued.json()["token"]
 
 
 async def open_agent(

@@ -2,8 +2,9 @@
 heartbeat, take actions, reconnect.
 
 The agent never listens on a port. It opens one WebSocket **to** Beacon
-(``wss://<beacon>/api/agent/ws``) with the machine's token and keeps it
-open; everything Beacon asks for arrives on it.
+(``wss://<beacon>/api/agent/ws``) with its own credential and keeps it
+open; everything Beacon asks for arrives on it. The credential is read again
+for every connection, so a new one needs no restart.
 
 Reconnecting (PLAN-009, the same rules as v1's device protocol):
 
@@ -40,7 +41,7 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from beacon_agent import __version__, protocol
 from beacon_agent.actionlog import ActionLog
 from beacon_agent.actions.base import Executor
-from beacon_agent.config import Config
+from beacon_agent.config import Config, ConfigError
 from beacon_agent.private import write_private
 from beacon_agent.protocol import ProtocolError, iso, utcnow
 
@@ -120,13 +121,11 @@ class Agent:
         executor: Executor,
         actionlog: ActionLog,
         *,
-        token: str,
         heartbeat_override: float | None = None,
     ) -> None:
         self.config = config
         self.executor = executor
         self.actionlog = actionlog
-        self.token = token
         self.heartbeat_override = heartbeat_override
         self.ws: ClientConnection | None = None
         self.status = Status()
@@ -204,9 +203,15 @@ class Agent:
         """One connection, from connect to close: (outcome, got a welcome)."""
         welcomed = False
         try:
+            token = self.config.read_token()
+        except ConfigError as exc:
+            log.warning("%s", exc)
+            self._set_status("refused", str(exc))
+            return Outcome.REFUSED, welcomed
+        try:
             async with connect(
                 self.config.ws_url,
-                additional_headers={"Authorization": f"Bearer {self.token}"},
+                additional_headers={"Authorization": f"Bearer {token}"},
                 user_agent_header=f"beacon-agent/{__version__}",
                 ssl=tls_context(self.config),
                 max_size=protocol.MAX_FRAME_BYTES,
@@ -252,7 +257,10 @@ class Agent:
 
     def _refused(self, status: int | None, detail: str) -> None:
         if status in (401, CLOSE_REVOKED):
-            fix = "the machine token is unknown or revoked; re-enroll this machine"
+            fix = (
+                "the agent credential is unknown, replaced or revoked; have Beacon's operator "
+                "issue one and store it with `beacon-agent set-token`"
+            )
         else:
             fix = "the agent is not enabled for this machine (or on this Beacon); ask its operator"
         log.warning("Beacon refused the agent (%s %s): %s", status, detail, fix)

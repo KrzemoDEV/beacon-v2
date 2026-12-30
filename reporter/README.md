@@ -45,7 +45,8 @@ Beacon uses a private CA and the machine's Python is 3.13 or newer, put
 `keyUsage` extension, and the installer remembers the setting in `~/.beacon/env`.
 
 Running the command again with a new token re-installs. The machine's old credential is revoked,
-and the hook entries are replaced, not duplicated.
+and the hook entries are replaced, not duplicated. A machine agent ([`docs/agent.md`](../docs/agent.md))
+has a credential of its own: a re-install does not touch it, and the agent stays switched on.
 
 With `--omp` the install does three more things for omp, and only then: it keeps `beacon-omp.ts` in
 `~/.beacon`, copies it to `extensions/beacon.ts` in omp's agent directory (`~/.omp/agent`, or where

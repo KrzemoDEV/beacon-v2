@@ -14,7 +14,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth import cookies, logins
-from beacon.auth.principals import OWNER, Principal, authenticate_machine, bearer_token
+from beacon.auth.principals import OWNER, Principal, authenticate_agent, bearer_token
 from beacon.config import Settings
 from beacon.github.client import GitHubClient
 from beacon.hub import Hub
@@ -104,14 +104,12 @@ async def require_human(_login: CurrentLogin) -> Principal:
 Db = Annotated[AsyncSession, Depends(get_db)]
 
 
-async def require_machine(
-    db: Db, authorization: Annotated[str | None, Header()] = None
-) -> Principal:
-    """The enrolled machine whose token the request carries."""
+async def require_agent(db: Db, authorization: Annotated[str | None, Header()] = None) -> Principal:
+    """The enrolled machine whose agent credential the request carries."""
     token = bearer_token(authorization)
-    machine = await authenticate_machine(db, token) if token else None
+    machine = await authenticate_agent(db, token) if token else None
     if machine is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "unknown or revoked machine token")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "unknown or revoked agent credential")
     return machine
 
 
@@ -122,5 +120,5 @@ GitHubDep = Annotated[GitHubClient, Depends(get_github)]
 CurrentUser = Depends(require_login)
 # For routes that record who did something: `actor: HumanPrincipal`.
 HumanPrincipal = Annotated[Principal, Depends(require_human)]
-# For routes a machine's agent calls with its own token: `machine: MachinePrincipal`.
-MachinePrincipal = Annotated[Principal, Depends(require_machine)]
+# For routes a machine's agent calls with its own credential: `machine: AgentPrincipal`.
+AgentPrincipal = Annotated[Principal, Depends(require_agent)]

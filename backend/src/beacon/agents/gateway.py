@@ -2,7 +2,8 @@
 
 The agent connects **out** to Beacon; Beacon never opens a connection to a
 machine and holds no shell credential for any host. The principal is
-``agent_conn`` (PLAN-004 §2.3): the machine's ``bm_…`` token on the upgrade
+``agent_conn`` (PLAN-004 §2.3): the agent's own ``ba_…`` token on the upgrade
+(the reporter's ``bm_…`` token is refused like any unknown one)
 **and** the machine's opt-in flag **and** the server's master switch. The
 server stamps every action and result with the machine the socket belongs
 to; nothing the agent sends names a machine, so a socket can only ever see
@@ -10,10 +11,11 @@ and answer its own machine's actions.
 
 Refusals happen before ``accept()`` with a real HTTP answer (401 unknown or
 revoked token, 403 not enabled), as v1's ``/device/ws`` did. After accept,
-close codes say why: 4400 protocol error, 4401 revoked, 4403 disabled, 4409
-superseded by a newer connection of the same machine, 4426 no common
-protocol version, 4429 too many messages; 1001 when Beacon shuts down or the
-agent stops reading what it is sent.
+close codes say why: 4400 protocol error, 4401 machine or credential revoked
+(or the credential replaced), 4403 disabled, 4409 superseded by a newer
+connection of the same machine, 4426 no common protocol version, 4429 too many
+messages; 1001 when Beacon shuts down, the machine was enrolled again (the
+agent's credential still works) or the agent stops reading what it is sent.
 
 No database transaction is open while a frame is written to a socket: a
 slow or stuck agent can hold up only itself.
@@ -106,9 +108,15 @@ class AgentGateway:
         """The machine, or None after sending the denial."""
         token = bearer_token(websocket.headers.get("authorization"))
         async with self.sessions() as db:
-            machine = await machines.authenticate(db, token) if token else None
+            machine = await machines.authenticate_agent(db, token) if token else None
         if machine is None:
-            await _deny(websocket, 401, "unknown or revoked machine token")
+            # An agent from before it had a credential of its own logs this text.
+            await _deny(
+                websocket,
+                401,
+                "unknown or revoked agent credential; issue one for this machine "
+                "(beacon-agent-credential, docs/agent.md)",
+            )
             return None
         if not self.settings.agent_enabled:
             await _deny(
@@ -153,6 +161,8 @@ class AgentGateway:
         machine = await self._authorize(websocket)
         if machine is None:
             return
+        # It was found by this hash, so there is one.
+        assert machine.agent_token_hash is not None
         await websocket.accept()
         try:
             async with asyncio.timeout(HELLO_TIMEOUT_SECONDS):
@@ -178,7 +188,12 @@ class AgentGateway:
             platform=hello.platform,
             capabilities=hello.capabilities.model_dump(exclude_none=True)
             | {"orphan_on_restart": hello.orphan_on_restart},
+            token_hash=machine.agent_token_hash,
         )
+        # Asked again, since hello may take a while: a socket whose credential
+        # was replaced meanwhile must not push out the agent that has the new one.
+        if not await self._still_allowed(conn):
+            return
         old = self.registry.add(conn)
         try:
             if old is not None:
@@ -243,19 +258,28 @@ class AgentGateway:
             else:
                 await self.handle_message(conn, message)
 
-    def _refusal(self, machine: Machine | None) -> tuple[int, str] | None:
-        """Why this machine's agent may no longer be connected, if it may not."""
-        if machine is None or machine.revoked_at is not None:
+    def _refusal(self, conn: Connection, machine: Machine | None) -> tuple[int, str] | None:
+        """Why this connection may no longer be open, if it may not."""
+        if machine is None:
             return proto.CLOSE_REVOKED, "machine revoked"
+        if machine.revoked_at is not None:
+            if machine.agent_token_hash is None:
+                # Enrolled again: the credential moved to the new row, so the
+                # agent should come back at once, not wait as if refused.
+                return proto.CLOSE_GOING_AWAY, "machine enrolled again"
+            return proto.CLOSE_REVOKED, "machine revoked"
+        if machine.agent_token_hash != conn.token_hash:
+            return proto.CLOSE_REVOKED, "agent credential replaced or revoked"
         if not machine.agent_enabled or not self.settings.agent_enabled:
             return proto.CLOSE_DISABLED, "agent disabled"
         return None
 
     async def _still_allowed(self, conn: Connection) -> bool:
-        """False (and the socket closed) when the machine was revoked or
-        disabled. The transaction ends before the socket is touched."""
+        """False (and the socket closed) when the machine or its credential
+        was revoked, or the agent disabled. The transaction ends before the
+        socket is touched."""
         async with self.sessions() as db:
-            refusal = self._refusal(await db.get(Machine, conn.machine_id))
+            refusal = self._refusal(conn, await db.get(Machine, conn.machine_id))
         if refusal is not None:
             await conn.close(*refusal)
             return False
@@ -265,7 +289,7 @@ class AgentGateway:
         """Record a heartbeat; False (and the socket closed) when the machine
         was revoked or disabled meanwhile and the close notice was missed."""
         async with self.sessions() as db:
-            refusal = self._refusal(await db.get(Machine, conn.machine_id))
+            refusal = self._refusal(conn, await db.get(Machine, conn.machine_id))
             if refusal is None:
                 await db.execute(
                     update(AgentConnection)

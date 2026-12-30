@@ -20,7 +20,8 @@ Kinds (PLAN-004 §2.3):
   ``policy``, ``system``: internal actors, never an HTTP credential. ``kb``
   is kept apart from ``orchestrator`` so the log tells the KB link from the
   chat, and so no right given to the chat reaches the KB link.
-* ``agent_conn``: the machine agent's WebSocket (a later package).
+* ``agent_conn``: reserved for the machine agent. What the agent does with its
+  own ``ba_…`` token is recorded as its ``machine``.
 """
 
 import time
@@ -32,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import machines
 from beacon.ingest import hmac_tokens
-from beacon.models import ActorKind, AgentSession
+from beacon.models import ActorKind, AgentSession, Machine
 
 # A Literal (``models.ActorKind``): a str that type-checks only as one of the
 # stored actor kinds. mypy rejects Principal(kind="admin", ...) before the
@@ -128,7 +129,16 @@ async def authenticate_machine(db: AsyncSession, token: str) -> Principal | None
     v1 HMAC tokens are deliberately not accepted here: they are bound to one
     session for ingest and must not open any other door.
     """
-    row = await machines.authenticate(db, token)
+    return _machine_principal(await machines.authenticate(db, token))
+
+
+async def authenticate_agent(db: AsyncSession, token: str) -> Principal | None:
+    """The machine whose agent holds this ``ba_…`` token, else None. A
+    reporter's ``bm_…`` token is not one, and the other way round."""
+    return _machine_principal(await machines.authenticate_agent(db, token))
+
+
+def _machine_principal(row: Machine | None) -> Principal | None:
     if row is None:
         return None
     return Principal(

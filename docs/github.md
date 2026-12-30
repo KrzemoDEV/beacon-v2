@@ -335,7 +335,7 @@ twice, whatever became of the first review.
 
 ### What a machine gets and may say
 
-Two routes, for the machine's own token, and only for the machine the run was sent to, only while it is
+Two routes, for the agent's own credential, and only for the machine the run was sent to, only while it is
 running and its agent is switched on:
 
 - `GET /api/agent/reviews/{run_id}/bundle`: the repository at the run's commit (GitHub's archive, its

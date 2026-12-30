@@ -16,6 +16,7 @@ The shared protocol fixtures are in `agent/protocol/`.
 | Switch | Default | Effect |
 |---|---|---|
 | `BEACON_AGENT_ENABLED` (server) | `false` | Off: `/api/agent/ws` refuses every agent and nothing can be dispatched, whatever a machine's own switch says. |
+| A machine's agent credential | none | None issued: nothing can log in as that machine's agent (HTTP 401). See [The agent's credential](#the-agents-credential). |
 | A machine's agent switch | off | Off: that machine's agent is refused (HTTP 403) and nothing is dispatched to it. A newly enrolled machine only reports. |
 | The agent's `allowed_roots` | none | None configured: every `start_session` is refused on the machine itself. |
 | The agent's `reviews` | `false` | Off: every `review_pull` is refused on the machine itself (`not_allowed`). |
@@ -45,10 +46,57 @@ curl -b jar -X PATCH -H 'Content-Type: application/json' -d '{"enabled":true}' \
 at all (`available`), and presence (`not_installed`, `connected`, `offline`) with the agent's version,
 platform, capabilities and number of running sessions.
 
-Disabling a machine's agent, revoking the machine, or enrolling a new machine under its name closes
-its socket as soon as the change commits (`NOTIFY beacon_agent_dispatch`), and every action still
-waiting for it ends `expired` (audited). Every heartbeat checks the machine again, in case that
+Disabling a machine's agent, revoking its credential or the machine, or enrolling the machine again
+closes its socket as soon as the change commits (`NOTIFY beacon_agent_dispatch`), and every action
+still waiting for it ends `expired` (audited). Every heartbeat checks the machine again, in case that
 notice was missed.
+
+## The agent's credential
+
+The agent logs in with a credential of its own (`ba_...`), not with the reporter's token (`bm_...` in
+`~/.beacon/token`). Each opens only its own door: the agent's opens `/api/agent/ws` and the two
+[review routes](#code-reviews), the reporter's everything a machine reports or reads (`/events`, `/mcp`,
+the ledger). Beacon stores only the SHA-256 of either.
+
+You issue it, for one machine at a time, in the Beacon container:
+
+```bash
+docker compose exec app beacon-agent-credential issue <machine>     # prints it once
+docker compose exec app beacon-agent-credential revoke <machine>
+```
+
+and store it on the machine, where it is asked for and never shown:
+
+```bash
+beacon-agent set-token      # writes ~/.beacon/agent/token, readable by you only
+```
+
+The same over the API, for the logged-in panel user only: `POST` and `DELETE
+/api/machines/{machine_id}/agent/credential`. `GET /api/machines` says when the current one was issued
+(`agent.credential_issued_at`), never what it is. The panel has no buttons for it yet. Both are audited
+(`machine.agent_credential_issue`, `machine.agent_credential_revoke`).
+
+| What you do | The agent | The reporter |
+|---|---|---|
+| Issue again (rotate) | The old credential stops at once (4401). `set-token` with the new one connects a waiting agent within a second or so, without a restart. | Goes on |
+| Revoke the credential | Refused until you issue another | Goes on |
+| Run the reporter's install command again | Reconnects by itself: its credential and its switch move to the new machine row. An action or a code review that was running is lost. | Gets a new token, the old one is revoked |
+| Revoke the machine | Refused | Refused |
+
+There is no way to trade the reporter's token for an agent credential, on purpose: every session on the
+machine can read that token. The separation lets you replace one without the other; it does not hide the
+agent's credential from sessions, which run as the same user and can read that file too.
+
+### Upgrading from an agent that used the reporter's token
+
+Beacon refuses the reporter's token on the agent's routes as soon as it is upgraded (401), so an agent
+from before stays offline until you do this on its machine:
+
+1. Update the agent (`uv tool install --force ./agent` from a current checkout).
+2. Remove the `token_file` line from `~/.beacon/agent/config.toml`. (`set-token` refuses to write over
+   the reporter's token, so forgetting this breaks nothing.)
+3. Issue a credential and store it, as above.
+4. Restart the agent's service, this once: the running program is still the old one.
 
 ## Who can send an action
 
@@ -174,7 +222,7 @@ apart from the sessions; over it the action is refused with `limit_reached`. The
 provider of the model Beacon names, with the machine's own OMP login.
 
 1. The agent answers that the review was started. From here every outcome is the run's result.
-2. It fetches `GET <beacon_url>/api/agent/reviews/<run_id>/bundle` with the machine token: a gzipped
+2. It fetches `GET <beacon_url>/api/agent/reviews/<run_id>/bundle` with its credential: a gzipped
    tar (layout below). A download that breaks off is tried again.
 3. It unpacks that into `reviews/<run_id>/` in the agent directory and runs OMP there.
 4. It sends `POST <beacon_url>/api/agent/reviews/<run_id>/result`, tries again for about a minute while
@@ -274,7 +322,7 @@ Whatever Beacon sends, on the machine:
   id seen again gets its stored result, and one that was running when the agent died is reported as
   failed: nothing runs twice.
 - `beacon_url` must be `https://`, except for a loopback address or with `allow_insecure_http =
-  true` (the connection carries the machine token and the commands that start sessions).
+  true` (the connection carries the agent's credential and the commands that start sessions).
 
 ## Protocol (version 1)
 
@@ -303,14 +351,15 @@ characters in text, a prompt sent along with a review, NUL, unknown types and fi
 two implementations cannot drift apart: Beacon validates with Pydantic, the agent by hand (it has no
 dependency but `websockets`).
 
-**Connecting.** The agent sends its machine token (`~/.beacon/token`, the reporter's) as
-`Authorization: Bearer`. Beacon refuses before the upgrade: 401 for an unknown or revoked token, 403
+**Connecting.** The agent sends [its credential](#the-agents-credential) as
+`Authorization: Bearer`. Beacon refuses before the upgrade: 401 for an unknown or revoked one, 403
 when agents are off or the machine is not enabled. A valid `hello` must arrive within 10 s. One
 socket per machine: a newer one closes the older (4409, and that agent stops for good).
 
-**Close codes.** 4400 protocol error, 4401 revoked, 4403 disabled, 4409 superseded, 4426 no common
-protocol version, 4429 more than 600 messages a minute, 1001 Beacon shutting down or the agent not
-reading what it is sent (a write that takes over 10 s). After 401/403/4401/4403 the agent waits 5
+**Close codes.** 4400 protocol error, 4401 machine or credential revoked, or credential replaced, 4403
+disabled, 4409 superseded, 4426 no common protocol version, 4429 more than 600 messages a minute, 1001
+Beacon shutting down, the machine enrolled again, or the agent not reading what it is sent (a write that
+takes over 10 s). After 401/403/4401/4403 the agent waits 5
 minutes before it tries again; after 4409 (another agent of the same machine took over) it logs that
 and waits 1 to 2 minutes, doubling up to 30, before trying again; otherwise it reconnects after a random wait that grows to at
 most 60 s.
@@ -363,7 +412,7 @@ the panel must show it as text, and a model must only ever read it fenced (`UNTR
   Windows ends its main process, not processes it started.
 - Sessions run with the agent's own environment (Claude Code needs the user's).
 - `agent_actions` rows are kept; there is no retention job for them yet.
-- The agent uses the machine's reporter token; it has no credential of its own.
+- The panel shows no agent credential and has no buttons to issue or revoke one (command and API only).
 - When the agent restarts, it takes over a headless run an earlier agent started only if the
   process with the recorded id still names that session on its command line (`ps`). On Windows
   there is no such check: a live process with the recorded id is taken to be the run.

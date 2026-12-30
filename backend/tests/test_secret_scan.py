@@ -24,6 +24,7 @@ TOKEN = "ghp_" + "a1" * 20
         ("xoxb-1234567890-abc", "slack-token"),
         ("eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4", "jwt"),
         ("bm_" + "k" * 30, "beacon-token"),
+        ("ba_" + "k" * 30, "beacon-token"),
         # Provider prefixes.
         ("sk_live_" + "a" * 24, "stripe-key"),
         ("rk_live_" + "a" * 24, "stripe-key"),

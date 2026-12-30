@@ -361,6 +361,7 @@ def agent_answers(
         websocket=None,  # type: ignore[arg-type]  # apply_result never writes to it
         platform="linux",
         capabilities={},
+        token_hash="",
     )
     message = proto.ActionResult.model_validate(
         {"action_id": action.action_id, "ok": error is None, "result": result, "error": error}

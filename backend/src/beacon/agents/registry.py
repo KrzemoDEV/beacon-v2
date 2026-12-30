@@ -37,6 +37,9 @@ class Connection:
     websocket: WebSocket
     platform: str
     capabilities: dict[str, Any]
+    # The hash of the credential it logged in with: once the machine's is
+    # another one, this socket has to go.
+    token_hash: str = field(repr=False)
     # Set once Beacon decided to close it, with the code it used.
     close_code: int | None = None
     # One writer at a time: two tasks writing frames concurrently could

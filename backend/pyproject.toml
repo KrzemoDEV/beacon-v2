@@ -36,6 +36,8 @@ beacon-hash-password = "beacon.auth.passwords:main"
 beacon-worker = "beacon.worker.main:main"
 # Send one action to a machine's agent by hand (an operator's check).
 beacon-agent-dispatch = "beacon.agents.cli:main"
+# Issue or revoke the credential a machine's agent logs in with.
+beacon-agent-credential = "beacon.agents.credential_cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

@@ -183,7 +183,7 @@ These are the gaps between what exists on `main` and what the panel can do with 
 |---|---|---|
 | **Action list for the agent** | The per-machine agent switch is on the machine's card (`PATCH /api/machines/{id}/agent`); actions come from the chat's approved actions or `beacon-agent-dispatch` in the container. | An action list in the Machines page. |
 | **Agent installer** | The agent is installed and run as a service by hand ([`agent/README.md`](agent/README.md)). | An installer and service files. |
-| **Agent credential** | The agent logs in with the reporter's machine token. | A credential of its own. |
+| **Agent credential in the panel** | The agent has a credential of its own, issued and revoked with `beacon-agent-credential` in the container or the API. | Issue, replace and revoke on the machine's card. |
 | **Agent housekeeping** | `agent_actions` rows are kept forever. | A retention job. |
 
 The known limits of the machine agent are listed in [`docs/agent.md`](docs/agent.md#known-limits).
@@ -239,8 +239,6 @@ Things Beacon v2 is not meant to do. Some of these are lessons from v1, whose sc
 
 ## Open questions
 
-- **A credential for the machine agent.** It reuses the reporter's machine token today. What
-  should replace it?
 - **Windows.** Whether the standard-library reporter works on native Windows is not verified.
   The agent offers no interactive sessions there, and stopping a headless run ends only its main
   process.
