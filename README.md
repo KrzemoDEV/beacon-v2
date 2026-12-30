@@ -178,10 +178,13 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
   A phone shows one lane at a time and opens on Review while a task waits.
 - **New task** is a full-screen editor: a title, the brief and the acceptance criteria as
   Markdown (`- [ ] …` becomes checkboxes the session ticks and you check in review), and the
-  assignment (project, machine, priority, attempts, dependency, permitted tools). A model can
+  assignment (project, machine, priority, attempts, dependencies, permitted tools). A model can
   write an **execution spec** from the brief, the project's ledger, knowledge base and
   repository ([`docs/specs.md`](docs/specs.md)). On a task's page **Move to…** changes its status
   in one step, with an optional note.
+- **Order.** A task can wait for several others and cannot be assigned until all of them are done.
+  Its page lists its **Related tasks**: everything before and after it in the order the work runs,
+  and the tasks filed while a session worked on it.
 
 <details>
 <summary>Closer look: a lease on a card, and the review lane</summary>
@@ -1329,9 +1332,9 @@ Things to know before changing code:
 - Unknown `/api/*` paths must stay real 404s, never the panel's `index.html`
   ([`spa.py`](backend/src/beacon/spa.py)).
 - CI also runs the agent's suite on Linux, macOS and Windows, the omp extensions' tests under Bun
-  (`bun test reporter/beacon-omp.test.ts agent/tests/review_guard.test.ts`), checks that the generated API schema and types are
-  current, and starts the built image with Compose
-  ([`docker/smoke-test.sh`](docker/smoke-test.sh)).
+  (`bun test reporter/beacon-omp.test.ts agent/tests/review_guard.test.ts`), and checks that the generated API schema and types are
+  current. The image is built only for a release, which first starts it with Compose and checks it
+  ([`docker/smoke-test.sh`](docker/smoke-test.sh)); run that script yourself after a change to the image.
 
 ## License and contributions
 

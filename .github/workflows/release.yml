@@ -1,10 +1,11 @@
 name: Release
 
-# Every push to main is a release: it builds the Beacon image for amd64 and arm64, pushes it to the
-# GitHub container registry as `vX.Y.Z`, `latest` and `sha-<commit>`, and creates the tag and the
+# Every push to main is a release: it checks the Beacon image, builds it for amd64 and arm64, pushes it
+# to the GitHub container registry as `vX.Y.Z`, `latest` and `sha-<commit>`, and creates the tag and the
 # GitHub release vX.Y.Z. scripts/next-version.sh decides the number (docs/branches-and-releases.md).
 #
-# No test runs here: main takes only `develop` (main-policy.yml), and ci.yml has tested that commit.
+# This is the only workflow that builds the image. The test suites do not run again: main takes only
+# `develop` (main-policy.yml), and ci.yml has tested that commit.
 on:
   push:
     branches: [main]
@@ -19,7 +20,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ci.yml tests a checkout. This job tests what actually ships, before anything is published: the
+  # image (amd64), started by compose, answering on its real port.
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # Prints the container logs itself if a check fails.
+      - name: Start the stack and run the acceptance checks
+        run: docker/smoke-test.sh
+
   image:
+    needs: smoke-test
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

@@ -8637,6 +8637,94 @@
         "title": "Reason",
         "type": "object"
       },
+      "RelatedTaskOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "through": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Through"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "title",
+          "status",
+          "created_at",
+          "through"
+        ],
+        "title": "RelatedTaskOut",
+        "type": "object"
+      },
+      "RelatedTasksOut": {
+        "properties": {
+          "after": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedTaskOut"
+            },
+            "title": "After",
+            "type": "array"
+          },
+          "before": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedTaskOut"
+            },
+            "title": "Before",
+            "type": "array"
+          },
+          "filed": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedTaskOut"
+            },
+            "title": "Filed",
+            "type": "array"
+          },
+          "filed_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RelatedTaskOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "before",
+          "after",
+          "filed_from",
+          "filed",
+          "truncated"
+        ],
+        "title": "RelatedTasksOut",
+        "type": "object"
+      },
       "RepoAdd": {
         "properties": {
           "remote_url": {
@@ -10911,15 +10999,11 @@
             "type": "integer"
           },
           "depends_on": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Depends On"
+            "items": {
+              "type": "string"
+            },
+            "title": "Depends On",
+            "type": "array"
           },
           "grants": {
             "items": {
@@ -11142,6 +11226,13 @@
             "title": "Updated At",
             "type": "string"
           },
+          "waiting_for": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingForOut"
+            },
+            "title": "Waiting For",
+            "type": "array"
+          },
           "work_branch": {
             "anyOf": [
               {
@@ -11162,6 +11253,7 @@
           "status",
           "priority",
           "depends_on",
+          "waiting_for",
           "attempts",
           "max_attempts",
           "permitted_tools",
@@ -11241,9 +11333,13 @@
           "depends_on": {
             "anyOf": [
               {
-                "maxLength": 200,
-                "minLength": 1,
-                "type": "string"
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
               },
               {
                 "type": "null"
@@ -11384,17 +11480,15 @@
             "type": "string"
           },
           "depends_on": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Depends On"
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Depends On",
+            "type": "array"
           },
           "machine": {
             "anyOf": [
@@ -11670,15 +11764,11 @@
             "type": "integer"
           },
           "depends_on": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Depends On"
+            "items": {
+              "type": "string"
+            },
+            "title": "Depends On",
+            "type": "array"
           },
           "machine": {
             "anyOf": [
@@ -11853,6 +11943,13 @@
             "title": "Updated At",
             "type": "string"
           },
+          "waiting_for": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingForOut"
+            },
+            "title": "Waiting For",
+            "type": "array"
+          },
           "work_branch": {
             "anyOf": [
               {
@@ -11873,6 +11970,7 @@
           "status",
           "priority",
           "depends_on",
+          "waiting_for",
           "attempts",
           "max_attempts",
           "permitted_tools",
@@ -12337,6 +12435,28 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WaitingForOut": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "title",
+          "status"
+        ],
+        "title": "WaitingForOut",
         "type": "object"
       },
       "WaitingReplies": {
@@ -19454,7 +19574,7 @@
     },
     "/api/tasks": {
       "get": {
-        "description": "The board's order: live work before finished work, each newest\ncreated first, then most urgent first. ``created_from`` (inclusive) and\n``created_to`` (exclusive) keep the tasks created in that window. Six\nqueries in total, however many tasks there are (never one per task).",
+        "description": "The board's order: live work before finished work, each newest\ncreated first, then most urgent first. ``created_from`` (inclusive) and\n``created_to`` (exclusive) keep the tasks created in that window. Seven\nqueries in total, however many tasks there are (never one per task).",
         "operationId": "list_tasks_api_tasks_get",
         "parameters": [
           {
@@ -20078,6 +20198,48 @@
           }
         },
         "summary": "Revoke Grant",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/related": {
+      "get": {
+        "operationId": "related_tasks_api_tasks__task_id__related_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelatedTasksOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Related Tasks",
         "tags": [
           "tasks"
         ]

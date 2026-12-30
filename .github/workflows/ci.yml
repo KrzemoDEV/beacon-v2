@@ -3,6 +3,8 @@ name: CI
 # Tests run on a pull request into develop, and on develop after the merge. A pull request from
 # develop into main runs nothing here: its commit is the tip of develop, so it carries the checks of
 # that push (docs/branches-and-releases.md).
+#
+# No image is built here: release.yml builds it, and checks it before it is published.
 on:
   push:
     branches: [develop]
@@ -153,20 +155,6 @@ jobs:
         continue-on-error: true
         run: npm audit --omit=dev
 
-  # The suites above test a checkout. This job tests what actually ships: the
-  # image, started by compose, answering on its real port.
-  image:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    needs: [backend, frontend]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      # Prints the container logs itself if a check fails.
-      - name: Start the stack and run the acceptance checks
-        run: docker/smoke-test.sh
-
   # The shared quality gate (KrzemoDEV/quality-gate): gitleaks, Semgrep, zizmor and the
   # new-dependency check, then SonarQube with the coverage of `backend` and `frontend`. The
   # repository is public, so the SonarQube job runs on a GitHub-hosted runner that joins the
@@ -211,7 +199,7 @@ jobs:
   # is tested again between develop and a release.
   quality-gate:
     name: gate / quality-gate
-    needs: [backend, reporter-py39, reporter-windows, public-repo-scan, frontend, image, scans, sonar]
+    needs: [backend, reporter-py39, reporter-windows, public-repo-scan, frontend, scans, sonar]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

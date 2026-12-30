@@ -5,6 +5,7 @@ import {
   api,
   type Assignment,
   type CreatedWindow,
+  type RelatedTasks,
   type SessionSummary,
   type TaskCounts,
   type TaskStatus,
@@ -18,6 +19,8 @@ import type { StatusTone } from "./components/ui/tones";
 export const tasksKey = ["tasks"] as const;
 export const taskKey = (taskId: string) => ["tasks", taskId] as const;
 export const taskAssignmentsKey = (taskId: string) => ["tasks", taskId, "assignments"] as const;
+
+export const relatedTasksKey = (taskId: string) => ["tasks", taskId, "related"] as const;
 
 // The true totals per status (the sidebar's "open tasks" badge). Under ["tasks"], so a `task` frame
 // refreshes it with everything else.
@@ -69,6 +72,15 @@ export function useTaskAssignments(taskId: string) {
   return useQuery({
     queryKey: taskAssignmentsKey(taskId),
     queryFn: () => api.taskAssignments(taskId),
+  });
+}
+
+/** The tasks linked to one (what comes before and after it, what was filed from it); nothing is read for `null`. */
+export function useRelatedTasks(taskId: string | null) {
+  return useQuery({
+    queryKey: relatedTasksKey(taskId ?? ""),
+    queryFn: () => api.relatedTasks(taskId ?? ""),
+    enabled: taskId !== null,
   });
 }
 
@@ -345,19 +357,48 @@ export function complexityTone(complexity: "S" | "M" | "L" | "XL"): StatusTone {
   return tones[complexity];
 }
 
+/** What stops a queued task from being assigned: the tasks it depends on that are not done yet. */
+export function waitingOn(task: Pick<TaskSummary, "status" | "waiting_for">): TaskSummary["waiting_for"] {
+  return task.status === "queued" ? task.waiting_for : [];
+}
+
+type Choice = Pick<TaskSummary, "task_id" | "title" | "status"> & { project_id: string | null };
+
 /**
- * The task a queued task waits for (its `depends_on`), or null when it waits
- * for nothing: no dependency, not queued, or the dependency is already done.
- * `title` is null when the dependency is not on the board (the list is capped).
+ * The tasks another one can wait for: those it waits for now first (also when the board, a capped
+ * list, does not have them), then the open tasks of its project, then the other open ones. Left out:
+ * the task itself, closed tasks (there is nothing to wait for) and those in `after`, which wait for it.
  */
-export function waitingOn(
-  task: TaskSummary,
-  byId: ReadonlyMap<string, TaskSummary>,
-): { id: string; title: string | null } | null {
-  if (task.status !== "queued" || task.depends_on === null) return null;
-  const dependency = byId.get(task.depends_on);
-  if (dependency?.status === "done") return null;
-  return { id: task.depends_on, title: dependency?.title ?? null };
+export function dependencyChoices(
+  board: readonly TaskSummary[],
+  of: {
+    taskId: string | undefined;
+    projectId: string | null;
+    chosen: readonly string[];
+    known: readonly Pick<TaskSummary, "task_id" | "title" | "status">[];
+    after: ReadonlySet<string>;
+  },
+): Choice[] {
+  const byId = new Map<string, Choice>(of.known.map((t) => [t.task_id, { ...t, project_id: of.projectId }]));
+  for (const t of board) byId.set(t.task_id, t);
+  const chosen = of.chosen.map((id): Choice => byId.get(id) ?? { task_id: id, title: id, status: "queued", project_id: of.projectId });
+  const taken = new Set(of.chosen);
+  const open = board.filter(
+    (t) => !taken.has(t.task_id) && t.task_id !== of.taskId && !of.after.has(t.task_id) && columnOf(t.status) !== "closed",
+  );
+  const own = open.filter((t) => t.project_id === of.projectId);
+  return [...chosen, ...own, ...open.filter((t) => t.project_id !== of.projectId)];
+}
+
+/** One line on the Related tasks card: how far the work before this task is, else what else is linked. */
+export function relatedCaption(related: RelatedTasks): string | undefined {
+  const { before, after, filed } = related;
+  if (before.length > 0) {
+    const open = before.filter((t) => t.status !== "done").length;
+    return open === 0 ? "Everything before it is done" : `${open} of ${before.length} before it still open`;
+  }
+  if (after.length > 0) return after.length === 1 ? "1 task waits for it" : `${after.length} tasks wait for it`;
+  return filed.length > 0 ? `${filed.length} filed from this task` : undefined;
 }
 
 export const HELD: ReadonlySet<TaskStatus> = new Set(["assigned", "in_progress", "blocked"]);

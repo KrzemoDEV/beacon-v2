@@ -594,8 +594,16 @@ async def _follow(
     known = {row.repo: row for row in await db.scalars(current)}
     for repo in repos:
         row = known.get(repo.name)
+        # Asked before claim_name, which rewrites the row.
+        other_default = row is None or row.default_branch != repo.default_branch
         if row is None or row.github_id != repo.github_id or not row.installed:
             await pulls.claim_name(db, repo.name, repo.github_id)
+        if other_default:
+            await db.execute(
+                update(GitHubRepo)
+                .where(GitHubRepo.repo == repo.name)
+                .values(default_branch=repo.default_branch)
+            )
     # A list cut at the limit does not tell what is missing from it.
     if len(repos) < MAX_REPOS:
         await _miss(db, settings, repos)

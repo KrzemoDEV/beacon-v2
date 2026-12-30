@@ -50,6 +50,8 @@ class GitHubRepo(Base):
     github_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
     # The installation sees it under this name.
     installed: Mapped[bool] = mapped_column(Boolean)
+    # Where a task's work goes when its base branch is not named. NULL: not read yet.
+    default_branch: Mapped[str | None] = mapped_column(Text)
     # Why its pull requests are not read, in Beacon's words for the operator.
     error: Mapped[str | None] = mapped_column(Text)
     # When the sync last tried: the least recently read goes first.

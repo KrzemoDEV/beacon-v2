@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { SessionSummary, TaskSummary } from "../../api/client";
 import { ago } from "../../sessions";
-import { HELD, taskRef } from "../../tasks";
+import { HELD, waitingOn } from "../../tasks";
 import { pullPath } from "../../pulls";
 import { safeHttpUrl } from "../../reviews";
 import { useIsMobile } from "../../useIsMobile";
@@ -10,6 +10,7 @@ import { LinkButton, taskTone } from "../ui";
 import { GavelIcon, LinkIcon } from "./icons";
 import { AssignButton } from "./AssignButton";
 import { LeaseBar, TaskPill, TaskRef, TaskTags } from "./TaskBits";
+import { WaitsFor } from "./WaitsFor";
 
 /** Where a review is judged: its pull request's review page when there is one, else the task's own page. */
 export function judgePath(task: Pick<TaskSummary, "task_id" | "pull_id">): string {
@@ -27,14 +28,12 @@ export function TaskCard({
   now,
   session,
   slug,
-  waitingOn,
   onAssigned,
 }: {
   task: TaskSummary;
   now: number;
   session: SessionSummary | undefined;
   slug: string | undefined;
-  waitingOn: { id: string; title: string | null } | null;
   onAssigned: () => void;
 }) {
   const phone = useIsMobile();
@@ -68,18 +67,7 @@ export function TaskCard({
       </h3>
       <TaskTags task={task} slug={slug} />
 
-      {waitingOn && (
-        <p className="tk-note">
-          <LinkIcon />
-          <span>
-            Waits for{" "}
-            <Link className="tk-inline-link" to={`/tasks/${encodeURIComponent(waitingOn.id)}`}>
-              {taskRef(waitingOn.id)}
-            </Link>
-            {waitingOn.title && <> · {waitingOn.title}</>}
-          </span>
-        </p>
-      )}
+      <WaitsFor waiting={waitingOn(task)} show="title" />
 
       {lease && <LeaseBar lease={lease} session={session} now={now} />}
       {lease && tools.length > 0 && (

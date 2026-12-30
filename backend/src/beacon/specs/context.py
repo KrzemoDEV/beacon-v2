@@ -65,7 +65,7 @@ from beacon import secret_scan
 from beacon.ai import fence, material
 from beacon.ai.client import AiClient
 from beacon.ai.material import Piece
-from beacon.board.branches import DEFAULT_BASE_BRANCH
+from beacon.board.branches import default_branch
 from beacon.config import Settings
 from beacon.domain import criteria
 from beacon.github.client import GitHubClient, GitHubError
@@ -381,7 +381,7 @@ class Code:
 async def _repository_of(db: AsyncSession, inputs: SpecInputs) -> _Repository | str:
     """Where the task's work lands, or why there is no such place: a task's
     own repository and base branch; for a draft, its project's repository
-    (when it has exactly one) at the default base branch."""
+    (when it has exactly one) at that repository's default branch."""
     if inputs.task_id is not None:
         row = (
             await db.execute(
@@ -405,7 +405,7 @@ async def _repository_of(db: AsyncSession, inputs: SpecInputs) -> _Repository | 
         return NO_REPOSITORY
     if len(repos) > 1:
         return SEVERAL_REPOSITORIES
-    return _Repository(repos[0], DEFAULT_BASE_BRANCH)
+    return _Repository(repos[0], await default_branch(db, repos[0]))
 
 
 async def _code(

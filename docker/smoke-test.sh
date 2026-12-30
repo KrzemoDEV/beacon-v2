@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Acceptance check against the real image, started by compose: the things a
 # green test suite on a checkout cannot prove (packaging, entrypoint, env
-# wiring, cookies over real HTTP). Used by CI; runnable locally too:
+# wiring, cookies over real HTTP). Run by release.yml before it publishes; locally:
 #   docker/smoke-test.sh
 # It runs as its own compose project with a throwaway env file, so it never
 # touches your .env or a development stack, and removes everything at the end.

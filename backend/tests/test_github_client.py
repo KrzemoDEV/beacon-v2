@@ -234,8 +234,8 @@ def test_the_installations_repositories_are_normalised_remotes(
     fake.hidden.add("acme/secret")
 
     assert run(gh_settings, fake, lambda c: c.installation_repos()) == [
-        Repository(fake.repo("Acme/Gadgets").id, "github.com/acme/gadgets"),
-        Repository(fake.repo(SLUG).id, "github.com/acme/widgets"),
+        Repository(fake.repo("Acme/Gadgets").id, "github.com/acme/gadgets", "main"),
+        Repository(fake.repo(SLUG).id, "github.com/acme/widgets", "main"),
     ]
 
 

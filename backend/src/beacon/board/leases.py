@@ -16,7 +16,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, project_counts
 from beacon.auth.principals import SYSTEM, Principal
-from beacon.board import branches, directive_render, directives, grants, messages, tasks
+from beacon.board import (
+    branches,
+    dependencies,
+    directive_render,
+    directives,
+    grants,
+    messages,
+    tasks,
+)
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain import criteria
@@ -87,7 +95,7 @@ async def assign_task(
 async def check_startable(db: AsyncSession, actor: Principal, task: Task) -> None:
     """The checks of ``assign_task`` that need no session, for a task a new
     session is about to be started for (``board/task_starts.py``): it is
-    queued, its dependency is done and attempts remain. The rest is checked
+    queued, its dependencies are done and attempts remain. The rest is checked
     when the session's first event leases the task to it."""
     tasks.check_actor(actor)
     _check_assignable(task, actor, task.task_id, claimed_by_session=False)
@@ -239,12 +247,13 @@ def _check_session_fits(task: Task, session: AgentSession) -> None:
 
 
 async def _check_task_ready(db: AsyncSession, task: Task) -> None:
-    """The task's dependency (if any) is done and it has attempts left."""
-    if task.depends_on is not None:
-        parent = await db.scalar(select(Task.status).where(Task.task_id == task.depends_on))
-        if parent is not TaskStatus.DONE:
-            shown = parent.value if parent is not None else "missing"
-            raise Conflict(f"depends on task {task.depends_on}, which is {shown}, not done")
+    """Every task it depends on is done and it has attempts left."""
+    waits_for = (await dependencies.of_tasks(db, [task.task_id])).get(task.task_id, [])
+    for parent in waits_for:
+        if parent.status is not TaskStatus.DONE:
+            raise Conflict(
+                f"depends on task {parent.task_id}, which is {parent.status.value}, not done"
+            )
     if task.attempts >= task.max_attempts:
         raise Conflict(
             f"already attempted {task.attempts} times (max_attempts={task.max_attempts})"

@@ -62,7 +62,7 @@ export type AssignableTask = Pick<
   TaskSummary,
   "task_id" | "title" | "machine" | "project_id"
 > &
-  Partial<Pick<TaskSummary, "pending_start">>;
+  Partial<Pick<TaskSummary, "pending_start" | "waiting_for">>;
 
 function Picks({
   task,

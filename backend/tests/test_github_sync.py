@@ -292,7 +292,9 @@ def test_an_unknown_task_is_nothing_to_do(gh: Settings, fake: FakeGitHub) -> Non
 
 def repositories(fake: FakeGitHub, *slugs: str) -> dict[str, Any]:
     """The installation's list, for a scripted exchange."""
-    return {"repositories": [{"id": fake.repo(slug).id, "full_name": slug} for slug in slugs]}
+    for slug in slugs:
+        fake.repo(slug)
+    return {"repositories": [fake.listed(slug) for slug in slugs]}
 
 
 # --- the poll: every repository ----------------------------------------------------------------
@@ -490,6 +492,28 @@ def test_an_older_answer_never_replaces_a_newer_one(gh: Settings, fake: FakeGitH
 
     assert stored(gh) == {(REPO, pull.number): "merged"}
     assert run_db(gh, _pulls)[0].title != "stale"
+
+
+def test_the_poll_keeps_the_default_branch_up_to_date(gh: Settings, fake: FakeGitHub) -> None:
+    def default() -> str:
+        return run_db(gh, lambda db: branches.default_branch(db, REPO))
+
+    assert default() == "main"  # not read yet
+    fake.repo(SLUG).default_branch = "trunk"
+    poll(gh)
+    assert default() == "trunk"
+
+    # Changed on GitHub, in a repository Beacon follows already.
+    fake.repo(SLUG).default_branch = "develop"
+    poll(gh)
+    assert default() == "develop"
+
+    # Another repository takes the name: its default branch, not the old one's.
+    fake.repo("acme/other").default_branch = "stable"
+    fake.rename(SLUG, "acme/gizmos")
+    fake.rename("acme/other", SLUG)
+    poll(gh)
+    assert default() == "stable"
 
 
 # --- the poll: renamed repositories -----------------------------------------------------------
