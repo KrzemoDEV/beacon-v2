@@ -3,6 +3,7 @@ embedder."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -12,7 +13,7 @@ from beacon.ai.client import AiClient, AiFailed
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.retrieval import chunk, embed_job, enqueue, search
-from beacon.worker.registry import schedule
+from beacon.worker.registry import schedule, timeouts
 from tests.ai_helpers import add_event, execute
 from tests.board_helpers import add_session, create, fetch, run_db
 from tests.fakes.openai_server import FakeOpenAI
@@ -361,6 +362,36 @@ def test_a_run_out_of_time_keeps_its_finished_batches(
     with pytest.raises(asyncio.CancelledError):
         drain(ai_settings)
     assert backlog(ai_settings) == 12
+
+
+@pytest.mark.parametrize("batch_seconds", [12, 20, 30])
+def test_a_slow_embedder_ends_the_run_before_its_time_limit(
+    ai_settings: Settings,
+    fake_ai: FakeOpenAI,
+    monkeypatch: pytest.MonkeyPatch,
+    batch_seconds: int,
+) -> None:
+    """A run that makes progress stops by itself, as a success, and leaves the
+    rest to the next one. The clock is the test's own: a batch only moves it."""
+    waiting = embed_job.MAX_BATCHES * embed_job.BATCH
+    queue(ai_settings, waiting)
+    real = AiClient.embed
+    clock = 1000.0
+
+    async def slow(self: AiClient, texts: list[str], **options: Any) -> Any:
+        nonlocal clock
+        clock += batch_seconds
+        return await real(self, texts, **options)
+
+    monkeypatch.setattr(AiClient, "embed", slow)
+    monkeypatch.setattr(embed_job, "time", SimpleNamespace(monotonic=lambda: clock), raising=False)
+
+    done = drain(ai_settings)
+
+    assert clock - 1000.0 < timeouts["embed_backlog"]
+    # More than one batch, and what was embedded is stored.
+    assert embed_job.BATCH < done < waiting
+    assert backlog(ai_settings) == waiting - done
 
 
 def test_two_workers_never_embed_the_same_row(ai_settings: Settings, fake_ai: FakeOpenAI) -> None:

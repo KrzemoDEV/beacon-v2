@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import ColumnElement, exists, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -81,6 +81,17 @@ async def enqueue(
         .returning(Job.id)
     )
     return await db.scalar(statement)
+
+
+def is_open(kind: str, *match: ColumnElement[bool]) -> ColumnElement[bool]:
+    """SQL condition: a job of ``kind`` that fits ``match`` has not ended (it
+    waits, runs or backs off).
+
+    For the sweeps that give up on work a lost job left behind. Its age alone
+    does not tell: a healthy job may wait long behind others in its lane."""
+    return exists().where(
+        Job.kind == kind, *match, Job.finished_at.is_(None), Job.failed_at.is_(None)
+    )
 
 
 _CLAIM = text(

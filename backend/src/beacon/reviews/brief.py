@@ -51,11 +51,11 @@ from beacon.github.client import shared as shared_github
 from beacon.github.snapshot import is_generated, snapshot
 from beacon.ingest.redaction import cut
 from beacon.llm.export import Ending, Trace, tracing
-from beacon.models import Pull, PullBrief, ReviewRun, Task
+from beacon.models import Job, Pull, PullBrief, ReviewRun, Task
 from beacon.reviews import run_rows
 from beacon.reviews.service import pr_ref, read_with_files
 from beacon.text import visible_line
-from beacon.worker.jobs import enqueue
+from beacon.worker.jobs import enqueue, is_open
 from beacon.worker.registry import JobContext, handler
 
 log = logging.getLogger(__name__)
@@ -65,7 +65,7 @@ MODEL_TIMEOUT_SECONDS: Final = 180.0
 # GitHub's answers and an archive (120 s) come before the model's.
 JOB_TIMEOUT_SECONDS: Final = 400.0
 JOB_ATTEMPTS: Final = 2
-# A brief nobody finished by then was lost by the worker.
+# A brief not finished by then, and without an open job, was lost by the worker.
 STALE_AFTER: Final = timedelta(minutes=15)
 
 RULE_FILES: Final = ("CLAUDE.md", "AGENTS.md")
@@ -268,10 +268,18 @@ async def _trace(db: AsyncSession, job: _Payload, began: datetime) -> Trace:
 
 async def fail_lost(db: AsyncSession, now: datetime) -> None:
     """Give up on the briefs the worker lost, so the runs waiting for them go
-    on (the caller commits)."""
+    on (the caller commits). While its job waits or runs, a brief is only slow."""
+    job_open = is_open(
+        JOB,
+        Job.payload["pull_id"].astext == PullBrief.pull_id,
+        Job.payload["commit_sha"].astext == PullBrief.commit_sha,
+        Job.payload["base_branch"].astext == PullBrief.base_branch,
+    )
     lost = await db.execute(
         select(PullBrief.pull_id, PullBrief.commit_sha, PullBrief.base_branch).where(
-            PullBrief.status == BriefStatus.OPEN.value, PullBrief.created_at <= now - STALE_AFTER
+            PullBrief.status == BriefStatus.OPEN.value,
+            PullBrief.created_at <= now - STALE_AFTER,
+            ~job_open,
         )
     )
     for pull_id, commit_sha, base_branch in lost.all():

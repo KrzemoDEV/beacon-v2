@@ -19,8 +19,9 @@ runs one generation:
 A generation the worker lost stays open until the task's next request or
 ``task_spec_housekeeping`` (every few minutes) fails it: once the worker
 has given up on its job (killed or restarted mid-call, on the last
-attempt), or ``service.STALE_AFTER`` after it started. The same job
-deletes drafts nobody attached within ``store.DRAFT_TTL``.
+attempt), or, when it has no open job at all, ``service.STALE_AFTER``
+after it started. The same job deletes drafts nobody attached within
+``store.DRAFT_TTL``.
 """
 
 import logging
