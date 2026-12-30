@@ -373,7 +373,7 @@ def test_a_slow_embedder_ends_the_run_before_its_time_limit(
 ) -> None:
     """A run that makes progress stops by itself, as a success, and leaves the
     rest to the next one. The clock is the test's own: a batch only moves it."""
-    waiting = embed_job.MAX_BATCHES * embed_job.BATCH
+    waiting = 80
     queue(ai_settings, waiting)
     real = AiClient.embed
     clock = 1000.0
@@ -392,6 +392,14 @@ def test_a_slow_embedder_ends_the_run_before_its_time_limit(
     # More than one batch, and what was embedded is stored.
     assert embed_job.BATCH < done < waiting
     assert backlog(ai_settings) == waiting - done
+
+
+def test_a_fast_embedder_drains_more_than_a_few_batches_in_a_run(
+    ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    """Runs start once a minute, so what a run leaves behind waits that long."""
+    queue(ai_settings, 80)
+    assert drain(ai_settings) == 80
 
 
 def test_two_workers_never_embed_the_same_row(ai_settings: Settings, fake_ai: FakeOpenAI) -> None:

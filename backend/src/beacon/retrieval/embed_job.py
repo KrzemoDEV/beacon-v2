@@ -33,8 +33,9 @@ log = logging.getLogger(__name__)
 # 30 s, and a CPU embedder needs about that long for 32 full chunks. A batch that
 # does not fit fails the same way on every retry.
 BATCH = 8
-# Batches per run, so a run stays short. Each one is committed on its own.
-MAX_BATCHES = 8
+# Batches per run: 256 chunks a minute with a fast embedder. Each one is committed
+# on its own.
+MAX_BATCHES = 32
 # A run starts no further batch after this long, so with a slow embedder it ends
 # by itself, as a success, and lets the other background jobs run. The rest of
 # TIMEOUT_SECONDS is for the batch it started last.

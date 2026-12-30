@@ -221,6 +221,28 @@ def test_a_periodic_job_never_stacks_up(settings: Settings) -> None:
     assert after == ["periodic:lease_sweep:200", "periodic:lease_sweep:202"]
 
 
+def test_a_dead_workers_periodic_run_is_taken_over_within_a_minute(settings: Settings) -> None:
+    """Until then its open row holds back the schedule of that job."""
+
+    async def work(factory: async_sessionmaker[AsyncSession]) -> Job:
+        job_id = await add(factory, "lease_sweep", dedupe_key="periodic:lease_sweep:1")
+        assert job_id is not None
+        async with factory() as db:
+            # Claimed by a worker that is killed: never renewed, never finished.
+            await jobs.claim(db, settings.job_lease_seconds)
+            await db.commit()
+        async with factory() as db:
+            # A minute passes.
+            await db.execute(text("UPDATE jobs SET locked_until = locked_until - interval '1 min'"))
+            await db.commit()
+        await Worker(factory, settings).run_once()
+        return await row(factory, job_id)
+
+    job = run(settings, work)
+    assert job.finished_at is not None
+    assert job.attempts == 2
+
+
 @pytest.fixture
 def test_handlers() -> Any:
     """Register job kinds for one test, then remove them."""
