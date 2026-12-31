@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from beacon import secret_scan
 from beacon.ai import budget, fence
+from beacon.ai.answers import json_value
 from beacon.ai.client import AiClient, AiFailed, AiUnavailable
 from beacon.ai.endpoints import CALLER_ADR
 from beacon.config import Settings
@@ -328,18 +329,11 @@ def parse(text: str, sent_seqs: Set[int], sent_paths: Set[str]) -> AdrDraftConte
 
 
 def _json_object(text: str) -> object:
-    """The JSON object of ``text``; a model that wraps it in a code fence or
-    a sentence is forgiven (from the first "{" to the last "}")."""
+    """The JSON object of ``text`` (``ai/answers.py``)."""
     try:
-        data = json.loads(text)
-    except (ValueError, RecursionError):
-        start, end = text.find("{"), text.rfind("}")
-        if start == -1 or end < start:
-            raise AdrDraftError(NOT_JSON) from None
-        try:
-            data = json.loads(text[start : end + 1])
-        except (ValueError, RecursionError):
-            raise AdrDraftError(NOT_JSON) from None
+        data = json_value(text)
+    except ValueError:
+        raise AdrDraftError(NOT_JSON) from None
     if not isinstance(data, dict):
         raise AdrDraftError(NOT_AN_OBJECT)
     return data

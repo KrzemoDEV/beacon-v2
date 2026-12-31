@@ -6,6 +6,7 @@ only asked for in the prompt, and the panel shows every string as text.
 """
 
 import re
+import unicodedata
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,17 +19,24 @@ MAX_POINTS: Final = 5
 MAX_POINT_CHARS: Final = 140
 MAX_ERROR_CHARS: Final = 500
 
-# Words that tell the reader what to decide. Found anywhere, since a text can ask
-# for "just approve it" in too many ways to list; the price of a wrong hit is a
-# summary without a next step. Not after "the"/"a" (the merge) or "before you"
-# (approve), which a good check says. The Polish forms are written out, so that
-# the nouns (scalanie, akceptacja) pass.
-_VERDICT: Final = re.compile(
-    r"(?<!\bthe )(?<!\ba )(?<!\bbefore you )"
-    r"\b(?:approve|merge|accept|reject|dismiss|publish"
-    r"|(?:zatwierdź|zaakceptuj|akceptuj|scal|zmerguj|merguj|odrzuć|przyjmij|opublikuj)(?:cie)?"
-    r"|zatwierdzić|zaakceptować|akceptować|scalić|zmergować|mergować|odrzucić|przyjąć"
-    r"|opublikować)\b",
+# The words of a decision, in any form: a verb, a noun ("the merge", "zatwierdzenie"),
+# a button's name. A text can ask for its approval in too many ways to list, so none
+# of them may stand in the next step; the price of a wrong hit is a summary without
+# one. Not "acceptance criteria", and spelled out where a stem would hit other
+# words ("scal": scale, scalar).
+_WORD: Final = (
+    r"(?:approv\w*|merg\w*|accept(?!ance (?:criteri|test))\w*|reject\w*|dismiss\w*|publish\w*"
+    r"|zatwierd[zź]\w*|(?<!kryteria )(?<!kryteriów )(?:za)?akcept(?!acyjn)\w*"
+    r"|scal(?:cie|a[jćłmnsw]\w*|e[nń]\w*|i[ćłmsw]\w*|on\w*)?|(?:z|do)merg\w*"
+    r"|odrzu[cć]\w*|oddal(?:ić|aj\w*|eni\w*)?|przyj(?:mij\w*|muj|mujcie|ąć|ęci\w*)"
+    r"|(?:o)?publik(?:uj|ow|acj)\w*)\b"
+)
+_VERDICT: Final = re.compile(rf"\b{_WORD}", re.IGNORECASE)
+# What a good check does say: when to do it ("before you approve or merge"), and a
+# place in the code, whatever the file is called ("reviews/merge.py:42").
+_NO_VERDICT: Final = re.compile(
+    rf"\b(?:before|zanim|przed)\s+(?:you\s+)?{_WORD}(?:\s+(?:or|and|lub|albo|i)\s+{_WORD})?"
+    r"|[\w./-]+\.\w+:\d+",
     re.IGNORECASE,
 )
 
@@ -73,9 +81,11 @@ class RawText(BaseModel):
 
 
 def says_verdict(text: str) -> bool:
-    """``text`` tells the reader to approve, merge, accept, reject, dismiss or
-    publish. The source is untrusted and could ask the model for exactly that."""
-    return _VERDICT.search(text) is not None
+    """``text`` speaks of approving, merging, accepting, rejecting, dismissing or
+    publishing. The source is untrusted and could ask the model for exactly that."""
+    # NFKC: an accent that is a character of its own must not hide a word.
+    plain = unicodedata.normalize("NFKC", text)
+    return _VERDICT.search(_NO_VERDICT.sub(" ", plain)) is not None
 
 
 def without_verdict(content: TldrContent) -> TldrContent:

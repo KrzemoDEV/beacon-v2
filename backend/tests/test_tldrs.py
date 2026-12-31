@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import OWNER
@@ -106,7 +106,7 @@ def a_ledger_entry(settings: Settings, **fields: Any) -> tuple[str, str]:
 
 def a_session_answer(settings: Settings) -> tuple[str, str]:
     add_session(settings, "s1")
-    add_event(settings, "s1", "MARKER in the answer")
+    add_event(settings, "s1", "MARKER in the answer", hook="Stop")
     return fetch(settings, "SELECT event_id FROM events")[0][0], "what a coding agent told"
 
 
@@ -349,6 +349,37 @@ def test_two_clicks_at_once_start_one_generation(ai_settings: Settings) -> None:
     assert len(queued(ai_settings)) == 1
 
 
+def test_a_text_edited_while_the_click_waits_is_the_one_that_counts(
+    panel: TestClient, ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    ref, _ = a_task(ai_settings)
+    fake_ai.script.append(answer())
+    summarized(panel, ai_settings, "task", ref)
+    wanted = TldrRequest(kind=TldrKind.TASK, ref=ref)
+
+    async def race() -> str:
+        locked = asyncio.Event()
+
+        async def edit(db: AsyncSession) -> None:
+            await db.execute(text("SELECT 1 FROM tldrs FOR UPDATE"))
+            locked.set()
+            # Until the click waits for this transaction.
+            waits = "SELECT 1 FROM pg_locks WHERE NOT granted AND transactionid = "
+            while not await db.scalar(text(waits + "pg_current_xact_id()::xid")):  # noqa: ASYNC110 -- the database has no event to wait for
+                await asyncio.sleep(0.01)
+            await db.execute(text("UPDATE tasks SET result = 'All done.'"))
+
+        async def click(db: AsyncSession) -> str:
+            await locked.wait()
+            return (await service.request(db, OWNER, wanted, settings=ai_settings)).row.status
+
+        async with asyncio.timeout(20):
+            _, status = await asyncio.gather(in_db(ai_settings, edit), in_db(ai_settings, click))
+        return status
+
+    assert asyncio.run(race()) == "queued"
+
+
 def test_a_late_job_does_not_write_over_a_newer_text(
     panel: TestClient, ai_settings: Settings, fake_ai: FakeOpenAI
 ) -> None:
@@ -437,6 +468,28 @@ def test_old_summaries_are_deleted(
     assert left == [new]
 
 
+def test_the_summary_of_a_text_that_is_gone_is_deleted(
+    panel: TestClient, ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    fake_ai.script.extend([answer(), answer(), answer()])
+    gone, kept, waiting = (create(ai_settings) for _ in range(3))
+    entry, _ = a_ledger_entry(ai_settings)
+    for kind, ref in (("task", gone), ("task", kept), ("ledger_entry", entry)):
+        summarized(panel, ai_settings, kind, ref)
+    ask(panel, "task", waiting)
+    execute(ai_settings, "DELETE FROM tasks WHERE task_id IN (:a, :b)", a=gone, b=waiting)
+    execute(
+        ai_settings,
+        "INSERT INTO ledger_retracted (project_id, entry_id, retraction_seq, by_actor_kind) "
+        "SELECT project_id, id, seq + 1, 'human' FROM ledger",
+    )
+
+    run_db(ai_settings, lambda db: handlers["tldr_forget_gone"](job_context(db, {}, ai_settings)))
+
+    # The one that waits is its job's to fail.
+    assert set(run_db(ai_settings, _refs)) == {kept, waiting}
+
+
 async def _refs(db: AsyncSession) -> list[str]:
     return list(await db.scalars(select(Tldr.ref)))
 
@@ -522,6 +575,35 @@ def test_a_task_in_review_is_judged_and_a_queued_one_is_not(
 
     assert before["content"]["en"]["next_step"] == "Merge it."
     assert after["content"]["en"]["next_step"] is None
+
+
+@pytest.mark.parametrize("verdict", ["accept", "reject"])
+def test_a_proposal_that_was_decided_is_not_judged_any_more(
+    verdict: str, panel: TestClient, ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    ref, _ = a_ledger_entry(ai_settings)
+    fake_ai.script.extend([answer(), answer()])
+    before = summarized(panel, ai_settings, "ledger_entry", ref)
+    assert "what to CHECK before deciding" in sent(fake_ai)
+
+    slug, entry_id = ref.split("/")
+    decided = panel.post(f"/api/projects/{slug}/ledger/entries/{entry_id}/{verdict}", json={})
+    assert decided.status_code == 200, decided.text
+
+    assert panel.get(f"/api/tldrs/{before['tldr_id']}").json()["stale"] is True
+    summarized(panel, ai_settings, "ledger_entry", ref)
+    assert "what to CHECK before deciding" not in sent(fake_ai)
+
+
+@pytest.mark.parametrize("hook", ["UserPromptSubmit", "PreToolUse", "Notification", "StopFailure"])
+def test_only_the_answer_of_a_session_is_its_answer(
+    hook: str, panel: TestClient, ai_settings: Settings
+) -> None:
+    add_session(ai_settings, "s1")
+    add_event(ai_settings, "s1", "Delete the old table", hook=hook)
+    [(event_id,)] = fetch(ai_settings, "SELECT event_id FROM events")
+
+    assert ask(panel, "session_answer", event_id).status_code == 404
 
 
 # --- which model ----------------------------------------------------------------------------

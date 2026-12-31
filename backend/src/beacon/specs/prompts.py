@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from beacon import secret_scan
 from beacon.ai import budget, fence
+from beacon.ai.answers import json_value
 from beacon.ai.client import AiClient, AiFailed, AiUnavailable
 from beacon.ai.endpoints import CALLER_SPEC
 from beacon.config import Settings
@@ -249,20 +250,11 @@ def parse(text: str, sources: Sequence[Source]) -> SpecContent:
 
 
 def _json_object(text: str) -> object:
-    """The JSON object of ``text``; a model that wraps it in a code fence or
-    a sentence is forgiven (from the first "{" to the last "}")."""
+    """The JSON object of ``text`` (``ai/answers.py``)."""
     try:
-        data = json.loads(text)
-    except (ValueError, RecursionError):
-        # ValueError covers broken JSON; RecursionError brackets nested
-        # thousands deep.
-        start, end = text.find("{"), text.rfind("}")
-        if start == -1 or end < start:
-            raise SpecGenerationError(NOT_JSON) from None
-        try:
-            data = json.loads(text[start : end + 1])
-        except (ValueError, RecursionError):
-            raise SpecGenerationError(NOT_JSON) from None
+        data = json_value(text)
+    except ValueError:
+        raise SpecGenerationError(NOT_JSON) from None
     if not isinstance(data, dict):
         raise SpecGenerationError(NOT_AN_OBJECT)
     return data

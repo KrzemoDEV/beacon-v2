@@ -42,8 +42,10 @@ JOB: Final = "tldr_generate"
 GENERATE_ACTION: Final = "tldr.generate"
 # A generation whose job is gone counts as lost after this long.
 STALE_AFTER: Final = timedelta(minutes=10)
-# A summary is cheap to write again, and one of a deleted text must not stay.
+# A summary is cheap to write again.
 RETENTION: Final = timedelta(days=30)
+# How many summaries one run of ``delete_gone`` looks at.
+GONE_BATCH: Final = 500
 
 AI_OFF: Final = "AI is off (BEACON_AI_BASE_URL is not set)"
 LOST: Final = "writing the summary did not finish; try again"
@@ -98,13 +100,14 @@ async def request(
         text("SELECT pg_advisory_xact_lock(hashtext('beacon.tldr'), hashtext(:name))"),
         {"name": f"{wanted.kind.value}:{wanted.ref}"},
     )
-    source = await sources.read(db, wanted.kind, wanted.ref)
     row = await db.scalar(
         select(Tldr)
         .where(Tldr.kind == wanted.kind.value, Tldr.ref == wanted.ref)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    # Read once nothing is waited for any more: the text may have changed meanwhile.
+    source = await sources.read(db, wanted.kind, wanted.ref)
     if row is not None and not await _is_lost(db, row):
         if row.status == TldrStatus.QUEUED.value:
             # Its job reads the text when it starts: this one, not the older one.
@@ -285,3 +288,24 @@ async def delete_old(db: AsyncSession) -> int:
     )
     # nosemgrep: len-all-count -- counts RETURNING rows
     return len(deleted.all())
+
+
+async def delete_gone(db: AsyncSession) -> int:
+    """Delete the summaries whose text is gone, or none a model may read any more
+    (``sources.read`` refuses it); returns how many. A random batch, so every row's
+    turn comes however many there are. One that is being written is its job's to fail."""
+    settled = Tldr.status.not_in(OPEN_TLDR_STATUSES)
+    rows = await db.execute(
+        select(Tldr.tldr_id, Tldr.kind, Tldr.ref)
+        .where(settled)
+        .order_by(func.random())
+        .limit(GONE_BATCH)
+    )
+    gone: list[str] = []
+    for tldr_id, kind, ref in rows.all():
+        try:
+            await sources.read(db, TldrKind(kind), ref)
+        except NotFound:
+            gone.append(tldr_id)
+    await db.execute(delete(Tldr).where(Tldr.tldr_id.in_(gone), settled))
+    return len(gone)

@@ -22,7 +22,7 @@ The backend is in place. The panel's **Summarize** button is not there yet.
 | `spec` | the spec's id | an execution spec that is done |
 | `review` | the pull request's id | its title, its brief, and every open finding |
 | `ledger_entry` | `<project slug>/<entry id>` | subject, summary and text of the entry |
-| `session_answer` | the event's id | what the session said |
+| `session_answer` | the event's id | what the session said when it stopped; any other event is a 404 |
 | `chat_answer` | the message's id | a finished answer of the orchestrator |
 | `adr_draft` | the draft's number | the fields of the draft |
 
@@ -47,7 +47,8 @@ comes late, for a text that changed meanwhile, is dropped.
 
 Refusals: AI off (409, `ai_off`); more generations in the last hour than `BEACON_TLDR_PER_HOUR`
 (default 60) allows (429, `tldr_rate_limited`; stored answers do not count). Summaries are deleted 30
-days after they were asked for.
+days after they were asked for, and within about an hour once their text was deleted, retracted or
+quarantined.
 
 ## What it holds
 
@@ -71,6 +72,9 @@ purpose is not named, `BEACON_AI_MODEL` writes the summaries.
 The texts are other people's and agents': they reach the model fenced as data, with what looks like a
 credential withheld ([`ai.md`](ai.md)). A text could still ask for a flattering summary. So where the
 operator is about to decide (a review, a proposal, a task in review, an ADR draft) the model is told to
-say what to check, and Beacon drops a next step that says approve, merge, accept, reject, dismiss or
-publish. The other lines report what the text says, so they may repeat its author's wish. A summary is shown as text and is never given to another model or an action. Read the original
-before a decision that matters.
+say what to check, and Beacon drops a next step with any form of the words approve, merge, accept,
+reject, dismiss or publish in it, in either language. Only "before you approve" (or "before merging")
+and a place in the code (`reviews/merge.py:42`) may stay; a harmless "check that the merge keeps both
+columns" is dropped too. A proposal that has its verdict is not judged any more. The other lines report
+what the text says, so they may repeat its author's wish. A summary is shown as text and is never given
+to another model or an action. Read the original before a decision that matters.
