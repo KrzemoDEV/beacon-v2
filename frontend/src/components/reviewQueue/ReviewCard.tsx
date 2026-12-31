@@ -6,12 +6,14 @@ import { type ReviewItem, ledgerApi } from "../../api/ledger";
 import { authorLabel, bodyText, quarantineSentence } from "../../ledger";
 import { adrName, confidenceTone } from "../../reviewQueue";
 import { ago } from "../../sessions";
+import { charsOf } from "../../tldr";
 import { CheckIcon, FileIcon, LockIcon, PlusIcon, XIcon } from "../icons";
 import { LedgerTypeTag } from "../project/LedgerTypeTag";
 import { useRefreshProjectLedger } from "../project/refresh";
 import { failureSentence } from "../shell/failure";
 import { Button, Callout, FactList, FactRow, Lamp, ResponsiveOverlay, Tag, TextField } from "../ui";
 import { QuarantineNote } from "../QuarantineNote";
+import { SummaryBlock } from "../tldr/SummaryBlock";
 import { AdrPreview } from "./AdrPreview";
 import { Why } from "./Why";
 
@@ -97,6 +99,16 @@ export function ReviewCard({
         <h3 id={titleId} className="rq-title">
           {proposal.summary}
         </h3>
+        {!proposal.quarantined && proposal.visibility === "shared" && (
+          <SummaryBlock
+            kind="ledger_entry"
+            source={`${item.project}/${proposal.id}`}
+            chars={charsOf(proposal.summary, body)}
+            place="card"
+            level={4}
+            actionName={`Summarize ${item.subject}`}
+          />
+        )}
         {body ? <Why text={body} phone={phone} /> : <p className="rq-nothing">The author gave no reasons.</p>}
         {proposal.quarantined && (
           <p className="rq-quarantine">

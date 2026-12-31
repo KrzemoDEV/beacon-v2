@@ -1,0 +1,259 @@
+/*
+ * The summary of a long text (components/tldr/SummaryBlock.tsx): a quiet button, then a block above
+ * the text. `data-place`: `page` is a card of its own, `card` sits inside an entry or an answer, and
+ * `inset` is a dark area inside a panel that is tinted already.
+ */
+.tldr-closed {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  min-width: 0;
+}
+/* Inside a card the words of the button line up with the text under it, not its invisible edge. */
+.tldr-closed:not([data-place="page"]) > .ui-button {
+  margin-left: -10px;
+}
+.tldr-hint {
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+
+.tldr {
+  container: tldr / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-chat) 6%, var(--color-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-chat) 22%, transparent);
+}
+.tldr[data-place="card"] {
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-chat) 8%, var(--color-surface));
+}
+.tldr[data-place="inset"] {
+  gap: 12px;
+  padding: 12px 14px 16px;
+  border-radius: 12px;
+  background: var(--color-ground);
+  box-shadow: none;
+}
+
+.tldr-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 8px;
+}
+.tldr-head > :is(h2, h3, h4) {
+  grid-column: 2;
+  margin: 0;
+  font: 650 var(--text-md) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+}
+.tldr:focus:not(:focus-visible),
+.tldr-head > :focus:not(:focus-visible) {
+  outline: none;
+}
+.tldr[data-place="page"] .tldr-head {
+  column-gap: 12px;
+}
+.tldr[data-place="page"] .tldr-head > :is(h2, h3, h4) {
+  font-size: var(--text-lg);
+}
+.tldr-head > .ui-segmented {
+  grid-column: 3;
+  box-shadow: inset 0 0 0 1px var(--color-control); /* the track's own tone is lost on the tint */
+}
+.tldr-head > .ui-button {
+  grid-column: 4;
+}
+.tldr-icon {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  color: var(--color-chat);
+}
+.tldr[data-place="inset"] .tldr-icon {
+  color: var(--color-ink-muted);
+}
+.tldr-up {
+  transform: rotate(180deg);
+}
+.tldr-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  font: 400 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tldr[data-place="page"] .tldr-meta {
+  grid-column: 2 / -1;
+}
+.tldr-meta code {
+  padding: 0;
+  background: none;
+  font: 500 12.5px / 1.4 var(--font-mono);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.tldr-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-ink) 5%, transparent);
+  font: 400 var(--text-base) / 1.5 var(--font-sans);
+  color: var(--color-ink);
+}
+.tldr-notice > span {
+  color: inherit;
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tldr-wait {
+  display: grid;
+  gap: 10px;
+}
+.tldr-wait > i {
+  height: 12px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-ink) 9%, transparent);
+  animation: tldr-wait 1.6s ease-in-out infinite alternate;
+}
+.tldr-wait > i:nth-child(1) {
+  width: 62%;
+}
+.tldr-wait > i:nth-child(2) {
+  width: 78%;
+}
+.tldr-wait > i:nth-child(3) {
+  width: 46%;
+}
+@keyframes tldr-wait {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tldr-wait > i {
+    animation: none;
+  }
+}
+
+.tldr-words {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  font: 400 var(--text-base) / 1.55 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.tldr-words > div {
+  display: grid;
+  grid-template-columns: 98px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 0;
+  padding: 0 12px;
+}
+.tldr[data-place="page"] .tldr-words > div {
+  grid-template-columns: 112px minmax(0, 1fr);
+}
+.tldr-words dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 650 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+}
+.tldr-words dd {
+  max-width: 84ch;
+  margin: 0;
+}
+.tldr-words .tldr-next {
+  padding-block: 11px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-ink) 7%, transparent);
+  font-weight: 650;
+  font-size: var(--text-md);
+}
+.tldr-next > dt {
+  color: var(--color-ink);
+}
+.tldr-bottom p {
+  margin: 0;
+  font-weight: 500;
+}
+.tldr-bottom ul {
+  display: grid;
+  gap: 5px;
+  margin: 10px 0 0;
+  padding: 0 0 0 18px;
+  list-style: disc;
+}
+.tldr-bottom li::marker {
+  color: var(--color-ink-muted);
+}
+.tldr-watch > dt {
+  color: var(--color-waiting);
+}
+.tldr-words code {
+  font: 500 0.92em / 1.4 var(--font-mono);
+}
+.tldr-omitted {
+  margin: 0;
+  padding: 12px 12px 0;
+  border-top: 1px solid color-mix(in srgb, var(--color-ink) 12%, transparent);
+  font: 500 var(--text-sm) / 1.45 var(--font-sans);
+  color: var(--color-ink);
+}
+
+/* Too narrow for a column of labels: each one above its words. */
+@container tldr (max-width: 480px) {
+  .tldr-words > div,
+  .tldr[data-place="page"] .tldr-words > div {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 0;
+  }
+  .tldr[data-place] .tldr-words > .tldr-next {
+    padding: 10px 12px;
+  }
+  .tldr-omitted {
+    padding-inline: 0;
+  }
+}
+@media (max-width: 860px) {
+  .tldr {
+    padding: 14px 16px 16px;
+  }
+  .tldr:not([data-place="page"]) {
+    padding: 10px 12px 14px;
+  }
+  .tldr[data-place="page"] .tldr-meta {
+    grid-column: 1 / -1;
+  }
+  .tldr-closed:not([data-place="page"]) > .ui-button {
+    margin-left: -18px;
+  }
+  .tldr-closed[data-place="page"] > .tldr-hint {
+    display: none;
+  }
+  .tldr-words,
+  .tldr-notice {
+    font-size: var(--text-md);
+  }
+}

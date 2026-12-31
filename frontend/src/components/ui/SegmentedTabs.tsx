@@ -6,6 +6,8 @@ export type SegmentedItem = {
   /** What `onChange` reports; unique in the list. */
   value: string;
   label: string;
+  /** What a screen reader says for a label that is an abbreviation. It starts with the label ("PL, Polski"). */
+  spoken?: string;
   /** How many things the segment shows. It carries the segment's hue. */
   count?: number;
   /** The hue of the dot and the count: what the segment shows (Waiting = amber). Neutral shows no dot. */
@@ -68,6 +70,7 @@ export function SegmentedTabs({
           type="button"
           role="radio"
           aria-checked={i === chosen}
+          aria-label={item.spoken}
           // Roving tabindex: Tab enters the group once, at the chosen segment.
           tabIndex={i === chosen || (chosen < 0 && i === 0) ? 0 : -1}
           className={cx("ui-tab", "ui-hue")}
