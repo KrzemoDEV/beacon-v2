@@ -829,9 +829,10 @@ async def check_criterion(
 
 
 async def deliver_next_directive(
-    db: AsyncSession, session_id: str, hook: str, event_id: str
+    db: AsyncSession, session_id: str, hook: str, event_id: str, *, prompt: str | None = None
 ) -> Directive | None:
     """Claim the next directive ``hook`` can carry to this session, or None.
+    ``prompt``: the text of a ``UserPromptSubmit`` (see ``directives.next_for``).
 
     Called by the directives contributor, inside the event's transaction. A
     brief is delivered only while its lease is live (checked under the
@@ -841,7 +842,7 @@ async def deliver_next_directive(
     to no task: claiming it is the whole delivery (``messages``).
     """
     now = utcnow()
-    directive = await directives.next_for(db, session_id, hook, now)
+    directive = await directives.next_for(db, session_id, hook, now, prompt=prompt)
     if directive is None:
         return None
     task = lease = None

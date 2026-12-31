@@ -26,10 +26,12 @@ from tests.message_helpers import (
     expire,
     hook,
     message_rows,
+    omp_answer_notice,
     post,
     reply_app,
     send,
     start_session,
+    wake_notice,
 )
 
 URL = "/api/sessions/session-1/messages"
@@ -200,6 +202,32 @@ def test_on_a_prompt_a_reply_goes_before_an_older_brief(app: tuple[TestClient, s
 
     assert TEXT in first and BRIEF["brief"] not in first
     assert BRIEF["brief"] in second and TEXT not in second
+
+
+@pytest.mark.parametrize("notice", [wake_notice(), omp_answer_notice()])
+def test_a_wake_up_turn_never_carries_a_brief(
+    app: tuple[TestClient, str], settings: Settings, notice: str
+) -> None:
+    """The reply expired before its wake-up turn began. The notice tells the session to
+    do nothing without a reply, so a brief that rode along would count as delivered and be
+    ignored. The turn's own end carries it."""
+    client, token = app
+    task_id = _assign(client)
+    expire(settings, send(client)["message_id"])
+
+    assert hook(client, token, "UserPromptSubmit", message=notice).status_code == 204
+    assert client.get(f"/api/tasks/{task_id}").json()["status"] == "assigned"
+    assert BRIEF["brief"] in context_of(hook(client, token, "Stop"))
+
+
+def test_a_wake_up_turn_carries_its_reply(app: tuple[TestClient, str]) -> None:
+    client, token = app
+    _assign(client)
+    send(client)
+
+    answer = context_of(hook(client, token, "UserPromptSubmit", message=wake_notice()))
+
+    assert TEXT in answer and BRIEF["brief"] not in answer
 
 
 def test_on_stop_a_reply_is_alone_in_the_answer(settings: Settings) -> None:
