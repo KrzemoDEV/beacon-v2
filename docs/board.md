@@ -211,9 +211,9 @@ Beacon does, so:
 - **Only for tools Beacon can answer.** Claude Code and omp (a session's `tool`). A session of any
   other tool never gets an answer, whatever its header says. For omp the machine's switch is
   `BEACON_OMP_DIRECTIVES`, separate from Claude Code's `BEACON_DIRECTIVES`.
-- **Only on hooks that can carry it.** A brief on `SessionStart` or `Stop`; a withdrawal only on
-  `UserPromptSubmit`, never on `Stop` (that would restart an idle session only to tell it to stop);
-  a reply on any of the three.
+- **Only on hooks that can carry it.** A brief or a reply on `SessionStart`, `Stop` or
+  `UserPromptSubmit`; a withdrawal only on `UserPromptSubmit`, never on `Stop` (that would restart an
+  idle session only to tell it to stop).
 - **The Stop loop guard.** On `Stop`, a brief keeps the session going (`additionalContext`, the same
   mechanism and the same 8-continuation cap as `decision: "block"`). It is exclusive: nothing else
   rides along. And a `Stop` with `stop_hook_active` (one a hook already continued) never carries a
@@ -221,8 +221,8 @@ Beacon does, so:
 - **Off means nothing is queued.** With `BEACON_DIRECTIVES_ENABLED` off, assigning stores no brief,
   so turning the switch on later does not release a backlog.
 
-An idle session that already stopped receives its brief only at its next `SessionStart` or
-`Stop`. The panel shows "brief pending"; if nobody picks it up within
+An idle session that already stopped receives its brief only at its next prompt or
+`SessionStart`. The panel shows "brief pending"; if nobody picks it up within
 `BEACON_DIRECTIVE_TTL_SECONDS`, or the session goes quiet first, the sweep releases the task as
 `undelivered` and refunds the attempt.
 
@@ -271,7 +271,8 @@ task.
   whichever comes first. On `Stop` it becomes the session's next turn: the same continuation as a
   brief, exclusive, and never on a `Stop` with `stop_hook_active`. On `UserPromptSubmit` it rides
   along with the prompt typed in the terminal. Several waiting replies go oldest first, one per
-  hook; a brief and a reply waiting together go in the order they were made.
+  hook. A brief and a reply waiting together go in the order they were made, except on
+  `UserPromptSubmit`, where the reply goes first: that prompt may be the wake-up turn for it.
 - **How it reads.** Fenced like a brief, with the directive's random id in the delimiter, and
   attributed: it is a reply from the human operator of the Beacon board, typed in the panel, and
   the session should answer it as it would a message typed in the session. It carries no more
@@ -377,7 +378,8 @@ everyone else's work. v2 gives a session these tools and keeps that property:
 - **`task_get`** (session principal) reads one task of the session's project by id: state, who
   filed it, its title, brief, acceptance and last result fenced as data (not instructions), and
   its history (the `task.*` audit rows, newest 100). A task of another project answers "no task".
-  It claims nothing.
+  It claims nothing. For the session holding the task, the text ends with the brief's paragraph
+  about its branch, in case the session reads the task before the brief reaches it.
 - **`task_claim`** takes one of those tasks for the calling session (it needs the session
   principal) and returns the brief, fenced as data like the one a hook delivers. The task goes
   straight to `in_progress`, so no hook delivers the brief a second time. All the checks of an
@@ -387,7 +389,8 @@ everyone else's work. v2 gives a session these tools and keeps that property:
   claimed: handing out tools stays with the operator.
 - **`task_report`** reports on the caller's own task.
 - **`task_spec`** reads the execution spec of the caller's own task: no task id, the same lease
-  checks as `task_report`. See [`specs.md`](specs.md#delivery-to-the-session).
+  checks as `task_report`. For a task with a repository it ends with the same paragraph about the
+  branch. See [`specs.md`](specs.md#delivery-to-the-session).
 - **`task_spec_generate`** asks for the execution spec of a task to be generated (offered only
   when AI is on). No id: the task the session holds. With `task_id`: a queued task of the
   session's project; a task of another project answers "no task", one that is neither queued nor

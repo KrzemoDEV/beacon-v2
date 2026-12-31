@@ -201,7 +201,9 @@ Code: `board/directive_render.py` (`spec_text`, `spec_delivery`, `render`), the 
 - **MCP.** `task_spec` (session only, no arguments) answers for the task the session holds, with
   the same lease checks as `task_report`: the spec as it is now, fenced under its own line (a plan
   to consider; the task's brief and acceptance criteria win), or "this task has no execution
-  spec". `task_list` shows each task's `complexity` and `model_tier` from its current spec.
+  spec". For a task with a repository either answer ends with the branch to work on
+  ([`github.md`](github.md#a-branch-per-task)). `task_list` shows each task's `complexity` and
+  `model_tier` from its current spec.
 - **Requesting a generation over MCP.** `task_spec_generate` (session only, AI on) queues a
   generation like the panel's Generate: for the task the session holds (no argument), or for a
   queued task of the session's project (`task_id`). A task of another project answers "no task"; a

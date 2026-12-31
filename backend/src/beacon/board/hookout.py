@@ -1,9 +1,9 @@
 """The Board's hook-response contributors (see ``beacon/hookout/compose.py``).
 
 * ``BoardDirectives`` (slot 10, capability ``directives``): delivers one
-  directive per event, a task brief on ``SessionStart``/``Stop``, a
-  withdrawal on ``UserPromptSubmit``, or an operator's reply on any of the
-  three.
+  directive per event, a task brief or an operator's reply on
+  ``SessionStart``/``Stop``/``UserPromptSubmit``, or a withdrawal on
+  ``UserPromptSubmit``.
 * ``BoardPermissions`` (slot 10, capability ``permissions``): on
   ``PermissionRequest``, allows exactly the asked tool when the session's
   live task allowlists it and a grant for it is live.

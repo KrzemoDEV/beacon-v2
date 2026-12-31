@@ -130,7 +130,7 @@ function Sessions({
                     : s.stale
                       ? "quiet for a while: the brief reaches it when it next reports"
                       : s.status === "idle"
-                        ? "idle: the brief reaches it when its next turn ends"
+                        ? "idle: the brief reaches it with its next prompt"
                         : "the brief reaches it when its current turn ends"}
                 </span>
               </div>

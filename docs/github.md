@@ -35,7 +35,8 @@ The brief a session gets (on assignment or `task_claim`) carries, outside the op
 text, Beacon's own paragraph: fetch, `git switch -c beacon/<task_id> origin/<base>`, commit there,
 `git push -u origin beacon/<task_id>`, `gh pr create --base <base> --head beacon/<task_id>`; if the
 session cannot open a pull request, pushing the branch is enough. The budget logic cuts only the
-brief, never this paragraph.
+brief, never this paragraph. The session holding the task gets it from `task_get` and `task_spec`
+too. A pull request from any other branch is not linked to the task.
 
 ## Beacon's GitHub App
 

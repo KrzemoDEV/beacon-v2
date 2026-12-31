@@ -73,7 +73,7 @@ class AssignmentOut(BaseModel):
     # back if the session stays quiet.
     lease_expires_at: datetime | None
     # True while the brief waits for a hook that can carry it (an idle
-    # session gets it only at its next SessionStart or Stop).
+    # session gets it only at its next prompt or SessionStart).
     brief_pending: bool
     # How the delivered brief carried the task's execution spec: whole, or as
     # a pointer to the `task_spec` tool (too long for the session's hook).

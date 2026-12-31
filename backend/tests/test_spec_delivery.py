@@ -511,6 +511,21 @@ def test_task_spec_says_when_the_task_has_none(
     assert out == {"task_id": task_id, "has_spec": False, "text": directive_render.NO_SPEC}
 
 
+@pytest.mark.parametrize("content", [CONTENT, None], ids=["with-spec", "without"])
+def test_task_spec_names_the_branch_of_a_task_with_a_repository(
+    board: TestClient, settings: Settings, token: str, content: Any
+) -> None:
+    post_event(board, machine="mac-mini", session_id="s-1")
+    task_id = new_task(board, project_id="p-default")
+    if content:
+        add_spec(settings, task_id, content=content)
+    assign(board, task_id, "s-1")
+
+    text = _spec_tool(board, token)["structuredContent"]["text"]
+
+    assert f"git switch -c beacon/{task_id} origin/main" in text
+
+
 def test_task_spec_answers_only_for_the_callers_own_task(
     board: TestClient, settings: Settings, token: str
 ) -> None:
