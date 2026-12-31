@@ -45,7 +45,7 @@ class BoardDirectives:
             return None
         if directive is None:
             directive = await leases.deliver_next_directive(
-                ctx.db, session_id, ctx.hook, ctx.event_id
+                ctx.db, session_id, ctx.hook, ctx.event_id, prompt=ctx.prompt
             )
         if directive is None:
             return None

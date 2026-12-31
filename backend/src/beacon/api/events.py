@@ -136,6 +136,7 @@ async def _compose_body(
         caps=caps,
         tool_name=event.tool_name,
         stop_hook_active=event.stop_hook_active,
+        prompt=event.message if event.hook_event_name == "UserPromptSubmit" else None,
     )
     result = await compose(ctx)
     if result is None:

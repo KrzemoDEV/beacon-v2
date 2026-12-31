@@ -40,6 +40,7 @@ from beacon.config import Settings
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.remotes import normalize_remote
 from beacon.domain.reviews import valid_branch
+from beacon.domain.status import announces_reply
 from beacon.errors import Invalid
 from beacon.models import Directive
 
@@ -260,15 +261,21 @@ async def replayed(db: AsyncSession, event_id: str) -> Directive | None:
     return await db.scalar(select(Directive).where(Directive.delivered_event_id == event_id))
 
 
-async def next_for(db: AsyncSession, session_id: str, hook: str, now: datetime) -> Directive | None:
+async def next_for(
+    db: AsyncSession, session_id: str, hook: str, now: datetime, *, prompt: str | None = None
+) -> Directive | None:
     """The oldest directive this hook could carry to this session: not
     delivered, not cancelled, not expired, of a kind this hook can act on.
     A read only; ``claim`` is what takes it.
 
-    On ``UserPromptSubmit`` a brief goes after everything else: the prompt may
-    be the wake-up turn for an operator's reply, whose fixed text tells the
-    session to do nothing if no message from the operator follows."""
+    On ``UserPromptSubmit`` a brief goes after everything else, and never with
+    a ``prompt`` that is the wake-up notice for an operator's reply. Its fixed
+    text tells the session to do nothing if no reply follows (it may have been
+    cancelled or have expired since), so a brief would be marked delivered and
+    then ignored. It waits for that turn's Stop."""
     kinds = deliverable_kinds(hook)
+    if announces_reply(prompt):
+        kinds = [kind for kind in kinds if kind != DirectiveKind.ASSIGN_TASK.value]
     if not kinds:
         return None
     order: list[ColumnElement[Any]] = [Directive.created_at.asc()]

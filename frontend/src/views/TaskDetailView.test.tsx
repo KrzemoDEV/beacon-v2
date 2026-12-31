@@ -508,10 +508,17 @@ describe("the session that holds the task", () => {
     expect(within(card).getByRole("link", { name: "Open session" })).toHaveAttribute("href", "/sessions/s1");
   });
 
-  test("a brief that has not arrived says when it will", async () => {
-    serve(held({ assignment: lease({ task_id: "t1", session_id: "s1", brief_pending: true, delivered_at: null, lease_expires_at: inMinutes(9) }) }));
+  test.each([
+    ["working", false, "when its current turn ends"],
+    ["idle", false, "with its next prompt"],
+    ["idle", true, "when it next reports"],
+  ] as const)("a brief that has not arrived says when it will (%s, quiet: %s)", async (status, stale, when) => {
+    serve(
+      held({ assignment: lease({ task_id: "t1", session_id: "s1", brief_pending: true, delivered_at: null, lease_expires_at: inMinutes(9) }) }),
+      { "GET /api/sessions": () => json(200, [session({ session_id: "s1", status, stale })]) },
+    );
     renderWithProviders("/tasks/t1");
-    expect(await screen.findByText("Brief not delivered yet: it arrives when the session’s current turn ends.")).toBeInTheDocument();
+    expect(await screen.findByText(`Brief not delivered yet: it reaches the session ${when}.`)).toBeInTheDocument();
   });
 
   test("Release asks first, says what happens and releases only when confirmed", async () => {

@@ -272,7 +272,9 @@ task.
   brief, exclusive, and never on a `Stop` with `stop_hook_active`. On `UserPromptSubmit` it rides
   along with the prompt typed in the terminal. Several waiting replies go oldest first, one per
   hook. A brief and a reply waiting together go in the order they were made, except on
-  `UserPromptSubmit`, where the reply goes first: that prompt may be the wake-up turn for it.
+  `UserPromptSubmit`, where the reply goes first: that prompt may be the wake-up turn for it. A
+  wake-up turn never carries a brief, even when its reply was cancelled or expired meanwhile: its
+  notice tells the session to do nothing without a reply. The brief comes when that turn ends.
 - **How it reads.** Fenced like a brief, with the directive's random id in the delimiter, and
   attributed: it is a reply from the human operator of the Beacon board, typed in the panel, and
   the session should answer it as it would a message typed in the session. It carries no more

@@ -5,6 +5,7 @@ import { useMachines, useSessions } from "../queries";
 import { taskStartTargets, TOOL_LABEL, type StartTool } from "../sessionStart";
 import {
   assignableSessions,
+  briefArrives,
   shortId,
   tasksBySession,
   useRefreshTasks,
@@ -127,11 +128,7 @@ function Sessions({
                 <span className="tk-pick-note">
                   {holding
                     ? `holds “${holding.title}”`
-                    : s.stale
-                      ? "quiet for a while: the brief reaches it when it next reports"
-                      : s.status === "idle"
-                        ? "idle: the brief reaches it with its next prompt"
-                        : "the brief reaches it when its current turn ends"}
+                    : `${s.stale ? "quiet for a while: " : s.status === "idle" ? "idle: " : ""}the brief reaches it ${briefArrives(s)}`}
                 </span>
               </div>
               <Button
