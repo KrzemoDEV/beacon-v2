@@ -260,6 +260,9 @@ class Settings(BaseSettings):
     # ADR draft generations the operator may ask for in an hour (each is one
     # model call over the decision's change trail); more are refused (429).
     adr_generate_per_hour: int = Field(default=30, ge=1)
+    # Summaries of long texts the operator may have written in an hour (each is
+    # one short model call; a stored one costs nothing); more are refused (429).
+    tldr_per_hour: int = Field(default=60, ge=1)
     # Prompt budgets in tokens, per model class (local models differ).
     ai_context_tokens: int = Field(default=32768, ge=2048)
     ai_fast_context_tokens: int = Field(default=16384, ge=2048)
@@ -292,8 +295,9 @@ class Settings(BaseSettings):
     openrouter_models: str | None = None
     # The purposes a request may go to OpenRouter for, comma-separated: any of
     # beacon.chat (always needed: the models join the chat's picker),
-    # beacon.alert, beacon.summary, beacon.spec, beacon.adr, beacon.review (a
-    # pull request's diff, for the brief of its review). A third party reads what
+    # beacon.alert, beacon.summary, beacon.spec, beacon.adr, beacon.tldr
+    # (the long texts the operator has summarized), beacon.review (a pull
+    # request's diff, for the brief of its review). A third party reads what
     # is sent, so the operator names them; nothing else goes there.
     openrouter_purposes: str | None = None
     # Unset: https://openrouter.ai/api/v1 (a proxy in front of it may differ).

@@ -104,6 +104,7 @@ from beacon.models.system import (
     RevokedLogin,
     WorkerHeartbeat,
 )
+from beacon.models.tldrs import Tldr
 
 __all__ = [
     "ACTION_NAMES",
@@ -178,6 +179,7 @@ __all__ = [
     "TaskDependency",
     "TaskStart",
     "Timestamp",
+    "Tldr",
     "ToolGrant",
     "WorkerHeartbeat",
 ]

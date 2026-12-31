@@ -27,6 +27,7 @@ def test_builtin_roles_are_seeded(ai_client_app: TestClient) -> None:
         "alerter",
         "spec_generator",
         "adr_writer",
+        "tldr_writer",
         "embedder",
     }
     assert found["orchestrator"]["orchestrator"] is True

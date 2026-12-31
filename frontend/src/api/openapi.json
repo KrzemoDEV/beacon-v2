@@ -12097,6 +12097,209 @@
         "title": "TierModels",
         "type": "object"
       },
+      "TldrContent": {
+        "additionalProperties": false,
+        "description": "``Tldr.content``.",
+        "properties": {
+          "en": {
+            "$ref": "#/components/schemas/TldrText"
+          },
+          "omitted": {
+            "minimum": 0.0,
+            "title": "Omitted",
+            "type": "integer"
+          },
+          "pl": {
+            "$ref": "#/components/schemas/TldrText"
+          }
+        },
+        "required": [
+          "pl",
+          "en",
+          "omitted"
+        ],
+        "title": "TldrContent",
+        "type": "object"
+      },
+      "TldrKind": {
+        "description": "What a summary is of. Its ``ref`` names the one text of that kind.",
+        "enum": [
+          "task",
+          "spec",
+          "review",
+          "ledger_entry",
+          "session_answer",
+          "chat_answer",
+          "adr_draft"
+        ],
+        "title": "TldrKind",
+        "type": "string"
+      },
+      "TldrOut": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TldrContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TldrKind"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TldrStatus"
+          },
+          "tldr_id": {
+            "title": "Tldr Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tldr_id",
+          "kind",
+          "ref",
+          "status",
+          "stale",
+          "model",
+          "content",
+          "error",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "TldrOut",
+        "type": "object"
+      },
+      "TldrRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TldrKind"
+          },
+          "ref": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Ref",
+            "type": "string"
+          },
+          "regenerate": {
+            "default": false,
+            "title": "Regenerate",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "title": "TldrRequest",
+        "type": "object"
+      },
+      "TldrStatus": {
+        "enum": [
+          "queued",
+          "running",
+          "done",
+          "failed"
+        ],
+        "title": "TldrStatus",
+        "type": "string"
+      },
+      "TldrText": {
+        "additionalProperties": false,
+        "description": "The summary in one language, in the order it is read.",
+        "properties": {
+          "bottom_line": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Bottom Line",
+            "type": "string"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
+          },
+          "points": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Points",
+            "type": "array"
+          },
+          "watch_out": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watch Out"
+          }
+        },
+        "required": [
+          "next_step",
+          "bottom_line",
+          "points",
+          "watch_out"
+        ],
+        "title": "TldrText",
+        "type": "object"
+      },
       "TmuxCapture": {
         "properties": {
           "capture": {
@@ -20525,6 +20728,101 @@
         "summary": "Set Status",
         "tags": [
           "tasks"
+        ]
+      }
+    },
+    "/api/tldrs": {
+      "post": {
+        "description": "The summary of a text as it is now: 200 with the stored one, 202 while it\nis written. 404: there is no such text, or none a model may read (a private,\nretracted or quarantined ledger entry). 409 ``ai_off``; 429\n``tldr_rate_limited``.",
+        "operationId": "summarize_api_tldrs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TldrRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TldrOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TldrOut"
+                }
+              }
+            },
+            "description": "It is being written"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Summarize",
+        "tags": [
+          "tldrs"
+        ]
+      }
+    },
+    "/api/tldrs/{tldr_id}": {
+      "get": {
+        "description": "404 as well when the text it is of is gone.",
+        "operationId": "get_tldr_api_tldrs__tldr_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tldr_id",
+            "required": true,
+            "schema": {
+              "title": "Tldr Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TldrOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Tldr",
+        "tags": [
+          "tldrs"
         ]
       }
     }
