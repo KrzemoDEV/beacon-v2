@@ -6,12 +6,13 @@ an operator's message, framed as Beacon's data and fenced (see
 import re
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import asdict
 from typing import Any, Final
 
-from beacon.board import directives
+from beacon.board import branches, directives
 from beacon.domain import criteria
 from beacon.domain.directives import DirectiveKind
-from beacon.models import Directive, ExecutionSpec
+from beacon.models import Directive, ExecutionSpec, Task
 from beacon.text import one_line
 
 
@@ -189,6 +190,15 @@ def _branch_instructions(branch: dict[str, str]) -> str:
         f"`gh pr create --base {base} --head {work}`. If you cannot open one, pushing the "
         "branch is enough: Beacon opens the pull request itself."
     )
+
+
+def with_branch(text: str, task: Task) -> str:
+    """``text``, followed by where the work of ``task`` goes when it has a
+    branch: for the session holding it, which may read the task through a tool
+    before (or without) getting its brief."""
+    branch = branches.of(task)
+    checked = directives.checked_branch(None if branch is None else asdict(branch))
+    return text if checked is None else f"{text}\n\n{_branch_instructions(checked)}"
 
 
 def render(directive: Directive, budget: int) -> str:

@@ -160,8 +160,8 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
 - **A lease lapses by itself.** Its expiry is computed, never stored:
   `greatest(claimed_at, last_event_received_at) + stale_after`. The worker's `lease_sweep` job
   takes the task back from a session that ended or went quiet.
-- **The brief travels in a hook answer**, at the session's next `SessionStart` or `Stop`, as
-  fenced data. This is off until a server switch and a switch on the machine are both on; without
+- **The brief travels in a hook answer**, at the session's next `SessionStart`, `Stop` or prompt,
+  as fenced data. This is off until a server switch and a switch on the machine are both on; without
   them the board only records who is working on what.
 - **Permitted tools** are exact tool names, allow-only, tied to one live lease and short-lived.
   Only a human can set them.
@@ -1098,7 +1098,7 @@ both off by default, each matched by a switch on the machine (`~/.beacon/env`), 
 
 | Server (`.env`) | Machine (`~/.beacon/env`) | What it does |
 |---|---|---|
-| `BEACON_DIRECTIVES_ENABLED=true` | `BEACON_DIRECTIVES=1` | Assigning a task sends its brief to the session at its next `SessionStart` or `Stop`; taking a delivered task back tells the session at its next prompt. A reply you send to a session reaches it at its next `SessionStart`, `Stop` or prompt. |
+| `BEACON_DIRECTIVES_ENABLED=true` | `BEACON_DIRECTIVES=1` | Assigning a task sends its brief to the session at its next `SessionStart`, `Stop` or prompt; taking a delivered task back tells the session at its next prompt. A reply you send to a session reaches it at the same three hooks. |
 | `BEACON_PERMISSIONS_ENABLED=true` | `BEACON_PERMISSIONS=1` | While a session holds a task, its permission prompts for the task's *permitted tools* (exact names) are allowed for a short time: 30 min from the assignment (`BEACON_TOOL_GRANT_TTL_SECONDS`), or up to 10 min when you click **Allow** (`BEACON_PERMISSION_ANSWER_TTL_SECONDS`). |
 
 A session lists the queued tasks pinned to its machine with the MCP tool `task_list` and takes one

@@ -188,6 +188,20 @@ def test_a_brief_and_a_reply_both_arrive_in_order_one_per_event(
     assert client.get(f"/api/tasks/{task_id}").json()["status"] == "in_progress"
 
 
+def test_on_a_prompt_a_reply_goes_before_an_older_brief(app: tuple[TestClient, str]) -> None:
+    """The prompt may be the wake-up turn for that reply, whose fixed text tells the
+    session to do nothing if no operator message follows."""
+    client, token = app
+    _assign(client)
+    send(client)
+
+    first = context_of(hook(client, token, "UserPromptSubmit"))
+    second = context_of(hook(client, token, "UserPromptSubmit"))
+
+    assert TEXT in first and BRIEF["brief"] not in first
+    assert BRIEF["brief"] in second and TEXT not in second
+
+
 def test_on_stop_a_reply_is_alone_in_the_answer(settings: Settings) -> None:
     """Exclusive, like a brief: the ledger's one-time Stop reminder (the
     positive control) waits for the next ordinary Stop."""

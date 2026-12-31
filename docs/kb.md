@@ -298,7 +298,7 @@ full-text search would need every word of the brief in one chunk, and match noth
 merged by reciprocal-rank fusion (a chunk near the top of both wins), and the top eight are
 narrowed to at most three passages, two per page, in that order. They are stored in the brief's
 directive. The session sees them after the brief, fenced as data (`Project knowledge that may
-help…`), on `SessionStart` or `Stop` like the brief itself. Ledger entries, transcripts, task
+help…`), in the same hook answer as the brief. Ledger entries, transcripts, task
 results and chat summaries are never part of it. When brief and knowledge do not fit the tool's
 budget together, the knowledge is dropped, not the brief.
 

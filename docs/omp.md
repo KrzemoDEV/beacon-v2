@@ -175,7 +175,7 @@ would take for a file.
 | Answer to | How it reaches the model | omp waits |
 |---|---|---|
 | `SessionStart` (digest, notes, a task brief, a reply) | as part of the session's first prompt, before the model is asked; an answer that comes after that prompt is added to the model's next request, starting no turn | never by itself (see the first prompt below) |
-| `UserPromptSubmit` (a withdrawn task, a reply) | as part of that prompt, before the model is asked | up to 1.5 s; up to 15 s for the first prompt of a session started for a task |
+| `UserPromptSubmit` (a task brief, a withdrawn task, a reply) | as part of that prompt, before the model is asked | up to 1.5 s; up to 15 s for the first prompt of a session started for a task |
 | `Stop` (a task brief, a reply, or the ledger reminder) | omp runs one more turn with it (its stop-hook continuation). That turn's own `Stop` carries `stop_hook_active`, and Beacon never continues such a `Stop` again | up to 1.5 s |
 
 - **The first prompt of a session** (after omp starts, and after `/new`, a switch, fork or branch)

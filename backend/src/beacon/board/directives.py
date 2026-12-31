@@ -32,7 +32,7 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import Principal
@@ -43,13 +43,14 @@ from beacon.domain.reviews import valid_branch
 from beacon.errors import Invalid
 from beacon.models import Directive
 
-# The hooks on which each kind can be acted on. A brief on SessionStart or
-# Stop (where additionalContext keeps the session going); a withdrawal only
-# on UserPromptSubmit, never on Stop, which would restart an idle session
-# only to tell it to stop. An operator's reply on all three: on Stop it is
-# the session's next turn, on UserPromptSubmit it rides with the prompt.
+# The hooks on which each kind can be acted on. A brief and an operator's reply
+# on all three: on Stop either is the session's next turn (additionalContext
+# keeps the session going), on UserPromptSubmit it rides with the prompt, which
+# is the only hook an idle session has left. A withdrawal only on
+# UserPromptSubmit, never on Stop, which would restart an idle session only to
+# tell it to stop.
 DELIVERY_HOOKS: dict[DirectiveKind, frozenset[str]] = {
-    DirectiveKind.ASSIGN_TASK: frozenset({"SessionStart", "Stop"}),
+    DirectiveKind.ASSIGN_TASK: frozenset({"SessionStart", "Stop", "UserPromptSubmit"}),
     DirectiveKind.WITHDRAW_TASK: frozenset({"UserPromptSubmit"}),
     DirectiveKind.OPERATOR_MESSAGE: frozenset({"SessionStart", "Stop", "UserPromptSubmit"}),
 }
@@ -86,16 +87,15 @@ def _text(payload: dict[str, Any], key: str, *, required: bool = True) -> str | 
 BRANCH_KEYS = ("repo", "base_branch", "work_branch")
 
 
-def _branch(payload: dict[str, Any]) -> dict[str, str] | None:
+def checked_branch(branch: Any) -> dict[str, str] | None:
     """The task's branch (``board/branches.py``) with its three names and
     nothing else, or None for a task without a repository.
 
-    ``render`` prints these names outside the fence, inside git commands the
-    session is told to run. So each is checked again here, whoever the caller
-    is: the repository must be a normalised remote (lowercase host and path,
-    no credentials) and both branches must pass ``valid_branch``.
+    ``directive_render`` prints these names outside the fence, inside git
+    commands the session is told to run. So each is checked again here, whoever
+    the caller is: the repository must be a normalised remote (lowercase host
+    and path, no credentials) and both branches must pass ``valid_branch``.
     """
-    branch = payload.get("branch")
     if branch is None:
         return None
     if not isinstance(branch, dict):
@@ -145,7 +145,7 @@ def validate(kind: DirectiveKind, payload: dict[str, Any]) -> dict[str, Any]:
             "brief": _text(payload, "brief"),
             "acceptance": _text(payload, "acceptance", required=False),
             "knowledge": _text(payload, "knowledge", required=False),
-            "branch": _branch(payload),
+            "branch": checked_branch(payload.get("branch")),
             # The task's execution spec as ``spec_text`` rendered it at assign:
             # a snapshot, like the brief.
             "spec": spec,
@@ -263,10 +263,18 @@ async def replayed(db: AsyncSession, event_id: str) -> Directive | None:
 async def next_for(db: AsyncSession, session_id: str, hook: str, now: datetime) -> Directive | None:
     """The oldest directive this hook could carry to this session: not
     delivered, not cancelled, not expired, of a kind this hook can act on.
-    A read only; ``claim`` is what takes it."""
+    A read only; ``claim`` is what takes it.
+
+    On ``UserPromptSubmit`` a brief goes after everything else: the prompt may
+    be the wake-up turn for an operator's reply, whose fixed text tells the
+    session to do nothing if no message from the operator follows."""
     kinds = deliverable_kinds(hook)
     if not kinds:
         return None
+    order: list[ColumnElement[Any]] = [Directive.created_at.asc()]
+    if hook == "UserPromptSubmit":
+        # False sorts before True.
+        order.insert(0, Directive.kind == DirectiveKind.ASSIGN_TASK.value)
     return await db.scalar(
         select(Directive)
         .where(
@@ -276,7 +284,7 @@ async def next_for(db: AsyncSession, session_id: str, hook: str, now: datetime) 
             Directive.expires_at > now,
             Directive.kind.in_(kinds),
         )
-        .order_by(Directive.created_at)
+        .order_by(*order)
         .limit(1)
     )
 
