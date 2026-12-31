@@ -350,19 +350,7 @@ async def reviews_of(db: AsyncSession, settings: Settings, pull: Pull, now: Diff
     ]
     is_open = any(run.status in (RunStatus.QUEUED, RunStatus.RUNNING) for run, *_ in found)
     refused = await refusal(db, settings, PrState(pull.state), is_open=is_open)
-    row = (
-        await db.execute(
-            select(ReviewRun.commit_sha, ReviewRun.base_branch)
-            .where(
-                ReviewRun.pull_id == pull.pull_id,
-                ReviewRun.status == RunStatus.DONE.value,
-                ReviewRun.brief.is_not(None),
-            )
-            .order_by(run_rows.over(now).desc(), ReviewRun.created_at.desc())
-            .limit(1)
-        )
-    ).one_or_none()
-    read = None if row is None else Diff(*row)
+    read = await run_rows.last_read(db, pull.pull_id, now)
     return Reviews(
         runs=found,
         findings=[] if read is None else await findings.of_diff(db, pull.pull_id, read),

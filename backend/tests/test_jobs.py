@@ -312,6 +312,7 @@ def test_what_the_operator_asks_for_has_its_own_lane() -> None:
         "kb.create_adr",
         "review_brief",
         "task_spec_generate",
+        "tldr_generate",
     }
 
 
