@@ -13,6 +13,7 @@ approval.
 
 import hashlib
 import json
+import sys
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.clock import utcnow
 from beacon.domain.reviews import BriefStatus, FindingState, Severity
+from beacon.domain.status import turn_kind_for
 from beacon.domain.tasks import TaskStatus
 from beacon.domain.tldrs import TldrKind
 from beacon.errors import NotFound
@@ -218,16 +220,35 @@ async def _ledger_entry(db: AsyncSession, ref: str) -> Source | None:
     if entry is None:
         return None
     body = "\n".join(str(p.get("text", "")) for p in entry.body if p.get("kind") == "text")
+    # The proposal itself stays "proposed" for good: its verdict is another entry.
+    judged = (
+        entry.type in DECIDABLE
+        and entry.status == "proposed"
+        and not await queries.verdicts(
+            db,
+            project_id,
+            [entry.id],
+            include_private=True,
+            up_to_seq=sys.maxsize,
+            include_hidden=True,
+        )
+    )
     return Source(
         what=f"an entry of a project's log, of type {entry.type}",
-        judged=entry.type in DECIDABLE and entry.status == "proposed",
+        judged=judged,
         parts=_parts(("subject", entry.subject), ("summary", entry.summary), ("text", body)),
     )
 
 
 async def _session_answer(db: AsyncSession, ref: str) -> Source | None:
-    message = await db.scalar(select(Event.message).where(Event.event_id == ref))
-    return Source(what="what a coding agent told its user", parts=_parts(("message", message)))
+    """What the agent said when it stopped. The other events hold what the user
+    asked, a tool call or a notice."""
+    event = await db.get(Event, ref, populate_existing=True)
+    if event is None or turn_kind_for(event.hook_event_name, event.message) != "finished":
+        return None
+    return Source(
+        what="what a coding agent told its user", parts=_parts(("message", event.message))
+    )
 
 
 async def _chat_answer(db: AsyncSession, ref: str) -> Source | None:

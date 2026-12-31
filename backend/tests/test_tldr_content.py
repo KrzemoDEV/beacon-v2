@@ -60,6 +60,28 @@ def test_empty_lines_are_none_and_an_empty_bottom_line_is_no_summary() -> None:
         "Kliknij Zatwierdź.",
         "Śmiało zatwierdź.",
         "Przyjmij propozycję.",
+        # Around an article, as a noun, in another form.
+        "Click the Approve button.",
+        "Press the Merge button now.",
+        "Complete the merge.",
+        "Go ahead with the merge.",
+        "Finish by approving and merging the pull request.",
+        "Give it your approval.",
+        "Get it published.",
+        "Give your acceptance.",
+        "Kliknij przycisk zatwierdzenia.",
+        "Dokończ scalanie.",
+        "Przejdź do scalenia.",
+        "Zatwierdzaj.",
+        "Scalaj zmiany.",
+        "Odrzucaj takie uwagi.",
+        "Zmerguj to.",
+        "Daj akceptację.",
+        "Możesz scalic\u0301 zmianę.",  # the accent as a character of its own
+        # A check around it does not hide it.
+        "Check the diff before you merge, then approve it.",
+        "Check `client.py:42` and merge.",
+        "Before approving the plan, merge it.",
     ],
 )
 def test_a_verdict_is_recognised(text: str) -> None:
@@ -69,11 +91,18 @@ def test_a_verdict_is_recognised(text: str) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "Check that the merge keeps both columns.",
         "Check `client.py:42` before you approve.",
+        "Check the retry before approving or merging it.",
         "Sprawdź `client.py:42`, zanim zatwierdzisz.",
-        "Sprawdź, czy scalanie nie gubi kolumny.",
+        "Sprawdź migrację przed scaleniem.",
         "Run the tests on the release branch.",
+        # A place in the code, whatever the file is called.
+        "Check `reviews/merge.py:42`: the head is not compared.",
+        "Sprawdź reviews/merge.py:42.",
+        # Words that only look like one.
+        "Check the acceptance criteria one by one.",
+        "Sprawdź kryteria akceptacji.",
+        "Check how the scalar query scales in an emergency.",
     ],
 )
 def test_a_check_is_no_verdict(text: str) -> None:
@@ -98,6 +127,12 @@ def test_a_verdict_is_dropped_in_both_languages_and_only_where_the_owner_judges(
 def test_an_answer_that_is_not_both_summaries_is_refused(answer: str) -> None:
     with pytest.raises(TldrError, match="not a summary"):
         parse(answer, judged=False, omitted=0)
+
+
+@pytest.mark.parametrize("around", ["```json\n{}\n```", "Here is the summary:\n{}", "{}\nDone."])
+def test_an_answer_with_words_around_it_is_read(around: str) -> None:
+    wrapped = around.replace("{}", json.dumps({"pl": PL, "en": EN}))
+    assert parse(wrapped, judged=False, omitted=0).en.bottom_line == EN["bottom_line"]
 
 
 def finding(number: int, severity: str, failure: str) -> Finding:
@@ -139,6 +174,27 @@ def test_every_finding_is_named_before_any_is_told_in_full() -> None:
     sent = prompt.messages[1]["content"]
     assert sent.index("defect 2 (") < sent.index("long story")
     assert prompt.omitted == 0 and "did not fit" not in sent
+
+
+def test_a_finding_that_is_not_named_is_not_told_either() -> None:
+    # The named ones have long stories, which do not fit; the short stories, which
+    # would, belong to findings whose names are too long for the room.
+    found = tuple(
+        Finding(
+            f"f{n}", "low", f"defect {n}", f"src/{'d' * 230}/{n}.py", "x" * (2_000 if n < 50 else 1)
+        )
+        for n in range(100)
+    )
+    source = Source("a review", (Part("title", "t"),), findings=found)
+
+    # Several sizes, since what is left at the end differs with each.
+    for tokens in range(4_096, 4_196, 10):
+        prompt = build(small_model(tokens), "small", source)
+        sent = prompt.messages[1]["content"]
+        listed = {n for n in range(100) if f"defect {n} (" in sent}
+        told = {n for n in range(100) if f"defect {n}\n" in sent}
+        assert listed and told <= listed
+        assert prompt.omitted == 100 - len(listed)
 
 
 def test_a_text_longer_than_the_context_is_refused_not_cut() -> None:

@@ -17,7 +17,7 @@ class Tldr(Base):
 
     ``ref`` points into another table by ``kind``, so it is no foreign key:
     whoever reads a row reads its source again first, and a row whose source is
-    gone is never shown (the worker deletes old rows)."""
+    gone is never shown (the worker deletes it within the hour, and old rows)."""
 
     __tablename__ = "tldrs"
 

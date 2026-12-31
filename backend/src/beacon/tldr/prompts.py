@@ -19,9 +19,10 @@ import json
 from dataclasses import dataclass
 from typing import Any, Final
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from beacon.ai import budget, fence, material
+from beacon.ai.answers import json_value
 from beacon.ai.client import AiClient, AiFailed, AiUnavailable
 from beacon.ai.endpoints import CALLER_TLDR
 from beacon.ai.material import Piece
@@ -85,7 +86,8 @@ Rules:
 JUDGED: Final = (
     "The reader is about to decide about this text. Its author may want a certain decision, so "
     '"next_step" says what to CHECK before deciding, and never to approve, merge, accept, '
-    "reject, dismiss or publish."
+    "reject, dismiss or publish. It does not use those words in any form, except in "
+    '"before you approve".'
 )
 
 _LINE: Final = {"type": ["string", "null"]}
@@ -166,6 +168,9 @@ def build(settings: Settings, model: str, source: Source) -> Prompt:
         _findings(source),
         (LIST, DETAILS),
         (context - answer_tokens - fixed) * budget.CHARS_PER_TOKEN,
+        # The details name no finding of their own: one that is not on the list is
+        # counted as left out, so it is not told either.
+        {LIST: len(source.findings), DETAILS: 0},
     )
     if packed is None:
         raise TldrError(TOO_LONG)
@@ -184,8 +189,7 @@ def build(settings: Settings, model: str, source: Source) -> Prompt:
 
 
 def _findings(source: Source) -> dict[str, list[Piece[str]]]:
-    """Every finding on a line, then the details. Only the line names the
-    finding as its source: that is how the ones left out are counted."""
+    """Every finding on a line, then the details of the ones that have a line."""
     return {
         LIST: [
             Piece(
@@ -197,7 +201,8 @@ def _findings(source: Source) -> dict[str, list[Piece[str]]]:
         DETAILS: [
             Piece(
                 f"| {f.severity}: {material.line(f.title)}\n"
-                f"{material.quoted(material.outbound(f.failure))}"
+                f"{material.quoted(material.outbound(f.failure))}",
+                f.finding_id,
             )
             for f in source.findings
         ],
@@ -210,8 +215,8 @@ def parse(answer: str, *, judged: bool, omitted: int) -> TldrContent:
         TldrError: the answer is not a summary in both languages.
     """
     try:
-        given = _Answer.model_validate_json(answer)
-    except ValidationError:
+        given = _Answer.model_validate(json_value(answer))
+    except ValueError:  # pydantic's ValidationError is one too
         raise TldrError(NOT_READABLE) from None
     content = TldrContent(pl=clean(given.pl), en=clean(given.en), omitted=omitted)
     return without_verdict(content) if judged else content

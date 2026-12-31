@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 # The model's time (``prompts.MODEL_TIMEOUT_SECONDS``) and room to store the answer.
 JOB_TIMEOUT_SECONDS: Final = 150.0
 HOUSEKEEPING_EVERY_SECONDS: Final = 300
+# It reads the text of every summary, so not as often.
+FORGET_EVERY_SECONDS: Final = 3_600
 
 
 class _Payload(BaseModel):
@@ -54,3 +56,10 @@ async def tldr_housekeeping(ctx: JobContext) -> None:
     deleted = await service.delete_old(ctx.db)
     if failed or deleted:
         log.info("summaries: %d lost ones failed, %d old ones deleted", failed, deleted)
+
+
+@periodic("tldr_forget_gone", every=FORGET_EVERY_SECONDS)
+async def tldr_forget_gone(ctx: JobContext) -> None:
+    """Delete the summaries of texts that were deleted, retracted or quarantined."""
+    if gone := await service.delete_gone(ctx.db):
+        log.info("summaries: %d deleted with their text", gone)
