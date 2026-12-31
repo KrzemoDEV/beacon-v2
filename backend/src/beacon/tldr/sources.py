@@ -278,6 +278,8 @@ async def _adr_draft(db: AsyncSession, ref: str) -> Source | None:
     if entry is None or entry.retracted or entry.quarantined:
         return None
     content = AdrDraftContent.model_validate(draft.content)
+    # Its reader can check the page against the change it was written from.
+    pull = f"{draft.repo}#{draft.pull_number}" if draft.repo and draft.pull_number else None
     options = "\n".join(
         f"- {o.name}{' (chosen)' if o.chosen else ''}; "
         f"for: {'; '.join(o.pros) or 'nothing said'}; "
@@ -289,6 +291,7 @@ async def _adr_draft(db: AsyncSession, ref: str) -> Source | None:
         judged=True,
         parts=_parts(
             ("title", content.title),
+            ("written from the pull request", pull),
             ("context", content.context),
             ("options", options),
             ("decision", content.decision),

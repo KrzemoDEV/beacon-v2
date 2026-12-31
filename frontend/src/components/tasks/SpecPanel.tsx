@@ -17,6 +17,7 @@ import {
 } from "../../taskSpecs";
 import { complexityTone } from "../../tasks";
 import { parseMarkdown } from "../../eventText";
+import { specChars } from "../../tldr";
 import { useIsMobile } from "../../useIsMobile";
 import { Markdown } from "../Markdown";
 import {
@@ -48,6 +49,7 @@ import {
 } from "./icons";
 import { SpecEditForm } from "./SpecEditForm";
 import { modelOptions, remoteModels } from "../modelOptions";
+import { SummaryBlock } from "../tldr/SummaryBlock";
 
 /** What the panel needs to know about the model that writes specs. */
 export type SpecAi =
@@ -394,7 +396,20 @@ export function SpecPanel(props: Props) {
         />
       )}
 
-      {showBody && editing === null && <SpecBody spec={spec} />}
+      {showBody && editing === null && (
+        <>
+          <SummaryBlock
+            kind="spec"
+            source={spec.spec_id}
+            chars={specChars(spec)}
+            place="inset"
+            level={3}
+            title="Summary of the spec"
+            action="Summarize spec"
+          />
+          <SpecBody spec={spec} />
+        </>
+      )}
     </section>
   );
 }

@@ -211,6 +211,18 @@ def test_a_pull_request_nobody_reviewed_yet_says_so(
     assert "open findings (" not in sent(fake_ai)
 
 
+def test_an_adr_draft_names_the_pull_request_it_was_written_from(
+    panel: TestClient, ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    ref, _ = an_adr_draft(ai_settings)
+    execute(ai_settings, "UPDATE kb_adr_drafts SET repo = 'acme/api', pull_number = 214")
+    fake_ai.script.append(answer())
+
+    summarized(panel, ai_settings, "adr_draft", ref)
+
+    assert "acme/api#214" in sent(fake_ai)
+
+
 # --- asking ---------------------------------------------------------------------------------
 
 

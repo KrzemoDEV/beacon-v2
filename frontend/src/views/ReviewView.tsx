@@ -13,9 +13,10 @@ import { REVIEW_TABS, useReviewParams, type ReviewTab } from "../components/revi
 import { useStartReview } from "../components/review/useStartReview";
 import { useMerge, useVerdict } from "../components/review/useVerdict";
 import { AlertIcon } from "../components/icons";
+import { SummaryBlock } from "../components/tldr/SummaryBlock";
 import { PageError } from "../components/shell";
 import { BackLink, Callout, Card, EmptyState, LinkButton, Skeleton, UnderlineTabs, type UnderlineItem } from "../components/ui";
-import { filterCounts, useReview } from "../reviews";
+import { filterCounts, reviewChars, useReview } from "../reviews";
 import { useTask } from "../tasks";
 import { useIsMobile } from "../useIsMobile";
 
@@ -139,6 +140,14 @@ function Review({
     <>
       <ReviewHeader page={page} task={task} phone={phone} />
       <ReviewBand page={page} start={start} form={form} params={params} phone={phone} />
+      <SummaryBlock
+        kind="review"
+        source={pullId}
+        chars={reviewChars(page)}
+        place="page"
+        level={2}
+        hint="What it is for and the open findings, in Polish and English."
+      />
       {page.ci && <ChecksFold ci={page.ci} />}
       <PurposeCard page={page} task={task} phone={phone} />
       <div className="rc-tabs">

@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi, type Mock } from "vitest";
 import type { AdrDraft, AdrDraftView, AdrRequest, AdrRequestListItem } from "../../api/kb";
 import { aiStatus, json, routeFetch } from "../../test/fakes";
 import { AdrRequestsCard } from "../knowledge/AdrRequestsCard";
+import { LONG_TEXT, tldr } from "../../test/tldrFakes";
 import { useNavBadges } from "../shell/useNavBadges";
 import { AdrsToWrite } from "./AdrsToWrite";
 
@@ -253,4 +254,19 @@ test("the KB card shows the new request states and the generator", () => {
   expect(screen.getByLabelText("ADR request for b, generating")).toBeInTheDocument();
   const drafted = screen.getByLabelText("ADR request for c, drafted");
   expect(within(drafted).getByText(/written by a model/)).toBeInTheDocument();
+});
+
+test("a long draft can be summarized, and an unsaved edit is said not to be read", async () => {
+  const long = view({ current: draft({ content: { ...draft().content!, context: LONG_TEXT } }) });
+  const fetchMock = setup({ "POST /api/tldrs": () => json(200, tldr({ stale: true })), "GET /api/tldrs/td1": () => json(200, tldr({ stale: true })) }, long);
+  const user = await openDraft();
+  const button = await screen.findByRole("button", { name: "Summarize draft" });
+  expect(screen.queryByText(/unsaved edits/)).not.toBeInTheDocument();
+
+  await user.type(screen.getByRole("textbox", { name: "ADR draft" }), " more");
+  expect(screen.getByText("Reads the saved draft, not your unsaved edits.")).toBeInTheDocument();
+
+  await user.click(button);
+  expect(await screen.findByText(/Summarize again reads the saved draft, not your unsaved edits\./)).toBeInTheDocument();
+  expect(bodyOf(fetchMock, "POST /api/tldrs")).toEqual({ kind: "adr_draft", ref: "3" });
 });

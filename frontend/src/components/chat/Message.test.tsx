@@ -1,9 +1,18 @@
-import { render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render as renderBare, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement, ReactNode } from "react";
 import { describe, expect, test } from "vitest";
 import type { ChatMessage } from "../../api/chat";
 import { stubViewport } from "../../test/viewport";
 import { ChatMarkdown, StoredMessage } from "./Message";
+
+/** An answer offers its summary, which reads the AI status from the cache. */
+function render(what: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return renderBare(what, { wrapper });
+}
 
 function answer(content: string): ChatMessage {
   return {

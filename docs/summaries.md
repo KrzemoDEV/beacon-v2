@@ -10,9 +10,16 @@ preamble, no recap.
 Code: `backend/src/beacon/tldr/`, `api/tldrs.py`. The code says "tldr" because "summarize" already
 names the chat's folding of old messages ([`ai.md`](ai.md)).
 
-## Status of this feature
+## In the panel
 
-The backend is in place. The panel's **Summarize** button is not there yet.
+**Summarize** is on a task, an execution spec, the review of a pull request, a ledger entry and a proposal,
+a session's answer, an answer in the chat and an ADR draft. It is there when AI is on and the text has at
+least 800 characters. The summary opens above the text, which stays as it was. **PL / EN** switches the
+language of every summary without asking the model again, and the browser remembers it; the first time it
+follows the browser's language. When the text changes, the summary is marked *outdated* and **Summarize
+again** writes a new one. The summary of an ADR draft is of the saved draft, not of unsaved edits.
+
+Code: `frontend/src/tldr.ts`, `frontend/src/components/tldr/`.
 
 ## What can be summarized
 
@@ -24,7 +31,7 @@ The backend is in place. The panel's **Summarize** button is not there yet.
 | `ledger_entry` | `<project slug>/<entry id>` | subject, summary and text of the entry |
 | `session_answer` | the event's id | what the session said when it stopped; any other event is a 404 |
 | `chat_answer` | the message's id | a finished answer of the orchestrator |
-| `adr_draft` | the draft's number | the fields of the draft |
+| `adr_draft` | the draft's number | the fields of the draft, and the pull request it was written from |
 
 The panel sends a `kind` and a `ref`, never a text, so the route cannot be used to send anything else
 to a model. The text is read again on every request: when it is gone, so is its summary (404). A
