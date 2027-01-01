@@ -114,6 +114,10 @@ It is audited as `human` / `cli`, prints the action's row once it is final (or a
 seconds, 30 by default) and exits 0 when the action succeeded, 1 when it did not, 2 when Beacon
 refused to send it. `GET /api/machines/{machine_id}/agent/actions` lists a machine's latest actions.
 
+In the panel, **Recent agent actions** on the machine's card under **Machines** shows the latest 20:
+what was asked, for which session, by whom, when, and how it ended, with the agent's error if it did
+not work. An open list follows the live stream. It only shows: nothing can be sent from it.
+
 ### From a project in the panel
 
 `POST /api/projects/{slug}/sessions` (a signed-in person only) starts a new session of the project

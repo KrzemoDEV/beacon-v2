@@ -126,7 +126,8 @@ export function usePanelStream(
       // A machine was enrolled or revoked: the Machines page and the sidebar's count re-read the list.
       source.addEventListener("machine", invalidate(machinesKey));
       // An agent connected, dropped or was switched on or off: `MachineSummary.agent` is part of the
-      // same list, so it re-reads it too.
+      // same list, so it re-reads it too. An action of an agent was queued or moved on: the same frame,
+      // and an open action list is under the same key.
       source.addEventListener("agent", invalidate(machinesKey));
       // A task's execution spec changed (a draft finished, failed or was edited). The frame names
       // the spec: re-read that one, or every spec when it does not.

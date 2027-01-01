@@ -244,6 +244,69 @@ a.mach-sessions:hover {
   color: var(--color-error);
 }
 
+/* --- The agent's recent actions (popover or sheet) --------------------------------------------- */
+.mach-actions-open {
+  display: flex;
+}
+.mach-actions {
+  position: relative; /* it scrolls inside the overlay and holds visually hidden text */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+.mach-actions-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mach-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 11px 0;
+}
+.mach-action + .mach-action {
+  border-top: 1px solid var(--color-line);
+}
+.mach-action-head,
+.mach-action-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.mach-action-kind {
+  font: 650 var(--text-sm) / 1.2 var(--font-sans);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.mach-action-time {
+  margin-left: auto;
+  font: 500 12px / 1 var(--font-mono);
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+}
+.mach-action-session {
+  min-width: 0;
+  font: 500 12px / 1.35 var(--font-mono);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.mach-action-error,
+.mach-action-note {
+  margin: 0;
+  font: 500 var(--text-sm) / 1.4 var(--font-sans);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+.mach-action-error {
+  color: var(--color-error);
+}
+
 /* --- Revoked machines ------------------------------------------------------------------------ */
 .mach-revoked {
   margin: 0 20px 18px;
