@@ -50,6 +50,7 @@ def seed_many(
                 first_seen_at=at - seen_ago,
                 last_event_at=at - seen_ago,
                 last_event_received_at=at - seen_ago,
+                news_at=at - seen_ago,
                 acked_at=None if acked_ago is None else at - acked_ago,
                 project_id=project_id,
             )

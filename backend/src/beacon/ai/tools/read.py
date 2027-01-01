@@ -217,7 +217,7 @@ def session_facts(
         ),
         alerting=is_alerting(
             row.status,
-            row.last_event_received_at,
+            row.news_at,
             row.acked_at,
             started_by_beacon=row.session_id in linked,
         ),

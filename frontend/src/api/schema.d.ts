@@ -4125,6 +4125,8 @@ export interface components {
             result?: string | null;
             /** Session Id */
             session_id: string;
+            /** Session Source */
+            session_source?: string | null;
             status: components["schemas"]["SessionStatus"];
             /**
              * Stop Hook Active

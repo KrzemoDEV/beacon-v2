@@ -124,13 +124,15 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
   claims is used only for a hook the server does not know.
 - **Your turn** (`ready`) means the session finished its prompt and is still open: read the answer
   and reply, or close it. It stands out on the board until you acknowledge it or send the next
-  prompt. A turn that Beacon continues with a task brief or a reply stays *working*. A session that
-  has only started is *idle*; one that was closed is *ended* (`done`).
-- **Needs you** means `ready`, `waiting` or `error` and not acknowledged since the session's last
-  event. **Ack** silences a session only until its next event; Claude Code's "waiting for your
-  input" reminder and closing the session do not undo it. A session you close yourself asks for
-  nothing; one Beacon started also counts when it ends and its answer was not acknowledged. The
-  count is also in the browser tab's title, as `(4) Beacon`.
+  prompt. A turn that Beacon continues with a task brief or a reply stays *working*; if the session
+  does not go on within two minutes, it is your turn after all. A session that has only started is
+  *idle*; one that was closed is *ended* (`done`).
+- **Needs you** means `ready`, `waiting` or `error` and not acknowledged since the session last said
+  something new. **Ack** silences a session only until then; Claude Code's "waiting for your input"
+  reminder, a compaction, and closing or resuming the session do not undo it. A session you close
+  yourself asks for nothing; one Beacon started also counts when it ends in the middle of its work
+  or its last alert was not acknowledged. The count is also in the browser tab's title, as
+  `(4) Beacon`.
 - **Stale** means a session that should be reporting (`working`, `waiting` or `error`) has not for
   longer than its project's threshold
   (`BEACON_STALE_AFTER_SECONDS`, 900 by default; a project can set 60 s to 7 days). It is measured
@@ -558,7 +560,7 @@ flowchart TD
   subgraph FL["4 · Flags, computed on every read"]
     direction LR
     STALE["stale: is_stale()<br/>silent longer than<br/>the project<br/>threshold, while<br/>working, waiting<br/>or in error"]
-    AL["needs you:<br/>is_alerting()<br/>ready, waiting<br/>or error, and no Ack<br/>since the last event"] -- "Ack" --> Q["quiet until the<br/>next event"]
+    AL["needs you:<br/>is_alerting()<br/>ready, waiting<br/>or error, and no Ack<br/>since its last news"] -- "Ack" --> Q["quiet until it says<br/>something new"]
   end
 
   subgraph AX2["Axis 2: task status, chosen (see the next diagram)"]

@@ -70,14 +70,21 @@ ALERT_STATUSES = frozenset({SessionStatus.READY, SessionStatus.WAITING, SessionS
 # Statuses in which silence is normal: the session waits for a prompt, or is over.
 QUIET_STATUSES = frozenset({SessionStatus.IDLE, SessionStatus.READY, SessionStatus.DONE})
 
-# Claude Code repeats "waiting for your input" as a Notification some time after a Stop. It says
-# nothing a `ready` session does not say already, so it must not replace the status or the answer.
+# Statuses inside a turn. Outside one, Claude Code's Notification only repeats "waiting for your
+# input": it says nothing new, so it must not replace the status, the answer or the error.
 # Only Claude Code: omp sends a Notification when it really waits (a form, a provider retry).
+TURN_STATUSES = frozenset({SessionStatus.WORKING, SessionStatus.WAITING})
 REMINDER_HOOK: Final = "Notification"
 REMINDER_TOOL: Final = "claude-code"
 
-# Closing a session says nothing new either: an alert acknowledged before it stays acknowledged.
+START_HOOK: Final = "SessionStart"
 END_HOOK: Final = "SessionEnd"
+# The source of the SessionStart that follows a compaction, which can run in the middle of a turn.
+COMPACTION: Final = "compact"
+
+# An answer to a Stop keeps the session going, unless it came too late for the CLI to use. With no
+# event for this long after it, the session is taken to have stopped: it is your turn.
+CONTINUES_WITHIN = timedelta(minutes=2)
 
 
 def status_for(hook_event_name: str | None, reported: SessionStatus) -> SessionStatus:
@@ -225,7 +232,7 @@ class StaleThresholds:
 
 def is_alerting(
     status: SessionStatus,
-    last_event_received_at: datetime,
+    news_at: datetime,
     acked_at: datetime | None,
     *,
     started_by_beacon: bool,
@@ -235,12 +242,12 @@ def is_alerting(
     A ``done`` session counts only when Beacon started it: nobody sat at its
     terminal, so its result could pass unseen. One a human ran, a human closed.
 
-    An acknowledgement silences the session until its *next* event: any event
-    received after the ack makes it count again, which is what you want when
-    a session you acked starts working and then waits again. (A reminder after
-    an answer and the session's end say nothing new: the ack is carried over
-    them, by ingest or, when they came first, by ``acknowledge_session``.)
+    ``news_at`` is when the session last said something new. An acknowledgement
+    silences it until then: a session you acked that works and waits again
+    counts again, while a reminder, a resume or the end of a session that was
+    not working is no news (``ingest.record``) and leaves the ack standing,
+    whichever of the two is stored first.
     """
     if status not in ALERT_STATUSES and not (status is SessionStatus.DONE and started_by_beacon):
         return False
-    return acked_at is None or acked_at < last_event_received_at
+    return acked_at is None or acked_at < news_at

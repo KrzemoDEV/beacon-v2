@@ -91,13 +91,15 @@ async def ingest_event(
             # database does not hold is never announced.
             row = await db.get_one(AgentSession, stored.session_id, populate_existing=True)
             # An answer to a Stop keeps the session going, and no prompt event follows: it
-            # works on what it was just given, so it is not your turn yet.
+            # works on what it was just given, so it is not your turn yet. `continued_at` lets
+            # the sweep take that back when the answer came too late to be used.
             if (
                 body is not None
                 and stored.hook_event_name == "Stop"
                 and row.status is SessionStatus.READY
             ):
                 row.status = SessionStatus.WORKING
+                row.continued_at = received_at
             await announce(db, row, settings)
             await db.commit()
             return _answer(body)

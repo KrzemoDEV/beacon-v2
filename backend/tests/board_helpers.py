@@ -61,6 +61,7 @@ def add_session(
                 first_seen_at=at,
                 last_event_at=at,
                 last_event_received_at=at,
+                news_at=at,
                 project_id=project_id,
                 cwd=cwd,
             )

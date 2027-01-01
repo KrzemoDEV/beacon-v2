@@ -197,6 +197,7 @@ def add_assignment(
                     first_seen_at=now,
                     last_event_at=now,
                     last_event_received_at=now,
+                    news_at=now,
                 )
             )
             await db.flush()

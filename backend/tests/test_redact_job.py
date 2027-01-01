@@ -58,6 +58,7 @@ def _seed(settings: Settings) -> None:
                     first_seen_at=at,
                     last_event_at=at,
                     last_event_received_at=at,
+                    news_at=at,
                 )
             )
         await db.flush()
@@ -311,6 +312,7 @@ def test_the_job_redacts_the_last_turn_message_and_leaves_the_rest_of_the_turn(
                 first_seen_at=at,
                 last_event_at=at,
                 last_event_received_at=at,
+                news_at=at,
             )
         )
 

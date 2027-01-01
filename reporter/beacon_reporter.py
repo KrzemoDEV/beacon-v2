@@ -720,6 +720,10 @@ def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         event["question_form"] = payload["question_form"]
     if hook_type == "SessionStart":
         event.update(platform_fields())
+        # "compact" can come in the middle of a turn: Beacon then keeps the session's status.
+        source = payload.get("source")
+        if isinstance(source, str):
+            event["session_source"] = source[:64]
     if GIT_ENABLED:
         # Git context is a nicety; on any surprise the event goes out without it.
         with contextlib.suppress(Exception):

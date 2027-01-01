@@ -718,8 +718,8 @@ def _old_session_for_directives(settings: Settings) -> None:
     execute(
         settings,
         "INSERT INTO sessions (session_id, machine, tool, status, first_seen_at, "
-        "last_event_at, last_event_received_at, project_id) VALUES ('s', 'm', 'claude-code', "
-        "'idle', now(), now(), now(), 'p-old')",
+        "last_event_at, last_event_received_at, news_at, project_id) VALUES ('s', 'm', "
+        "'claude-code', 'idle', now(), now(), now(), now(), 'p-old')",
     )
 
 
@@ -732,6 +732,8 @@ def test_open_sessions_that_finished_a_prompt_become_ready_and_seen(settings: Se
         for session_id, tool, status, hooks in [
             ("answered", "claude-code", "idle", [("SessionStart", 0), ("Stop", 1)]),
             ("asked", "claude-code", "waiting", [("Stop", 0), ("PermissionRequest", 1)]),
+            ("closed", "claude-code", "waiting", [("SessionEnd", 0), ("Notification", 1)]),
+            ("failed", "claude-code", "waiting", [("StopFailure", 0), ("Notification", 1)]),
             ("late-stop", "claude-code", "idle", [("SessionStart", 2), ("Stop", 1)]),
             ("late-tool", "claude-code", "idle", [("Stop", 2), ("PostToolUse", 1)]),
             ("omp-retry", "omp", "waiting", [("Stop", 0), ("Notification", 1)]),
@@ -765,6 +767,8 @@ def test_open_sessions_that_finished_a_prompt_become_ready_and_seen(settings: Se
         assert [tuple(row) for row in fetch(settings, query)] == [
             ("answered", "ready", "Stop", True),
             ("asked", "waiting", "old", False),
+            ("closed", "done", "SessionEnd", False),
+            ("failed", "error", "StopFailure", False),
             ("late-stop", "idle", "old", False),
             ("late-tool", "ready", "Stop", True),
             ("omp-retry", "waiting", "old", False),
@@ -775,7 +779,7 @@ def test_open_sessions_that_finished_a_prompt_become_ready_and_seen(settings: Se
 
         run_migrations(settings.database_url, "0057", downgrade=True)
         statuses = {row.status for row in fetch(settings, "SELECT status FROM sessions")}
-        assert statuses == {"idle", "waiting"}
+        assert statuses == {"idle", "waiting", "error", "done"}
     finally:
         run_migrations(settings.database_url, "head")
 

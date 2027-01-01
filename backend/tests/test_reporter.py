@@ -50,6 +50,14 @@ def test_reporter_knows_every_hook_the_backend_maps(reporter: ModuleType) -> Non
     assert expected == reporter.HOOK_STATUS
 
 
+def test_a_session_start_says_why_it_fired(reporter: ModuleType) -> None:
+    payload = {"session_id": "s-1", "cwd": "/w", "source": "compact"}
+    body = IngestEvent.model_validate(reporter.build_event("SessionStart", payload))
+    assert body.session_source == "compact"
+    assert "session_source" not in reporter.build_event("Stop", payload)
+    assert "session_source" not in reporter.build_event("SessionStart", {"source": ["x"]})
+
+
 @pytest.mark.parametrize("hook", ["PreToolUse", "PermissionRequest", "Notification", "Stop"])
 def test_built_events_are_valid_ingest_bodies(reporter: ModuleType, hook: str) -> None:
     payload = {

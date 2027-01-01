@@ -39,7 +39,7 @@ def stale_clause(now: datetime, default: timedelta) -> ColumnElement[bool]:
 
 def alerting_clause() -> ColumnElement[bool]:
     """``is_alerting`` as SQL: needs a human, and nobody acknowledged it since
-    its last event."""
+    it last said something new."""
     return and_(
         or_(
             AgentSession.status.in_(ALERT_STATUSES),
@@ -47,7 +47,7 @@ def alerting_clause() -> ColumnElement[bool]:
         ),
         or_(
             AgentSession.acked_at.is_(None),
-            AgentSession.acked_at < AgentSession.last_event_received_at,
+            AgentSession.acked_at < AgentSession.news_at,
         ),
     )
 

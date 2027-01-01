@@ -206,7 +206,8 @@ would take for a file.
   0.1 s against a Beacon on the same machine in our tests.
 - An answer that comes after the wait is not dropped, because Beacon may have handed out a task
   with it: it is added to the model's next request. A late `Stop` answer therefore does not keep
-  omp going; the model sees it with your next prompt.
+  omp going; the model sees it with your next prompt, and the board shows *your turn* after two
+  minutes without an event.
 - An answer for a session that `/new`, a switch or the end of omp has replaced is dropped.
 - When the machine accepts task briefs (`BEACON_OMP_DIRECTIVES=1`), the messages are shown in the
   omp session, because a brief changes what the session works on and you should see it. With

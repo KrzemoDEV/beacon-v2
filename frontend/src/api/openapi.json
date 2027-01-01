@@ -4905,6 +4905,18 @@
             "title": "Session Id",
             "type": "string"
           },
+          "session_source": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Source"
+          },
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
           },

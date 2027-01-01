@@ -210,9 +210,9 @@ def test_two_machines_racing_for_a_new_session_cannot_overwrite_each_other(
         lambda: _run_sql(
             settings,
             "INSERT INTO sessions (session_id, machine, tool, status, last_message, "
-            "first_seen_at, last_event_at, last_event_received_at) VALUES "
+            "first_seen_at, last_event_at, last_event_received_at, news_at) VALUES "
             "('session-1', 'other', 'claude-code', 'idle', 'theirs', now(), "
-            "'2000-01-01', now())",
+            "'2000-01-01', now(), now())",
         ),
     )
     event = make_event(message="mine")

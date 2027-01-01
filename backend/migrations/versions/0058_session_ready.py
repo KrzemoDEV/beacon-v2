@@ -8,6 +8,7 @@ Create Date: 2027-01-01
 
 from collections.abc import Sequence
 
+import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0058"
@@ -30,17 +31,31 @@ def _allow(statuses: tuple[str, ...]) -> None:
 
 def upgrade() -> None:
     _allow(NEW)
-    # Sessions whose newest event ended a turn. They count as seen, so the upgrade does not
-    # raise an alert for every session left open. Stored events keep the status they came with.
-    # Claude Code's "waiting for your input" reminder after the Stop had replaced the status and
-    # the answer: it is skipped, and the answer comes back. Events are ordered as ingest applied
-    # them: by their own time, clamped to five minutes past receipt, then by receipt.
+    op.add_column("sessions", sa.Column("continued_at", sa.DateTime(timezone=True)))
+    op.add_column("sessions", sa.Column("news_at", sa.DateTime(timezone=True)))
+    # Until now an acknowledgement was compared with the last event, whatever it said.
+    op.execute("UPDATE sessions SET news_at = last_event_received_at")
+    op.alter_column("sessions", "news_at", nullable=False)
+    # Sessions whose newest event ended a turn become ready. They count as seen, so the upgrade
+    # does not raise an alert for every session left open. Stored events keep their status.
+    # Claude Code's "waiting for your input" reminder outside a turn had made the session
+    # waiting and replaced its message: it is skipped, and what it replaced comes back. Events
+    # are ordered as ingest applied them: by their own time, clamped to five minutes past
+    # receipt, then by receipt.
     op.execute(
         """
         UPDATE sessions
-        SET status = 'ready', last_message = answer.message, acked_at = last_event_received_at
+        SET status = answer.status, last_message = answer.message,
+            acked_at = CASE answer.status WHEN 'ready' THEN last_event_received_at
+                ELSE acked_at END
         FROM (
-            SELECT open.session_id, newest.message
+            SELECT open.session_id, newest.message, CASE newest.hook_event_name
+                WHEN 'Stop' THEN 'ready'
+                WHEN 'StopFailure' THEN 'error'
+                WHEN 'PostToolUseFailure' THEN 'error'
+                WHEN 'SessionEnd' THEN 'done'
+                WHEN 'SessionStart' THEN 'idle'
+            END AS status
             FROM sessions AS open
             CROSS JOIN LATERAL (
                 SELECT hook_event_name, message FROM events
@@ -51,7 +66,10 @@ def upgrade() -> None:
                     received_at DESC, event_id DESC
                 LIMIT 1
             ) AS newest
-            WHERE open.status IN ('idle', 'waiting') AND newest.hook_event_name = 'Stop'
+            WHERE (open.status IN ('idle', 'waiting') AND newest.hook_event_name = 'Stop')
+                OR (open.status = 'waiting' AND newest.hook_event_name IN (
+                    'StopFailure', 'PostToolUseFailure', 'SessionEnd', 'SessionStart'
+                ))
         ) AS answer
         WHERE sessions.session_id = answer.session_id
         """
@@ -61,4 +79,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("UPDATE sessions SET status = 'idle' WHERE status = 'ready'")
     op.execute("UPDATE events SET status = 'idle' WHERE status = 'ready'")
+    op.drop_column("sessions", "news_at")
+    op.drop_column("sessions", "continued_at")
     _allow(OLD)

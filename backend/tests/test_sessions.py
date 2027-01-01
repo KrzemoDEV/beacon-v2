@@ -115,6 +115,56 @@ def test_an_ack_of_an_older_answer_does_not_silence_a_newer_one(user_client: Tes
     assert _shown(user_client) == ("ready", True, "Fixed. Deploy?")
 
 
+@pytest.mark.parametrize("order", ["ack first", "reminder first"])
+def test_a_reminder_keeps_an_error_and_its_ack(user_client: TestClient, order: str) -> None:
+    post_event(user_client, hook_event_name="UserPromptSubmit", message="Fix it")
+    post_event(user_client, hook_event_name="StopFailure", message="rate_limit")
+    seen = _seen(user_client)
+    if order == "ack first":
+        _ack(user_client, seen)
+    post_event(user_client, hook_event_name="Notification", message="Waiting")
+    if order == "reminder first":
+        assert _shown(user_client) == ("error", True, "rate_limit")
+        _ack(user_client, seen)
+    assert _shown(user_client) == ("error", False, "rate_limit")
+
+
+def test_a_reminder_after_the_end_leaves_the_session_closed(user_client: TestClient) -> None:
+    _finish_a_prompt(user_client)
+    post_event(user_client, hook_event_name="SessionEnd", message=None)
+    post_event(user_client, hook_event_name="Notification", message="Waiting")
+    assert _shown(user_client) == ("done", False, None)
+
+
+def test_a_reminder_does_not_bring_a_session_back_from_the_archive(
+    user_client: TestClient,
+) -> None:
+    _finish_a_prompt(user_client)
+    assert user_client.post("/api/sessions/session-1/archive").status_code == 200
+    post_event(user_client, hook_event_name="Notification", message="Waiting")
+    assert user_client.get("/api/sessions").json() == []
+    post_event(user_client, hook_event_name="UserPromptSubmit", message="Go on")
+    assert len(user_client.get("/api/sessions").json()) == 1
+
+
+def test_a_compaction_changes_nothing(user_client: TestClient) -> None:
+    compaction = {"hook_event_name": "SessionStart", "session_source": "compact", "message": None}
+    post_event(user_client, hook_event_name="UserPromptSubmit", message="Fix it")
+    post_event(user_client, **compaction)
+    assert _shown(user_client) == ("working", False, "Fix it")
+
+    _finish_a_prompt(user_client)
+    post_event(user_client, **compaction)
+    assert _shown(user_client) == ("ready", True, "Fixed. Deploy?")
+    _ack(user_client)
+    post_event(user_client, **compaction)
+    assert _shown(user_client) == ("ready", False, "Fixed. Deploy?")
+
+    # Any other start is a session that waits for a prompt.
+    post_event(user_client, **{**compaction, "session_source": "resume"})
+    assert _shown(user_client) == ("idle", False, None)
+
+
 def test_a_notification_of_omp_is_never_a_reminder(user_client: TestClient) -> None:
     post_event(user_client, tool="omp", hook_event_name="Stop", message="Fixed.")
     _ack(user_client)

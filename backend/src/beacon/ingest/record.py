@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Row, and_, case, exists, func, literal, or_, select
+from sqlalchemy import Row, and_, case, exists, false, func, literal, not_, or_, select, true
 from sqlalchemy.dialects.postgresql import Insert, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,10 +26,12 @@ from beacon.auth.principals import Principal
 from beacon.db import violated_constraint
 from beacon.domain.remotes import normalize_remote
 from beacon.domain.status import (
-    ALERT_STATUSES,
+    COMPACTION,
     END_HOOK,
     REMINDER_HOOK,
     REMINDER_TOOL,
+    START_HOOK,
+    TURN_STATUSES,
     SessionStatus,
     status_for,
     turn_kind_for,
@@ -149,6 +151,8 @@ def _upsert_session(
         "first_seen_at": now,
         "last_event_at": event_at,
         "last_event_received_at": now,
+        "news_at": now,
+        "continued_at": None,
         "git_remote": git_remote,
         "git_branch": event.git_branch,
         "git_head": event.git_head,
@@ -183,13 +187,7 @@ def _upsert_session(
     upsert = insert(AgentSession).from_select([*session_values, "project_id"], one_row)
     return upsert.on_conflict_do_update(
         index_elements=[AgentSession.session_id],
-        set_=_update_columns(
-            upsert,
-            may_remind=event.hook_event_name == REMINDER_HOOK and event.tool == REMINDER_TOOL,
-            is_end=event.hook_event_name == END_HOOK,
-            is_turn=is_turn,
-            has_remote=git_remote is not None,
-        ),
+        set_=_update_columns(upsert, event, is_turn=is_turn, has_remote=git_remote is not None),
         # Only the machine that owns the session: the owner check is a
         # separate statement, so two machines posting the first event of one
         # session can race past it.
@@ -198,16 +196,16 @@ def _upsert_session(
 
 
 def _update_columns(
-    upsert: Insert, *, may_remind: bool, is_end: bool, is_turn: bool, has_remote: bool
+    upsert: Insert, event: IngestEvent, *, is_turn: bool, has_remote: bool
 ) -> dict[str, Any]:
-    """What an existing session takes from the event. ``may_remind``: after an
-    answer this event only repeats that the session waits for a prompt."""
+    """What an existing session takes from the event."""
     excluded = upsert.excluded  # Postgres's name for the row we tried to insert
+    newer = AgentSession.last_event_at <= excluded.last_event_at
 
     # Each column takes the new value only if this event is not older than
     # what the session already shows; otherwise it keeps the current one.
     def if_newer(new: Any, current: Any) -> Any:
-        return case((AgentSession.last_event_at <= excluded.last_event_at, new), else_=current)
+        return case((newer, new), else_=current)
 
     set_: dict[str, Any] = {
         column: if_newer(excluded[column], getattr(AgentSession, column))
@@ -218,12 +216,45 @@ def _update_columns(
             "last_message",
             "last_event_at",
             "tool_call_since",  # replaced even by NULL: any later event ends the call
+            "continued_at",  # likewise: any later event shows what became of the session
         )
     }
-    answered = AgentSession.status == SessionStatus.READY
-    if may_remind:
-        for column in ("status", "last_message"):
-            set_[column] = case((answered, getattr(AgentSession, column)), else_=set_[column])
+    # Whether the event says something new, which an acknowledgement given before does not cover.
+    says_something: Any = true()
+    hook = event.hook_event_name
+    is_reminder = hook == REMINDER_HOOK and event.tool == REMINDER_TOOL
+    # A turn whose Stop Beacon answered is over if a reminder is the next thing that comes.
+    in_turn = and_(
+        AgentSession.status.in_(TURN_STATUSES),
+        or_(AgentSession.continued_at.is_(None), not_(newer)),
+    )
+    if hook == START_HOOK and event.session_source == COMPACTION:
+        # The session goes on with what it was doing, or waits as it did.
+        for column in ("status", "last_message", "tool_call_since", "continued_at"):
+            set_[column] = getattr(AgentSession, column)
+        says_something = false()
+    elif is_reminder:
+        set_["status"] = case(
+            (in_turn, set_["status"]),
+            (
+                AgentSession.status.in_(TURN_STATUSES),
+                literal(SessionStatus.READY, AgentSession.status.type),
+            ),
+            else_=AgentSession.status,
+        )
+        set_["last_message"] = case(
+            (in_turn, set_["last_message"]), else_=AgentSession.last_message
+        )
+        says_something = in_turn
+    elif hook == START_HOOK:
+        says_something = false()
+    elif hook == END_HOOK:
+        # Ended in the middle of its work: that is news. Else its last word still stands.
+        says_something = AgentSession.status == SessionStatus.WORKING
+    set_["news_at"] = case(
+        (and_(newer, says_something), func.greatest(AgentSession.news_at, excluded.news_at)),
+        else_=AgentSession.news_at,
+    )
     # The turn columns move together, and only for a turn event that is not
     # older than the stored turn (a session with no turn yet takes it). Any
     # other event leaves them alone.
@@ -241,10 +272,6 @@ def _update_columns(
     set_["last_event_received_at"] = func.greatest(
         AgentSession.last_event_received_at, excluded.last_event_received_at
     )
-    if may_remind or is_end:
-        alerted = AgentSession.status.in_(ALERT_STATUSES) if is_end else answered
-        seen = and_(alerted, AgentSession.acked_at >= AgentSession.last_event_received_at)
-        set_["acked_at"] = case((seen, set_["last_event_received_at"]), else_=AgentSession.acked_at)
     # Git fields: an event without git info (an older reporter, a hook that
     # skipped the lookup) keeps what the session already has.
     for column in ("git_remote", "git_branch", "git_head"):
@@ -256,10 +283,11 @@ def _update_columns(
         set_[column] = if_newer(func.coalesce(excluded[column], current), current)
     # A session that is alive again comes back from the archive: only for an event that is
     # newer than what the session shows, received after the archive, and not an ending
-    # (the SessionEnd that archiving's own kill makes must not bring it back).
+    # (the SessionEnd that archiving's own kill makes must not bring it back) nor a reminder.
     comes_back = and_(
         AgentSession.archived_at.is_not(None),
-        AgentSession.last_event_at <= excluded.last_event_at,
+        newer,
+        in_turn if is_reminder else true(),
         AgentSession.archived_at < excluded.last_event_received_at,
         excluded.status != SessionStatus.DONE,
     )
