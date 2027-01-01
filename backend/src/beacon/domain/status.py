@@ -70,10 +70,13 @@ ALERT_STATUSES = frozenset({SessionStatus.READY, SessionStatus.WAITING, SessionS
 # Statuses in which silence is normal: the session waits for a prompt, or is over.
 QUIET_STATUSES = frozenset({SessionStatus.IDLE, SessionStatus.READY, SessionStatus.DONE})
 
-# Statuses inside a turn. Outside one, Claude Code's Notification only repeats "waiting for your
-# input": it says nothing new, so it must not replace the status, the answer or the error.
-# Only Claude Code: omp sends a Notification when it really waits (a form, a provider retry).
+# Statuses inside a turn; `error` is one too, unless the error ended the turn (TURN_FAILED_HOOK):
+# the agent goes on after a failed tool call. Outside a turn, Claude Code's Notification only
+# repeats "waiting for your input": it says nothing new, so it must not replace the status, the
+# answer or the error. Only Claude Code: omp sends a Notification when it really waits (a form, a
+# provider retry).
 TURN_STATUSES = frozenset({SessionStatus.WORKING, SessionStatus.WAITING})
+TURN_FAILED_HOOK: Final = "StopFailure"
 REMINDER_HOOK: Final = "Notification"
 REMINDER_TOOL: Final = "claude-code"
 

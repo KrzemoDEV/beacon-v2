@@ -50,6 +50,9 @@ class AgentSession(Base):
     # When Beacon answered this session's Stop, until its next event shows that it went on
     # (``CONTINUES_WITHIN``).
     continued_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # Tells the two kinds of ``error`` apart: True when it ended the turn (StopFailure), False
+    # when a tool call failed and the turn goes on.
+    turn_failed: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     # Resolved from the git remote through project_repos. Ingest creates a
     # session only when this is set; it is None afterwards only if the repo
     # was removed from the project or the project deleted (the session stays).

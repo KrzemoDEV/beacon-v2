@@ -170,11 +170,17 @@ def test_an_answered_stop_that_did_not_go_on_is_your_turn(
     assert sweep(timedelta(days=1)) == []
 
 
-def test_an_answered_stop_that_went_on_is_left_alone(on: TestClient, settings: Settings) -> None:
+@pytest.mark.parametrize(
+    "event",
+    [{"hook_name": "PreToolUse"}, {"hook_name": "SessionStart", "session_source": "compact"}],
+)
+def test_an_answered_stop_that_went_on_is_left_alone(
+    on: TestClient, settings: Settings, event: dict[str, str]
+) -> None:
     hook(on, "UserPromptSubmit", caps=None)
     assign_new(on)
     assert hook(on, "Stop")[0] == 200
-    hook(on, "PreToolUse", caps=None)
+    hook(on, caps=None, **event)
     at = datetime.now(UTC) + timedelta(days=1)
     assert run_db(settings, lambda db: sweep_answered_stops(db, at, settings=settings)) == []
     assert on.get("/api/sessions/session-1").json()["status"] == "working"

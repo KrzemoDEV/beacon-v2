@@ -32,6 +32,10 @@ def _allow(statuses: tuple[str, ...]) -> None:
 def upgrade() -> None:
     _allow(NEW)
     op.add_column("sessions", sa.Column("continued_at", sa.DateTime(timezone=True)))
+    op.add_column(
+        "sessions",
+        sa.Column("turn_failed", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+    )
     op.add_column("sessions", sa.Column("news_at", sa.DateTime(timezone=True)))
     # Until now an acknowledgement was compared with the last event, whatever it said.
     op.execute("UPDATE sessions SET news_at = last_event_received_at")
@@ -39,20 +43,21 @@ def upgrade() -> None:
     # Sessions whose newest event ended a turn become ready. They count as seen, so the upgrade
     # does not raise an alert for every session left open. Stored events keep their status.
     # Claude Code's "waiting for your input" reminder outside a turn had made the session
-    # waiting and replaced its message: it is skipped, and what it replaced comes back. Events
-    # are ordered as ingest applied them: by their own time, clamped to five minutes past
+    # waiting and replaced its message: it is skipped, and what it replaced comes back. (After a
+    # failed tool call the turn goes on, so a Notification there is a real wait and stays.)
+    # Events are ordered as ingest applied them: by their own time, clamped to five minutes past
     # receipt, then by receipt.
     op.execute(
         """
         UPDATE sessions
         SET status = answer.status, last_message = answer.message,
+            turn_failed = (answer.status = 'error'),
             acked_at = CASE answer.status WHEN 'ready' THEN last_event_received_at
                 ELSE acked_at END
         FROM (
             SELECT open.session_id, newest.message, CASE newest.hook_event_name
                 WHEN 'Stop' THEN 'ready'
                 WHEN 'StopFailure' THEN 'error'
-                WHEN 'PostToolUseFailure' THEN 'error'
                 WHEN 'SessionEnd' THEN 'done'
                 WHEN 'SessionStart' THEN 'idle'
             END AS status
@@ -68,8 +73,9 @@ def upgrade() -> None:
             ) AS newest
             WHERE (open.status IN ('idle', 'waiting') AND newest.hook_event_name = 'Stop')
                 OR (open.status = 'waiting' AND newest.hook_event_name IN (
-                    'StopFailure', 'PostToolUseFailure', 'SessionEnd', 'SessionStart'
+                    'StopFailure', 'SessionEnd', 'SessionStart'
                 ))
+                OR (open.status = 'error' AND newest.hook_event_name = 'StopFailure')
         ) AS answer
         WHERE sessions.session_id = answer.session_id
         """
@@ -81,4 +87,5 @@ def downgrade() -> None:
     op.execute("UPDATE events SET status = 'idle' WHERE status = 'ready'")
     op.drop_column("sessions", "news_at")
     op.drop_column("sessions", "continued_at")
+    op.drop_column("sessions", "turn_failed")
     _allow(OLD)

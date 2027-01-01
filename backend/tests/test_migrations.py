@@ -693,12 +693,12 @@ def test_downgrading_past_the_last_turn_drops_its_columns(settings: Settings) ->
 
 
 def test_the_last_turn_kind_is_a_closed_set(settings: Settings) -> None:
-    with pytest.raises(DBAPIError, match="last_turn_kind"):
+    with pytest.raises(DBAPIError, match="ck_sessions_last_turn_kind"):
         execute(
             settings,
             "INSERT INTO sessions (session_id, machine, tool, status, first_seen_at, "
-            "last_event_at, last_event_received_at, last_turn_kind) VALUES ('s', 'm', 't', "
-            "'idle', now(), now(), now(), 'thinking')",
+            "last_event_at, last_event_received_at, news_at, last_turn_kind) VALUES ('s', 'm', "
+            "'t', 'idle', now(), now(), now(), now(), 'thinking')",
         )
 
 
@@ -734,12 +734,20 @@ def test_open_sessions_that_finished_a_prompt_become_ready_and_seen(settings: Se
             ("asked", "claude-code", "waiting", [("Stop", 0), ("PermissionRequest", 1)]),
             ("closed", "claude-code", "waiting", [("SessionEnd", 0), ("Notification", 1)]),
             ("failed", "claude-code", "waiting", [("StopFailure", 0), ("Notification", 1)]),
+            ("failing", "claude-code", "error", [("Stop", 0), ("StopFailure", 1)]),
             ("late-stop", "claude-code", "idle", [("SessionStart", 2), ("Stop", 1)]),
             ("late-tool", "claude-code", "idle", [("Stop", 2), ("PostToolUse", 1)]),
             ("omp-retry", "omp", "waiting", [("Stop", 0), ("Notification", 1)]),
             ("reminded", "claude-code", "waiting", [("Stop", 0), ("Notification", 1)]),
             ("restarted", "claude-code", "idle", [("Stop", 0), ("SessionStart", 1)]),
             ("silent", "claude-code", "idle", []),
+            ("tool", "claude-code", "error", [("Stop", 0), ("PostToolUseFailure", 1)]),
+            (
+                "tool-asks",
+                "claude-code",
+                "waiting",
+                [("PostToolUseFailure", 0), ("Notification", 1)],
+            ),
         ]:
             execute(settings, _old_session(session_id))
             for order, (hook, minute) in enumerate(hooks):
@@ -764,17 +772,22 @@ def test_open_sessions_that_finished_a_prompt_become_ready_and_seen(settings: Se
             "SELECT session_id, status, last_message, acked_at IS NOT NULL "
             "FROM sessions ORDER BY session_id"
         )
+        failed = fetch(settings, "SELECT session_id FROM sessions WHERE turn_failed ORDER BY 1")
+        assert [row.session_id for row in failed] == ["failed", "failing"]
         assert [tuple(row) for row in fetch(settings, query)] == [
             ("answered", "ready", "Stop", True),
             ("asked", "waiting", "old", False),
             ("closed", "done", "SessionEnd", False),
             ("failed", "error", "StopFailure", False),
+            ("failing", "error", "StopFailure", False),
             ("late-stop", "idle", "old", False),
             ("late-tool", "ready", "Stop", True),
             ("omp-retry", "waiting", "old", False),
             ("reminded", "ready", "Stop", True),
             ("restarted", "idle", "old", False),
             ("silent", "idle", "old", False),
+            ("tool", "error", "old", False),
+            ("tool-asks", "waiting", "old", False),
         ]
 
         run_migrations(settings.database_url, "0057", downgrade=True)

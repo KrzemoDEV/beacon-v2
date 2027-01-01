@@ -82,6 +82,20 @@ def test_the_end_of_a_session_beacon_started_needs_you_unless_its_alert_was_seen
     assert user_client.get("/api/sessions/stats").json()["alerting"] == int(needs_you)
 
 
+def test_a_session_beacon_started_that_dies_after_a_seen_tool_failure_needs_you(
+    user_client: TestClient, settings: Settings
+) -> None:
+    """A failed tool call does not end the turn, so this end is in the middle of its work."""
+    post_event(user_client, session_id=SESSION, hook_event_name="PostToolUseFailure", message="x")
+    seen = user_client.get(f"/api/sessions/{SESSION}").json()["last_event_received_at"]
+    user_client.post(f"/api/sessions/{SESSION}/ack", json={"seen_event_received_at": seen})
+    post_event(user_client, session_id=SESSION, hook_event_name="SessionEnd", message=None)
+    asyncio.run(_seed(settings, "mac-mini"))
+
+    session = user_client.get(f"/api/sessions/{SESSION}").json()
+    assert (session["status"], session["alerting"]) == ("done", True)
+
+
 @pytest.mark.parametrize("works", [False, True])
 def test_a_session_resumed_after_an_ack_needs_you_only_if_it_worked(
     user_client: TestClient, settings: Settings, works: bool

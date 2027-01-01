@@ -129,6 +129,19 @@ def test_a_reminder_keeps_an_error_and_its_ack(user_client: TestClient, order: s
     assert _shown(user_client) == ("error", False, "rate_limit")
 
 
+@pytest.mark.parametrize("acked", [True, False])
+def test_a_notification_after_a_failed_tool_call_is_a_real_wait(
+    user_client: TestClient, acked: bool
+) -> None:
+    """Two calls in parallel: one asks for permission, then the other fails. The turn goes on."""
+    post_event(user_client, hook_event_name="PermissionRequest", message="Bash: ls")
+    post_event(user_client, hook_event_name="PostToolUseFailure", message="Read: no such file")
+    if acked:
+        _ack(user_client)
+    post_event(user_client, hook_event_name="Notification", message="Allow Bash?")
+    assert _shown(user_client) == ("waiting", True, "Allow Bash?")
+
+
 def test_a_reminder_after_the_end_leaves_the_session_closed(user_client: TestClient) -> None:
     _finish_a_prompt(user_client)
     post_event(user_client, hook_event_name="SessionEnd", message=None)
