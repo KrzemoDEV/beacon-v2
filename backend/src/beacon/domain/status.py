@@ -23,17 +23,20 @@ from typing import Final, Literal, get_args
 class SessionStatus(StrEnum):
     # StrEnum members are real strings: SessionStatus.IDLE == "idle", and
     # they serialise to JSON and store in the database as plain text.
+    # Open, and nothing finished yet: it has just started.
     IDLE = "idle"
     WORKING = "working"
+    # The turn is over and the answer is there: the session is open and it is your turn.
+    READY = "ready"
     WAITING = "waiting"
     ERROR = "error"
     DONE = "done"
 
 
-# Claude Code hook name -> status. The same table as the reporter's
-# HOOK_STATUS. Beacon v1 trusted the status the reporter sent; v2 derives it
-# here whenever it knows the hook, so a reporter with an old table cannot put
-# a session into the wrong state.
+# Claude Code hook name -> status. Beacon v1 trusted the status the reporter
+# sent; v2 derives it here whenever it knows the hook, so a reporter with an
+# old table (it still sends "idle" for a Stop) cannot put a session into the
+# wrong state.
 HOOK_STATUS: dict[str, SessionStatus] = {
     "SessionStart": SessionStatus.IDLE,
     "UserPromptSubmit": SessionStatus.WORKING,
@@ -43,7 +46,7 @@ HOOK_STATUS: dict[str, SessionStatus] = {
     "Notification": SessionStatus.WAITING,
     # Asking whether a tool may run: the session is blocked on a human.
     "PermissionRequest": SessionStatus.WAITING,
-    "Stop": SessionStatus.IDLE,
+    "Stop": SessionStatus.READY,
     "StopFailure": SessionStatus.ERROR,
     "SessionEnd": SessionStatus.DONE,
 }
@@ -60,8 +63,31 @@ HOOK_TURN_KIND: dict[str, TurnKind] = {
     "Stop": "finished",
 }
 
-# Statuses worth interrupting a human for. `idle` and `working` are ambient.
-ALERT_STATUSES = frozenset({SessionStatus.WAITING, SessionStatus.ERROR, SessionStatus.DONE})
+# Statuses worth interrupting a human for. `idle` and `working` are ambient, and so is
+# `done`, except for a session Beacon started (``is_alerting``).
+ALERT_STATUSES = frozenset({SessionStatus.READY, SessionStatus.WAITING, SessionStatus.ERROR})
+
+# Statuses in which silence is normal: the session waits for a prompt, or is over.
+QUIET_STATUSES = frozenset({SessionStatus.IDLE, SessionStatus.READY, SessionStatus.DONE})
+
+# Statuses inside a turn; `error` is one too, unless the error ended the turn (TURN_FAILED_HOOK):
+# the agent goes on after a failed tool call. Outside a turn, Claude Code's Notification only
+# repeats "waiting for your input": it says nothing new, so it must not replace the status, the
+# answer or the error. Only Claude Code: omp sends a Notification when it really waits (a form, a
+# provider retry).
+TURN_STATUSES = frozenset({SessionStatus.WORKING, SessionStatus.WAITING})
+TURN_FAILED_HOOK: Final = "StopFailure"
+REMINDER_HOOK: Final = "Notification"
+REMINDER_TOOL: Final = "claude-code"
+
+START_HOOK: Final = "SessionStart"
+END_HOOK: Final = "SessionEnd"
+# The source of the SessionStart that follows a compaction, which can run in the middle of a turn.
+COMPACTION: Final = "compact"
+
+# An answer to a Stop keeps the session going, unless it came too late for the CLI to use. With no
+# event for this long after it, the session is taken to have stopped: it is your turn.
+CONTINUES_WITHIN = timedelta(minutes=2)
 
 
 def status_for(hook_event_name: str | None, reported: SessionStatus) -> SessionStatus:
@@ -162,14 +188,15 @@ def is_stale(
     stale_after: timedelta,
     tool_call_since: datetime | None = None,
 ) -> bool:
-    """True when a live session has not reported for longer than ``stale_after``
-    (longer than ``TOOL_CALL_MAX`` while it runs one tool call).
+    """True when a session that should be reporting has not for longer than
+    ``stale_after`` (longer than ``TOOL_CALL_MAX`` while it runs one tool call).
 
     Measured from Beacon's own receive time, not the event's timestamp, so a
     reporting machine with a wrong clock cannot make its sessions look fresh
-    or dead. A ``done`` session is finished, not silent, so it is never stale.
+    or dead. A session that waits for a prompt or has ended has nothing to report
+    (``QUIET_STATUSES``), so it is never stale.
     """
-    if status is SessionStatus.DONE:
+    if status in QUIET_STATUSES:
         return False
     return now > quiet_deadline(last_event_received_at, stale_after, tool_call_since)
 
@@ -207,14 +234,23 @@ class StaleThresholds:
 
 
 def is_alerting(
-    status: SessionStatus, last_event_received_at: datetime, acked_at: datetime | None
+    status: SessionStatus,
+    news_at: datetime,
+    acked_at: datetime | None,
+    *,
+    started_by_beacon: bool,
 ) -> bool:
     """True when the session needs a human and nobody has acknowledged it.
 
-    An acknowledgement silences the session until its *next* event: any event
-    received after the ack makes it count again, which is what you want when
-    a session you acked as "done" starts working and then waits again.
+    A ``done`` session counts only when Beacon started it: nobody sat at its
+    terminal, so its result could pass unseen. One a human ran, a human closed.
+
+    ``news_at`` is when the session last said something new. An acknowledgement
+    silences it until then: a session you acked that works and waits again
+    counts again, while a reminder, a resume or the end of a session that was
+    not working is no news (``ingest.record``) and leaves the ack standing,
+    whichever of the two is stored first.
     """
-    if status not in ALERT_STATUSES:
+    if status not in ALERT_STATUSES and not (status is SessionStatus.DONE and started_by_beacon):
         return False
-    return acked_at is None or acked_at < last_event_received_at
+    return acked_at is None or acked_at < news_at

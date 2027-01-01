@@ -3,7 +3,7 @@ the hook response, exactly once. Ported from v1's tests/test_directives.py,
 driven through the real POST /events."""
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -15,9 +15,12 @@ from beacon.board import directive_render, directives
 from beacon.board import tasks as board_tasks
 from beacon.config import Settings
 from beacon.domain.directives import DirectiveKind
+from beacon.domain.status import CONTINUES_WITHIN
 from beacon.hookout.compose import BUDGETS, DEFAULT_BUDGET
 from beacon.main import create_app
 from beacon.models import Directive
+from beacon.sessions.sweep import sweep_answered_stops
+from beacon.worker.registry import handlers, schedule
 from tests.board_helpers import fetch, run_db
 from tests.conftest import DEFAULT_REMOTE, PASSWORD, make_event, reporter_auth
 
@@ -125,6 +128,67 @@ def test_a_brief_is_delivered_once_on_stop(on: TestClient, settings: Settings) -
     assert [r.delivered_event_id for r in delivered] == [event["event_id"]]
     audit = fetch(settings, "SELECT actor_kind FROM audit WHERE action = 'task.deliver'")
     assert [r.actor_kind for r in audit] == ["system"]
+
+
+def test_a_stop_that_carries_a_brief_is_not_your_turn_yet(on: TestClient) -> None:
+    def shown() -> tuple[str, bool]:
+        session = on.get("/api/sessions/session-1").json()
+        return session["status"], session["alerting"]
+
+    hook(on, "UserPromptSubmit", caps=None)
+    assign_new(on)
+    assert hook(on, "Stop")[0] == 200
+    assert shown() == ("working", False)
+
+    # The turn the brief started ends: nothing continues this Stop.
+    assert hook(on, "Stop", stop_hook_active=True)[0] == 204
+    assert shown() == ("ready", True)
+
+
+@pytest.mark.parametrize("ending", ["the sweep", "a reminder"])
+def test_an_answered_stop_that_did_not_go_on_is_your_turn(
+    on: TestClient, settings: Settings, ending: str
+) -> None:
+    """The answer came too late for the CLI, which stopped: it reports nothing more."""
+    hook(on, "UserPromptSubmit", caps=None)
+    assign_new(on)
+    assert hook(on, "Stop", message="Which one?")[0] == 200
+
+    def sweep(after: timedelta) -> list[str]:
+        at = datetime.now(UTC) + after
+        return run_db(settings, lambda db: sweep_answered_stops(db, at, settings=settings))
+
+    if ending == "the sweep":
+        assert sweep(CONTINUES_WITHIN - timedelta(seconds=30)) == []
+        assert sweep(CONTINUES_WITHIN + timedelta(seconds=1)) == ["session-1"]
+    else:
+        hook(on, "Notification", caps=None, message="Claude is waiting for your input")
+
+    session = on.get("/api/sessions/session-1").json()
+    assert (session["status"], session["alerting"]) == ("ready", True)
+    assert session["last_message"] == "Which one?"
+    assert sweep(timedelta(days=1)) == []
+
+
+@pytest.mark.parametrize(
+    "event",
+    [{"hook_name": "PreToolUse"}, {"hook_name": "SessionStart", "session_source": "compact"}],
+)
+def test_an_answered_stop_that_went_on_is_left_alone(
+    on: TestClient, settings: Settings, event: dict[str, str]
+) -> None:
+    hook(on, "UserPromptSubmit", caps=None)
+    assign_new(on)
+    assert hook(on, "Stop")[0] == 200
+    hook(on, caps=None, **event)
+    at = datetime.now(UTC) + timedelta(days=1)
+    assert run_db(settings, lambda db: sweep_answered_stops(db, at, settings=settings)) == []
+    assert on.get("/api/sessions/session-1").json()["status"] == "working"
+
+
+def test_the_answered_stop_sweep_is_scheduled() -> None:
+    assert "answered_stop_sweep" in handlers
+    assert schedule["answered_stop_sweep"].every(Settings()) == 30
 
 
 def test_session_start_carries_a_brief_too(on: TestClient) -> None:
@@ -319,8 +383,8 @@ def test_the_vocabulary_has_no_command_kind(settings: Settings) -> None:
         await db.execute(
             text(
                 "INSERT INTO sessions (session_id, machine, tool, status, first_seen_at, "
-                "last_event_at, last_event_received_at) "
-                "VALUES ('s', 'm', 'claude-code', 'idle', now(), now(), now())"
+                "last_event_at, last_event_received_at, news_at) "
+                "VALUES ('s', 'm', 'claude-code', 'idle', now(), now(), now(), now())"
             )
         )
         await db.execute(

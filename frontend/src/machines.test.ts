@@ -241,7 +241,7 @@ describe("revokeFacts", () => {
     const m = machine({
       last_seen_at: reportedAt(19 * 3600),
       agent: { enabled: true, available: true, state: "offline", disconnected_at: reportedAt(19 * 3600) },
-      sessions: { by_status: { idle: 1, working: 0, waiting: 0, error: 0, done: 4 }, live: 1, stale: 1 },
+      sessions: { by_status: { idle: 1, working: 0, ready: 0, waiting: 0, error: 0, done: 4 }, live: 1, stale: 1 },
     });
     expect(revokeFacts(m, NOW)).toEqual({
       lastReport: "19 h ago",

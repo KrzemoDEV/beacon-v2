@@ -195,8 +195,8 @@ quiet session's task back by then). It stops sessions Beacon started; a session 
 never killed by the sweep (`kill=skipped`), only by a person's Archive. Each archive is in the
 audit log as `session.archive` by `system`, with what happened on the machine (`kill=sent`,
 `skipped`, `agent_offline`, `unsupported`, ...). An agent offline at that moment never hears of
-it: the session may still run there. A newer event from an archived session that is not its end
-unarchives it.
+it: the session may still run there. A newer event from an archived session unarchives it, unless
+it is its end or Claude Code's "waiting for your input" reminder.
 
 A session Beacon started that is still running on its machine after its archive (the agent was
 offline, say) keeps one of the machine's `max_concurrent` slots, and a new start there fails with

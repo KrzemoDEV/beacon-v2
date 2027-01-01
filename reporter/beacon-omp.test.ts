@@ -555,12 +555,16 @@ describe("stop", () => {
 		expect(out.payload).toMatchObject({ hook_event_name: "StopFailure", error_type: "authentication_failed" });
 	});
 
-	test("an aborted run (no session_stop) gets a Stop, once", () => {
+	test("an aborted run (no session_stop) gets a Stop that asks for no continuation, once", () => {
 		const t = inRun();
 		const [stop] = t.agentEnd(info(), {
 			messages: [assistant("", { stopReason: "aborted", errorMessage: "Interrupted by user" })],
 		});
-		expect(stop.payload).toMatchObject({ hook_event_name: "Stop", last_assistant_message: "Interrupted by user" });
+		expect(stop.payload).toMatchObject({
+			hook_event_name: "Stop",
+			last_assistant_message: "Interrupted by user",
+			stop_hook_active: true,
+		});
 		expect(t.agentEnd(info(), { messages: [] })).toEqual([]);
 	});
 

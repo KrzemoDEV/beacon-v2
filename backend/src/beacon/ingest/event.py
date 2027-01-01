@@ -171,6 +171,8 @@ class IngestEvent(BaseModel):
     # One line of what the tool returned, from machines that opted in
     # (BEACON_TOOL_RESULTS=1). Untrusted: see `redacted`.
     result: Result = None
+    # Why a SessionStart fired, as Claude Code says it (startup, resume, clear, compact).
+    session_source: Annotated[str | None, Field(max_length=64), Exact] = None
     # What the machine runs, sent with SessionStart; stored only for an
     # enrolled machine (see `machines.record_platform`).
     os: machines.OsText = None

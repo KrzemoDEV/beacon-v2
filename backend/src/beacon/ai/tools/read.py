@@ -25,6 +25,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import project_counts, projects
+from beacon.agents.linking import started_by_beacon
 from beacon.ai import fence
 from beacon.ai.client import AiClient
 from beacon.ai.fence import EventFact, SessionFacts, TranscriptFacts, TurnFact
@@ -198,9 +199,12 @@ def session_facts(
     ctx: ToolContext,
     stale_after: timedelta,
     events: tuple[EventFact, ...] = (),
+    *,
+    linked: set[str],
 ) -> SessionFacts:
     """Fill the whitelist type from a row: named fields, nothing else.
-    ``stale_after`` is the threshold of the session's project."""
+    ``stale_after`` is the threshold of the session's project; ``linked`` holds
+    the sessions Beacon started (``started_by_beacon``)."""
     return SessionFacts(
         session_id=row.session_id,
         machine=row.machine,
@@ -211,7 +215,12 @@ def session_facts(
         stale=is_stale(
             row.status, row.last_event_received_at, ctx.now, stale_after, row.tool_call_since
         ),
-        alerting=is_alerting(row.status, row.last_event_received_at, row.acked_at),
+        alerting=is_alerting(
+            row.status,
+            row.news_at,
+            row.acked_at,
+            started_by_beacon=row.session_id in linked,
+        ),
         last_message=fence.clip(row.last_message, fence.MAX_MESSAGE_CHARS),
         git_branch=row.git_branch,
         events=events,
@@ -245,7 +254,8 @@ class ListSessionsArgs(Args):
 @read_tool("list_sessions", ListSessionsArgs)
 async def list_sessions(ctx: ToolContext, args: ListSessionsArgs) -> ToolOutput:
     """The coding-agent sessions that belong to a project and are not archived, newest
-    activity first: id, machine, tool, project, status, how long since the last event,
+    activity first: id, machine, tool, project, status (`ready`: it finished its prompt and
+    waits for the operator's next one; `done`: it was closed), how long since the last event,
     whether it is stale or alerting, and its last message."""
     query = (
         select(AgentSession)
@@ -263,8 +273,10 @@ async def list_sessions(ctx: ToolContext, args: ListSessionsArgs) -> ToolOutput:
     thresholds = await project_counts.stale_thresholds(
         ctx.db, [row.project_id for row in rows], ctx.settings.stale_after
     )
+    linked = await started_by_beacon(ctx.db, [row.session_id for row in rows])
     items = [
-        session_facts(row, ctx, thresholds.for_project(row.project_id)).as_dict() for row in rows
+        session_facts(row, ctx, thresholds.for_project(row.project_id), linked=linked).as_dict()
+        for row in rows
     ]
     result = page(items, cursor_offset(args.cursor))
     return untrusted(result, f"{len(result['items'])} of {len(items)} sessions")
@@ -316,7 +328,8 @@ async def session_with_events(ctx: ToolContext, row: AgentSession) -> SessionFac
     stale_after = await project_counts.stale_after_for(
         ctx.db, row.project_id, ctx.settings.stale_after
     )
-    return session_facts(row, ctx, stale_after, facts)
+    linked = await started_by_beacon(ctx.db, [row.session_id])
+    return session_facts(row, ctx, stale_after, facts, linked=linked)
 
 
 class TranscriptArgs(Args):

@@ -3,6 +3,7 @@ import type { SessionSummary } from "../../api/client";
 import { useHealth, useMachines, useProjects } from "../../queries";
 import { useSessionStats } from "../../sessionQueries";
 import {
+  STATUS_LABEL,
   STATUS_ORDER,
   ago,
   needsYou,
@@ -18,7 +19,7 @@ import { useTaskCounts } from "../../tasks";
 import { useIsMobile } from "../../useIsMobile";
 import { BellIcon, BoardIcon, FolderIcon, MonitorIcon, PulseIcon } from "../icons";
 import { failureSentence } from "../shell";
-import { KpiTile, Legend, LegendRow, Skeleton, StackedBar, StatusPill, type StatusTone } from "../ui";
+import { KpiTile, Legend, LegendRow, Skeleton, StackedBar, StatusPill } from "../ui";
 import { TaskBars } from "./TaskBars";
 
 /** How many projects the "Projects" tile lists before it points at the Projects page. */
@@ -28,7 +29,7 @@ const PROJECTS_SHOWN = 3;
  * Five tiles: who needs you, the sessions by status, the tasks by status, the projects the
  * sessions work for, the machines that report. The sessions' numbers are the server's true counts
  * (`/api/sessions/stats`), not a count of the capped list; `sessions` only says which of the ones
- * that need you wait, failed or finished. On a phone the strip scrolls sideways and the Sessions
+ * that need you finished, wait or failed. On a phone the strip scrolls sideways and the Sessions
  * tile becomes "Working".
  */
 export function SummaryStrip({ sessions, now }: { sessions: SessionSummary[]; now: number }) {
@@ -65,7 +66,7 @@ function TilePlaceholder({
   );
 }
 
-const NEED_TONES: StatusTone[] = ["waiting", "error", "done"];
+const NEEDS = ["ready", "waiting", "error", "done"] as const;
 
 function NeedsYouTile({ sessions, mobile }: { sessions: SessionSummary[]; mobile: boolean }) {
   const stats = useSessionStats();
@@ -87,9 +88,18 @@ function NeedsYouTile({ sessions, mobile }: { sessions: SessionSummary[]; mobile
         ) : (
           <>
             <div className="sess-kpi-pills">
-              {NEED_TONES.map((tone) => {
-                const count = waiting.filter((s) => s.status === tone).length;
-                return count > 0 && <StatusPill key={tone} tone={tone} label={`${count} ${tone}`} />;
+              {NEEDS.map((status) => {
+                const count = waiting.filter((s) => s.status === status).length;
+                return (
+                  count > 0 && (
+                    <StatusPill
+                      key={status}
+                      tone={status}
+                      label={`${count} ${STATUS_LABEL[status]}`}
+                      solid={status === "ready"}
+                    />
+                  )
+                );
               })}
             </div>
             {!mobile && stats.data.oldest_alert_at && (

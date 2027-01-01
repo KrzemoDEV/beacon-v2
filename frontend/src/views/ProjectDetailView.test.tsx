@@ -20,7 +20,7 @@ const rich = () =>
     repos: ["github.com/example/one", "github.com/example/two"],
     review_guidelines: "- Money is integer\n- Every migration needs a downgrade",
     session_count: 4,
-    sessions_by_status: { idle: 1, working: 1, waiting: 1, error: 1, done: 0 },
+    sessions_by_status: { idle: 1, working: 1, ready: 0, waiting: 1, error: 1, done: 0 },
     pending_proposals: 2,
     created_at: new Date(Date.now() - 41 * 86_400_000).toISOString(),
   });

@@ -273,7 +273,8 @@ test("a session waiting for permission says what it waits for and what to do", a
 test.each([
   [{ status: "error", alerting: true, last_message: "pytest: 3 failed, 212 passed" }, /Failed · 2 min/, "pytest: 3 failed, 212 passed"],
   [{ status: "idle", last_turn_kind: "finished", last_turn_message: "The tests pass." }, /Idle · 2 min/, "The tests pass."],
-  [{ status: "done", alerting: true, last_turn_kind: "finished", last_turn_message: "All fixed." }, /Finished · 2 min/, "All fixed."],
+  [{ status: "done", alerting: true, last_turn_kind: "finished", last_turn_message: "All fixed." }, /Ended · 2 min/, "All fixed."],
+  [{ status: "ready", alerting: true, last_turn_kind: "finished", last_turn_message: "Which one?" }, /Your turn · 2 min/, "Which one?"],
 ] as const)("the callout for %j has its own hue's words", async (overrides, title, body) => {
   routes({ "GET /api/sessions/s1": () => json(200, detail(overrides as Partial<SessionDetail>)) });
   renderWithProviders("/sessions/s1");
@@ -545,6 +546,22 @@ test("a newer event from the stream makes the page read the session and its acti
   );
 
   expect(await within(await activity()).findByRole("button", { name: /Turn 2/ }, { timeout: 3000 })).toBeInTheDocument();
+});
+
+test("a status that changes without a new event reaches the open page", async () => {
+  // Beacon saw that the session did not go on after its answered Stop: no event comes with that.
+  let current: Partial<SessionDetail> = { status: "working", alerting: false };
+  routes({ "GET /api/sessions/s1": () => json(200, detail(current)) });
+  renderWithProviders("/sessions/s1");
+  act(() => FakeEventSource.latest().emit("hello", {}));
+  await activity();
+  expect(screen.queryByText(/Your turn ·/)).not.toBeInTheDocument();
+
+  current = { status: "ready", alerting: true, last_turn_kind: "finished", last_turn_message: "Which one?" };
+  act(() => FakeEventSource.latest().emit("session", { type: "session", session: session(detail(current)) }));
+
+  expect(await screen.findByText(/Your turn ·/, {}, { timeout: 3000 })).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: /Ack/ }).length).toBeGreaterThan(0);
 });
 
 test("a newer event reads the newest events once, and not the older pages already loaded", async () => {

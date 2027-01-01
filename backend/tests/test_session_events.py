@@ -37,6 +37,7 @@ def seed_session(settings: Settings, session_id: str = "s1", *, tool: str = "cla
                 first_seen_at=at,
                 last_event_at=at,
                 last_event_received_at=at,
+                news_at=at,
             )
         )
 

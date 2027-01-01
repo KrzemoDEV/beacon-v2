@@ -35,7 +35,7 @@ const billing = project({
   open_tasks: 5,
   pending_proposals: 2,
   oldest_pending_at: minutesAgo(30 * 60),
-  sessions_by_status: { idle: 1, working: 1, waiting: 1, error: 1, done: 0 },
+  sessions_by_status: { idle: 1, working: 1, ready: 0, waiting: 1, error: 1, done: 0 },
   session_count: 4,
 });
 const docs = project({

@@ -70,7 +70,7 @@ describe("the list", () => {
             arch: "arm64",
             tools: ["claude-code", "omp"],
             agent: connected,
-            sessions: { by_status: { idle: 0, working: 1, waiting: 0, error: 0, done: 4 }, live: 1, stale: 1 },
+            sessions: { by_status: { idle: 0, working: 1, ready: 0, waiting: 0, error: 0, done: 4 }, live: 1, stale: 1 },
           }),
         ]),
     });
@@ -90,8 +90,8 @@ describe("the list", () => {
     routeFetch({
       "GET /api/machines": () =>
         json(200, [
-          reporting("studio", { sessions: { by_status: { working: 2, waiting: 0, error: 0, idle: 0, done: 0 }, live: 2, stale: 0 } }),
-          reporting("a&b=c", { sessions: { by_status: { working: 0, waiting: 0, error: 0, idle: 0, done: 0 }, live: 0, stale: 0 } }),
+          reporting("studio", { sessions: { by_status: { working: 2, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 }, live: 2, stale: 0 } }),
+          reporting("a&b=c", { sessions: { by_status: { working: 0, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 }, live: 0, stale: 0 } }),
         ]),
     });
     renderWithProviders("/machines");
@@ -106,8 +106,8 @@ describe("the list", () => {
     routeFetch({
       "GET /api/machines": () =>
         json(200, [
-          reporting("studio", { sessions: { by_status: { working: 2, waiting: 0, error: 0, idle: 0, done: 0 }, live: 2, stale: 0 } }),
-          reporting("quiet", { sessions: { by_status: { working: 0, waiting: 0, error: 0, idle: 0, done: 0 }, live: 0, stale: 0 } }),
+          reporting("studio", { sessions: { by_status: { working: 2, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 }, live: 2, stale: 0 } }),
+          reporting("quiet", { sessions: { by_status: { working: 0, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 }, live: 0, stale: 0 } }),
         ]),
     });
     renderWithProviders("/machines");

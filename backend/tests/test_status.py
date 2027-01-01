@@ -26,7 +26,7 @@ FIFTEEN_MINUTES = timedelta(minutes=15)
         ("PostToolUseFailure", SessionStatus.ERROR),
         ("Notification", SessionStatus.WAITING),
         ("PermissionRequest", SessionStatus.WAITING),
-        ("Stop", SessionStatus.IDLE),
+        ("Stop", SessionStatus.READY),
         ("SessionEnd", SessionStatus.DONE),
     ],
 )
@@ -64,25 +64,31 @@ def test_stale_after_the_threshold_but_not_before() -> None:
     assert is_stale(SessionStatus.WORKING, old, NOW, FIFTEEN_MINUTES)
 
 
-def test_a_finished_session_is_never_stale() -> None:
+@pytest.mark.parametrize("status", [SessionStatus.IDLE, SessionStatus.READY, SessionStatus.DONE])
+def test_a_session_with_nothing_to_report_is_never_stale(status: SessionStatus) -> None:
     long_ago = NOW - timedelta(days=3)
-    assert not is_stale(SessionStatus.DONE, long_ago, NOW, FIFTEEN_MINUTES)
+    assert not is_stale(status, long_ago, NOW, FIFTEEN_MINUTES)
 
 
-def test_only_alert_statuses_alert() -> None:
-    assert not is_alerting(SessionStatus.WORKING, NOW, None)
-    assert not is_alerting(SessionStatus.IDLE, NOW, None)
-    assert is_alerting(SessionStatus.WAITING, NOW, None)
-    assert is_alerting(SessionStatus.ERROR, NOW, None)
-    assert is_alerting(SessionStatus.DONE, NOW, None)
+@pytest.mark.parametrize("started", [True, False])
+def test_only_alert_statuses_alert(started: bool) -> None:
+    alerting = {
+        status
+        for status in SessionStatus
+        if is_alerting(status, NOW, None, started_by_beacon=started)
+    }
+    always = {SessionStatus.READY, SessionStatus.WAITING, SessionStatus.ERROR}
+    # Nobody sat at the terminal of a session Beacon started: its end is news.
+    assert alerting == (always | {SessionStatus.DONE} if started else always)
 
 
 def test_ack_silences_until_the_next_event() -> None:
     event_at = NOW
-    assert not is_alerting(SessionStatus.WAITING, event_at, acked_at=NOW + timedelta(seconds=1))
+    acked_at = NOW + timedelta(seconds=1)
+    assert not is_alerting(SessionStatus.WAITING, event_at, acked_at, started_by_beacon=False)
     # A newer event than the ack brings the alert back.
     assert is_alerting(
-        SessionStatus.WAITING, event_at + timedelta(seconds=2), acked_at=NOW + timedelta(seconds=1)
+        SessionStatus.WAITING, event_at + timedelta(seconds=2), acked_at, started_by_beacon=False
     )
 
 
@@ -148,7 +154,7 @@ def test_thresholds_per_project_fall_back_to_the_default() -> None:
         ),
         # Only a waiting session waits for anything.
         pytest.param(SessionStatus.WORKING, ["PermissionRequest"], None, id="working"),
-        pytest.param(SessionStatus.IDLE, ["Stop"], None, id="stopped"),
+        pytest.param(SessionStatus.READY, ["Stop"], None, id="stopped"),
         pytest.param(SessionStatus.ERROR, ["Notification"], None, id="failed"),
         pytest.param(SessionStatus.DONE, ["SessionEnd", "PermissionRequest"], None, id="done"),
     ],

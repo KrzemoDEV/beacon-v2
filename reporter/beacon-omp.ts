@@ -873,7 +873,9 @@ export class Tracker {
 		}
 		// An aborted message often has no text yet; omp's reason ("Interrupted by user") says more.
 		const text = contentText(message.content) || str(message.errorMessage) || "";
-		return [this.emit("Stop", info, { last_assistant_message: clip(text, STOP_LIMIT), stop_hook_active: false })];
+		// Active: omp does not go on after an abort, so Beacon must not answer this Stop (a brief
+		// waits for the next prompt) nor take the session for one that works on.
+		return [this.emit("Stop", info, { last_assistant_message: clip(text, STOP_LIMIT), stop_hook_active: true })];
 	}
 
 	private remember(state: SessionState, id: string, call: ToolCall): void {

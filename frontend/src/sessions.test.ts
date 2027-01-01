@@ -124,23 +124,24 @@ test("the task bars merge assigned and in progress into Active, in the tile's or
 });
 
 test("session counts become the segments of a bar, one per status", () => {
-  const segments = statusSegments({ working: 3, waiting: 2, error: 1, idle: 0, done: 4 });
+  const segments = statusSegments({ working: 3, ready: 5, waiting: 2, error: 1, idle: 0, done: 4 });
   expect(segments.map((segment) => [segment.label, segment.count])).toEqual([
     ["working", 3],
+    ["your turn", 5],
     ["waiting", 2],
     ["error", 1],
     ["idle", 0],
-    ["done", 4],
+    ["ended", 4],
   ]);
 });
 
 test("counts for a machine filter are that machine's share, zero for a machine with no linked session", () => {
-  const zero = { working: 0, waiting: 0, error: 0, idle: 0, done: 0 };
+  const zero = { working: 0, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 };
   const stats = {
     alerting: 3,
     oldest_alert_at: null,
     stale: 1,
-    by_status: { ...zero, working: 2, waiting: 3 },
+    by_status: { ...zero, working: 2, ready: 0, waiting: 3 },
     by_project: [],
     by_machine: [
       { machine: "alpha", stale: 0, alerting: 0, oldest_alert_at: null, by_status: { ...zero, working: 2 } },
@@ -160,7 +161,7 @@ test("the board's address for a machine encodes its name", () => {
 });
 
 test("the projects tile lists projects with sessions, the busiest first, named when they are known", () => {
-  const zero = { working: 0, waiting: 0, error: 0, idle: 0, done: 0 };
+  const zero = { working: 0, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 };
   const stats = {
     alerting: 0,
     oldest_alert_at: null,
@@ -230,6 +231,7 @@ const CURRENT = { source: "current", message: "Bash: rm -rf x" };
 
 test.each([
   ["working", "prompt", "Fix it", { source: "turn", turn: "prompt", message: "Fix it" }],
+  ["ready", "finished", "Done.", { source: "turn", turn: "finished", message: "Done." }],
   ["idle", "finished", "Done.", { source: "turn", turn: "finished", message: "Done." }],
   ["done", "finished", "Done.", { source: "turn", turn: "finished", message: "Done." }],
   // A session that needs the human shows why, not an old turn.

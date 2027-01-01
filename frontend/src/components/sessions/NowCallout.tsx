@@ -11,7 +11,7 @@ import { AckButton } from "./SessionBits";
 
 /** How the callout reads for a status: its hue, icon, title, the body and what to do. */
 type Words = {
-  tone: "waiting" | "error" | "done" | "idle";
+  tone: "ready" | "waiting" | "error" | "done" | "idle";
   icon: ReactNode;
   title: string;
   body: ReactNode;
@@ -101,11 +101,21 @@ function wordsFor(s: SessionDetail, age: string, mobile: boolean): Words | null 
         body: text,
         extra: "Look at it in the session's terminal. A reply reaches the session with its next turn.",
       };
+    case "ready":
+      return {
+        tone: "ready",
+        icon: <ReplyIcon />,
+        title: `Your turn · ${age}`,
+        body: text,
+        extra: s.alerting
+          ? "It finished your prompt and waits for the next one. The session is still open: reply, or Ack to mark the answer as seen."
+          : "You have seen this answer. The session is still open and waits for your next prompt.",
+      };
     case "done":
       return {
         tone: "done",
         icon: <CheckIcon />,
-        title: `Finished · ${age}`,
+        title: `Ended · ${age}`,
         body: text,
         extra: "The session has ended. A reply waits until it is resumed.",
       };
@@ -115,7 +125,7 @@ function wordsFor(s: SessionDetail, age: string, mobile: boolean): Words | null 
         icon: <PauseIcon />,
         title: `Idle · ${age}`,
         body: text,
-        extra: "It is waiting for the next prompt. A reply arrives with it.",
+        extra: "It has just started and waits for a prompt. A reply arrives with it.",
       };
     case "working":
       return null;
@@ -123,8 +133,8 @@ function wordsFor(s: SessionDetail, age: string, mobile: boolean): Words | null 
 }
 
 /**
- * "Now": what the session needs from you, in the hue of its state: a permission prompt (amber), a
- * failure (red), an answer to read (green), idle or not reporting (grey). A working session has
+ * "Now": what the session needs from you, in the hue of its state: an answer to read, your turn
+ * (lime), a permission prompt (amber), a failure (red), ended (green), idle or not reporting (grey). A working session has
  * none. On a phone it carries the Reply and Ack buttons (44 px high), because the page opens on it;
  * on a desktop the head has Ack and the Reply card is beside it.
  *

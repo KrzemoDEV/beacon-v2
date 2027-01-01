@@ -1,5 +1,6 @@
 import type { Project } from "./api/client";
 import type { BarSegment } from "./components/ui";
+import { STATUS_LABEL, STATUS_ORDER } from "./sessions";
 
 /** The Projects page's filter tabs, kept in the address as `?show=`. */
 export const PROJECT_FILTERS = ["all", "waiting", "nokb"] as const;
@@ -22,12 +23,10 @@ export function repoLine(project: Pick<Project, "repos" | "slug">): string | nul
   return `${names.length} ${names.length === 1 ? "repo" : "repos"}: ${names.join(", ")}`;
 }
 
-const SESSION_STATUSES = ["working", "waiting", "error", "idle", "done"] as const;
-
 /** The sessions of one project as the segments of a stacked bar, in the order of the board's. */
 export function projectSegments(project: Pick<Project, "sessions_by_status">): BarSegment[] {
-  return SESSION_STATUSES.map((status) => ({
-    label: status,
+  return STATUS_ORDER.map((status) => ({
+    label: STATUS_LABEL[status],
     count: project.sessions_by_status[status],
     tone: status,
   }));
@@ -35,7 +34,7 @@ export function projectSegments(project: Pick<Project, "sessions_by_status">): B
 
 /** Every session the project has, whatever its status. */
 export function sessionTotal(project: Pick<Project, "sessions_by_status">): number {
-  return SESSION_STATUSES.reduce((sum, status) => sum + project.sessions_by_status[status], 0);
+  return STATUS_ORDER.reduce((sum, status) => sum + project.sessions_by_status[status], 0);
 }
 
 /** What needs you first (proposals waiting, most first), then the name. */
@@ -67,6 +66,7 @@ export type ProjectsSummary = {
   archived: number;
   sessions: number;
   working: number;
+  ready: number;
   waiting: number;
   error: number;
   proposals: number;
@@ -89,6 +89,7 @@ export function summarize(projects: readonly Project[]): ProjectsSummary {
     archived: projects.length - live.length,
     sessions: live.reduce((sum, p) => sum + sessionTotal(p), 0),
     working: live.reduce((sum, p) => sum + p.sessions_by_status.working, 0),
+    ready: live.reduce((sum, p) => sum + p.sessions_by_status.ready, 0),
     waiting: live.reduce((sum, p) => sum + p.sessions_by_status.waiting, 0),
     error: live.reduce((sum, p) => sum + p.sessions_by_status.error, 0),
     proposals: waiting.reduce((sum, p) => sum + p.pending_proposals, 0),

@@ -1,4 +1,5 @@
 import { waitLabel, type ProjectsSummary } from "../../projects";
+import { STATUS_LABEL } from "../../sessions";
 import { CheckSquareIcon, FolderIcon, PulseIcon } from "../icons";
 import { KpiTile, Lamp } from "../ui";
 import { BranchIcon } from "./icons";
@@ -14,7 +15,7 @@ export function ProjectKpis({
   unassigned: number | null;
   now: number;
 }) {
-  const counts = (["working", "waiting", "error"] as const).filter((status) => summary[status] > 0);
+  const counts = (["working", "ready", "waiting", "error"] as const).filter((status) => summary[status] > 0);
   const names = summary.withProposals.slice(0, 3).join(", ");
   const more = summary.withProposals.length - 3;
   return (
@@ -38,14 +39,14 @@ export function ProjectKpis({
               {counts.map((status) => (
                 <li key={status}>
                   <Lamp tone={status} />
-                  {status} <b>{summary[status]}</b>
+                  {STATUS_LABEL[status]} <b>{summary[status]}</b>
                 </li>
               ))}
             </ul>
           ) : summary.sessions === 0 ? (
             "no sessions yet"
           ) : (
-            "none working, waiting or in error"
+            "none working, waiting for you or in error"
           )
         }
       />

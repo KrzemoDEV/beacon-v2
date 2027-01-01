@@ -80,7 +80,7 @@ export function MobileSessions({
         <>
           <Section title="Needs you" icon={<BellIcon />} tone="accent" note="longest wait first" sessions={needs} tasks={tasks} now={now}>
             <EmptyState size="sm" tone="done" title="Nothing needs you">
-              A session that waits, fails or finishes shows up here until you Ack it.
+              A session that finishes its prompt, waits or fails shows up here until you Ack it.
             </EmptyState>
           </Section>
           <ReviewBand short />

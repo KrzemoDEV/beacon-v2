@@ -27,7 +27,7 @@ export function ReviewBand({ short = false }: { short?: boolean }) {
 }
 
 /**
- * Sessions that wait, fail or finish and have not been acknowledged, the longest wait first, so
+ * Sessions that finish a prompt, wait or fail and have not been acknowledged, the longest wait first, so
  * the one you have kept waiting longest is on top. The cards sit on the card's own tone.
  */
 export function NeedsYouCard({
@@ -51,7 +51,7 @@ export function NeedsYouCard({
           tone="accent"
           icon={<BellIcon />}
           title="Needs you"
-          caption="Waiting, error or done and not acknowledged · longest wait first"
+          caption="Your turn, waiting or error and not acknowledged · longest wait first"
           end={<SectionCount>{waiting.length}</SectionCount>}
         />
       }
@@ -59,7 +59,7 @@ export function NeedsYouCard({
     >
       {waiting.length === 0 ? (
         <EmptyState size="sm" tone="done" title="Nothing needs you">
-          A session that waits, fails or finishes shows up here until you Ack it.
+          A session that finishes its prompt, waits or fails shows up here until you Ack it.
         </EmptyState>
       ) : (
         <ul className="sess-needs-list">

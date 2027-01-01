@@ -5,6 +5,7 @@ import { DetailHeader, MetaItem, StatusPill } from "../ui";
 import { SafeCopyButton, readable } from "../SafeCopy";
 import { BranchIcon, HashIcon, PlayIcon } from "./icons";
 import { AckButton, QuarantinedTag, SessionMenu, whereLabel } from "./SessionBits";
+import { SessionStatusPill } from "./SessionCard";
 
 /**
  * The session's head card, and the page's `h1`: its status (and "needs you"), `machine / project`,
@@ -27,7 +28,7 @@ export function SessionHeader({
       tone={s.stale ? "idle" : s.status}
       title={s.machine}
       subtitle={s.project ?? undefined}
-      status={s.stale ? <StatusPill tone="stale" label="stale" /> : <StatusPill tone={s.status} />}
+      status={<SessionStatusPill session={s} />}
       flags={
         <>
           {s.archived_at !== null && <StatusPill tone="idle" label="archived" />}

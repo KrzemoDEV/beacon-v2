@@ -10,7 +10,7 @@ linked.
 
 import re
 
-from sqlalchemy import and_, select
+from sqlalchemy import ColumnElement, and_, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.domain.agents import AgentActionKind, AgentActionState
@@ -45,6 +45,20 @@ async def tmux_session(db: AsyncSession, session_id: str) -> str | None:
         .limit(1)
     )
     return name if name is not None and TMUX_SESSION.fullmatch(name) else None
+
+
+def started_by_beacon_clause() -> ColumnElement[bool]:
+    """``started_by_beacon`` as SQL, for the ``sessions`` row of the query around it."""
+    return (
+        exists()
+        .where(
+            AgentAction.session_id == AgentSession.session_id,
+            AgentAction.kind == AgentActionKind.START_SESSION.value,
+            Machine.machine_id == AgentAction.machine_id,
+            Machine.name == AgentSession.machine,
+        )
+        .correlate(AgentSession)
+    )
 
 
 async def started_by_beacon(db: AsyncSession, session_ids: list[str]) -> set[str]:

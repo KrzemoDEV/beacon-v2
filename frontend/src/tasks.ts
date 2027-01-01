@@ -464,8 +464,8 @@ export function assignableSessions(
 /** When a brief gets to its session, after "it reaches the session ...". */
 export function briefArrives(session: Pick<SessionSummary, "status" | "stale"> | undefined): string {
   if (session?.stale) return "when it next reports";
-  // An idle session has no turn to end: only its next prompt can carry the brief.
-  return session?.status === "idle" ? "with its next prompt" : "when its current turn ends";
+  // A session between turns has none to end: only its next prompt can carry the brief.
+  return session?.status === "idle" || session?.status === "ready" ? "with its next prompt" : "when its current turn ends";
 }
 
 /** session_id -> the task it holds, from the board's live leases. */

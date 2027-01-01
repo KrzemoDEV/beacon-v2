@@ -511,6 +511,7 @@ describe("the session that holds the task", () => {
   test.each([
     ["working", false, "when its current turn ends"],
     ["idle", false, "with its next prompt"],
+    ["ready", false, "with its next prompt"],
     ["idle", true, "when it next reports"],
   ] as const)("a brief that has not arrived says when it will (%s, quiet: %s)", async (status, stale, when) => {
     serve(
