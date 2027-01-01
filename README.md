@@ -400,8 +400,8 @@ Machines are added and listed on the **Machines** page.
   (the tools its sessions reported) and its `sessions` (counts by status, how many are live, i.e.
   not done, and how many of those are stale). Sessions belong to a machine by name.
 - **A card** shows the state and the last report, the host and its OS, the agent (connected,
-  offline or not installed) with the switch **Beacon may start sessions**, and the tools its
-  sessions reported. Machines that report come first, three at a time (arrows and scrolling show
+  offline or not installed) with the switch **Beacon may start sessions**, the agent's recent
+  actions with their outcome (**Recent agent actions**), and the tools its sessions reported. Machines that report come first, three at a time (arrows and scrolling show
   the rest); a revoked machine is listed greyed under *Revoked*.
 - **The reporter** ([`reporter/`](reporter/README.md)) is one standard-library Python script
   (3.9+). It never breaks the session it reports on: errors are swallowed, the exit code is 0 and
@@ -841,7 +841,7 @@ released or deployed.
 | Machine agent: gateway, dispatch, `beacon-agent` | ✅ Merged, off by default | Actions can be sent only with `beacon-agent-dispatch` in the container. No installer. |
 | Chat actions `start_session`, `send_to_session`, `stop_session` reaching a machine | ✅ Merged, off by default | After Approve they go through the machine's agent; with none connected they end `failed`. |
 | Code reviews by OMP on a machine, over a snapshot of the pull request | 🔜 In review, off by default | Started from a pull request's page, one reviewer or three; an open high finding holds the approval back. [`docs/github.md`](docs/github.md#reviews-by-an-agent) |
-| Panel controls for the machine agent | 🟡 Partly merged | The per-machine switch is on the machine's card; there is no action list or installer yet. |
+| Panel controls for the machine agent | 🟡 Partly merged | The per-machine switch and the list of recent agent actions are on the machine's card; there is no installer yet. |
 | Notifications (Web Push, Telegram, webhook) | 🔜 Planned | No code yet. Today Beacon reaches you only through an open panel. |
 | omp (oh-my-pi) sessions | ✅ Merged, opt-in | `install --omp` sets up an extension that reports through the same reporter, and Beacon's MCP server. Notes, digests, (opt-in) task briefs and replies reach omp sessions; no permission grants or answers to omp's approval prompts. [`docs/omp.md`](docs/omp.md) |
 | Replies to a session from the panel | ✅ Merged, opt-in | A reply is delivered on the session's next hook. An idle omp or Claude Code session is woken with one constant message, so the reply arrives within seconds; it needs `BEACON_DIRECTIVES=1` or `BEACON_OMP_DIRECTIVES=1` on the machine. [`docs/board.md`](docs/board.md#replying-to-a-session) |
@@ -1261,7 +1261,7 @@ checks every action again on the machine (allowed directories, the tool rules it
 never typing into an open Claude Code dialog) and runs nothing through a shell. In this release
 actions are sent by the operator with
 `docker compose exec app beacon-agent-dispatch <machine> <kind> '<json>'`, and by the chat's
-approved `start_session`, `send_to_session` and `stop_session`; the panel has no action list yet.
+approved `start_session`, `send_to_session` and `stop_session`; the machine's card in the panel lists the recent ones.
 Design, protocol and safety notes: [`docs/agent.md`](docs/agent.md).
 
 | Setting (`.env`) | Default | What it does |

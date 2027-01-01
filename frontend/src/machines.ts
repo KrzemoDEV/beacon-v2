@@ -1,6 +1,6 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { api, type EnrollmentStatus, type MachineSummary } from "./api/client";
-import type { PillTone } from "./components/ui";
+import { api, type AgentAction, type EnrollmentStatus, type MachineSummary } from "./api/client";
+import type { PillTone, StatusTone } from "./components/ui";
 import { span } from "./sessions";
 
 type AgentStatus = MachineSummary["agent"];
@@ -165,6 +165,61 @@ export function agentLine(agent: AgentStatus, now: number): AgentLine {
       : "Beacon starts no sessions here",
   ];
   return { tone: "done", label: "Agent connected", detail: parts.filter(Boolean).join(" · "), switchable: true };
+}
+
+// --- the agent's actions ------------------------------------------------------------------
+
+// A `Map`, not an object: a kind or state is the server's word, and "constructor" is not in a Map.
+const ACTION_LABELS = new Map([
+  ["list_sessions", "List sessions"],
+  ["start_session", "Start session"],
+  ["send_input", "Send input"],
+  ["stop_session", "Stop session"],
+  ["kill_session", "End session"],
+  ["review_pull", "Review pull request"],
+]);
+
+/** What an action does, in words; a kind this panel does not know reads under its own word. */
+export function actionLabel(kind: string): string {
+  return ACTION_LABELS.get(kind) ?? kind;
+}
+
+const ACTION_STATES = new Map<string, { tone: StatusTone; label: string }>([
+  ["queued", { tone: "idle", label: "queued" }],
+  ["sent", { tone: "working", label: "sent" }],
+  ["accepted", { tone: "working", label: "running" }],
+  ["succeeded", { tone: "done", label: "succeeded" }],
+  ["failed", { tone: "error", label: "failed" }],
+  ["rejected", { tone: "error", label: "rejected" }],
+  ["expired", { tone: "error", label: "expired" }],
+]);
+
+export type ActionOutcome = {
+  tone: StatusTone;
+  label: string;
+  /** Why it did not work: the message and the code, or whichever there is. */
+  error: string | null;
+  /** How the session of an action that worked ended, when it ended badly. */
+  note: string | null;
+};
+
+/** How an agent action stands: the pill, the error, and what became of the session it started. */
+export function actionOutcome(action: AgentAction): ActionOutcome {
+  const { error_message: message, error_code: code } = action;
+  return {
+    ...(ACTION_STATES.get(action.state) ?? { tone: "idle", label: action.state }),
+    error: message && code ? `${message} (${code})` : (message ?? code),
+    note: exitNote(action.result?.exit),
+  };
+}
+
+/** `result.exit` is the agent's report and untyped in the API, so each field is checked. */
+function exitNote(exit: unknown): string | null {
+  if (typeof exit !== "object" || exit === null) return null;
+  if ("exit_code" in exit && typeof exit.exit_code === "number" && exit.exit_code !== 0) {
+    return `The session then ended with exit code ${exit.exit_code}`;
+  }
+  return "is_error" in exit && exit.is_error === true ? "The session then ended with an error" : null;
 }
 
 // --- the revoke confirmation ----------------------------------------------------------

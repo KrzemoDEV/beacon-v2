@@ -5,6 +5,7 @@ import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { vi } from "vitest";
 import type {
+  AgentAction,
   Assignment,
   Health,
   MachineSummary,
@@ -256,6 +257,28 @@ export function machine(overrides: Partial<MachineSummary> = {}): MachineSummary
     agent: { enabled: false, available: true, state: "not_installed" },
     sessions: { by_status: { idle: 0, working: 0, waiting: 0, error: 0, done: 0 }, live: 0, stale: 0 },
     tools: [],
+    ...overrides,
+  };
+}
+
+/** A row of GET /api/machines/{id}/agent/actions: a start that worked. */
+export function agentAction(overrides: Partial<AgentAction> = {}): AgentAction {
+  return {
+    action_id: "a1",
+    kind: "start_session",
+    state: "succeeded",
+    actor_kind: "human",
+    actor_id: "panel",
+    session_id: null,
+    proposal_id: null,
+    params: {},
+    created_at: "2026-11-21T12:00:00Z",
+    sent_at: "2026-11-21T12:00:01Z",
+    finished_at: "2026-11-21T12:00:02Z",
+    expires_at: "2026-11-21T12:01:00Z",
+    result: null,
+    error_code: null,
+    error_message: null,
     ...overrides,
   };
 }

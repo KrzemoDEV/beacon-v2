@@ -51,7 +51,7 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 | **Agent ledger** | A per-project, append-only record of what agents found and decided, for agents of any vendor: REST, `beacon-log` CLI and MCP tools, budgeted digests at session start, human review of proposals ([`docs/ledger.md`](docs/ledger.md)) | ✅ Merged | #14 |
 | **KB link** | Connect a project to a knowledge base: read its ADRs and canonical pages, write a digest and daily logs, create an ADR page for an accepted decision ([`docs/kb.md`](docs/kb.md)) | ✅ Merged | #15 |
 | **AI chat, actions and retrieval** | Chat with streaming answers; the AI reads sessions, transcripts and tasks through typed tools; proposals with per-action policy (`auto` / `confirm` / `deny`) and confirmation cards; embeddings of history in pgvector ([`docs/ai.md`](docs/ai.md)) | ✅ Merged | #16 |
-| **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions, from the operator's command or the chat's approved actions ([`docs/agent.md`](docs/agent.md)) | ✅ Merged, off by default; the per-machine switch is on the machine's card in the panel; 🔜 no action list or installer yet | #17 |
+| **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions, from the operator's command or the chat's approved actions ([`docs/agent.md`](docs/agent.md)) | ✅ Merged, off by default; the per-machine switch is on the machine's card in the panel; its recent actions are listed there too; 🔜 no installer yet | #17 |
 | **Notifications and adapters** | Web Push, Telegram, webhook; adapters for further agent CLIs (omp is done, see below) | 📋 Planned | |
 | **Deployment** | Packaging, upgrade path and operator documentation for the release | 📋 Planned (some groundwork merged: worker service, health, smoke test, published image) | #5, #8, #48 |
 | **Panel redesign** | The "dark signal" panel on every page, on a phone too: Sessions with summary tiles and a Needs you list, session detail, Tasks with leases and a full-screen New task editor, Code review, Chat, Review queue, Projects with seven tabs, Machines with the agent switch, Audit with LLM calls, Settings (Integrations, Actions) | ✅ Merged | `364c764`, `d72dca5` |
@@ -181,7 +181,6 @@ These are the gaps between what exists on `main` and what the panel can do with 
 
 | Gap | Today | To do |
 |---|---|---|
-| **Action list for the agent** | The per-machine agent switch is on the machine's card (`PATCH /api/machines/{id}/agent`); actions come from the chat's approved actions or `beacon-agent-dispatch` in the container. | An action list in the Machines page. |
 | **Agent installer** | The agent is installed and run as a service by hand ([`agent/README.md`](agent/README.md)). | An installer and service files. |
 | **Agent credential in the panel** | The agent has a credential of its own, issued and revoked with `beacon-agent-credential` in the container or the API. | Issue, replace and revoke on the machine's card. |
 | **Agent housekeeping** | `agent_actions` rows are kept forever. | A retention job. |

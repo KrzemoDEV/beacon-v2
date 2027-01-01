@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi, type Mock } from "vitest";
 import type { MachineSummary } from "../api/client";
 import { stubViewport } from "../test/viewport";
-import { FakeEventSource, json, machine, renderWithProviders, routeFetch } from "../test/fakes";
+import { agentAction, FakeEventSource, json, machine, renderWithProviders, routeFetch } from "../test/fakes";
 
 beforeEach(() => {
   FakeEventSource.instances = [];
@@ -273,6 +273,137 @@ describe("the agent switch", () => {
     renderWithProviders("/machines");
     await screen.findByRole("region", { name: /Revoked/ });
     expect(screen.queryByRole("switch")).toBeNull();
+  });
+});
+
+describe("the agent's actions", () => {
+  const ACTIONS = "/api/machines/studio/agent/actions";
+  const openList = async () => {
+    await userEvent.click(await screen.findByRole("button", { name: "Recent agent actions on studio" }));
+    return within(screen.getByRole("dialog", { name: "Agent actions on studio" }));
+  };
+  const machines = () => json(200, [reporting("studio", { agent: connected })]);
+
+  test("are asked for only when the list is opened, and each says what, where, who, how it ended and when", async () => {
+    const fetchMock = routeFetch({
+      "GET /api/machines": machines,
+      [`GET ${ACTIONS}`]: () =>
+        json(200, [
+          agentAction({
+            kind: "send_input",
+            session_id: "5e55-1",
+            actor_kind: "orchestrator",
+            actor_id: "chat-7",
+            created_at: minutesAgo(3),
+          }),
+        ]),
+    });
+    renderWithProviders("/machines");
+    await screen.findByRole("article", { name: "studio" });
+    const asked = () => fetchMock.mock.calls.filter(([url]) => url === ACTIONS);
+    expect(asked()).toHaveLength(0);
+
+    const list = await openList();
+    const row = within(await list.findByRole("listitem"));
+    expect(asked()).toHaveLength(1);
+    expect(row.getByText("Send input")).toBeInTheDocument();
+    expect(row.getByRole("link", { name: "5e55-1" })).toHaveAttribute("href", "/sessions/5e55-1");
+    expect(row.getByText("ai")).toBeInTheDocument();
+    expect(row.getByText("chat-7")).toBeInTheDocument();
+    expect(row.getByText("succeeded")).toBeInTheDocument();
+    expect(row.getByText("3 min ago").tagName).toBe("TIME");
+    // It only shows: nothing in the list sends, repeats or stops an action.
+    expect(list.queryByRole("button")).toBeNull();
+  });
+
+  test("an empty list says so", async () => {
+    routeFetch({ "GET /api/machines": machines, [`GET ${ACTIONS}`]: () => json(200, []) });
+    renderWithProviders("/machines");
+    const list = await openList();
+    expect(await list.findByText("No agent actions yet")).toBeInTheDocument();
+    expect(list.queryByRole("list")).toBeNull();
+  });
+
+  test("a failed action shows its status and why, and does not link a session that never started", async () => {
+    routeFetch({
+      "GET /api/machines": machines,
+      [`GET ${ACTIONS}`]: () =>
+        json(200, [
+          agentAction({
+            state: "failed",
+            session_id: "never-ran",
+            error_code: "cwd_not_allowed",
+            error_message: "<b>/srv</b> is outside allowed_roots",
+          }),
+        ]),
+    });
+    renderWithProviders("/machines");
+    const list = await openList();
+    const row = within(await list.findByRole("listitem"));
+    expect(row.getByText("failed")).toBeInTheDocument();
+    expect(row.getByText("<b>/srv</b> is outside allowed_roots (cwd_not_allowed)")).toBeInTheDocument();
+    expect(row.queryByText("succeeded")).toBeNull();
+    expect(row.getByText("never-ran")).toBeInTheDocument();
+    expect(row.queryByRole("link")).toBeNull();
+  });
+
+  test("a new action on the stream shows up in the open list", async () => {
+    let actions = [agentAction({ action_id: "a1", kind: "start_session" })];
+    routeFetch({ "GET /api/machines": machines, [`GET ${ACTIONS}`]: () => json(200, actions) });
+    renderWithProviders("/machines");
+    const list = await openList();
+    expect(await list.findAllByRole("listitem")).toHaveLength(1);
+
+    actions = [agentAction({ action_id: "a2", kind: "stop_session", state: "queued" }), ...actions];
+    // The frame as dispatch.py's `_announce` sends it.
+    act(() =>
+      FakeEventSource.latest().emit("agent", {
+        type: "agent",
+        machine_id: "studio",
+        change: "action",
+        action_id: "a2",
+        kind: "stop_session",
+        state: "queued",
+      }),
+    );
+    expect(await list.findByText("Stop session")).toBeInTheDocument();
+    const rows = list.getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("queued");
+  });
+
+  test("while they load it says so, and a failed load can be retried with the card still there", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    let first = true;
+    routeFetch({
+      "GET /api/machines": machines,
+      [`GET ${ACTIONS}`]: () => {
+        if (!first) return json(200, [agentAction()]);
+        first = false;
+        return new Promise<Response>((resolve) => (answer = resolve));
+      },
+    });
+    renderWithProviders("/machines");
+    const list = await openList();
+    expect(list.getByText("Loading agent actions").closest("[aria-busy]")).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => answer(json(500, { detail: "database is down" })));
+    expect(await list.findByRole("alert")).toHaveTextContent("Could not load agent actions");
+    expect(list.queryByText("No agent actions yet")).toBeNull();
+    expect(screen.getByRole("switch", { name: "Beacon may start sessions on studio" })).toBeInTheDocument();
+
+    await userEvent.click(list.getByRole("button", { name: "Retry" }));
+    expect(await list.findByText("Start session")).toBeInTheDocument();
+    expect(list.queryByRole("alert")).toBeNull();
+  });
+
+  test("on a phone the list is a sheet", async () => {
+    stubViewport(true);
+    routeFetch({ "GET /api/machines": machines, [`GET ${ACTIONS}`]: () => json(200, [agentAction()]) });
+    renderWithProviders("/machines");
+    const list = await openList();
+    expect(await list.findByText("Start session")).toBeInTheDocument();
+    expect(list.getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 });
 

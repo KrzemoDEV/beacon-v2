@@ -6,6 +6,8 @@ import { api } from "./api/client";
 // `setQueryData(["sessions"], ...)` or `invalidateQueries(...)` reach all of them.
 export const sessionsKey = ["sessions"] as const;
 export const machinesKey = ["machines"] as const;
+// Under `machinesKey`, so the stream's `agent` frame (sent for every step of an action) re-reads it too.
+export const agentActionsKey = (machineId: string) => [...machinesKey, machineId, "actions"] as const;
 export const healthKey = ["health"] as const;
 
 // The stream only reports changes. Staleness changes with nothing happening
@@ -24,6 +26,11 @@ export function useMachines() {
   // A machine's last_seen_at moves with no frame on the stream, so the
   // sidebar's "machines reporting" count is kept current by polling too.
   return useQuery({ queryKey: machinesKey, queryFn: api.machines, refetchInterval: REFRESH_MS });
+}
+
+/** A machine's recent agent actions, newest first. */
+export function useAgentActions(machineId: string) {
+  return useQuery({ queryKey: agentActionsKey(machineId), queryFn: () => api.agentActions(machineId) });
 }
 
 /** Database, worker heartbeat and version: the sidebar's system status. */
