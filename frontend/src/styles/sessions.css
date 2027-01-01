@@ -13,6 +13,9 @@
 .sess-row {
   --hue: var(--color-working);
 }
+:is(.sess-card, .sess-row)[data-tone="ready"] {
+  --hue: var(--color-ready);
+}
 :is(.sess-card, .sess-row)[data-tone="waiting"] {
   --hue: var(--color-waiting);
 }
@@ -252,6 +255,11 @@
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--hue);
+}
+/* A finished prompt you have not acknowledged: the whole card is tinted and outlined, not only its bar. */
+.sess-card[data-unseen] {
+  background: color-mix(in srgb, var(--hue) 9%, var(--color-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue) 45%, transparent);
 }
 .sess-card[data-dim] {
   opacity: 0.72;
@@ -520,6 +528,12 @@
 }
 .sess-row:hover td {
   background: var(--color-raised);
+}
+.sess-row[data-unseen] td {
+  background: color-mix(in srgb, var(--hue) 8%, transparent);
+}
+.sess-row[data-unseen]:hover td {
+  background: color-mix(in srgb, var(--hue) 13%, transparent);
 }
 .sess-row[data-dim] td {
   opacity: 0.72;

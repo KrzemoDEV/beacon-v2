@@ -260,6 +260,9 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ enabled }),
     }),
+  // What Beacon asked the machine's agent to do: the latest 20, newest first.
+  agentActions: (machineId: string) =>
+    request<AgentAction[]>(`/api/machines/${encodeURIComponent(machineId)}/agent/actions`),
   revoke: (machineId: string) =>
     request<MachineSummary>(`/api/machines/${encodeURIComponent(machineId)}/revoke`, {
       method: "POST",

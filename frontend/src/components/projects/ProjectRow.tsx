@@ -2,10 +2,9 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Project } from "../../api/client";
 import { projectSegments, repoLine, sessionTotal } from "../../projects";
+import { STATUS_LABEL, STATUS_ORDER } from "../../sessions";
 import { ChevronRightIcon, FolderIcon } from "../icons";
 import { IconChip, Lamp, StackedBar, StatusPill } from "../ui";
-
-const LEGEND = ["working", "waiting", "error", "idle", "done"] as const;
 
 /** One count of a project: a kicker and a number that stands out when it is something to do. */
 function Stat({ label, tone, children }: { label: string; tone?: "tasks" | "accent"; children: ReactNode }) {
@@ -58,10 +57,10 @@ export function ProjectRow({ project }: { project: Project }) {
           <p className="pj-none">No sessions yet</p>
         ) : (
           <ul className="pj-legend">
-            {LEGEND.filter((status) => project.sessions_by_status[status] > 0).map((status) => (
+            {STATUS_ORDER.filter((status) => project.sessions_by_status[status] > 0).map((status) => (
               <li key={status}>
                 <Lamp tone={status} />
-                {status} <b>{project.sessions_by_status[status]}</b>
+                {STATUS_LABEL[status]} <b>{project.sessions_by_status[status]}</b>
               </li>
             ))}
           </ul>

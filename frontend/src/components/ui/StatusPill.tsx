@@ -8,13 +8,19 @@ import type { StatusTone } from "./tones";
  * you") and `stale` (a hollow lamp) are not statuses with a word of their own: they need a label.
  *
  * `size="sm"` is the 20 px pill for a crowded row (the "2 waiting" of a conversation list); the
- * default is the 24 px of the design.
+ * default is the 24 px of the design. `solid` fills the pill with its hue: for the one status of a
+ * list that must be seen first ("your turn", until you acknowledge it).
  */
 type PillProps = { tone: StatusTone; label?: string } | { tone: "accent" | "stale"; label: string };
 
-export function StatusPill({ tone, label = tone, size = "md" }: PillProps & { size?: "md" | "sm" }) {
+export function StatusPill({
+  tone,
+  label = tone,
+  size = "md",
+  solid = false,
+}: PillProps & { size?: "md" | "sm"; solid?: boolean }) {
   return (
-    <span className="ui-pill ui-hue" data-tone={tone} data-size={size}>
+    <span className="ui-pill ui-hue" data-tone={tone} data-size={size} data-solid={solid || undefined}>
       <Lamp tone={tone} halo />
       {label}
     </span>

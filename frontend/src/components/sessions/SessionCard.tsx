@@ -1,17 +1,25 @@
 import { Link } from "react-router";
 import type { SessionSummary, TaskSummary } from "../../api/client";
-import { ago, messageLine } from "../../sessions";
+import { STATUS_LABEL, ago, messageLine } from "../../sessions";
 import { ClockIcon, LockIcon, PauseIcon } from "../icons";
 import { LinkButton, StatusPill, Tag } from "../ui";
 import { ReplyIcon } from "./icons";
 import { AckButton, CopyIdButton, QuarantinedTag, TaskChip, sessionPath, whereLabel } from "./SessionBits";
 
-/** The status of a session as a pill: a stale session says so, whatever it last reported. */
-export function SessionStatusPill({ session }: { session: Pick<SessionSummary, "status" | "stale"> }) {
+/** A finished prompt nobody has looked at yet: what the board makes stand out. */
+export function isUnseenAnswer(session: Pick<SessionSummary, "status" | "alerting">): boolean {
+  return session.status === "ready" && session.alerting;
+}
+
+/**
+ * The status of a session as a pill: a stale session says so, whatever it last reported. "Your
+ * turn" is filled until you acknowledge it.
+ */
+export function SessionStatusPill({ session }: { session: Pick<SessionSummary, "status" | "stale" | "alerting"> }) {
   return session.stale ? (
     <StatusPill tone="stale" label="stale" />
   ) : (
-    <StatusPill tone={session.status} />
+    <StatusPill tone={session.status} label={STATUS_LABEL[session.status]} solid={isUnseenAnswer(session)} />
   );
 }
 
@@ -55,7 +63,7 @@ export function SessionCard({
   const where = whereLabel(s);
   const button = size === "lg" ? "lg" : "md";
   return (
-    <article className="sess-card" data-tone={s.stale ? "idle" : s.status} data-on={on} data-dim={s.stale || undefined} data-focus-home tabIndex={-1}>
+    <article className="sess-card" data-tone={s.stale ? "idle" : s.status} data-on={on} data-dim={s.stale || undefined} data-unseen={isUnseenAnswer(s) || undefined} data-focus-home tabIndex={-1}>
       <div className="sess-card-top">
         <span className="sess-card-flags">
           <SessionStatusPill session={s} />

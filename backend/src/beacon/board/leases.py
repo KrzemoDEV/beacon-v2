@@ -30,7 +30,7 @@ from beacon.config import Settings
 from beacon.domain import criteria
 from beacon.domain.directives import DirectiveKind
 from beacon.domain.reviews import PrState
-from beacon.domain.status import SessionStatus, is_stale, quiet_deadline
+from beacon.domain.status import SessionStatus, quiet_deadline
 from beacon.domain.tasks import (
     HELD_TASK_STATUSES,
     OUTCOME_FOR_STATUS,
@@ -216,8 +216,9 @@ async def _check_session_live(
     allow_stale: bool,
 ) -> None:
     """The session has not ended and has reported recently enough (by its
-    project's staleness threshold), unless ``allow_stale``: the operator
-    knows the session is still open (a terminal left idle for a while)."""
+    project's staleness threshold, whatever its status: a lease lapses by the
+    same deadline), unless ``allow_stale``: the operator knows the session is
+    still open (a terminal left idle for a while)."""
     if session.status is SessionStatus.DONE:
         raise Conflict("that session has ended")
     if session.archived_at is not None:
@@ -225,13 +226,7 @@ async def _check_session_live(
     if allow_stale:
         return
     stale_after = await project_counts.stale_after_for(db, session.project_id, settings.stale_after)
-    if is_stale(
-        session.status,
-        session.last_event_received_at,
-        now,
-        stale_after,
-        session.tool_call_since,
-    ):
+    if now > quiet_deadline(session.last_event_received_at, stale_after, session.tool_call_since):
         raise Conflict("that session is stale (it has not reported recently)")
 
 

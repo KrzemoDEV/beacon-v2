@@ -7,7 +7,7 @@ import type { NavBadge } from "./NavItem";
 /**
  * The counts beside the pages, keyed by path, and the number of sessions that need you (the page
  * header and the tab title show it too). What each counts:
- *  - Sessions: sessions that need you (waiting, error, or finished and not acknowledged), in the
+ *  - Sessions: sessions that need you (your turn, waiting or error, not acknowledged), in the
  *    signal colour;
  *  - Tasks: tasks that are open (not done, cancelled or failed), neutral;
  *  - Review: ledger proposals waiting for a decision plus ADR requests waiting for a draft or a

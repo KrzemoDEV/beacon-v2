@@ -107,8 +107,8 @@ async def announce(db: AsyncSession, row: AgentSession, settings: Settings) -> N
 async def acknowledge_session(
     db: AsyncSession, session_id: str, seen_event_received_at: datetime, settings: Settings
 ) -> AgentSession:
-    """Silence this session's alert until an event newer than
-    ``seen_event_received_at`` (the one the human saw). Idempotent; the
+    """Silence this session's alert until it says something newer than
+    ``seen_event_received_at`` (the event the human saw). Idempotent; the
     caller commits."""
     row = await db.get(AgentSession, session_id)
     if row is None:

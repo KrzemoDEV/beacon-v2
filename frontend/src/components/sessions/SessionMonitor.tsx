@@ -2,7 +2,7 @@ import { useRef, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { SessionStatus, SessionSummary, TaskSummary } from "../../api/client";
 import { useFilteredSessions } from "../../sessionQueries";
-import { STATUS_ORDER, ago, listName, messageLine, type SessionCounts } from "../../sessions";
+import { STATUS_LABEL, STATUS_ORDER, ago, listName, messageLine, type SessionCounts } from "../../sessions";
 import { FilteredListError } from "./FilteredListError";
 import { useKeepFocusWhenRemoved } from "../useKeepFocus";
 import { useUrlChoice } from "./useUrlChoice";
@@ -18,16 +18,17 @@ import {
   sessionPath,
   whereLabel,
 } from "./SessionBits";
-import { SessionStatusPill, WaitingTag } from "./SessionCard";
+import { SessionStatusPill, WaitingTag, isUnseenAnswer } from "./SessionCard";
 
 type Tab = "all" | SessionStatus;
 
 const TAB_LABELS: Record<SessionStatus, string> = {
   working: "Working",
+  ready: "Your turn",
   waiting: "Waiting",
   error: "Error",
   idle: "Idle",
-  done: "Done",
+  done: "Ended",
 };
 
 /** The tabs: All, then one per status, each with the server's true count when it is known. */
@@ -50,7 +51,7 @@ function tabItems(stats: SessionCounts | undefined): SegmentedItem[] {
  * layout holds the order still, so a row never moves under a click.
  *
  * A tab filters the list the page already holds. When the server has more sessions than that list
- * (it is capped at the newest page) the tab asks the server for that status instead, so Done and
+ * (it is capped at the newest page) the tab asks the server for that status instead, so Ended and
  * Idle reach past the newest sessions. The same for a machine filter: `sessions` and `stats` are
  * already that machine's, and the server is asked for its list when the page's holds fewer than the
  * counts say.
@@ -216,16 +217,28 @@ function MonitorEmpty({
       </EmptyState>
     );
   }
+  if (tab === "ready") {
+    return (
+      <EmptyState
+        size="sm"
+        live
+        title="No session waits for your next prompt"
+        actions={<ClearButton onClick={onShowAll}>Show all sessions</ClearButton>}
+      >
+        A session shows here when it has finished its prompt and is still open.
+      </EmptyState>
+    );
+  }
   return (
     <EmptyState
       size="sm"
       live
-      title={tab === "all" ? "No sessions" : `No ${tab} sessions`}
+      title={tab === "all" ? "No sessions" : `No ${STATUS_LABEL[tab]} sessions`}
       actions={
         <ClearButton onClick={onShowAll}>Show all sessions</ClearButton>
       }
     >
-      Sessions show here when they are {tab === "all" ? "reporting" : tab}.
+      Sessions show here when they are {tab === "all" ? "reporting" : STATUS_LABEL[tab]}.
     </EmptyState>
   );
 }
@@ -258,7 +271,14 @@ function SessionRow({
   const line = messageLine(s);
   const where = whereLabel(s);
   return (
-    <tr className="sess-row" data-tone={s.stale ? "idle" : s.status} data-dim={s.stale || undefined} data-focus-home tabIndex={-1}>
+    <tr
+      className="sess-row"
+      data-tone={s.stale ? "idle" : s.status}
+      data-dim={s.stale || undefined}
+      data-unseen={isUnseenAnswer(s) || undefined}
+      data-focus-home
+      tabIndex={-1}
+    >
       <td className="sess-cell-state">
         <SessionStatusPill session={s} />
         <time className="sess-seen" dateTime={s.last_event_received_at}>

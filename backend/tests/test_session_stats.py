@@ -50,6 +50,7 @@ def seed_many(
                 first_seen_at=at - seen_ago,
                 last_event_at=at - seen_ago,
                 last_event_received_at=at - seen_ago,
+                news_at=at - seen_ago,
                 acked_at=None if acked_ago is None else at - acked_ago,
                 project_id=project_id,
             )
@@ -76,7 +77,10 @@ def _seed_small_world(settings: Settings) -> None:
     # A short threshold: five minutes of silence is stale in this project only.
     add_project(settings, "p2", "beta", stale_after_seconds=300)
     seed(settings, "a-working", SessionStatus.WORKING, project_id="p1")
+    seed(settings, "a-working-quiet", SessionStatus.WORKING, project_id="p1", seen_ago=20 * MINUTE)
+    # Just as quiet, but these wait for a prompt: silence is normal.
     seed(settings, "a-idle-quiet", SessionStatus.IDLE, project_id="p1", seen_ago=20 * MINUTE)
+    seed(settings, "a-ready-quiet", SessionStatus.READY, project_id="p1", seen_ago=30 * MINUTE)
     seed(settings, "a-waiting", SessionStatus.WAITING, project_id="p1", seen_ago=3 * MINUTE)
     seed(settings, "b-waiting-old", SessionStatus.WAITING, project_id="p2", seen_ago=10 * MINUTE)
     seed(settings, "b-error", SessionStatus.ERROR, project_id="p2", seen_ago=MINUTE)
@@ -110,9 +114,16 @@ def test_stats_equal_counting_the_unfiltered_list(
         _count_list(listed)
     )
     # Not vacuous: the world has every kind of session the rules tell apart.
-    assert stats["by_status"] == {"working": 1, "idle": 1, "waiting": 2, "error": 2, "done": 1}
-    assert stats["stale"] == 2  # a-idle-quiet (default threshold), b-waiting-old (p2's own)
-    assert stats["alerting"] == 4  # a-waiting, b-waiting-old, b-error, b-done
+    assert stats["by_status"] == {
+        "working": 2,
+        "ready": 1,
+        "idle": 1,
+        "waiting": 2,
+        "error": 2,
+        "done": 1,
+    }
+    assert stats["stale"] == 2  # a-working-quiet (default threshold), b-waiting-old (p2's own)
+    assert stats["alerting"] == 4  # a-ready-quiet, a-waiting, b-waiting-old, b-error
 
 
 def test_stale_uses_each_projects_threshold(user_client: TestClient, settings: Settings) -> None:
@@ -121,12 +132,13 @@ def test_stale_uses_each_projects_threshold(user_client: TestClient, settings: S
     stats = user_client.get("/api/sessions/stats").json()
     by_project = {entry["project_id"]: entry for entry in stats["by_project"]}
 
-    # p1 uses the server default (15 min): only the 20-minute-quiet session is stale.
+    # p1 uses the server default (15 min): only the 20-minute-quiet working session is stale.
     assert by_project["p1"]["stale"] == 1
     # p2's own 5-minute threshold: the 10-minute-old waiting session; a done session never is.
     assert by_project["p2"]["stale"] == 1
     assert by_project["p2"]["by_status"] == {
         "working": 0,
+        "ready": 0,
         "idle": 0,
         "waiting": 1,
         "error": 2,
@@ -143,8 +155,8 @@ def test_oldest_alert_is_the_longest_unanswered_session(
     stats = user_client.get("/api/sessions/stats").json()
     listed = {s["session_id"]: s for s in user_client.get("/api/sessions").json()}
 
-    # b-done is alerting too (a finished session wants a look) and is the oldest.
-    assert stats["oldest_alert_at"] == listed["b-done"]["last_event_received_at"]
+    # A finished prompt counts; b-done is older, but a human closed it.
+    assert stats["oldest_alert_at"] == listed["a-ready-quiet"]["last_event_received_at"]
 
 
 def test_stats_of_an_empty_board(user_client: TestClient) -> None:
@@ -163,8 +175,8 @@ def test_stats_of_an_empty_board(user_client: TestClient) -> None:
 def test_stats_count_past_the_list_cap(user_client: TestClient, settings: Settings) -> None:
     add_project(settings, "p1", "alpha")
     extra = 15
-    # The newest LIST_LIMIT sessions are working; the older ones are done, so the
-    # list (newest first, capped) never shows a done session.
+    # The newest LIST_LIMIT sessions are working; the older ones have finished their
+    # prompt, so the list (newest first, capped) never shows one of those.
     seed_many(
         settings,
         [
@@ -172,7 +184,7 @@ def test_stats_count_past_the_list_cap(user_client: TestClient, settings: Settin
             for i in range(LIST_LIMIT)
         ]
         + [
-            (f"d{i}", SessionStatus.DONE, "p1", timedelta(hours=1, seconds=i), None)
+            (f"r{i}", SessionStatus.READY, "p1", timedelta(hours=1, seconds=i), None)
             for i in range(extra)
         ],
     )
@@ -182,9 +194,9 @@ def test_stats_count_past_the_list_cap(user_client: TestClient, settings: Settin
 
     assert len(listed) == LIST_LIMIT
     assert stats["by_status"]["working"] == LIST_LIMIT
-    assert stats["by_status"]["done"] == extra
+    assert stats["by_status"]["ready"] == extra
     assert stats["alerting"] == extra
-    assert stats["by_project"][0]["by_status"]["done"] == extra
+    assert stats["by_project"][0]["by_status"]["ready"] == extra
 
 
 def test_the_status_filter_reaches_past_the_list_cap(

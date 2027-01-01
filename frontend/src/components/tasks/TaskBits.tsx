@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import type { Assignment, SessionSummary, TaskStatus, TaskSummary } from "../../api/client";
+import { STATUS_LABEL } from "../../sessions";
 import { HELD, complexityTone, countdown, leaseFraction, priorityLevel, shortId, statusLabel, taskRef } from "../../tasks";
 import { FolderIcon, PulseIcon, SparkleIcon } from "../icons";
 import { sessionPath } from "../sessions/SessionBits";
@@ -163,7 +164,7 @@ export function LeaseBar({
       )}
       <div className="tk-lease-session">
         {/* The session's own status, apart from the task's: the two never merge. */}
-        {session ? <StatusPill tone={session.status} size="sm" /> : <StatusPill tone="idle" label="unknown" size="sm" />}
+        {session ? <StatusPill tone={session.status} label={STATUS_LABEL[session.status]} size="sm" /> : <StatusPill tone="idle" label="unknown" size="sm" />}
         {session?.stale && <StatusPill tone="stale" label="stale" size="sm" />}
         {linkSession ? (
           <Link className="tk-mono-link" to={sessionPath(lease.session_id)} title={lease.session_id}>

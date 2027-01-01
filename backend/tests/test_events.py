@@ -60,7 +60,7 @@ def test_a_late_older_event_does_not_roll_the_session_back(user_client: TestClie
     post_event(user_client, hook_event_name="PreToolUse", status="working", timestamp=earlier)
 
     session = _session(user_client)
-    assert session["status"] == "idle"
+    assert session["status"] == "ready"
     assert len(session["recent_events"]) == 2  # still recorded
 
 
@@ -210,9 +210,9 @@ def test_two_machines_racing_for_a_new_session_cannot_overwrite_each_other(
         lambda: _run_sql(
             settings,
             "INSERT INTO sessions (session_id, machine, tool, status, last_message, "
-            "first_seen_at, last_event_at, last_event_received_at) VALUES "
+            "first_seen_at, last_event_at, last_event_received_at, news_at) VALUES "
             "('session-1', 'other', 'claude-code', 'idle', 'theirs', now(), "
-            "'2000-01-01', now())",
+            "'2000-01-01', now(), now())",
         ),
     )
     event = make_event(message="mine")
@@ -307,7 +307,7 @@ def test_a_late_older_event_refreshes_liveness_but_not_state(
     post_event(user_client, hook_event_name="PreToolUse", status="working", timestamp=earlier)
 
     at_after, received_after = _times(settings)
-    assert (at_after, _session(user_client)["status"]) == (at_before, "idle")
+    assert (at_after, _session(user_client)["status"]) == (at_before, "ready")
     assert received_after > received_before
 
 

@@ -4125,6 +4125,8 @@ export interface components {
             result?: string | null;
             /** Session Id */
             session_id: string;
+            /** Session Source */
+            session_source?: string | null;
             status: components["schemas"]["SessionStatus"];
             /**
              * Stop Hook Active
@@ -5613,7 +5615,7 @@ export interface components {
          * SessionStats
          * @description True counts over every linked session, not just the newest page of the list.
          *
-         *     ``alerting`` counts what the list flags ``alerting`` (a finished session
+         *     ``alerting`` counts what the list flags ``alerting`` (a finished turn
          *     counts until acknowledged); ``oldest_alert_at`` is the earliest
          *     ``last_event_received_at`` among them.
          */
@@ -5634,7 +5636,7 @@ export interface components {
          * SessionStatus
          * @enum {string}
          */
-        SessionStatus: "idle" | "working" | "waiting" | "error" | "done";
+        SessionStatus: "idle" | "working" | "ready" | "waiting" | "error" | "done";
         /** SessionSummary */
         SessionSummary: {
             /** Acked At */
@@ -6430,6 +6432,8 @@ export interface components {
             error: number;
             /** Idle */
             idle: number;
+            /** Ready */
+            ready: number;
             /** Waiting */
             waiting: number;
             /** Working */

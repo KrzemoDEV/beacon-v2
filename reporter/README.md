@@ -253,6 +253,9 @@ Every `SessionStart` also says which OS the machine runs (`os`, for example `mac
 and so does the install when it enrolls the machine. The Machines page shows them. Beacon stores
 them only for an enrolled machine (one with its own token) and writes them only when they changed.
 
+It also says why the session started (`session_source`: `startup`, `resume`, `clear` or `compact`),
+so a compaction in the middle of a turn does not make the session look idle.
+
 ## Git context and the cache
 
 Every event carries the working directory's `origin` remote, and `SessionStart`,

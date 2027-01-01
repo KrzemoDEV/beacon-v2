@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import type { Proposal } from "../../api/chat";
 import { shortId, shortTime } from "../../chat";
 import { useSessions } from "../../queries";
+import { STATUS_LABEL } from "../../sessions";
 import { useTask } from "../../tasks";
 import { useIsMobile } from "../../useIsMobile";
 import { FactList, FactRow, StatusPill, Tag, taskTone } from "../ui";
@@ -225,7 +226,7 @@ function SessionFact({ sessionId }: { sessionId: string }) {
           {session.project && ` · ${session.project}`}
         </>
       }
-      action={<StatusPill tone={session.status} />}
+      action={<StatusPill tone={session.status} label={STATUS_LABEL[session.status]} />}
     />
   );
 }

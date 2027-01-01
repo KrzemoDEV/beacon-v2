@@ -1,5 +1,6 @@
 import type { EnrollmentStatus, MachineSummary } from "./api/client";
 import {
+  actionOutcome,
   agentLine,
   enrollmentPhase,
   groupMachines,
@@ -11,7 +12,7 @@ import {
   summarizeFleet,
   visibleRange,
 } from "./machines";
-import { machine } from "./test/fakes";
+import { agentAction, machine } from "./test/fakes";
 
 const NOW = Date.parse("2026-11-21T12:00:00Z");
 
@@ -240,7 +241,7 @@ describe("revokeFacts", () => {
     const m = machine({
       last_seen_at: reportedAt(19 * 3600),
       agent: { enabled: true, available: true, state: "offline", disconnected_at: reportedAt(19 * 3600) },
-      sessions: { by_status: { idle: 1, working: 0, waiting: 0, error: 0, done: 4 }, live: 1, stale: 1 },
+      sessions: { by_status: { idle: 1, working: 0, ready: 0, waiting: 0, error: 0, done: 4 }, live: 1, stale: 1 },
     });
     expect(revokeFacts(m, NOW)).toEqual({
       lastReport: "19 h ago",
@@ -255,5 +256,37 @@ describe("revokeFacts", () => {
       agent: "none installed",
       sessions: "none running",
     });
+  });
+});
+
+describe("actionOutcome", () => {
+  test.each([
+    ["queued", "idle", "queued"],
+    ["sent", "working", "sent"],
+    ["accepted", "working", "running"],
+    ["succeeded", "done", "succeeded"],
+    ["failed", "error", "failed"],
+    ["rejected", "error", "rejected"],
+    ["expired", "error", "expired"],
+    // A state from a newer backend is shown under its own word, never as a success.
+    ["paused", "idle", "paused"],
+  ])("%s reads as %s, %s", (state, tone, label) => {
+    expect(actionOutcome(agentAction({ state }))).toEqual({ tone, label, error: null, note: null });
+  });
+
+  test("an error carries the agent's message and its code, or whichever there is", () => {
+    const failed = (error_message: string | null, error_code: string | null) =>
+      actionOutcome(agentAction({ state: "failed", error_message, error_code })).error;
+    expect(failed("tmux is not installed", "tmux_missing")).toBe("tmux is not installed (tmux_missing)");
+    expect(failed(null, "internal")).toBe("internal");
+    expect(failed("it broke", null)).toBe("it broke");
+  });
+
+  test("a start that worked still says when its session then ended badly", () => {
+    const note = (exit: Record<string, unknown>) => actionOutcome(agentAction({ result: { exit } })).note;
+    expect(note({ exit_code: 1, is_error: false })).toBe("The session then ended with exit code 1");
+    expect(note({ exit_code: 0, is_error: true })).toBe("The session then ended with an error");
+    expect(note({ exit_code: 0, is_error: false })).toBeNull();
+    expect(note({ exit_code: null, is_error: false })).toBeNull();
   });
 });

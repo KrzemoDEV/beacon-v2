@@ -87,18 +87,22 @@ function Detail({ session: s, mobile }: { session: SessionDetail; mobile: boolea
 
   // The stream writes a changed session into the ["sessions"] list only (it carries no events).
   // When the list knows a newer event than this page has, re-read the page and the newest events
-  // (not the older pages "Show older turns" loaded). A burst of frames makes one read.
+  // (not the older pages "Show older turns" loaded). The status and the alert can also change
+  // without an event: an Ack elsewhere, or Beacon seeing that a session did not go on. A burst of
+  // frames makes one read.
   const listed = useSessions().data?.find((x) => x.session_id === s.session_id);
   const listedAt = listed ? Date.parse(listed.last_event_received_at) : 0;
   const shownAt = Date.parse(s.last_event_received_at);
+  const listedState = listed && `${listed.status} ${listed.alerting}`;
+  const shownState = `${s.status} ${s.alerting}`;
   useEffect(() => {
-    if (listedAt <= shownAt) return;
+    if (listedAt < shownAt || (listedAt === shownAt && listedState === shownState)) return;
     const timer = window.setTimeout(() => {
       void queryClient.invalidateQueries({ queryKey: sessionKey(s.session_id), exact: true });
       void refreshNewestEvents(queryClient, s.session_id);
     }, REFRESH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [listedAt, shownAt, s.session_id, queryClient]);
+  }, [listedAt, shownAt, listedState, shownState, s.session_id, queryClient]);
 
   const header = <SessionHeader session={s} now={now} mobile={mobile} />;
   const callout = <NowCallout session={s} now={now} mobile={mobile} />;

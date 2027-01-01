@@ -14,18 +14,20 @@ from datetime import datetime, timedelta
 from sqlalchemy import ColumnElement, and_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.domain.status import ALERT_STATUSES, TOOL_CALL_MAX, SessionStatus
+from beacon.agents.linking import started_by_beacon_clause
+from beacon.domain.status import ALERT_STATUSES, QUIET_STATUSES, TOOL_CALL_MAX, SessionStatus
 from beacon.models import AgentSession, Project, Timestamp
 
 
 def stale_clause(now: datetime, default: timedelta) -> ColumnElement[bool]:
     """``is_stale`` as SQL: quiet for longer than the project's own threshold,
-    else ``default``; a done session is never stale. Needs ``projects``
-    outer-joined to ``sessions`` (a session without a project still counts)."""
+    else ``default``; a session in ``QUIET_STATUSES`` is never stale. Needs
+    ``projects`` outer-joined to ``sessions`` (a session without a project still
+    counts)."""
     threshold = func.coalesce(Project.stale_after_seconds * timedelta(seconds=1), default)
     at = literal(now, Timestamp)
     return and_(
-        AgentSession.status != SessionStatus.DONE,
+        AgentSession.status.not_in(QUIET_STATUSES),
         AgentSession.last_event_received_at < at - threshold,
         # A tool call in flight keeps the session live up to TOOL_CALL_MAX.
         or_(
@@ -37,12 +39,15 @@ def stale_clause(now: datetime, default: timedelta) -> ColumnElement[bool]:
 
 def alerting_clause() -> ColumnElement[bool]:
     """``is_alerting`` as SQL: needs a human, and nobody acknowledged it since
-    its last event."""
+    it last said something new."""
     return and_(
-        AgentSession.status.in_(ALERT_STATUSES),
+        or_(
+            AgentSession.status.in_(ALERT_STATUSES),
+            and_(AgentSession.status == SessionStatus.DONE, started_by_beacon_clause()),
+        ),
         or_(
             AgentSession.acked_at.is_(None),
-            AgentSession.acked_at < AgentSession.last_event_received_at,
+            AgentSession.acked_at < AgentSession.news_at,
         ),
     )
 

@@ -194,7 +194,7 @@ test("the need-you count is the server's true one when the list holds only the n
   // tab title must agree with them.
   routeFetch({
     "GET /api/sessions": () => json(200, [session({ session_id: "a", status: "waiting", alerting: true })]),
-    "GET /api/sessions/stats": () => json(200, sessionStats({ alerting: 600, by_status: { working: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
+    "GET /api/sessions/stats": () => json(200, sessionStats({ alerting: 600, by_status: { working: 0, ready: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
   });
   renderWithProviders("/machines");
 

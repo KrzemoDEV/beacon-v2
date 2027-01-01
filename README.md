@@ -61,8 +61,9 @@ minutes. Beacon is one place that shows all of them and tells you when one needs
   events through a small script; omp (oh-my-pi) sessions, which have no shell hooks, reach the same
   script through an extension ([`docs/omp.md`](docs/omp.md)). Beacon derives every session's status on the server and shows
   them on one live board.
-- **Alert.** A session that waits, fails or finishes counts as *needs you* until you acknowledge
-  it. A session that stops reporting is shown as *stale*.
+- **Alert.** A session that finishes its prompt (*your turn*), waits or fails counts as *needs you*
+  until you acknowledge it. A session that stops reporting in the middle of its work is shown as
+  *stale*.
 - **Hand out work.** A task board leases each task to one running session. The session reports
   back through one MCP tool, and a human judges the result.
 - **Remember.** A per-project, append-only ledger lets agents leave findings, questions and
@@ -121,10 +122,19 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
 - **Status is derived, not reported.** The server maps the hook's name to a status with
   `status_for()` in [`domain/status.py`](backend/src/beacon/domain/status.py); what the reporter
   claims is used only for a hook the server does not know.
-- **Needs you** means `waiting`, `error` or `done` and not acknowledged since the session's last
-  event. **Ack** silences a session only until its next event. The count is also in the browser
-  tab's title, as `(4) Beacon`.
-- **Stale** means a live session has not reported for longer than its project's threshold
+- **Your turn** (`ready`) means the session finished its prompt and is still open: read the answer
+  and reply, or close it. It stands out on the board until you acknowledge it or send the next
+  prompt. A turn that Beacon continues with a task brief or a reply stays *working*; if the session
+  does not go on within two minutes, it is your turn after all. A session that has only started is
+  *idle*; one that was closed is *ended* (`done`).
+- **Needs you** means `ready`, `waiting` or `error` and not acknowledged since the session last said
+  something new. **Ack** silences a session only until then; Claude Code's "waiting for your input"
+  reminder, a compaction, and closing or resuming the session do not undo it. A session you close
+  yourself asks for nothing; one Beacon started also counts when it ends in the middle of its work
+  or its last alert was not acknowledged. The count is also in the browser tab's title, as
+  `(4) Beacon`.
+- **Stale** means a session that should be reporting (`working`, `waiting` or `error`) has not for
+  longer than its project's threshold
   (`BEACON_STALE_AFTER_SECONDS`, 900 by default; a project can set 60 s to 7 days). It is measured
   from Beacon's own receive time, so a machine with a wrong clock cannot look fresh.
 - **Live.** Each change is announced with Postgres `NOTIFY` inside the transaction that made it
@@ -400,8 +410,8 @@ Machines are added and listed on the **Machines** page.
   (the tools its sessions reported) and its `sessions` (counts by status, how many are live, i.e.
   not done, and how many of those are stale). Sessions belong to a machine by name.
 - **A card** shows the state and the last report, the host and its OS, the agent (connected,
-  offline or not installed) with the switch **Beacon may start sessions**, and the tools its
-  sessions reported. Machines that report come first, three at a time (arrows and scrolling show
+  offline or not installed) with the switch **Beacon may start sessions**, the agent's recent
+  actions with their outcome (**Recent agent actions**), and the tools its sessions reported. Machines that report come first, three at a time (arrows and scrolling show
   the rest); a revoked machine is listed greyed under *Revoked*.
 - **The reporter** ([`reporter/`](reporter/README.md)) is one standard-library Python script
   (3.9+). It never breaks the session it reports on: errors are swallowed, the exit code is 0 and
@@ -539,7 +549,7 @@ flowchart TD
 
   subgraph AX1["2 · Axis 1: session status, derived from the hook name (domain/status.py)"]
     direction LR
-    I(["idle<br/>SessionStart<br/>Stop"]) ~~~ W(["working<br/>UserPromptSubmit<br/>PreToolUse<br/>PostToolUse"]) ~~~ WA(["waiting<br/>Notification<br/>PermissionRequest"]) ~~~ E(["error<br/>PostToolUseFailure<br/>StopFailure"]) ~~~ D(["done<br/>SessionEnd"])
+    I(["idle<br/>SessionStart"]) ~~~ W(["working<br/>UserPromptSubmit<br/>PreToolUse<br/>PostToolUse"]) ~~~ R(["ready (your turn)<br/>Stop"]) ~~~ WA(["waiting<br/>Notification<br/>PermissionRequest"]) ~~~ E(["error<br/>PostToolUseFailure<br/>StopFailure"]) ~~~ D(["done<br/>SessionEnd"])
   end
 
   subgraph OUT["3 · Store, then announce"]
@@ -549,8 +559,8 @@ flowchart TD
 
   subgraph FL["4 · Flags, computed on every read"]
     direction LR
-    STALE["stale: is_stale()<br/>silent longer than<br/>the project<br/>threshold,<br/>and not done"]
-    AL["needs you:<br/>is_alerting()<br/>waiting, error<br/>or done, and no Ack<br/>since the last event"] -- "Ack" --> Q["quiet until the<br/>next event"]
+    STALE["stale: is_stale()<br/>silent longer than<br/>the project<br/>threshold, while<br/>working, waiting<br/>or in error"]
+    AL["needs you:<br/>is_alerting()<br/>ready, waiting<br/>or error, and no Ack<br/>since its last news"] -- "Ack" --> Q["quiet until it says<br/>something new"]
   end
 
   subgraph AX2["Axis 2: task status, chosen (see the next diagram)"]
@@ -841,7 +851,7 @@ released or deployed.
 | Machine agent: gateway, dispatch, `beacon-agent` | ✅ Merged, off by default | Actions can be sent only with `beacon-agent-dispatch` in the container. No installer. |
 | Chat actions `start_session`, `send_to_session`, `stop_session` reaching a machine | ✅ Merged, off by default | After Approve they go through the machine's agent; with none connected they end `failed`. |
 | Code reviews by OMP on a machine, over a snapshot of the pull request | 🔜 In review, off by default | Started from a pull request's page, one reviewer or three; an open high finding holds the approval back. [`docs/github.md`](docs/github.md#reviews-by-an-agent) |
-| Panel controls for the machine agent | 🟡 Partly merged | The per-machine switch is on the machine's card; there is no action list or installer yet. |
+| Panel controls for the machine agent | 🟡 Partly merged | The per-machine switch and the list of recent agent actions are on the machine's card; there is no installer yet. |
 | Notifications (Web Push, Telegram, webhook) | 🔜 Planned | No code yet. Today Beacon reaches you only through an open panel. |
 | omp (oh-my-pi) sessions | ✅ Merged, opt-in | `install --omp` sets up an extension that reports through the same reporter, and Beacon's MCP server. Notes, digests, (opt-in) task briefs and replies reach omp sessions; no permission grants or answers to omp's approval prompts. [`docs/omp.md`](docs/omp.md) |
 | Replies to a session from the panel | ✅ Merged, opt-in | A reply is delivered on the session's next hook. An idle omp or Claude Code session is woken with one constant message, so the reply arrives within seconds; it needs `BEACON_DIRECTIVES=1` or `BEACON_OMP_DIRECTIVES=1` on the machine. [`docs/board.md`](docs/board.md#replying-to-a-session) |
@@ -1261,7 +1271,7 @@ checks every action again on the machine (allowed directories, the tool rules it
 never typing into an open Claude Code dialog) and runs nothing through a shell. In this release
 actions are sent by the operator with
 `docker compose exec app beacon-agent-dispatch <machine> <kind> '<json>'`, and by the chat's
-approved `start_session`, `send_to_session` and `stop_session`; the panel has no action list yet.
+approved `start_session`, `send_to_session` and `stop_session`; the machine's card in the panel lists the recent ones.
 Design, protocol and safety notes: [`docs/agent.md`](docs/agent.md).
 
 | Setting (`.env`) | Default | What it does |

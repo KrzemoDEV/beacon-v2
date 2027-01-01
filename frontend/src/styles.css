@@ -82,6 +82,7 @@
 
     /* Status hues (session and task statuses, results). Always with a word. */
     --color-working: #66a9ff; /* working, assigned, in progress, running */
+    --color-ready: #c8f250; /* a finished prompt: your turn */
     --color-waiting: #ffa24c; /* waiting, blocked, warning */
     --color-error: #ff7c8a; /* error, failed, negative */
     --color-done: #3ddc97; /* done, merged, passed, positive */

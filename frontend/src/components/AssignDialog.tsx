@@ -3,6 +3,7 @@ import { useId, useState, type ReactNode } from "react";
 import { api, type TaskSummary } from "../api/client";
 import { useMachines, useSessions } from "../queries";
 import { taskStartTargets, TOOL_LABEL, type StartTool } from "../sessionStart";
+import { STATUS_LABEL } from "../sessions";
 import {
   assignableSessions,
   briefArrives,
@@ -116,7 +117,7 @@ function Sessions({
             <li key={s.session_id} className="tk-pick">
               <div className="tk-pick-text">
                 <span className="tk-pick-head">
-                  <StatusPill tone={s.status} size="sm" />
+                  <StatusPill tone={s.status} label={STATUS_LABEL[s.status]} size="sm" />
                   <b>{s.machine}</b>
                   {s.project && (
                     <span className="tk-pick-project">· {s.project}</span>
@@ -128,7 +129,7 @@ function Sessions({
                 <span className="tk-pick-note">
                   {holding
                     ? `holds “${holding.title}”`
-                    : `${s.stale ? "quiet for a while: " : s.status === "idle" ? "idle: " : ""}the brief reaches it ${briefArrives(s)}`}
+                    : `${s.stale ? "quiet for a while: " : s.status === "idle" || s.status === "ready" ? "waits for a prompt: " : ""}the brief reaches it ${briefArrives(s)}`}
                 </span>
               </div>
               <Button

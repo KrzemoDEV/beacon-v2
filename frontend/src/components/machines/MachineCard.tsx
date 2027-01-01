@@ -5,6 +5,7 @@ import { ago, machineSessionsPath } from "../../sessions";
 import { useIsMobile } from "../../useIsMobile";
 import { ClockIcon, LockIcon, PulseIcon, ShieldIcon, TerminalIcon } from "../icons";
 import { StatusPill, Tag } from "../ui";
+import { AgentActions } from "./AgentActions";
 import { AgentRow } from "./AgentRow";
 import { MachineMenu } from "./MachineMenu";
 import { useQuarantined } from "./useQuarantined";
@@ -16,8 +17,8 @@ function plural(n: number, word: string): string {
 
 /**
  * One enrolled machine: its state (lamp bar on the left, pill with the word), when it last
- * reported, its name and platform, the agent row with the switch, the tools its sessions used,
- * and the quiet actions at the bottom.
+ * reported, its name and platform, the agent row with the switch, the agent's recent actions,
+ * the tools its sessions used, and the quiet actions at the bottom.
  */
 export function MachineCard({
   machine,
@@ -66,6 +67,9 @@ export function MachineCard({
       </div>
       <div className="mach-body">
         <AgentRow machine={machine} now={now} />
+        <div className="mach-actions-open">
+          <AgentActions machine={machine} now={now} />
+        </div>
         <ul className="mach-tags" aria-label="Tools and facts">
           {machine.tools.map((tool) => (
             <li key={tool}>

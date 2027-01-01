@@ -72,7 +72,17 @@ export function ago(iso: string, now: number = Date.now()): string {
 // --- the summary strip -------------------------------------------------------
 
 /** The statuses in the order the board's bars, legends and tabs show them. */
-export const STATUS_ORDER: SessionStatus[] = ["working", "waiting", "error", "idle", "done"];
+export const STATUS_ORDER: SessionStatus[] = ["working", "ready", "waiting", "error", "idle", "done"];
+
+/** The word for a status: `ready` is a finished prompt, `done` a closed session, never finished work. */
+export const STATUS_LABEL: Record<SessionStatus, string> = {
+  working: "working",
+  ready: "your turn",
+  waiting: "waiting",
+  error: "error",
+  idle: "idle",
+  done: "ended",
+};
 
 /** What the board needs of the counts: the fleet's (`SessionStats`) or one machine's. */
 export type SessionCounts = Pick<SessionStats, "by_status" | "stale" | "alerting" | "oldest_alert_at">;
@@ -86,7 +96,7 @@ export function countsFor(stats: SessionStats | undefined, machine: string | nul
   const share = stats.by_machine.find((entry) => entry.machine === machine);
   return (
     share ?? {
-      by_status: { working: 0, waiting: 0, error: 0, idle: 0, done: 0 },
+      by_status: { working: 0, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 },
       stale: 0,
       alerting: 0,
       oldest_alert_at: null,
@@ -99,19 +109,19 @@ export function machineSessionsPath(machine: string): string {
   return `/sessions?${new URLSearchParams({ machine })}`;
 }
 
-/** What a list the server filters is, in words: "done sessions", "sessions on studio". */
+/** What a list the server filters is, in words: "ended sessions", "sessions on studio". */
 export function listName({ status, machine }: SessionFilter): string {
-  return `${status ? `${status} ` : ""}sessions${machine ? ` on ${machine}` : ""}`;
+  return `${status ? `${STATUS_LABEL[status]} ` : ""}sessions${machine ? ` on ${machine}` : ""}`;
 }
 
 /** The session counts as the segments of a stacked bar, in `STATUS_ORDER`. */
 export function statusSegments(counts: SessionStats["by_status"]): BarSegment[] {
-  return STATUS_ORDER.map((status) => ({ label: status, count: counts[status], tone: status }));
+  return STATUS_ORDER.map((status) => ({ label: STATUS_LABEL[status], count: counts[status], tone: status }));
 }
 
 /**
- * The sessions that need a human: the server's `alerting` flag (waiting, error
- * or done, not acknowledged since the last event), longest wait first. The
+ * The sessions that need a human: the server's `alerting` flag (your turn, waiting
+ * or error, not acknowledged since the last event), longest wait first. The
  * wait is measured from Beacon's receive time, like `stale`.
  */
 export function needsYou(sessions: SessionSummary[]): SessionSummary[] {

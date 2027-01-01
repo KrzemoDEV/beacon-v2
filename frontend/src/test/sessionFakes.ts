@@ -4,7 +4,7 @@ import { session } from "./fakes";
 
 /** The factories of the session pages' tests (what `fakes.ts` has for the rest of the panel). */
 
-const NO_STATUSES = { working: 0, waiting: 0, error: 0, idle: 0, done: 0 };
+const NO_STATUSES = { working: 0, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 };
 
 /** The true counts `/api/sessions/stats` answers; every count zero unless said. */
 export function sessionStats(overrides: Partial<SessionStats> = {}): SessionStats {
