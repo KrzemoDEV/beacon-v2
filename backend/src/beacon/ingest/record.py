@@ -25,7 +25,13 @@ from beacon import machines, project_repos
 from beacon.auth.principals import Principal
 from beacon.db import violated_constraint
 from beacon.domain.remotes import normalize_remote
-from beacon.domain.status import SessionStatus, status_for, turn_kind_for
+from beacon.domain.status import (
+    REMINDER_HOOK,
+    SEEN_ANSWER_HOOKS,
+    SessionStatus,
+    status_for,
+    turn_kind_for,
+)
 from beacon.errors import Conflict, Forbidden
 from beacon.ingest.event import MAX_CLOCK_SKEW, IngestEvent, redacted
 from beacon.models import AgentSession, Event, HookOutput, ProjectRepo
@@ -175,7 +181,12 @@ def _upsert_session(
     upsert = insert(AgentSession).from_select([*session_values, "project_id"], one_row)
     return upsert.on_conflict_do_update(
         index_elements=[AgentSession.session_id],
-        set_=_update_columns(upsert, is_turn=is_turn, has_remote=git_remote is not None),
+        set_=_update_columns(
+            upsert,
+            hook=event.hook_event_name,
+            is_turn=is_turn,
+            has_remote=git_remote is not None,
+        ),
         # Only the machine that owns the session: the owner check is a
         # separate statement, so two machines posting the first event of one
         # session can race past it.
@@ -183,7 +194,9 @@ def _upsert_session(
     ).returning(AgentSession.session_id, AgentSession.project_id)
 
 
-def _update_columns(upsert: Insert, *, is_turn: bool, has_remote: bool) -> dict[str, Any]:
+def _update_columns(
+    upsert: Insert, *, hook: str | None, is_turn: bool, has_remote: bool
+) -> dict[str, Any]:
     """What an existing session takes from the event."""
     excluded = upsert.excluded  # Postgres's name for the row we tried to insert
 
@@ -203,6 +216,10 @@ def _update_columns(upsert: Insert, *, is_turn: bool, has_remote: bool) -> dict[
             "tool_call_since",  # replaced even by NULL: any later event ends the call
         )
     }
+    answered = AgentSession.status == SessionStatus.READY
+    if hook == REMINDER_HOOK:
+        for column in ("status", "last_message"):
+            set_[column] = case((answered, getattr(AgentSession, column)), else_=set_[column])
     # The turn columns move together, and only for a turn event that is not
     # older than the stored turn (a session with no turn yet takes it). Any
     # other event leaves them alone.
@@ -220,6 +237,9 @@ def _update_columns(upsert: Insert, *, is_turn: bool, has_remote: bool) -> dict[
     set_["last_event_received_at"] = func.greatest(
         AgentSession.last_event_received_at, excluded.last_event_received_at
     )
+    if hook in SEEN_ANSWER_HOOKS:
+        seen = and_(answered, AgentSession.acked_at >= AgentSession.last_event_received_at)
+        set_["acked_at"] = case((seen, set_["last_event_received_at"]), else_=AgentSession.acked_at)
     # Git fields: an event without git info (an older reporter, a hook that
     # skipped the lookup) keeps what the session already has.
     for column in ("git_remote", "git_branch", "git_head"):

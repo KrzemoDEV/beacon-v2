@@ -28,7 +28,7 @@ const mix = (top: Rgb, share: number, bottom: Rgb): Rgb => top.map((c, i) => c *
 
 const SURFACES = ["ground", "rail", "surface", "raised", "overlay"];
 /** The hues a status word, a lamp's label or a section name is written in. */
-const HUES = ["working", "waiting", "error", "done", "idle", "review", "accent", "sessions", "tasks", "machines", "projects", "chat"];
+const HUES = ["working", "ready", "waiting", "error", "done", "idle", "review", "accent", "sessions", "tasks", "machines", "projects", "chat"];
 /** The strongest tint of a hue that hue-coloured text sits on (a pill's 12 %, a tag's 13 %, a hover's 14 %). */
 const TINT = 0.14;
 const MIN_TEXT = 4.5;

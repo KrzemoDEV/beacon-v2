@@ -164,6 +164,7 @@ const PROSE_HOOKS: Record<string, { kind: EventKind; label: string }> = {
 // `describeMessage` (sessions.ts) does.
 const PROSE_BY_STATUS: Record<SessionStatus, { kind: EventKind; label: string }> = {
   working: { kind: "other", label: "Message" },
+  ready: { kind: "finished", label: "Finished" },
   idle: { kind: "finished", label: "Finished" },
   waiting: { kind: "notice", label: "Notice" },
   error: { kind: "failed", label: "Failed" },

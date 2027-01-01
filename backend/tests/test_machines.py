@@ -328,7 +328,7 @@ def test_a_machine_without_sessions_has_no_tools_and_zero_counts(user_client: Te
     machine = _machine(user_client)
     assert machine["tools"] == []
     assert machine["sessions"] == {
-        "by_status": {"idle": 0, "working": 0, "waiting": 0, "error": 0, "done": 0},
+        "by_status": {"idle": 0, "working": 0, "ready": 0, "waiting": 0, "error": 0, "done": 0},
         "live": 0,
         "stale": 0,
     }
@@ -350,7 +350,7 @@ def test_a_machine_lists_its_tools_and_counts_its_sessions(
         settings,
         "patient",
         tool="omp",
-        status=SessionStatus.IDLE,
+        status=SessionStatus.WORKING,
         seen_ago=hour,
         project_id="p-long",
     )
@@ -360,7 +360,7 @@ def test_a_machine_lists_its_tools_and_counts_its_sessions(
     machine = _machine(user_client)
     assert machine["tools"] == ["claude-code", "omp"]
     assert machine["sessions"] == {
-        "by_status": {"idle": 1, "working": 1, "waiting": 1, "error": 0, "done": 1},
+        "by_status": {"idle": 0, "working": 2, "ready": 0, "waiting": 1, "error": 0, "done": 1},
         "live": 3,
         "stale": 1,
     }

@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { SessionDetail } from "../../api/client";
 import { describeEvent, describeStep, type Turn } from "../../eventText";
+import { STATUS_LABEL } from "../../sessions";
 import { CheckIcon, ChevronDownIcon } from "../icons";
 import { SummaryBlock } from "../tldr/SummaryBlock";
 import { StatusPill, type StatusTone } from "../ui";
@@ -19,8 +20,7 @@ function outcomeOf(turn: Turn, newest: boolean, session: Pick<SessionDetail, "st
   if (turn.answer) return { tone: "done", label: "finished" };
   if (!newest) return { tone: "idle", label: "no answer" };
   if (session.stale) return { tone: "stale", label: "stale" };
-  if (session.status === "done") return { tone: "done", label: "ended" };
-  return { tone: session.status, label: session.status };
+  return { tone: session.status, label: STATUS_LABEL[session.status] };
 }
 
 /**

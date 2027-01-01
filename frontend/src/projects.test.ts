@@ -61,13 +61,13 @@ describe("summarize", () => {
         slug: "a",
         pending_proposals: 2,
         oldest_pending_at: "2026-11-20T00:00:00Z",
-        sessions_by_status: { idle: 1, working: 2, waiting: 1, error: 0, done: 0 },
+        sessions_by_status: { idle: 1, working: 2, ready: 0, waiting: 1, error: 0, done: 0 },
       }),
       project({
         slug: "b",
         pending_proposals: 1,
         oldest_pending_at: "2026-11-10T00:00:00Z",
-        sessions_by_status: { idle: 0, working: 0, waiting: 0, error: 1, done: 3 },
+        sessions_by_status: { idle: 0, working: 0, ready: 0, waiting: 0, error: 1, done: 3 },
       }),
       project({ slug: "old", archived_at: "2026-11-01T00:00:00Z", pending_proposals: 9, oldest_pending_at: "2026-10-01T00:00:00Z" }),
     ]);

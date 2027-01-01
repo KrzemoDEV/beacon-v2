@@ -9855,7 +9855,7 @@
         "type": "object"
       },
       "SessionStats": {
-        "description": "True counts over every linked session, not just the newest page of the list.\n\n``alerting`` counts what the list flags ``alerting`` (a finished session\ncounts until acknowledged); ``oldest_alert_at`` is the earliest\n``last_event_received_at`` among them.",
+        "description": "True counts over every linked session, not just the newest page of the list.\n\n``alerting`` counts what the list flags ``alerting`` (a finished turn\ncounts until acknowledged); ``oldest_alert_at`` is the earliest\n``last_event_received_at`` among them.",
         "properties": {
           "alerting": {
             "title": "Alerting",
@@ -9910,6 +9910,7 @@
         "enum": [
           "idle",
           "working",
+          "ready",
           "waiting",
           "error",
           "done"
@@ -12696,6 +12697,10 @@
             "title": "Idle",
             "type": "integer"
           },
+          "ready": {
+            "title": "Ready",
+            "type": "integer"
+          },
           "waiting": {
             "title": "Waiting",
             "type": "integer"
@@ -12707,6 +12712,7 @@
         },
         "required": [
           "working",
+          "ready",
           "idle",
           "waiting",
           "error",

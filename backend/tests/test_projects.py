@@ -459,7 +459,7 @@ def test_review_guidelines_need_the_login(client: TestClient) -> None:
 
 # --- counts on every project ---------------------------------------------------------
 
-ALL_STATUSES = {"idle", "working", "waiting", "error", "done"}
+ALL_STATUSES = {"idle", "working", "ready", "waiting", "error", "done"}
 
 
 def _set_task_status(settings: Settings, task_id: str, status: TaskStatus) -> None:
@@ -537,7 +537,7 @@ def test_sessions_are_counted_by_status_done_included(
         add_session(settings, name, status=status, project_id=project_id)
     add_session(settings, "elsewhere", status=SessionStatus.WAITING)  # no project
 
-    expected = {"idle": 0, "working": 2, "waiting": 0, "error": 1, "done": 1}
+    expected = {"idle": 0, "working": 2, "ready": 0, "waiting": 0, "error": 1, "done": 1}
     listed = {p["slug"]: p for p in user_client.get("/api/projects").json()}
     assert listed["demo"]["sessions_by_status"] == expected
     assert listed["demo"]["session_count"] == 4

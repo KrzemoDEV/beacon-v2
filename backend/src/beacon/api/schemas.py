@@ -21,6 +21,7 @@ class StatusCounts(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     working: int
+    ready: int
     idle: int
     waiting: int
     error: int
@@ -50,7 +51,7 @@ class MachineSessionStats(BaseModel):
 class SessionStats(BaseModel):
     """True counts over every linked session, not just the newest page of the list.
 
-    ``alerting`` counts what the list flags ``alerting`` (a finished session
+    ``alerting`` counts what the list flags ``alerting`` (a finished turn
     counts until acknowledged); ``oldest_alert_at`` is the earliest
     ``last_event_received_at`` among them."""
 

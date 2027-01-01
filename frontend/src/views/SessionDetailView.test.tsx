@@ -273,7 +273,8 @@ test("a session waiting for permission says what it waits for and what to do", a
 test.each([
   [{ status: "error", alerting: true, last_message: "pytest: 3 failed, 212 passed" }, /Failed · 2 min/, "pytest: 3 failed, 212 passed"],
   [{ status: "idle", last_turn_kind: "finished", last_turn_message: "The tests pass." }, /Idle · 2 min/, "The tests pass."],
-  [{ status: "done", alerting: true, last_turn_kind: "finished", last_turn_message: "All fixed." }, /Finished · 2 min/, "All fixed."],
+  [{ status: "done", alerting: true, last_turn_kind: "finished", last_turn_message: "All fixed." }, /Ended · 2 min/, "All fixed."],
+  [{ status: "ready", alerting: true, last_turn_kind: "finished", last_turn_message: "Which one?" }, /Your turn · 2 min/, "Which one?"],
 ] as const)("the callout for %j has its own hue's words", async (overrides, title, body) => {
   routes({ "GET /api/sessions/s1": () => json(200, detail(overrides as Partial<SessionDetail>)) });
   renderWithProviders("/sessions/s1");

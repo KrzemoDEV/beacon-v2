@@ -42,7 +42,8 @@ class AgentSession(Base):
     last_event_at: Mapped[datetime] = mapped_column(Timestamp)
     # Beacon's clock: drives staleness, immune to a machine's clock skew.
     last_event_received_at: Mapped[datetime] = mapped_column(Timestamp)
-    # Set by "acknowledge"; silences the alert until the next event.
+    # Set by "acknowledge"; silences the alert until the next event (a reminder after an
+    # acknowledged answer, or the session's end, moves it along: ``SEEN_ANSWER_HOOKS``).
     acked_at: Mapped[datetime | None] = mapped_column(Timestamp)
     # Resolved from the git remote through project_repos. Ingest creates a
     # session only when this is set; it is None afterwards only if the repo

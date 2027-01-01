@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { ago } from "../../sessions";
+import { STATUS_LABEL, ago } from "../../sessions";
 import { useArchivedSessions, useUnarchiveSession } from "../../sessionQueries";
 import { PageError } from "../shell";
 import { Button, Card, EmptyState, Skeleton, StatusPill } from "../ui";
@@ -40,7 +40,7 @@ export function ArchivedSessions({ now }: { now: number }) {
           {sessions.map((s) => (
             <li key={s.session_id}>
               <Link to={sessionPath(s.session_id)}>{whereLabel(s)}</Link>
-              <StatusPill tone={s.status} />
+              <StatusPill tone={s.status} label={STATUS_LABEL[s.status]} />
               <span>seen {ago(s.last_event_received_at, now)} ago</span>
               {s.started_by_beacon && s.status !== "done" && (
                 <CloseSessionButton sessionId={s.session_id} name={whereLabel(s)} />

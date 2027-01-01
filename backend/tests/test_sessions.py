@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from beacon.config import Settings
@@ -49,6 +50,61 @@ def test_ack_silences_until_the_next_event(user_client: TestClient) -> None:
 
     post_event(user_client, hook_event_name="Notification", status="waiting")
     assert user_client.get("/api/sessions/session-1").json()["alerting"] is True
+
+
+def _finish_a_prompt(client: TestClient) -> None:
+    post_event(client, hook_event_name="UserPromptSubmit", message="Fix it")
+    post_event(client, hook_event_name="Stop", status="idle", message="Fixed. Deploy?")
+
+
+def _shown(client: TestClient) -> tuple[str, bool, str | None]:
+    session = client.get("/api/sessions/session-1").json()
+    return session["status"], session["alerting"], session["last_message"]
+
+
+def _ack(client: TestClient) -> None:
+    seen = client.get("/api/sessions/session-1").json()["last_event_received_at"]
+    client.post("/api/sessions/session-1/ack", json={"seen_event_received_at": seen})
+
+
+def test_a_finished_prompt_needs_you_until_the_next_one(user_client: TestClient) -> None:
+    _finish_a_prompt(user_client)
+    assert _shown(user_client) == ("ready", True, "Fixed. Deploy?")
+
+    post_event(user_client, hook_event_name="UserPromptSubmit", message="Yes")
+    assert _shown(user_client) == ("working", False, "Yes")
+
+
+def test_a_reminder_neither_hides_the_answer_nor_undoes_an_ack(user_client: TestClient) -> None:
+    _finish_a_prompt(user_client)
+    reminder = {"hook_event_name": "Notification", "status": "waiting", "message": "Waiting"}
+
+    post_event(user_client, **reminder)
+    assert _shown(user_client) == ("ready", True, "Fixed. Deploy?")
+
+    _ack(user_client)
+    post_event(user_client, **reminder)
+    assert _shown(user_client) == ("ready", False, "Fixed. Deploy?")
+
+    # The ack was for that answer only.
+    _finish_a_prompt(user_client)
+    assert _shown(user_client) == ("ready", True, "Fixed. Deploy?")
+
+
+def test_a_question_after_a_finished_prompt_still_waits(user_client: TestClient) -> None:
+    _finish_a_prompt(user_client)
+    post_event(user_client, hook_event_name="PermissionRequest", message="Bash: ls")
+    post_event(user_client, hook_event_name="Notification", message="Allow Bash?")
+    assert _shown(user_client) == ("waiting", True, "Allow Bash?")
+
+
+@pytest.mark.parametrize("acked", [True, False])
+def test_closing_a_session_by_hand_asks_for_nothing(user_client: TestClient, acked: bool) -> None:
+    _finish_a_prompt(user_client)
+    if acked:
+        _ack(user_client)
+    post_event(user_client, hook_event_name="SessionEnd", status="done", message=None)
+    assert _shown(user_client)[:2] == ("done", False)
 
 
 def test_a_silent_session_turns_stale(settings: Settings) -> None:

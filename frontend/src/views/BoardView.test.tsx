@@ -104,7 +104,7 @@ test("the tiles show the server's true counts, not a count of the list the page 
         sessionStats({
           alerting: 12,
           oldest_alert_at: "2026-11-21T12:04:00Z",
-          by_status: { working: 30, waiting: 7, error: 5, idle: 10, done: 48 },
+          by_status: { working: 30, ready: 0, waiting: 7, error: 5, idle: 10, done: 48 },
         }),
       ),
   });
@@ -117,7 +117,7 @@ test("the tiles show the server's true counts, not a count of the list the page 
 
   const sessions = await tile("Sessions");
   expect(within(sessions).getByText("100")).toBeInTheDocument();
-  expect(within(sessions).getByRole("img", { name: /30 working, 7 waiting, 5 error, 10 idle, 48 done/ })).toBeInTheDocument();
+  expect(within(sessions).getByRole("img", { name: /30 working, 7 waiting, 5 error, 10 idle, 48 ended/ })).toBeInTheDocument();
 });
 
 test("Tasks by status is a chart with a sentence for a screen reader, and counts what is in flight", async () => {
@@ -136,7 +136,7 @@ test("Tasks by status is a chart with a sentence for a screen reader, and counts
 });
 
 test("the Projects tile lists the busiest projects with their sessions split by status", async () => {
-  const zero = { working: 0, waiting: 0, error: 0, idle: 0, done: 0 };
+  const zero = { working: 0, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 };
   routes({
     "GET /api/sessions": () => json(200, [session()]),
     "GET /api/projects": () => json(200, [project({ project_id: "p1", name: "billing-api" })]),
@@ -154,7 +154,7 @@ test("the Projects tile lists the busiest projects with their sessions split by 
   const projects = await tile("Projects");
   expect(within(projects).getByText("active · 4 sessions")).toBeInTheDocument();
   expect(await within(projects).findByText("billing-api")).toBeInTheDocument();
-  expect(within(projects).getByRole("img", { name: "Sessions of billing-api: 3 working, 1 done" })).toBeInTheDocument();
+  expect(within(projects).getByRole("img", { name: "Sessions of billing-api: 3 working, 1 ended" })).toBeInTheDocument();
 });
 
 test("the Machines tile counts the machines reporting and names the quietest", async () => {
@@ -230,6 +230,30 @@ test("a card offers Reply when the server says a reply would be accepted, Copy I
   expect(within(card).getByRole("button", { name: "Copy ID of off-box \u00b7 beacon" })).toBeInTheDocument();
   expect(within(card).queryByRole("button", { name: "Copy ID of studio \u00b7 beacon" })).not.toBeInTheDocument();
   expect(within(card).getAllByRole("button", { name: /^Ack/ })).toHaveLength(4);
+});
+
+test("a finished prompt stands out as your turn, with its answer, until it is acknowledged", async () => {
+  const answer = { status: "ready", last_turn_kind: "finished", last_turn_message: "Two options: A or B?" } as const;
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        session({ session_id: "new", machine: "studio", alerting: true, ...answer }),
+        session({ session_id: "seen", machine: "build-box", alerting: false, ...answer }),
+      ]),
+    "GET /api/sessions/stats": () =>
+      json(200, sessionStats({ alerting: 1, by_status: { working: 0, ready: 2, waiting: 0, error: 0, idle: 0, done: 0 } })),
+  });
+  renderWithProviders("/sessions");
+
+  const card = await needsYou();
+  expect(within(card).getAllByRole("article")).toHaveLength(1);
+  expect(within(card).getByText("your turn")).toHaveAttribute("data-solid");
+  expect(within(card).getByText("Two options: A or B?")).toBeInTheDocument();
+
+  // Both stay under the tab: an acknowledged one is still your turn, only quieter.
+  await userEvent.click(within(await monitor()).getByRole("radio", { name: /^Your turn\s*2$/ }));
+  const pills = within(await monitor()).getAllByText("your turn");
+  expect(pills.map((pill) => pill.hasAttribute("data-solid"))).toEqual([true, false]);
 });
 
 test("a card says what a waiting session waits for, as the server says it", async () => {
@@ -384,7 +408,7 @@ test("the status tabs show the server's counts and filter the rows", async () =>
         session({ session_id: "b", machine: "beta", status: "waiting", alerting: true }),
       ]),
     "GET /api/sessions/stats": () =>
-      json(200, sessionStats({ alerting: 1, by_status: { working: 1, waiting: 1, error: 0, idle: 0, done: 0 } })),
+      json(200, sessionStats({ alerting: 1, by_status: { working: 1, ready: 0, waiting: 1, error: 0, idle: 0, done: 0 } })),
   });
   renderWithProviders("/sessions");
 
@@ -406,12 +430,12 @@ test("when the server has more sessions than the list holds, a status tab asks i
     "GET /api/sessions?status=done": () =>
       json(200, [session({ session_id: "old", machine: "old-box", status: "done" })]),
     "GET /api/sessions/stats": () =>
-      json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 600 } })),
+      json(200, sessionStats({ by_status: { working: 1, ready: 0, waiting: 0, error: 0, idle: 0, done: 600 } })),
   });
   renderWithProviders("/sessions");
 
   const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
-  await user.click(await within(tabs).findByRole("radio", { name: /^Done\s*600$/ }));
+  await user.click(await within(tabs).findByRole("radio", { name: /^Ended\s*600$/ }));
 
   expect(await within(await monitor()).findByText("old-box")).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledWith("/api/sessions?status=done", expect.anything());
@@ -423,15 +447,15 @@ test("a status tab that waits for the server's list shows it loading, not the em
     "GET /api/sessions": () => json(200, [session({ session_id: "recent", status: "working" })]),
     "GET /api/sessions?status=done": () => new Promise<Response>(() => {}),
     "GET /api/sessions/stats": () =>
-      json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 600 } })),
+      json(200, sessionStats({ by_status: { working: 1, ready: 0, waiting: 0, error: 0, idle: 0, done: 600 } })),
   });
   renderWithProviders("/sessions");
 
   const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
-  await user.click(await within(tabs).findByRole("radio", { name: /^Done\s*600$/ }));
+  await user.click(await within(tabs).findByRole("radio", { name: /^Ended\s*600$/ }));
 
-  expect(await within(await monitor()).findByText("Loading the done sessions")).toBeInTheDocument();
-  expect(within(await monitor()).queryByText("No done sessions")).not.toBeInTheDocument();
+  expect(await within(await monitor()).findByText("Loading the ended sessions")).toBeInTheDocument();
+  expect(within(await monitor()).queryByText("No ended sessions")).not.toBeInTheDocument();
 });
 
 test("a status tab whose list cannot be read says so with Retry, and Retry reads it again", async () => {
@@ -442,16 +466,16 @@ test("a status tab whose list cannot be read says so with Retry, and Retry reads
     "GET /api/sessions?status=done": () =>
       fail ? json(500, { detail: "database is down" }) : json(200, [session({ session_id: "old", machine: "old-box", status: "done" })]),
     "GET /api/sessions/stats": () =>
-      json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 600 } })),
+      json(200, sessionStats({ by_status: { working: 1, ready: 0, waiting: 0, error: 0, idle: 0, done: 600 } })),
   });
   renderWithProviders("/sessions");
 
   const tabs = await within(await monitor()).findByRole("radiogroup", { name: "Sessions by status" });
-  await user.click(await within(tabs).findByRole("radio", { name: /^Done\s*600$/ }));
+  await user.click(await within(tabs).findByRole("radio", { name: /^Ended\s*600$/ }));
 
-  expect(await within(await monitor()).findByRole("alert")).toHaveTextContent("Could not load the done sessions");
-  // Not the empty tab's "No done sessions": the list is unknown, not empty.
-  expect(within(await monitor()).queryByText("No done sessions")).not.toBeInTheDocument();
+  expect(await within(await monitor()).findByRole("alert")).toHaveTextContent("Could not load the ended sessions");
+  // Not the empty tab's "No ended sessions": the list is unknown, not empty.
+  expect(within(await monitor()).queryByText("No ended sessions")).not.toBeInTheDocument();
 
   fail = false;
   await user.click(within(await monitor()).getByRole("button", { name: "Retry" }));
@@ -467,7 +491,7 @@ test("a machine whose list cannot be read says so instead of showing the page's 
       json(
         200,
         sessionStats({
-          by_status: { working: 3, waiting: 0, error: 0, idle: 0, done: 0 },
+          by_status: { working: 3, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 },
           by_machine: [machineShare("alpha", { working: 2 }), machineShare("beta", { working: 1 })],
         }),
       ),
@@ -481,7 +505,7 @@ test("a tab with no sessions says so and offers all of them", async () => {
   const user = userEvent.setup();
   routes({
     "GET /api/sessions": () => json(200, [session({ status: "working" })]),
-    "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 0 } })),
+    "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 } })),
   });
   renderWithProviders("/sessions");
 
@@ -496,7 +520,7 @@ test("a tab with no sessions says so and offers all of them", async () => {
 test("a streamed session update replaces its row, and the counts frame that follows it sets the counts", async () => {
   const fetchMock = routes({
     "GET /api/sessions": () => json(200, [session()]),
-    "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 0 } })),
+    "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 } })),
   });
   renderWithProviders("/sessions");
   act(() => FakeEventSource.latest().emit("hello", {}));
@@ -514,7 +538,7 @@ test("a streamed session update replaces its row, and the counts frame that foll
   });
   act(() => FakeEventSource.latest().emit("session", { type: "session", session: update }));
   expect(await within(await monitor()).findByText("waiting")).toBeInTheDocument();
-  const stats = sessionStats({ alerting: 1, by_status: { working: 0, waiting: 1, error: 0, idle: 0, done: 0 } });
+  const stats = sessionStats({ alerting: 1, by_status: { working: 0, ready: 0, waiting: 1, error: 0, idle: 0, done: 0 } });
   act(() => FakeEventSource.latest().emit("session_stats", { type: "session_stats", stats }));
 
   // The frame's numbers are the tabs' and tiles': nothing asks the server for them, then or later.
@@ -531,7 +555,7 @@ test("a counts frame is not overwritten by an older read that was already on its
   // the read, which saw the database before the frame, then answers with the older numbers.
   const onItsWay: ((response: Response) => void)[] = [];
   let reads = 0;
-  const older = sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 0 } });
+  const older = sessionStats({ by_status: { working: 1, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 } });
   routes({
     "GET /api/sessions": () => json(200, [session()]),
     "GET /api/sessions/stats": () => {
@@ -546,7 +570,7 @@ test("a counts frame is not overwritten by an older read that was already on its
   act(() => FakeEventSource.latest().emit("hello", {}));
   await vi.waitFor(() => expect(onItsWay.length).toBeGreaterThan(0));
 
-  const newer = sessionStats({ alerting: 1, by_status: { working: 0, waiting: 1, error: 0, idle: 0, done: 0 } });
+  const newer = sessionStats({ alerting: 1, by_status: { working: 0, ready: 0, waiting: 1, error: 0, idle: 0, done: 0 } });
   act(() => FakeEventSource.latest().emit("session_stats", { type: "session_stats", stats: newer }));
   await within(tabs).findByRole("radio", { name: /^Waiting\s*1$/ });
   await act(async () => onItsWay.forEach((answer) => answer(json(200, older))));
@@ -591,7 +615,7 @@ test("a session frame keeps a status tab's own list current without reading it a
     "GET /api/sessions": () => json(200, [stuck]),
     "GET /api/sessions?status=waiting": () => json(200, [stuck]),
     "GET /api/sessions/stats": () =>
-      json(200, sessionStats({ alerting: 1, by_status: { working: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
+      json(200, sessionStats({ alerting: 1, by_status: { working: 0, ready: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
   });
   const user = userEvent.setup();
   renderWithProviders("/sessions");
@@ -619,7 +643,7 @@ test("leaving the table puts a status tab's own list back in order, not only the
     "GET /api/sessions": () => json(200, [x, y]),
     "GET /api/sessions?status=waiting": () => json(200, [x, y]),
     "GET /api/sessions/stats": () =>
-      json(200, sessionStats({ alerting: 2, by_status: { working: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
+      json(200, sessionStats({ alerting: 2, by_status: { working: 0, ready: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
   });
   const user = userEvent.setup();
   renderWithProviders("/sessions");
@@ -651,7 +675,7 @@ test("an Ack on a status tab that asks the server for its list shows in that lis
       return json(200, { ...alerting, alerting: false });
     },
     "GET /api/sessions/stats": () =>
-      json(200, sessionStats({ alerting: 1, by_status: { working: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
+      json(200, sessionStats({ alerting: 1, by_status: { working: 0, ready: 0, waiting: 600, error: 0, idle: 0, done: 0 } })),
   });
   renderWithProviders("/sessions");
 
@@ -784,7 +808,7 @@ describe("on a phone", () => {
     routes({
       "GET /api/sessions": () => json(200, phoneSessions()),
       "GET /api/ledger/health": () => json(200, { pending_reviews: 3, default_partition_rows: 0 }),
-      "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, waiting: 1, error: 0, idle: 0, done: 1 } })),
+      "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, ready: 0, waiting: 1, error: 0, idle: 0, done: 1 } })),
     });
     renderWithProviders("/sessions");
 
@@ -814,7 +838,7 @@ describe("on a phone", () => {
       "GET /api/sessions?status=working": () =>
         fail ? json(500, { detail: "database is down" }) : json(200, [session({ session_id: "w2", machine: "second-box", status: "working" })]),
       "GET /api/sessions/stats": () =>
-        json(200, sessionStats({ by_status: { working: 2, waiting: 0, error: 0, idle: 0, done: 600 } })),
+        json(200, sessionStats({ by_status: { working: 2, ready: 0, waiting: 0, error: 0, idle: 0, done: 600 } })),
     });
     renderWithProviders("/sessions?show=working");
 
@@ -829,7 +853,7 @@ describe("on a phone", () => {
       "GET /api/sessions": () => json(200, [session({ session_id: "recent", machine: "field-box", status: "working" })]),
       "GET /api/sessions?status=working": () => new Promise<Response>(() => {}),
       "GET /api/sessions/stats": () =>
-        json(200, sessionStats({ by_status: { working: 2, waiting: 0, error: 0, idle: 0, done: 600 } })),
+        json(200, sessionStats({ by_status: { working: 2, ready: 0, waiting: 0, error: 0, idle: 0, done: 600 } })),
     });
     renderWithProviders("/sessions?show=working");
 
@@ -880,7 +904,7 @@ const machineShare = (machine: string, by_status: Partial<ReturnType<typeof sess
   stale: 0,
   alerting: 0,
   oldest_alert_at: null,
-  by_status: { working: 0, waiting: 0, error: 0, idle: 0, done: 0, ...by_status },
+  by_status: { working: 0, ready: 0, waiting: 0, error: 0, idle: 0, done: 0, ...by_status },
 });
 
 test("?machine= shows one machine's sessions under a chip that removes the filter", async () => {
@@ -896,7 +920,7 @@ test("?machine= shows one machine's sessions under a chip that removes the filte
       json(
         200,
         sessionStats({
-          by_status: { working: 1, waiting: 1, error: 0, idle: 1, done: 0 },
+          by_status: { working: 1, ready: 0, waiting: 1, error: 0, idle: 1, done: 0 },
           by_machine: [machineShare("alpha", { working: 1 }), machineShare("beta", { waiting: 1, idle: 1 })],
         }),
       ),
@@ -929,7 +953,7 @@ test("a machine with more sessions than the page holds asks the server for its o
       json(
         200,
         sessionStats({
-          by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 1 },
+          by_status: { working: 1, ready: 0, waiting: 0, error: 0, idle: 0, done: 1 },
           by_machine: [machineShare("alpha", { done: 1 }), machineShare("beta", { working: 1 })],
         }),
       ),
@@ -968,7 +992,7 @@ test("Show all sessions, on a tab with no sessions, leaves the focus on the boar
   const user = userEvent.setup();
   routes({
     "GET /api/sessions": () => json(200, [session({ status: "working" })]),
-    "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, waiting: 0, error: 0, idle: 0, done: 0 } })),
+    "GET /api/sessions/stats": () => json(200, sessionStats({ by_status: { working: 1, ready: 0, waiting: 0, error: 0, idle: 0, done: 0 } })),
   });
   renderWithProviders("/sessions?status=error");
 

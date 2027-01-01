@@ -17,17 +17,19 @@ Setting omp up is opt-in. Nothing below happens unless you ask for it with `--om
     tool waits for your answer, and while omp retries a request the model provider refused;
   - *error* when a tool fails or is refused (denied at the approval prompt, blocked, or not
     approvable without a UI), until the next tool runs, and when the turn ends on a model error;
-  - *idle* when the turn is finished, also when you interrupted it;
-  - *done* when the session ends.
+  - *your turn* when the turn is finished, also when you interrupted it: the session is open and
+    waits for your next prompt;
+  - *idle* when it has started and had no prompt yet;
+  - *ended* when the session ends.
 
   The **Last message** follows along: the prompt, then the tool in use (`Bash: npm test`,
   `Read: src/app.ts`), a failed tool's error, `omp is waiting for your answer` with the `ask`
   form's text, and at the end the
   answer, or omp's reason (`Interrupted by user`) for an interrupted turn, or the error type
   (`authentication_failed`, `rate_limit`, ...) for a model error.
-- **Needs you and stale.** A session that is waiting, in error or done counts as *needs you* until
-  you acknowledge it or it moves on (a tool error stops counting once the next tool runs); one that
-  stops reporting turns *stale*.
+- **Needs you and stale.** A session that finished its turn, is waiting or is in error counts as
+  *needs you* until you acknowledge it or it moves on (a tool error stops counting once the next
+  tool runs); one that stops reporting in the middle of a turn turns *stale*.
 - **History search** (when the operator enabled it, and only with `BEACON_TRANSCRIPT=1` in
   `~/.beacon/env`, a setting Claude Code's reports share): Beacon indexes the transcript turns that
   come with the events, so without it an omp session's prompts and answers are not searchable.
@@ -54,7 +56,8 @@ Setting omp up is opt-in. Nothing below happens unless you ask for it with `--om
   or print mode (`omp -p`), omp tells Beacon the session ended. In rpc mode omp exits on SIGINT and
   SIGTERM without telling its extensions, and on SIGKILL (or a crash of the machine) it tells
   nothing in any mode: the session stays in the state it was in (*working* if a turn was running,
-  else *idle*), then turns *stale* after the project's stale threshold.
+  which turns *stale* after the project's stale threshold; else *your turn* or *idle*, which do
+  not).
 - **Remote control is limited.** The optional [machine agent](agent.md) can start an omp session
   (interactive, in tmux, when `omp_path` is configured) and feed or stop it like a Claude Code one;
   it has no headless sessions for omp and no permission-mode or tool-rule control, since omp keeps

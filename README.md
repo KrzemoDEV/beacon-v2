@@ -61,8 +61,9 @@ minutes. Beacon is one place that shows all of them and tells you when one needs
   events through a small script; omp (oh-my-pi) sessions, which have no shell hooks, reach the same
   script through an extension ([`docs/omp.md`](docs/omp.md)). Beacon derives every session's status on the server and shows
   them on one live board.
-- **Alert.** A session that waits, fails or finishes counts as *needs you* until you acknowledge
-  it. A session that stops reporting is shown as *stale*.
+- **Alert.** A session that finishes its prompt (*your turn*), waits or fails counts as *needs you*
+  until you acknowledge it. A session that stops reporting in the middle of its work is shown as
+  *stale*.
 - **Hand out work.** A task board leases each task to one running session. The session reports
   back through one MCP tool, and a human judges the result.
 - **Remember.** A per-project, append-only ledger lets agents leave findings, questions and
@@ -121,10 +122,16 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
 - **Status is derived, not reported.** The server maps the hook's name to a status with
   `status_for()` in [`domain/status.py`](backend/src/beacon/domain/status.py); what the reporter
   claims is used only for a hook the server does not know.
-- **Needs you** means `waiting`, `error` or `done` and not acknowledged since the session's last
-  event. **Ack** silences a session only until its next event. The count is also in the browser
-  tab's title, as `(4) Beacon`.
-- **Stale** means a live session has not reported for longer than its project's threshold
+- **Your turn** (`ready`) means the session finished its prompt and is still open: read the answer
+  and reply, or close it. It stands out on the board until you acknowledge it or send the next
+  prompt. A session that has only started is *idle*; one that was closed is *ended* (`done`).
+- **Needs you** means `ready`, `waiting` or `error` and not acknowledged since the session's last
+  event. **Ack** silences a session only until its next event; Claude Code's "waiting for your
+  input" reminder and closing the session do not undo it. A session you close yourself asks for
+  nothing; one Beacon started also counts when it ends and its answer was not acknowledged. The
+  count is also in the browser tab's title, as `(4) Beacon`.
+- **Stale** means a session that should be reporting (`working`, `waiting` or `error`) has not for
+  longer than its project's threshold
   (`BEACON_STALE_AFTER_SECONDS`, 900 by default; a project can set 60 s to 7 days). It is measured
   from Beacon's own receive time, so a machine with a wrong clock cannot look fresh.
 - **Live.** Each change is announced with Postgres `NOTIFY` inside the transaction that made it
@@ -539,7 +546,7 @@ flowchart TD
 
   subgraph AX1["2 · Axis 1: session status, derived from the hook name (domain/status.py)"]
     direction LR
-    I(["idle<br/>SessionStart<br/>Stop"]) ~~~ W(["working<br/>UserPromptSubmit<br/>PreToolUse<br/>PostToolUse"]) ~~~ WA(["waiting<br/>Notification<br/>PermissionRequest"]) ~~~ E(["error<br/>PostToolUseFailure<br/>StopFailure"]) ~~~ D(["done<br/>SessionEnd"])
+    I(["idle<br/>SessionStart"]) ~~~ W(["working<br/>UserPromptSubmit<br/>PreToolUse<br/>PostToolUse"]) ~~~ R(["ready (your turn)<br/>Stop"]) ~~~ WA(["waiting<br/>Notification<br/>PermissionRequest"]) ~~~ E(["error<br/>PostToolUseFailure<br/>StopFailure"]) ~~~ D(["done<br/>SessionEnd"])
   end
 
   subgraph OUT["3 · Store, then announce"]
@@ -549,8 +556,8 @@ flowchart TD
 
   subgraph FL["4 · Flags, computed on every read"]
     direction LR
-    STALE["stale: is_stale()<br/>silent longer than<br/>the project<br/>threshold,<br/>and not done"]
-    AL["needs you:<br/>is_alerting()<br/>waiting, error<br/>or done, and no Ack<br/>since the last event"] -- "Ack" --> Q["quiet until the<br/>next event"]
+    STALE["stale: is_stale()<br/>silent longer than<br/>the project<br/>threshold, while<br/>working, waiting<br/>or in error"]
+    AL["needs you:<br/>is_alerting()<br/>ready, waiting<br/>or error, and no Ack<br/>since the last event"] -- "Ack" --> Q["quiet until the<br/>next event"]
   end
 
   subgraph AX2["Axis 2: task status, chosen (see the next diagram)"]

@@ -89,6 +89,7 @@ export function deliveryHint(status: SessionStatus | undefined, tool = ""): stri
             "It expires after an hour."
         : "This session waits for an answer in its terminal (a permission prompt or a question). Your " +
             "reply arrives with its next turn; it expires after an hour.";
+    case "ready":
     case "idle":
     case "done":
       return (

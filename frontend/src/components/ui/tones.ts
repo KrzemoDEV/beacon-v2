@@ -1,7 +1,7 @@
 import type { TaskStatus } from "../../api/client";
 
-/** The statuses of a session, a task or a result (guide: "Status hues"). */
-export type StatusTone = "working" | "waiting" | "error" | "done" | "idle" | "review";
+/** The statuses of a session, a task or a result (guide: "Status hues"). `ready`: a finished prompt, your turn. */
+export type StatusTone = "working" | "ready" | "waiting" | "error" | "done" | "idle" | "review";
 
 /** The hue of a section of the panel; only on its nav item, headers and KPI chips. */
 export type SectionTone = "sessions" | "tasks" | "machines" | "projects" | "chat";

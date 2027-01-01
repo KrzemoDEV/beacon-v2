@@ -4,6 +4,7 @@ for hooks from the machine the action went to (PLAN-009 step 6)."""
 import asyncio
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -58,6 +59,23 @@ async def _seed(settings: Settings, machine_name: str, *, enrolled: bool = False
             await db.commit()
     finally:
         await engine.dispose()
+
+
+@pytest.mark.parametrize("acked", [False, True])
+def test_the_end_of_a_session_beacon_started_needs_you_unless_its_answer_was_seen(
+    user_client: TestClient, settings: Settings, acked: bool
+) -> None:
+    post_event(user_client, session_id=SESSION, hook_event_name="Stop", message="Built.")
+    if acked:
+        seen = user_client.get(f"/api/sessions/{SESSION}").json()["last_event_received_at"]
+        user_client.post(f"/api/sessions/{SESSION}/ack", json={"seen_event_received_at": seen})
+
+    post_event(user_client, session_id=SESSION, hook_event_name="SessionEnd", message=None)
+    asyncio.run(_seed(settings, "mac-mini"))
+
+    session = user_client.get(f"/api/sessions/{SESSION}").json()
+    assert (session["status"], session["alerting"]) == ("done", not acked)
+    assert user_client.get("/api/sessions/stats").json()["alerting"] == (0 if acked else 1)
 
 
 def test_a_session_from_the_agents_machine_is_started_by_beacon(

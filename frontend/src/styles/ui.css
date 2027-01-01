@@ -22,6 +22,9 @@
 .ui-hue[data-tone="working"] {
   --hue: var(--color-working);
 }
+.ui-hue[data-tone="ready"] {
+  --hue: var(--color-ready);
+}
 .ui-hue[data-tone="waiting"] {
   --hue: var(--color-waiting);
 }
@@ -291,6 +294,17 @@
   gap: 5px;
   height: 20px;
   padding: 0 8px 0 6px;
+}
+/* Filled: what must be seen first in a list. Dark ink on the hue, the lamp too. */
+.ui-pill[data-solid] {
+  color: var(--color-accent-ink);
+  background: var(--hue);
+  box-shadow: none;
+  font-weight: 750;
+}
+.ui-pill[data-solid] .ui-lamp {
+  background: var(--color-accent-ink);
+  box-shadow: none;
 }
 .ui-pill[data-tone="stale"] {
   background: transparent;

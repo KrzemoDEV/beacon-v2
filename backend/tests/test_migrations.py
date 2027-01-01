@@ -723,6 +723,38 @@ def _old_session_for_directives(settings: Settings) -> None:
     )
 
 
+def test_open_sessions_that_finished_a_prompt_become_ready_and_seen(settings: Settings) -> None:
+    run_migrations(settings.database_url, "0057", downgrade=True)
+    try:
+        execute(settings, OLD_PROJECT)
+        for session_id, hooks in {
+            "answered": ["SessionStart", "Stop"],
+            "restarted": ["Stop", "SessionStart"],
+            "silent": [],
+        }.items():
+            execute(settings, _old_session(session_id))
+            for minute, hook in enumerate(hooks):
+                received = f"'2026-11-30 12:0{minute}:00+00'"
+                event = _old_event(
+                    f"{session_id}-{hook}", session_id, hook, None, minute, received=received
+                )
+                execute(settings, event)
+
+        run_migrations(settings.database_url, "head")
+
+        query = "SELECT session_id, status, acked_at IS NOT NULL FROM sessions ORDER BY session_id"
+        assert [tuple(row) for row in fetch(settings, query)] == [
+            ("answered", "ready", True),
+            ("restarted", "idle", False),
+            ("silent", "idle", False),
+        ]
+
+        run_migrations(settings.database_url, "0057", downgrade=True)
+        assert {row.status for row in fetch(settings, "SELECT status FROM sessions")} == {"idle"}
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
 def test_every_directive_kind_passes_the_database_check(settings: Settings) -> None:
     _old_session_for_directives(settings)
 

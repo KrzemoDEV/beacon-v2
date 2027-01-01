@@ -119,7 +119,7 @@ def test_a_session_that_lost_its_repo_keeps_being_updated(
 
     session = user_client.get("/api/sessions/session-1").json()
     assert (session["status"], session["last_message"], session["project_id"]) == (
-        "idle",
+        "ready",
         "second",
         None,
     )

@@ -237,6 +237,9 @@
 .proj-sess[data-tone="working"] {
   --hue: var(--color-working);
 }
+.proj-sess[data-tone="ready"] {
+  --hue: var(--color-ready);
+}
 .proj-sess[data-tone="waiting"] {
   --hue: var(--color-waiting);
 }
