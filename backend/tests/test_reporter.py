@@ -44,7 +44,10 @@ def test_reporter_and_backend_mint_identical_tokens(reporter: ModuleType) -> Non
 def test_reporter_knows_every_hook_the_backend_maps(reporter: ModuleType) -> None:
     from beacon.domain.status import HOOK_STATUS
 
-    assert {hook: s.value for hook, s in HOOK_STATUS.items()} == reporter.HOOK_STATUS
+    # The reporter's status is only for older servers, and those refuse an event with a status
+    # they do not know: a Stop stays "idle" there, and the server makes it `ready` by its hook.
+    expected = {hook: s.value for hook, s in HOOK_STATUS.items()} | {"Stop": "idle"}
+    assert expected == reporter.HOOK_STATUS
 
 
 @pytest.mark.parametrize("hook", ["PreToolUse", "PermissionRequest", "Notification", "Stop"])

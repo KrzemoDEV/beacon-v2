@@ -45,6 +45,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for table in TABLES:
-        op.execute(f"UPDATE {table} SET status = 'idle' WHERE status = 'ready'")
+    op.execute("UPDATE sessions SET status = 'idle' WHERE status = 'ready'")
+    op.execute("UPDATE events SET status = 'idle' WHERE status = 'ready'")
     _allow(OLD)
