@@ -83,6 +83,8 @@ class HookContext:
     caps: frozenset[str]
     tool_name: str | None = None
     stop_hook_active: bool = False
+    # UserPromptSubmit only: the prompt's text.
+    prompt: str | None = None
 
 
 @dataclass(frozen=True)

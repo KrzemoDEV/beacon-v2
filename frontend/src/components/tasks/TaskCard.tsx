@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { SessionSummary, TaskSummary } from "../../api/client";
 import { ago } from "../../sessions";
-import { HELD, waitingOn } from "../../tasks";
+import { briefArrives, HELD, waitingOn } from "../../tasks";
 import { pullPath } from "../../pulls";
 import { safeHttpUrl } from "../../reviews";
 import { useIsMobile } from "../../useIsMobile";
@@ -91,7 +91,7 @@ export function TaskCard({
       {lease?.brief_pending && (
         <p className="tk-note">
           <ClockIcon />
-          <span>Brief not delivered yet: it arrives when the session&rsquo;s current turn ends.</span>
+          <span>Brief not delivered yet: it reaches the session {briefArrives(session)}.</span>
         </p>
       )}
 

@@ -8,6 +8,7 @@ import type { SessionSummary } from "./api/client";
 import { DetailHeader } from "./components/ui";
 import { PanelLayout } from "./PanelLayout";
 import { taskSpecKey } from "./taskSpecs";
+import { tldrKey } from "./tldr";
 import {
   FakeEventSource,
   health,
@@ -427,6 +428,25 @@ test("a task_spec frame invalidates the spec it names; one without an id, every 
 
   act(() => FakeEventSource.latest().emit("task_spec", { type: "task_spec" }));
   await vi.waitFor(() => expect(invalidated("sp2")).toBe(true));
+});
+
+test("a tldr frame invalidates the summary it names; a frame about a text, every summary", async () => {
+  routeFetch({ "GET /api/sessions": () => json(200, []) });
+  const { queryClient } = renderWithProviders("/sessions");
+  const invalidated = (id: string) => queryClient.getQueryState(tldrKey(id))?.isInvalidated;
+  queryClient.setQueryData(tldrKey("a"), {});
+  queryClient.setQueryData(tldrKey("b"), {});
+
+  act(() => FakeEventSource.latest().emit("tldr", { type: "tldr", tldr_id: "a", status: "done" }));
+  await vi.waitFor(() => expect(invalidated("a")).toBe(true));
+  expect(invalidated("b")).toBe(false);
+
+  // The text may have changed: the server says whether a summary is out of date.
+  for (const [type, data] of [["task", {}], ["task_spec", { spec_id: "x" }], ["pull", { pull_ids: [] }], ["ledger", {}], ["kb", { event: "adr_draft" }]] as const) {
+    queryClient.setQueryData(tldrKey("b"), {});
+    act(() => FakeEventSource.latest().emit(type, { type, ...data }));
+    await vi.waitFor(() => expect(invalidated("b")).toBe(true));
+  }
 });
 
 test("a task frame re-reads the board and the open-task count", async () => {

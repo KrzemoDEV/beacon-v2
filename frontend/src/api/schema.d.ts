@@ -2512,6 +2512,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tldrs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Summarize
+         * @description The summary of a text as it is now: 200 with the stored one, 202 while it
+         *     is written. 404: there is no such text, or none a model may read (a private,
+         *     retracted or quarantined ledger entry). 409 ``ai_off``; 429
+         *     ``tldr_rate_limited``.
+         */
+        post: operations["summarize_api_tldrs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tldrs/{tldr_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Tldr
+         * @description 404 as well when the text it is of is gone.
+         */
+        get: operations["get_tldr_api_tldrs__tldr_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6182,6 +6225,75 @@ export interface components {
             standard?: string | null;
             /** Strong */
             strong?: string | null;
+        };
+        /**
+         * TldrContent
+         * @description ``Tldr.content``.
+         */
+        TldrContent: {
+            en: components["schemas"]["TldrText"];
+            /** Omitted */
+            omitted: number;
+            pl: components["schemas"]["TldrText"];
+        };
+        /**
+         * TldrKind
+         * @description What a summary is of. Its ``ref`` names the one text of that kind.
+         * @enum {string}
+         */
+        TldrKind: "task" | "spec" | "review" | "ledger_entry" | "session_answer" | "chat_answer" | "adr_draft";
+        /** TldrOut */
+        TldrOut: {
+            content: components["schemas"]["TldrContent"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            kind: components["schemas"]["TldrKind"];
+            /** Model */
+            model: string;
+            /** Ref */
+            ref: string;
+            /** Stale */
+            stale: boolean;
+            status: components["schemas"]["TldrStatus"];
+            /** Tldr Id */
+            tldr_id: string;
+        };
+        /** TldrRequest */
+        TldrRequest: {
+            kind: components["schemas"]["TldrKind"];
+            /** Ref */
+            ref: string;
+            /**
+             * Regenerate
+             * @default false
+             */
+            regenerate: boolean;
+        };
+        /**
+         * TldrStatus
+         * @enum {string}
+         */
+        TldrStatus: "queued" | "running" | "done" | "failed";
+        /**
+         * TldrText
+         * @description The summary in one language, in the order it is read.
+         */
+        TldrText: {
+            /** Bottom Line */
+            bottom_line: string;
+            /** Next Step */
+            next_step: string | null;
+            /** Points */
+            points: string[];
+            /** Watch Out */
+            watch_out: string | null;
         };
         /** TmuxCapture */
         TmuxCapture: {
@@ -10900,6 +11012,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    summarize_api_tldrs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TldrRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TldrOut"];
+                };
+            };
+            /** @description It is being written */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TldrOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tldr_api_tldrs__tldr_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tldr_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TldrOut"];
                 };
             };
             /** @description Validation Error */

@@ -35,7 +35,8 @@ The brief a session gets (on assignment or `task_claim`) carries, outside the op
 text, Beacon's own paragraph: fetch, `git switch -c beacon/<task_id> origin/<base>`, commit there,
 `git push -u origin beacon/<task_id>`, `gh pr create --base <base> --head beacon/<task_id>`; if the
 session cannot open a pull request, pushing the branch is enough. The budget logic cuts only the
-brief, never this paragraph.
+brief, never this paragraph. The session holding the task gets it from `task_get` and `task_spec`
+too. A pull request from any other branch is not linked to the task.
 
 ## Beacon's GitHub App
 
@@ -63,7 +64,8 @@ pull request is read, linked, opened or reviewed.
 The App signs a short JWT with the key (RS256, at most 9 minutes) and trades it for an installation
 token, cached until 5 minutes before it expires. Beacon calls only `BEACON_GITHUB_API_URL`, follows
 no redirect, gives each call 20 seconds and reads at most 16 MiB. Tokens and the key never appear in
-logs, errors or the audit log. A repository must be a normalised remote on `BEACON_GITHUB_HOST`
+logs, errors or the audit log; requests are logged without their query, since a download link is
+signed there. A repository must be a normalised remote on `BEACON_GITHUB_HOST`
 (`github.com/owner/repo`).
 
 ## Which pull requests Beacon knows

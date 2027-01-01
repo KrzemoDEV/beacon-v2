@@ -48,6 +48,7 @@ from beacon.api import (
     task_links,
     task_specs,
     tasks,
+    tldrs,
     waiting_replies,
 )
 from beacon.auth.throttle import LoginThrottle
@@ -250,6 +251,7 @@ def _include_routes(app: FastAPI, mcp: McpFacade | None) -> None:
         tasks.router,
         task_specs.router,
         task_links.router,
+        tldrs.router,
         pulls.router,
         reviews.router,
         ledger.router,

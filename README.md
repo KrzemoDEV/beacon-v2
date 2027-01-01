@@ -160,8 +160,8 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
 - **A lease lapses by itself.** Its expiry is computed, never stored:
   `greatest(claimed_at, last_event_received_at) + stale_after`. The worker's `lease_sweep` job
   takes the task back from a session that ended or went quiet.
-- **The brief travels in a hook answer**, at the session's next `SessionStart` or `Stop`, as
-  fenced data. This is off until a server switch and a switch on the machine are both on; without
+- **The brief travels in a hook answer**, at the session's next `SessionStart`, `Stop` or prompt,
+  as fenced data. This is off until a server switch and a switch on the machine are both on; without
   them the board only records who is working on what.
 - **Permitted tools** are exact tool names, allow-only, tied to one live lease and short-lived.
   Only a human can set them.
@@ -1098,7 +1098,7 @@ both off by default, each matched by a switch on the machine (`~/.beacon/env`), 
 
 | Server (`.env`) | Machine (`~/.beacon/env`) | What it does |
 |---|---|---|
-| `BEACON_DIRECTIVES_ENABLED=true` | `BEACON_DIRECTIVES=1` | Assigning a task sends its brief to the session at its next `SessionStart` or `Stop`; taking a delivered task back tells the session at its next prompt. A reply you send to a session reaches it at its next `SessionStart`, `Stop` or prompt. |
+| `BEACON_DIRECTIVES_ENABLED=true` | `BEACON_DIRECTIVES=1` | Assigning a task sends its brief to the session at its next `SessionStart`, `Stop` or prompt; taking a delivered task back tells the session at its next prompt. A reply you send to a session reaches it at the same three hooks. |
 | `BEACON_PERMISSIONS_ENABLED=true` | `BEACON_PERMISSIONS=1` | While a session holds a task, its permission prompts for the task's *permitted tools* (exact names) are allowed for a short time: 30 min from the assignment (`BEACON_TOOL_GRANT_TTL_SECONDS`), or up to 10 min when you click **Allow** (`BEACON_PERMISSION_ANSWER_TTL_SECONDS`). |
 
 A session lists the queued tasks pinned to its machine with the MCP tool `task_list` and takes one
@@ -1208,10 +1208,11 @@ the chat page says AI is off.
 | `BEACON_AI_MODEL` | required with the URL | The chat model. Never an "abliterated" (refusal-removed) model. |
 | `BEACON_AI_MODELS` | unset | More models offered in each conversation's model switch (comma-separated). |
 | `BEACON_AI_MODEL_NOTES` | the default's and the fast model's role | One line per offered model for the model picker, as `model=description; model=description`. A note for a model that is not offered stops the server at start. [`docs/ai.md`](docs/ai.md#off-unless-configured-fail-closed) |
-| `BEACON_AI_FAST_MODEL` | `BEACON_AI_MODEL` | Alert one-liners and summaries of old chat messages. |
+| `BEACON_AI_FAST_MODEL` | `BEACON_AI_MODEL` | Alert one-liners, summaries of old chat messages, and summaries of long texts. |
 | `BEACON_AI_TIER_MODELS` | fast: the fast model; standard: `BEACON_AI_MODEL`; strong: unset | The model an execution spec suggests per tier, as `fast=…,standard=…,strong=…` (any subset). Each must be an offered model; a bad value stops the server at start. [`docs/specs.md`](docs/specs.md#model-tiers) |
 | `BEACON_ADR_GENERATE_PER_HOUR` | 30 | ADR drafts you may ask a model for in an hour; more are refused (429). [`docs/kb.md`](docs/kb.md#drafts-written-by-a-model) |
 | `BEACON_SPEC_GENERATE_PER_HOUR` | 30 | Execution spec generations you may ask for in an hour (each is one model call over the project's context); more are refused (429). [`docs/specs.md`](docs/specs.md#editing-and-regenerating) |
+| `BEACON_TLDR_PER_HOUR` | 60 | Summaries of long texts you may have written in an hour (each is one short model call; a stored one costs nothing); more are refused (429). [`docs/summaries.md`](docs/summaries.md) |
 | `BEACON_AI_EMBED_MODEL` | unset (full-text only) | Embeddings for `search_history`. **Must return 1024 dimensions** (below). |
 | `BEACON_AI_EMBED_QUERY_PREFIX` | empty | An instruction some embedders want before search queries (never added to documents). |
 | `BEACON_AI_CONTEXT_TOKENS` | `32768` | The chat model's context; history is trimmed and summarised to fit. |
@@ -1222,7 +1223,7 @@ the chat page says AI is off.
 | `BEACON_AI_TURN_TIMEOUT_SECONDS` | `1800` | The longest one chat turn may run. |
 | `BEACON_OPENROUTER_API_KEY` | unset (off) | A second, **third-party** endpoint next to the one above, never instead of it or its fallback. The key, `BEACON_OPENROUTER_MODELS` and `BEACON_OPENROUTER_PURPOSES` are needed together, and `BEACON_AI_BASE_URL` as well; a partial setup stops the server at start. Never shown in the panel, an error or a log. [`docs/ai.md`](docs/ai.md#openrouter) |
 | `BEACON_OPENROUTER_MODELS` | unset | OpenRouter's model ids (comma-separated), offered in the model picker and marked remote. A name that is also a local model, or an "abliterated" one, stops the server at start. |
-| `BEACON_OPENROUTER_PURPOSES` | unset | What may be sent to OpenRouter: `beacon.chat` (required), `beacon.alert`, `beacon.summary`, `beacon.spec`, `beacon.adr`, `beacon.review` (a pull request's description and diff, for the brief of its review). Embeddings are always local. |
+| `BEACON_OPENROUTER_PURPOSES` | unset | What may be sent to OpenRouter: `beacon.chat` (required), `beacon.alert`, `beacon.summary`, `beacon.spec`, `beacon.adr`, `beacon.tldr` (the long texts you have summarized), `beacon.review` (a pull request's description and diff, for the brief of its review). Embeddings are always local. |
 | `BEACON_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | A proxy in front of OpenRouter, for example your LiteLLM, if you want its traces (or let Beacon send them itself: `BEACON_PHOENIX_EXPORT_OPENROUTER`, [`docs/observability.md`](docs/observability.md#beacons-own-openrouter-calls)). |
 | `BEACON_OPENROUTER_REFERER`, `BEACON_OPENROUTER_TITLE` | unset | OpenRouter's optional attribution headers (`HTTP-Referer`, `X-Title`), sent only when set. |
 | `BEACON_OPENROUTER_CONTEXT_TOKENS` | `32768` | The prompt budget of an OpenRouter model. |

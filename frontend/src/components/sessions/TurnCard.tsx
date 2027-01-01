@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import type { SessionDetail } from "../../api/client";
 import { describeEvent, describeStep, type Turn } from "../../eventText";
 import { CheckIcon, ChevronDownIcon } from "../icons";
+import { SummaryBlock } from "../tldr/SummaryBlock";
 import { StatusPill, type StatusTone } from "../ui";
 import { EventContent } from "./EventContent";
 import { PersonIcon } from "./icons";
@@ -98,6 +99,15 @@ export function TurnCard({
               </span>
               <time dateTime={turn.answer.received_at}>{clock(turn.answer.received_at)}</time>
             </div>
+            <SummaryBlock
+              kind="session_answer"
+              source={turn.answer.event_id}
+              chars={turn.answer.message?.length ?? 0}
+              place="inset"
+              level={4}
+              title="Summary of the answer"
+              actionName={`Summarize the answer of ${label.toLowerCase()}`}
+            />
             <EventContent description={answer.description} error={answer.error} />
           </div>
         )}

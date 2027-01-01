@@ -99,6 +99,33 @@ def test_a_session_sees_its_own_project_only_even_with_pinned_tasks_of_another(
     assert refused.get("isError") is True
 
 
+def test_only_the_session_holding_a_task_is_told_its_branch(board: TestClient, token: str) -> None:
+    """A session may read its task before any hook brought the brief."""
+    task_id = _task(board, "branch work", project_id="p-default")
+    branch = f"git switch -c beacon/{task_id} origin/main"
+    post_event(board, machine="mac-mini", session_id="s-other")
+    queued = _ok(call_tool(board, token, "task_get", {"task_id": task_id}, headers=A))
+    assert branch not in queued["text"]
+
+    assigned = board.post(f"/api/tasks/{task_id}/assign", json={"session_id": "s-a"})
+    assert assigned.status_code == 200, assigned.text
+
+    mine = _ok(call_tool(board, token, "task_get", {"task_id": task_id}, headers=A))
+    assert branch in mine["text"]
+    # After the fences: Beacon's own words, not the operator's.
+    assert mine["text"].index(branch) > mine["text"].rindex(">>>")
+    other = _ok(
+        call_tool(
+            board,
+            token,
+            "task_get",
+            {"task_id": task_id},
+            headers={"X-Beacon-Session": "s-other"},
+        )
+    )
+    assert branch not in other["text"]
+
+
 def test_the_board_needs_a_session(board: TestClient, token: str) -> None:
     result = call_tool(board, token, "task_board")
     assert result.get("isError") is True

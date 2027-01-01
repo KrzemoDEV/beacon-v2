@@ -71,6 +71,8 @@ ErrorCode = Literal[
     "adr_not_editable",  # the ADR request holds no draft to edit
     "adr_not_publishable",  # the ADR request has nothing to publish in its state
     "adr_rate_limited",  # more ADR draft generations an hour than allowed
+    # Summaries of long texts
+    "tldr_rate_limited",  # more summaries an hour than allowed
 ]
 
 

@@ -12,6 +12,7 @@ import {
 } from "./api/client";
 import type { StatusTone } from "./components/ui";
 import { failedReviews, pullPagesKey, theRest } from "./pulls";
+import { charsOf } from "./tldr";
 
 export const reviewKey = (pullId: string) => [...pullPagesKey, pullId] as const;
 const activityKey = (pullId: string) => [...reviewKey(pullId), "activity"] as const;
@@ -291,6 +292,15 @@ export function currentRuns(page: Pick<ReviewPage, "pr" | "runs">): ReviewRun[] 
 
 /** The model of a run without who serves it: "openrouter/deepseek/deepseek-v4" is "deepseek-v4". */
 export const shortModel = (model: string) => model.slice(model.lastIndexOf("/") + 1);
+
+/** How much there is to read about a pull request: what it is for, and the open findings. */
+export function reviewChars({ brief, findings }: Pick<ReviewPage, "brief" | "findings">): number {
+  const goal = brief?.content;
+  return charsOf(
+    ...(goal ? [goal.goal, ...goal.criteria, ...goal.questions, ...goal.rules.map((rule) => rule.quote)] : []),
+    ...findings.filter((f) => f.state === "open").flatMap((f) => [f.title, f.failure]),
+  );
+}
 
 /** How many of the findings shown are open, and how many of those are high. */
 export function countFindings(findings: readonly ReviewFinding[]) {
