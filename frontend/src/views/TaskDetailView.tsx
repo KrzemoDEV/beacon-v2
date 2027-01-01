@@ -15,11 +15,13 @@ import { BriefCard, ResultCard } from "../components/tasks/TaskTexts";
 import { MoveTo } from "../components/tasks/MoveTo";
 import { AssignButton } from "../components/tasks/AssignButton";
 import { TaskForm } from "../components/TaskForm";
+import { SummaryBlock } from "../components/tldr/SummaryBlock";
 import { BackLink, Callout, Card, EmptyState, LinkButton, Skeleton } from "../components/ui";
 import { useProjects, useSessions } from "../queries";
 import { safeHttpUrl } from "../reviews";
 import { ago } from "../sessions";
 import { useIsDeleting, useNow, useTask, useTaskAssignments, waitingOn } from "../tasks";
+import { MIN_SOURCE_CHARS, charsOf, specChars } from "../tldr";
 import { useIsMobile } from "../useIsMobile";
 
 /**
@@ -131,6 +133,18 @@ function Detail({ task, mobile }: { task: TaskDetail; mobile: boolean }) {
       </Callout>
     ) : null;
 
+  const summary = (
+    <SummaryBlock
+      kind="task"
+      source={task.task_id}
+      chars={charsOf(task.brief, task.acceptance, task.result)}
+      place="page"
+      level={2}
+      title="Summary of the task"
+      action="Summarize task"
+      hint={`The brief, the criteria and the result, in Polish and English.${task.spec?.status === "done" && specChars(task.spec) >= MIN_SOURCE_CHARS ? " The spec below has its own summary." : ""}`}
+    />
+  );
   const main = (
     <>
       {callout}
@@ -158,6 +172,7 @@ function Detail({ task, mobile }: { task: TaskDetail; mobile: boolean }) {
       {mobile ? (
         <>
           <PhoneActions task={task} replyTo={reply} />
+          {summary}
           {(task.assignment || waitingOn(task).length > 0) && <HeldCard task={task} session={session} now={now} flat />}
           {main}
           <GrantsCard task={task} now={now} flat />
@@ -165,10 +180,13 @@ function Detail({ task, mobile }: { task: TaskDetail; mobile: boolean }) {
           <AttemptsCard task={task} attempts={attempts} now={now} flat />
         </>
       ) : (
-        <div className="tk-detail-grid">
-          <div className="tk-detail-main">{main}</div>
-          <div className="tk-detail-side">{side}</div>
-        </div>
+        <>
+          {summary}
+          <div className="tk-detail-grid">
+            <div className="tk-detail-main">{main}</div>
+            <div className="tk-detail-side">{side}</div>
+          </div>
+        </>
       )}
       {editing && (
         <TaskForm

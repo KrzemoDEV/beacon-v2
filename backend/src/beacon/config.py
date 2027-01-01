@@ -260,6 +260,9 @@ class Settings(BaseSettings):
     # ADR draft generations the operator may ask for in an hour (each is one
     # model call over the decision's change trail); more are refused (429).
     adr_generate_per_hour: int = Field(default=30, ge=1)
+    # Summaries of long texts the operator may have written in an hour (each is
+    # one short model call; a stored one costs nothing); more are refused (429).
+    tldr_per_hour: int = Field(default=60, ge=1)
     # Prompt budgets in tokens, per model class (local models differ).
     ai_context_tokens: int = Field(default=32768, ge=2048)
     ai_fast_context_tokens: int = Field(default=16384, ge=2048)
@@ -292,8 +295,9 @@ class Settings(BaseSettings):
     openrouter_models: str | None = None
     # The purposes a request may go to OpenRouter for, comma-separated: any of
     # beacon.chat (always needed: the models join the chat's picker),
-    # beacon.alert, beacon.summary, beacon.spec, beacon.adr, beacon.review (a
-    # pull request's diff, for the brief of its review). A third party reads what
+    # beacon.alert, beacon.summary, beacon.spec, beacon.adr, beacon.tldr
+    # (the long texts the operator has summarized), beacon.review (a pull
+    # request's diff, for the brief of its review). A third party reads what
     # is sent, so the operator names them; nothing else goes there.
     openrouter_purposes: str | None = None
     # Unset: https://openrouter.ai/api/v1 (a proxy in front of it may differ).
@@ -358,10 +362,12 @@ class Settings(BaseSettings):
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.
     worker_poll_seconds: float = Field(default=2.0, gt=0)
-    # A claimed job is leased this long, renewed while it runs; a worker that
-    # dies mid-job loses it and another worker retries it after the lease runs
-    # out.
-    job_lease_seconds: float = Field(default=300, gt=0)
+    # A claimed job is leased this long, renewed at least every 15 s while it
+    # runs; a worker that dies mid-job loses it and another worker retries it
+    # after the lease runs out. Until then a periodic job is not scheduled
+    # again, so keep it short: 60 s is also when `healthcheck` calls a silent
+    # worker dead.
+    job_lease_seconds: float = Field(default=60, gt=0)
     # How long one attempt of a job may run, unless the job or its kind says
     # otherwise.
     job_timeout_seconds: float = Field(default=300, gt=0)

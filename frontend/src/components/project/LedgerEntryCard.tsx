@@ -3,8 +3,10 @@ import { Fragment, useRef, type ReactNode } from "react";
 import { DECIDABLE, type LedgerEntry, ledgerApi } from "../../api/ledger";
 import { bodyText } from "../../ledger";
 import { ago } from "../../sessions";
+import { charsOf } from "../../tldr";
 import { useIsMobile } from "../../useIsMobile";
 import { CheckIcon, LockIcon, XIcon } from "../icons";
+import { SummaryBlock } from "../tldr/SummaryBlock";
 import { Button, StatusPill, Tag } from "../ui";
 import { EntryBody } from "./EntryBody";
 import { EntryLinks, type LedgerLookup } from "./EntryLinks";
@@ -118,6 +120,17 @@ export function LedgerEntryCard({
       </div>
       <p className="proj-le-summary">{entry.summary}</p>
       <EntryLinks entry={entry} lookup={lookup} />
+      {/* A model may read only what agents may: the server refuses the others too. */}
+      {!hidden && entry.visibility === "shared" && (
+        <SummaryBlock
+          kind="ledger_entry"
+          source={`${slug}/${entry.id}`}
+          chars={charsOf(entry.summary, text)}
+          place="card"
+          level={4}
+          actionName={`Summarize #${entry.seq}`}
+        />
+      )}
       {text && <EntryBody text={text} />}
       <div className="proj-le-foot">
         <Provenance entry={entry} />

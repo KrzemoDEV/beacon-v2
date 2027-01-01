@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { api, type Assignment, type Grant, type SessionSummary, type TaskDetail } from "../../api/client";
 import { safeHttpUrl } from "../../reviews";
 import { ago } from "../../sessions";
-import { countdown, shortId, taskRef, useRefreshTasks, waitingOn } from "../../tasks";
+import { briefArrives, countdown, shortId, taskRef, useRefreshTasks, waitingOn } from "../../tasks";
 import { specSentLine } from "../../taskSpecs";
 import { useIsMobile } from "../../useIsMobile";
 import { BanIcon, CheckIcon, ClockIcon, LockIcon, PulseIcon } from "../icons";
@@ -109,7 +109,7 @@ export function HeldCard({
       ) : (
         <p className="tk-note">
           <ClockIcon />
-          <span>Brief not delivered yet: it arrives when the session&rsquo;s current turn ends.</span>
+          <span>Brief not delivered yet: it reaches the session {briefArrives(session)}.</span>
         </p>
       )}
       {sent && <p className="tk-side-text">{sent}</p>}

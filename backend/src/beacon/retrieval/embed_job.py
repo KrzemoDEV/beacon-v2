@@ -13,6 +13,7 @@ working meanwhile, full-text only.
 """
 
 import logging
+import time
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,10 +29,18 @@ from beacon.worker.registry import JobContext, periodic
 
 log = logging.getLogger(__name__)
 
-BATCH = 32
-# Batches per run: the job's whole transaction commits at the end, so a run
-# stays short (and a failure late in a run keeps the batches before it).
-MAX_BATCHES = 8
+# Small on purpose: a proxy in front of the embedder may cut a request off after
+# 30 s, and a CPU embedder needs about that long for 32 full chunks. A batch that
+# does not fit fails the same way on every retry.
+BATCH = 8
+# Batches per run: 256 chunks a minute with a fast embedder. Each one is committed
+# on its own.
+MAX_BATCHES = 32
+# A run starts no further batch after this long, so with a slow embedder it ends
+# by itself, as a success, and lets the other background jobs run. The rest of
+# TIMEOUT_SECONDS is for the batch it started last.
+START_WITHIN_SECONDS = 45.0
+TIMEOUT_SECONDS = 120.0
 
 
 async def embed_batch(db: AsyncSession, ai: AiClient, settings: Settings) -> int:
@@ -61,8 +70,18 @@ async def embed_batch(db: AsyncSession, ai: AiClient, settings: Settings) -> int
 async def drain(
     db: AsyncSession, ai: AiClient, settings: Settings, max_batches: int = MAX_BATCHES
 ) -> int:
+    """Embed up to ``max_batches`` batches, all started within
+    ``START_WITHIN_SECONDS``; returns how many rows.
+
+    Commits after each batch, unlike other handlers: a run that fails or is
+    cancelled at its time limit keeps what it finished, and no row stays
+    locked while later batches are embedded."""
     done = 0
+    # time.monotonic(): a clock that never jumps (the wall clock can).
+    started = time.monotonic()
     for number in range(max_batches):
+        if time.monotonic() - started >= START_WITHIN_SECONDS:
+            break
         try:
             count = await embed_batch(db, ai, settings)
         except (AiFailed, AiUnavailable) as exc:
@@ -72,6 +91,7 @@ async def drain(
             # Keep what the earlier batches did; the next run retries.
             log.warning("embedding stopped after %s rows: %s", done, exc)
             break
+        await db.commit()
         done += count
         if count < BATCH:
             break
@@ -86,6 +106,6 @@ async def backlog(db: AsyncSession) -> int:
     return int(count or 0)
 
 
-@periodic("embed_backlog", every=60, timeout=120, when=embed_on)
+@periodic("embed_backlog", every=60, timeout=TIMEOUT_SECONDS, when=embed_on)
 async def embed_backlog(ctx: JobContext) -> None:
     await drain(ctx.db, client.shared(ctx.settings), ctx.settings)

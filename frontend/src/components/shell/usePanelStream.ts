@@ -13,6 +13,7 @@ import { archivedSessionsKey, sessionKey, writeSessionStats, writeSessionUpdate 
 import { retryDelayMs } from "./autoRetry";
 import { taskSpecKey, taskSpecsKey } from "../../taskSpecs";
 import { tasksKey } from "../../tasks";
+import { tldrKey, tldrsKey } from "../../tldr";
 import type { ChatTurnFrame } from "./useAnswersReady";
 
 export type Connection = "connecting" | "live" | "reconnecting";
@@ -136,6 +137,13 @@ export function usePanelStream(
         const queryKey = typeof spec_id === "string" ? taskSpecKey(spec_id) : taskSpecsKey;
         void queryClient.invalidateQueries({ queryKey });
       });
+      // A summary was queued, started, written or failed.
+      source.addEventListener("tldr", (event) => {
+        const { tldr_id } = dataOf(event) as { tldr_id: string };
+        void queryClient.invalidateQueries({ queryKey: tldrKey(tldr_id) });
+      });
+      // A text that has a summary changed: whether the summary is out of date is the server's to say.
+      for (const kind of ["task", "task_spec", "pull", "ledger", "kb"]) source.addEventListener(kind, invalidate(tldrsKey));
       // The browser's own retry cannot see the HTTP status, so ask whether the failure is an expired
       // login rather than a network blip.
       source.onerror = () => {

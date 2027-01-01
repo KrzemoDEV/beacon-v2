@@ -121,6 +121,31 @@
   gap: 12px;
   min-width: 0;
 }
+/* An open summary takes the whole width; the reasons and the facts stay side by side under it. A phone
+   has one column, where it is in its place already. */
+@media (min-width: 861px) {
+  .rq-card:has(.tldr) {
+    grid-template-areas:
+      "head head"
+      "title title"
+      "tldr tldr"
+      "why facts"
+      "actions actions"
+      "error error";
+  }
+  .rq-card:has(.tldr) > .rq-body {
+    display: contents;
+  }
+  .rq-card:has(.tldr) .rq-title {
+    grid-area: title;
+  }
+  .rq-card .tldr {
+    grid-area: tldr;
+  }
+  .rq-card:has(.tldr) :is(.rq-why, .rq-nothing) {
+    grid-area: why;
+  }
+}
 .rq-title {
   margin: 0;
   max-width: 40ch;

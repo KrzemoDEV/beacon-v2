@@ -5,6 +5,7 @@ import { parseMarkdown } from "../../eventText";
 import { useIsMobile } from "../../useIsMobile";
 import { SparkleIcon } from "../icons";
 import { Markdown } from "../Markdown";
+import { SummaryBlock } from "../tldr/SummaryBlock";
 import { Button, StatusPill, type StatusTone } from "../ui";
 import { ChatNotice } from "./ChatNotice";
 import { ToolCallLine } from "./ToolCallLine";
@@ -34,6 +35,7 @@ export function OrchestratorMessage({
   state,
   progress,
   clamp = false,
+  summary,
   children,
 }: {
   model: string | null;
@@ -43,6 +45,8 @@ export function OrchestratorMessage({
   /** The answer is not finished: where it stands. */
   progress?: { tone: StatusTone; label: string };
   clamp?: boolean;
+  /** Above the text and never cut with it. */
+  summary?: ReactNode;
   children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -83,6 +87,7 @@ export function OrchestratorMessage({
           {progress && <StatusPill {...progress} />}
           {state === "error" && <StatusPill tone="error" label="error" />}
         </p>
+        {summary}
         <div className="chat-answer-body" data-clamped={cut || undefined}>
           {children}
         </div>
@@ -169,6 +174,19 @@ export function StoredMessage({
       tokens={tokenSummary(message.prompt_tokens, message.completion_tokens)}
       state={message.state}
       clamp={mobile && !last && isLongAnswer(text)}
+      summary={
+        message.state === "complete" && (
+          <SummaryBlock
+            kind="chat_answer"
+            source={message.message_id}
+            chars={text.length}
+            place="card"
+            level={3}
+            title="Summary of the answer"
+            actionName={`Summarize the answer of ${shortTime(message.created_at)}`}
+          />
+        )
+      }
     >
       <ChatMarkdown text={text} />
     </OrchestratorMessage>

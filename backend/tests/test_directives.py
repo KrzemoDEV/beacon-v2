@@ -153,9 +153,22 @@ def test_never_reaches_another_session(on: TestClient, settings: Settings) -> No
     assert len(pending(settings)) == 1
 
 
-@pytest.mark.parametrize(
-    "hook_name", ["PreToolUse", "PostToolUse", "Notification", "SessionEnd", "UserPromptSubmit"]
-)
+def test_a_brief_rides_along_with_the_next_prompt(on: TestClient, settings: Settings) -> None:
+    """An idle session has already stopped: without this, a user who types "take your task"
+    gets an agent that never saw the brief, nor the branch it names."""
+    hook(on, "UserPromptSubmit", caps=None)
+    task_id = assign_new(on, project_id="p-default")  # owns a repository, so the task has a branch
+
+    status, body, _ = hook(on, "UserPromptSubmit")
+
+    assert status == 200
+    assert BRIEF["brief"] in context_of(body)
+    assert f"git switch -c beacon/{task_id} " in context_of(body)
+    assert on.get(f"/api/tasks/{task_id}").json()["status"] == "in_progress"
+    assert pending(settings) == []
+
+
+@pytest.mark.parametrize("hook_name", ["PreToolUse", "PostToolUse", "Notification", "SessionEnd"])
 def test_a_hook_that_cannot_carry_a_brief_gets_nothing(
     on: TestClient, settings: Settings, hook_name: str
 ) -> None:

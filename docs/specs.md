@@ -165,9 +165,10 @@ Nothing is retried: ask again.
 
 One attempt per generation, no retry, at most 300 s. A generation the worker lost stays open until
 the task's next request, or the `task_spec_housekeeping` job (every 5 minutes), fails it: as soon
-as the worker has given up on its job (killed or restarted mid-call), else once 15 minutes have
-passed since it started. A late finisher cannot undo that: the job writes only to a spec that is
-still `running`.
+as the worker has given up on its job (killed or restarted mid-call), or, when its job is gone, once
+15 minutes have passed since it started. A generation whose job still waits its turn or runs is
+never given up, however long the queue is. A late finisher cannot undo a failure: the job writes
+only to a spec that is still `running`.
 
 ## Delivery to the session
 
@@ -200,7 +201,9 @@ Code: `board/directive_render.py` (`spec_text`, `spec_delivery`, `render`), the 
 - **MCP.** `task_spec` (session only, no arguments) answers for the task the session holds, with
   the same lease checks as `task_report`: the spec as it is now, fenced under its own line (a plan
   to consider; the task's brief and acceptance criteria win), or "this task has no execution
-  spec". `task_list` shows each task's `complexity` and `model_tier` from its current spec.
+  spec". For a task with a repository either answer ends with the branch to work on
+  ([`github.md`](github.md#a-branch-per-task)). `task_list` shows each task's `complexity` and
+  `model_tier` from its current spec.
 - **Requesting a generation over MCP.** `task_spec_generate` (session only, AI on) queues a
   generation like the panel's Generate: for the task the session holds (no argument), or for a
   queued task of the session's project (`task_id`). A task of another project answers "no task"; a

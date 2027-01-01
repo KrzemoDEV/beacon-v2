@@ -17,11 +17,12 @@ that lost its lease cannot overwrite what the new owner is doing.
 """
 
 import math
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import ColumnElement, exists, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -82,6 +83,17 @@ async def enqueue(
     return await db.scalar(statement)
 
 
+def is_open(kind: str, *match: ColumnElement[bool]) -> ColumnElement[bool]:
+    """SQL condition: a job of ``kind`` that fits ``match`` has not ended (it
+    waits, runs or backs off).
+
+    For the sweeps that give up on work a lost job left behind. Its age alone
+    does not tell: a healthy job may wait long behind others in its lane."""
+    return exists().where(
+        Job.kind == kind, *match, Job.finished_at.is_(None), Job.failed_at.is_(None)
+    )
+
+
 _CLAIM = text(
     """
     UPDATE jobs
@@ -93,6 +105,8 @@ _CLAIM = text(
                AND attempts < max_attempts
                AND run_after <= now()
                AND (locked_until IS NULL OR locked_until < now())
+               AND (CAST(:only AS text[]) IS NULL OR kind = ANY(CAST(:only AS text[])))
+               AND kind <> ALL(CAST(:skip AS text[]))
              ORDER BY run_after
              LIMIT 1
                FOR UPDATE SKIP LOCKED
@@ -102,9 +116,21 @@ _CLAIM = text(
 )
 
 
-async def claim(db: AsyncSession, lease_seconds: float) -> ClaimedJob | None:
-    """Lease the oldest due job, or None if there is none (the caller commits)."""
-    row = (await db.execute(_CLAIM, {"lease": lease_seconds})).one_or_none()
+async def claim(
+    db: AsyncSession,
+    lease_seconds: float,
+    *,
+    only: Collection[str] | None = None,
+    skip: Collection[str] = (),
+) -> ClaimedJob | None:
+    """Lease the oldest due job, or None if there is none (the caller commits).
+    ``only`` limits it to these kinds; ``skip`` leaves kinds out."""
+    values = {
+        "lease": lease_seconds,
+        "only": None if only is None else list(only),
+        "skip": list(skip),
+    }
+    row = (await db.execute(_CLAIM, values)).one_or_none()
     if row is None:
         return None
     return ClaimedJob(

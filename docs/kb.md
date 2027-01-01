@@ -183,7 +183,8 @@ it exists. The requests waiting for you are counted in the **Review** badge (`ad
    `base...head` range. `kb.adr_draft` (one attempt, 300 s) reads the material, asks the model and
    stores the draft: `awaiting_draft` → `generating` → `drafted`; a failure goes back with its error.
    Generations count toward `BEACON_ADR_GENERATE_PER_HOUR` (default 30, 429 beyond); a lost one is
-   failed by `kb.adr_housekeeping` after 15 minutes.
+   failed by `kb.adr_housekeeping`: once the worker has given up on its job, or after 15 minutes when
+   the job is gone. One whose job still waits or runs is not lost.
 2. **Edit** the fields (title, context, options with pros and cons, decision, consequences, open
    questions). Regenerating over your edits asks you to confirm first. The draft is marked
    **stale** when the task's pull request got new commits since it was written.
@@ -297,7 +298,7 @@ full-text search would need every word of the brief in one chunk, and match noth
 merged by reciprocal-rank fusion (a chunk near the top of both wins), and the top eight are
 narrowed to at most three passages, two per page, in that order. They are stored in the brief's
 directive. The session sees them after the brief, fenced as data (`Project knowledge that may
-help…`), on `SessionStart` or `Stop` like the brief itself. Ledger entries, transcripts, task
+help…`), in the same hook answer as the brief. Ledger entries, transcripts, task
 results and chat summaries are never part of it. When brief and knowledge do not fit the tool's
 budget together, the knowledge is dropped, not the brief.
 

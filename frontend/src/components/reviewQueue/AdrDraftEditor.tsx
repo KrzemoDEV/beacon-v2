@@ -4,10 +4,12 @@ import { ApiError } from "../../api/client";
 import { kbApi, type AdrDraftContent, type AdrRequest } from "../../api/kb";
 import { useAiStatus } from "../../chat";
 import { useAdrDraft, useRefreshKb } from "../../kb";
+import { adrChars } from "../../tldr";
 import { useIsMobile } from "../../useIsMobile";
 import { AlertIcon, RefreshIcon } from "../icons";
 import { kbRefusal } from "../knowledge/useKbActions";
 import { modelOptions, remoteModels } from "../modelOptions";
+import { SummaryBlock } from "../tldr/SummaryBlock";
 import { Button, Callout, MarkdownEditor, Select, Skeleton, TextField } from "../ui";
 import { fromMarkdown, toMarkdown } from "./adrMarkdown";
 
@@ -180,6 +182,19 @@ export function AdrDraftEditor({ request }: { request: AdrRequest }) {
         </Callout>
       )}
 
+      {current?.content && (
+        <SummaryBlock
+          kind="adr_draft"
+          source={String(current.id)}
+          chars={adrChars(current.content)}
+          place="inset"
+          level={4}
+          title="Summary of the draft"
+          action="Summarize draft"
+          hint={edited !== null ? "Reads the saved draft, not your unsaved edits." : undefined}
+          staleHint={edited !== null ? "Summarize again reads the saved draft, not your unsaved edits." : undefined}
+        />
+      )}
       {current?.content && text !== null && (
         <form
           className="rq-adr-form"

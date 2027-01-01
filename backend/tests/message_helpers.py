@@ -19,12 +19,22 @@ ALL = "context, directives, permissions"
 TEXT = "Yes, go ahead with the second option."
 
 
+def _omp_text(name: str) -> str:
+    source = Path(__file__).parents[2] / "reporter" / "beacon-omp.ts"
+    match = re.search(rf'^export const {name} = "(.*)";$', source.read_text("utf-8"), re.M)
+    assert match, f"{name} not found in beacon-omp.ts"
+    return match[1]
+
+
 def omp_answer_notice() -> str:
     """The notice omp's extension really sends when a question was answered from the panel."""
-    source = Path(__file__).parents[2] / "reporter" / "beacon-omp.ts"
-    match = re.search(r'^export const ASK_WAKE_TEXT = "(.*)";$', source.read_text("utf-8"), re.M)
-    assert match, "ASK_WAKE_TEXT not found in beacon-omp.ts"
-    return match[1]
+    return _omp_text("ASK_WAKE_TEXT")
+
+
+def wake_notice() -> str:
+    """The notice omp's extension and the reporter really send to wake an idle session for a
+    reply (test_reporter_wake.py holds the two texts together)."""
+    return _omp_text("WAKE_TEXT")
 
 
 @contextmanager

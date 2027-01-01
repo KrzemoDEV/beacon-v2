@@ -48,6 +48,25 @@ def over(diff: Diff) -> ColumnElement[bool]:
     return and_(ReviewRun.commit_sha == diff.head_sha, ReviewRun.base_branch == diff.base_branch)
 
 
+async def last_read(db: AsyncSession, pull_id: str, now: Diff) -> Diff | None:
+    """The changes whose findings count: the present ones (``now``) when a review
+    of them finished, else those of the newest finished review; None: there is
+    none."""
+    row = (
+        await db.execute(
+            select(ReviewRun.commit_sha, ReviewRun.base_branch)
+            .where(
+                ReviewRun.pull_id == pull_id,
+                ReviewRun.status == RunStatus.DONE.value,
+                ReviewRun.brief.is_not(None),
+            )
+            .order_by(over(now).desc(), ReviewRun.created_at.desc())
+            .limit(1)
+        )
+    ).one_or_none()
+    return None if row is None else Diff(*row)
+
+
 def replaced() -> ColumnElement[bool]:
     """A failed run that no longer counts: the same reviewer (its model, and
     whether it was to have the brief) finished a later run over the same diff.

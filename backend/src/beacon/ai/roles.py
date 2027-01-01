@@ -5,6 +5,8 @@ A role has an optional model; None means the role's default:
 * ``orchestrator`` (and a custom role): ``BEACON_AI_MODEL``, or, for any other
   role, the orchestrator's model;
 * ``summarizer`` and ``alerter``: ``BEACON_AI_FAST_MODEL`` (else ``BEACON_AI_MODEL``);
+* ``tldr_writer``: ``BEACON_AI_FAST_MODEL`` too, but ``BEACON_AI_MODEL`` when that is
+  an OpenRouter model that may not see the texts (``beacon.tldr``);
 * ``embedder``: ``BEACON_AI_EMBED_MODEL``, read only;
 * ``spec_generator`` and ``adr_writer``: the orchestrator's model.
 
@@ -29,6 +31,7 @@ from beacon.ai.endpoints import (
     CALLER_CHAT,
     CALLER_SPEC,
     CALLER_SUMMARY,
+    CALLER_TLDR,
 )
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
@@ -41,6 +44,7 @@ SUMMARIZER = "summarizer"
 SPEC_GENERATOR = "spec_generator"
 ADR_WRITER = "adr_writer"
 ALERTER = "alerter"
+TLDR_WRITER = "tldr_writer"
 EMBEDDER = "embedder"
 
 # Roles whose model the operator cannot change here: the embedder's output size is
@@ -56,6 +60,7 @@ _PURPOSES = {
     ALERTER: CALLER_ALERT,
     SPEC_GENERATOR: CALLER_SPEC,
     ADR_WRITER: CALLER_ADR,
+    TLDR_WRITER: CALLER_TLDR,
 }
 
 
@@ -80,6 +85,7 @@ BUILTINS = [
     (ALERTER, "Alerter", "One-line alert texts for sessions that need you."),
     (SPEC_GENERATOR, "Spec generator", "Writes execution specs for tasks."),
     (ADR_WRITER, "ADR writer", "Drafts ADR pages for accepted decisions."),
+    (TLDR_WRITER, "TL;DR writer", "Short summaries of long texts, in Polish and English."),
     (
         EMBEDDER,
         "Embedder",
@@ -119,6 +125,9 @@ def default_model(settings: Settings, role_id: str, orchestrator: str | None) ->
     """The model of a role that has none chosen."""
     if role_id in (SUMMARIZER, ALERTER):
         return settings.ai_fast
+    if role_id == TLDR_WRITER:
+        fast = settings.ai_fast
+        return fast if fast and settings.allows(fast, CALLER_TLDR) else settings.ai_model
     if role_id == EMBEDDER:
         return settings.ai_embed_model
     if role_id == ORCHESTRATOR:

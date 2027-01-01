@@ -2,8 +2,9 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import type { CodeReview, Criterion, ReviewComment, ReviewFinding, ReviewPage, ReviewRun } from "../api/client";
+import { LONG_TEXT, tldr } from "../test/tldrFakes";
 import { stubViewport } from "../test/viewport";
-import { FakeEventSource, json, pull, renderWithProviders, routeFetch, task } from "../test/fakes";
+import { FakeEventSource, aiStatus, json, pull, renderWithProviders, routeFetch, task } from "../test/fakes";
 
 beforeEach(() => {
   FakeEventSource.instances = [];
@@ -1285,5 +1286,29 @@ describe("CI checks", () => {
     open({ "GET /api/pulls/p7/review": () => json(200, page({ ci })) });
     expect(await screen.findByRole("img", { name: "CI state unknown" })).toBeInTheDocument();
     expect(screen.queryByRole("img", { name: /passed/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("the summary", () => {
+  const summaries = {
+    "GET /api/ai/status": () => json(200, aiStatus()),
+    "POST /api/tldrs": () => json(200, tldr()),
+    "GET /api/tldrs/td1": () => json(200, tldr()),
+  };
+
+  test("is one for the goal and every open finding, under the result of the review", async () => {
+    const { fetchMock } = open(summaries, page({ runs: [run()], findings: [finding({ failure: LONG_TEXT })] }));
+    await userEvent.click(await screen.findByRole("button", { name: "Summarize" }));
+
+    const block = await screen.findByRole("region", { name: "Summary" });
+    expect(bodyOf(fetchMock, "POST", "/api/tldrs")).toEqual({ kind: "review", ref: "p7" });
+    const result = screen.getByRole("group", { name: "Findings" });
+    expect(result.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("a dismissed finding is not something to summarize", async () => {
+    open(summaries, page({ runs: [run()], findings: [finding({ failure: LONG_TEXT, state: "dismissed" })] }));
+    await screen.findByRole("group", { name: "Findings" });
+    await expect(screen.findByRole("button", { name: "Summarize" }, { timeout: 200 })).rejects.toThrow();
   });
 });

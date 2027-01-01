@@ -4,6 +4,8 @@ import { afterEach, beforeEach, vi } from "vitest";
 import type { TaskDetail } from "../api/client";
 import { FakeEventSource, json, lease, project, related, relatedTask, renderWithProviders, routeFetch, session, task } from "../test/fakes";
 import { aiStatus } from "../test/fakes";
+import { spec } from "../test/taskFakes";
+import { LONG_TEXT, tldr } from "../test/tldrFakes";
 import { stubViewport } from "../test/viewport";
 
 beforeEach(() => {
@@ -506,10 +508,17 @@ describe("the session that holds the task", () => {
     expect(within(card).getByRole("link", { name: "Open session" })).toHaveAttribute("href", "/sessions/s1");
   });
 
-  test("a brief that has not arrived says when it will", async () => {
-    serve(held({ assignment: lease({ task_id: "t1", session_id: "s1", brief_pending: true, delivered_at: null, lease_expires_at: inMinutes(9) }) }));
+  test.each([
+    ["working", false, "when its current turn ends"],
+    ["idle", false, "with its next prompt"],
+    ["idle", true, "when it next reports"],
+  ] as const)("a brief that has not arrived says when it will (%s, quiet: %s)", async (status, stale, when) => {
+    serve(
+      held({ assignment: lease({ task_id: "t1", session_id: "s1", brief_pending: true, delivered_at: null, lease_expires_at: inMinutes(9) }) }),
+      { "GET /api/sessions": () => json(200, [session({ session_id: "s1", status, stale })]) },
+    );
     renderWithProviders("/tasks/t1");
-    expect(await screen.findByText("Brief not delivered yet: it arrives when the session’s current turn ends.")).toBeInTheDocument();
+    expect(await screen.findByText(`Brief not delivered yet: it reaches the session ${when}.`)).toBeInTheDocument();
   });
 
   test("Release asks first, says what happens and releases only when confirmed", async () => {
@@ -947,5 +956,41 @@ describe("related tasks", () => {
     fail = false;
     await user.click(within(section).getByRole("button", { name: "Try again" }));
     expect(await within(section).findByRole("link", { name: "Resend drafts" })).toBeInTheDocument();
+  });
+});
+
+describe("the summary of the task", () => {
+  const summaries: Routes = { "POST /api/tldrs": () => json(200, tldr()), "GET /api/tldrs/td1": () => json(200, tldr()) };
+
+  test.each([false, true])("covers the brief, the criteria and the result (phone: %s)", async (phone) => {
+    stubViewport(phone);
+    // No one text is long enough; together they are.
+    const part = LONG_TEXT.slice(0, 300);
+    const { fetchMock } = serve({ brief: part, acceptance: part, result: part, status: "done" }, summaries);
+    renderWithProviders("/tasks/t1");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Summarize task" }));
+
+    expect(await screen.findByRole("region", { name: "Summary of the task" })).toBeInTheDocument();
+    const post = fetchMock.mock.calls.find(([url]) => url === "/api/tldrs");
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ kind: "task", ref: "t1" });
+    // The text itself stays.
+    expect(screen.getByRole("heading", { name: "Brief" })).toBeInTheDocument();
+  });
+
+  test.each([
+    ["no spec", null],
+    ["a short one", spec()],
+  ])("does not promise a summary of the spec with %s", async (_name, current) => {
+    serve({ brief: LONG_TEXT, spec: current }, summaries);
+    renderWithProviders("/tasks/t1");
+    expect(await screen.findByText("The brief, the criteria and the result, in Polish and English.")).toBeInTheDocument();
+  });
+
+  test("with a spec both can be asked for", async () => {
+    serve({ brief: LONG_TEXT, spec: spec({ approach: [LONG_TEXT] }) }, summaries);
+    renderWithProviders("/tasks/t1");
+    expect(await screen.findByText(/The spec below has its own summary\.$/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Summarize spec" })).toBeInTheDocument();
   });
 });

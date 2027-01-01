@@ -126,10 +126,18 @@ describe("the lanes", () => {
     renderWithProviders("/tasks");
 
     const card = await screen.findByRole("article");
-    expect(card).toHaveTextContent("Brief not delivered yet: it arrives when the session’s current turn ends.");
+    expect(card).toHaveTextContent("Brief not delivered yet: it reaches the session when its current turn ends.");
     // The session is not on the sessions list: say so instead of inventing a status.
     expect(within(card).getByText("unknown")).toBeInTheDocument();
     expect(within(card).getByRole("group", { name: "Lease" })).toHaveTextContent(/ends in [23]:\d\d if quiet/);
+  });
+
+  test("a brief for an idle session comes with its next prompt", async () => {
+    board([task({ status: "assigned", assignment: lease({ session_id: "s1", brief_pending: true, lease_expires_at: inMinutes(3) }) })], {
+      "GET /api/sessions": () => json(200, [session({ session_id: "s1", status: "idle" })]),
+    });
+    renderWithProviders("/tasks");
+    expect(await screen.findByText("Brief not delivered yet: it reaches the session with its next prompt.")).toBeInTheDocument();
   });
 
   test("a queued card names what it waits for and says when a spec is missing", async () => {

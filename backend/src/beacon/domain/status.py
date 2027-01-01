@@ -79,6 +79,15 @@ def status_for(hook_event_name: str | None, reported: SessionStatus) -> SessionS
 # question from the panel (``ASK_WAKE_TEXT`` in reporter/beacon-omp.ts). omp reports it like a
 # prompt, but nobody asked for anything new: the turn that asked goes on.
 ANSWER_NOTICE = "[Beacon] The operator answered your open question in the Beacon panel"
+# ... and the notice that wakes an idle session for a reply (``WAKE_TEXT`` there and in
+# reporter/beacon_wake.py).
+WAKE_NOTICE = "[Beacon] The operator replied to this session in the Beacon panel"
+
+
+def announces_reply(message: str | None) -> bool:
+    """Whether a prompt is one of those two notices: it was sent for an operator's reply, and
+    tells the session what to do if none follows."""
+    return message is not None and message.startswith((ANSWER_NOTICE, WAKE_NOTICE))
 
 
 def turn_kind_for(hook_event_name: str | None, message: str | None) -> TurnKind | None:

@@ -70,6 +70,16 @@ def backdate(settings: Settings, spec_id: str, by: timedelta) -> None:
     )
 
 
+def drop_job(settings: Settings, spec_id: str) -> None:
+    """The spec's job is gone from the queue: nobody will finish the spec."""
+    fetch(
+        settings,
+        "DELETE FROM jobs WHERE kind = :kind AND payload->>'spec_id' = :id RETURNING 1",
+        kind=service.GENERATE_JOB,
+        id=spec_id,
+    )
+
+
 # --- the job ------------------------------------------------------------------------------
 
 
@@ -153,15 +163,15 @@ def test_a_late_finisher_cannot_undo_a_stale_failure(
     async def sweep(other: AsyncSession) -> None:
         await other.execute(
             text(
-                "UPDATE task_specs SET started_at = started_at - CAST(:by AS interval) "
-                "WHERE spec_id = :id"
+                "UPDATE jobs SET failed_at = now() WHERE kind = :kind AND payload->>'spec_id' = :id"
             ),
-            {"by": service.STALE_AFTER + timedelta(minutes=1), "id": spec_id},
+            {"kind": service.GENERATE_JOB, "id": spec_id},
         )
         await handlers[HOUSEKEEPING](job_context(other, {}, on))
 
     async def slow(db: AsyncSession, spec_id: str, **_: Any) -> SpecContent:
-        # Meanwhile, in another transaction, the sweep gives the generation up.
+        # Meanwhile the lease runs out: another worker gives the job up, and
+        # its sweep the generation.
         await in_db(on, sweep)
         return CONTENT
 
@@ -182,6 +192,7 @@ def test_a_generation_lost_by_the_worker_does_not_block_the_next(
     task_id = create_task(panel)["task_id"]
     lost = generate(panel, task_id)["spec_id"]
     backdate(on, lost, service.STALE_AFTER + timedelta(minutes=1))
+    drop_job(on, lost)
 
     generate(panel, task_id)
 
@@ -219,10 +230,30 @@ def test_a_generation_still_in_time_is_not_given_up(panel: TestClient, on: Setti
     task_id = create_task(panel)["task_id"]
     spec_id = generate(panel, task_id)["spec_id"]
     backdate(on, spec_id, service.STALE_AFTER - timedelta(minutes=1))
+    drop_job(on, spec_id)
 
     run_db(on, lambda db: handlers[HOUSEKEEPING](job_context(db, {}, on)))
 
     assert spec_row(on, spec_id).status == "queued"
+
+
+def test_a_generation_that_waits_long_for_its_turn_is_not_lost(
+    panel: TestClient, on: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The requested lane runs one job at a time, so a healthy job may wait
+    longer than ``STALE_AFTER`` behind others."""
+    answering(monkeypatch)
+    task_id = create_task(panel)["task_id"]
+    spec_id = generate(panel, task_id)["spec_id"]
+    backdate(on, spec_id, service.STALE_AFTER + timedelta(minutes=1))
+
+    run_db(on, lambda db: handlers[HOUSEKEEPING](job_context(db, {}, on)))
+
+    assert spec_row(on, spec_id).status == "queued"
+    again = panel.post(f"/api/tasks/{task_id}/spec/generate", json={"model": "test-orchestrator"})
+    assert (again.status_code, again.json()["code"]) == (409, "spec_generating")
+    run_job(on, spec_id)
+    assert spec_row(on, spec_id).status == "done"
 
 
 def test_housekeeping_fails_lost_generations_and_deletes_old_drafts(
@@ -239,6 +270,7 @@ def test_housekeeping_fails_lost_generations_and_deletes_old_drafts(
     for spec_id in (old_draft, attached):
         backdate(on, spec_id, timedelta(days=8))
     backdate(on, lost_draft, service.STALE_AFTER + timedelta(minutes=1))
+    drop_job(on, lost_draft)
 
     run_db(on, lambda db: handlers[HOUSEKEEPING](job_context(db, {}, on)))
 

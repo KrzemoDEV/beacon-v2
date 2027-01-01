@@ -51,6 +51,7 @@
 @import "./styles/settings.css" layer(views);
 @import "./styles/audit.css" layer(views);
 @import "./styles/project-knowledge.css" layer(views);
+@import "./styles/tldr.css" layer(views);
 @import "./styles/mobile.css" layer(views);
 
 @layer shared {

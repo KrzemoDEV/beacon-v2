@@ -56,6 +56,7 @@ from beacon.ai.endpoints import (
     CALLER_REVIEW,
     CALLER_SEARCH,
     CALLER_SUMMARY,
+    CALLER_TLDR,
     ENDPOINT_LABELS,
     ENDPOINTS,
     LOCAL,
@@ -106,10 +107,12 @@ OFFLINE_STATUSES = frozenset({502, 503, 504})
 # first spends part of it before it writes.
 CUT_OFF = "the answer was cut off at {} tokens (max_tokens; thinking counts against it)"
 
-# A review's call holds a pull request's code: OpenRouter may route it only to
-# hosts that neither keep nor train on it and that honour every parameter.
+# A call for one of these holds a pull request's code or what was found in it:
+# OpenRouter may route it only to hosts that neither keep nor train on it and
+# that honour every parameter.
 # Deliberately not a setting.
 PRIVATE_HOSTS: Final = {"data_collection": "deny", "zdr": True, "require_parameters": True}
+PRIVATE_CALLERS: Final = frozenset({CALLER_REVIEW, CALLER_TLDR})
 
 # Tests point these at the in-process fake servers; None means real HTTP.
 transport: httpx2.AsyncBaseTransport | None = None
@@ -453,8 +456,9 @@ class AiClient:
     ) -> str:
         """One non-streamed completion constrained to a JSON schema; its text
         (the alert one-liners; an execution spec with ``caller=CALLER_SPEC``; the
-        brief of a review with ``caller=CALLER_REVIEW``, which OpenRouter may
-        only pass to ``PRIVATE_HOSTS``).
+        brief of a review with ``caller=CALLER_REVIEW`` and a summary with
+        ``caller=CALLER_TLDR``, which OpenRouter may only pass to
+        ``PRIVATE_HOSTS``).
 
         ``reasoning_effort`` ("low", "medium", "high") is sent to OpenRouter
         only (its ``reasoning`` field): a model that thinks first spends its
@@ -466,7 +470,7 @@ class AiClient:
         extra: dict[str, Any] = {}
         if endpoint == OPENROUTER and reasoning_effort is not None:
             extra["reasoning"] = {"effort": reasoning_effort}
-        if endpoint == OPENROUTER and caller == CALLER_REVIEW:
+        if endpoint == OPENROUTER and caller in PRIVATE_CALLERS:
             extra["provider"] = PRIVATE_HOSTS
         # The SDK's own per-request timeout, not asyncio's: it closes the
         # HTTP request cleanly.

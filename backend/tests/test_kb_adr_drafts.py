@@ -200,6 +200,11 @@ def test_begin_skips_a_generation_failed_meanwhile_and_the_sweep_fails_lost_ones
         await db.execute(update(KbAdrDraft).values(created_at=NOW - timedelta(days=1)))
 
     run_db(ai_on, backdate)
+    # Its job still waits for its turn: slow, not lost.
+    assert run_db(ai_on, adr_drafts.fail_stale) == 0
+    assert draft_row(ai_on, draft_id).status == "generating"
+
+    fetch(ai_on, "DELETE FROM jobs WHERE kind = :kind RETURNING 1", kind=adr_drafts.JOB)
     assert run_db(ai_on, adr_drafts.fail_stale) == 1
     row = draft_row(ai_on, draft_id)
     assert (row.status, row.error) == ("failed", adr_drafts.STALE_ERROR)

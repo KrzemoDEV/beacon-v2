@@ -32,14 +32,26 @@ CALLER_ADR: Final = "beacon.adr"
 # The brief of a pull request's review: its description, its diff and the
 # repository's rules.
 CALLER_REVIEW: Final = "beacon.review"
+# The short summary of a long text of the panel (``beacon/tldr``): a task, a
+# review with its findings, a ledger entry, a session's or the chat's answer.
+CALLER_TLDR: Final = "beacon.tldr"
 
 # The purposes OpenRouter may be allowed for (BEACON_OPENROUTER_PURPOSES).
 # Embeddings (beacon.search, beacon.kb-index) are not among them: they read the
 # whole history, and the vectors of two models cannot share one index.
 # beacon.review sends a pull request's diff to BEACON_REVIEW_BRIEF_MODEL, only to
-# hosts that neither keep nor train on it (``client.PRIVATE_HOSTS``).
+# hosts that neither keep nor train on it (``client.PRIVATE_HOSTS``), and so does
+# beacon.tldr with its texts.
 REMOTE_PURPOSES: Final = frozenset(
-    {CALLER_CHAT, CALLER_ALERT, CALLER_SUMMARY, CALLER_SPEC, CALLER_ADR, CALLER_REVIEW}
+    {
+        CALLER_CHAT,
+        CALLER_ALERT,
+        CALLER_SUMMARY,
+        CALLER_SPEC,
+        CALLER_ADR,
+        CALLER_REVIEW,
+        CALLER_TLDR,
+    }
 )
 
 

@@ -1,7 +1,10 @@
+import re
 import stat
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 from sqlalchemy import make_url
 
@@ -100,3 +103,18 @@ def test_the_default_heartbeat_file_is_not_in_a_world_writable_directory() -> No
     directory = Settings.model_fields["worker_heartbeat_file"].default.parent
     assert directory.is_dir()
     assert not directory.stat().st_mode & stat.S_IWOTH
+
+
+def test_compose_passes_every_setting_the_env_example_offers() -> None:
+    """compose.yaml hands the containers only the variables it lists: one that is missing
+    there can be set in .env and changes nothing, without a word."""
+    root = Path(__file__).parents[2]
+    example = (root / ".env.example").read_text("utf-8")
+    offered = set(re.findall(r"^#? ?(BEACON_[A-Z_]+)=\S*$", example, re.M))
+    compose = yaml.safe_load((root / "compose.yaml").read_text("utf-8"))
+    # Those compose.yaml reads for itself (the image, the published port) are in its text.
+    used = set(re.findall(r"\$\{(BEACON_[A-Z_]+)", (root / "compose.yaml").read_text("utf-8")))
+
+    assert offered - used == set()
+    assert compose["services"]["app"]["environment"].items() >= compose["x-beacon-env"].items()
+    assert compose["services"]["worker"]["environment"].items() >= compose["x-beacon-env"].items()
