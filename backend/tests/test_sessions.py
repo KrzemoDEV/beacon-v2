@@ -62,9 +62,14 @@ def _shown(client: TestClient) -> tuple[str, bool, str | None]:
     return session["status"], session["alerting"], session["last_message"]
 
 
-def _ack(client: TestClient) -> None:
-    seen = client.get("/api/sessions/session-1").json()["last_event_received_at"]
-    client.post("/api/sessions/session-1/ack", json={"seen_event_received_at": seen})
+def _seen(client: TestClient) -> str:
+    seen: str = client.get("/api/sessions/session-1").json()["last_event_received_at"]
+    return seen
+
+
+def _ack(client: TestClient, seen: str | None = None) -> None:
+    body = {"seen_event_received_at": seen or _seen(client)}
+    assert client.post("/api/sessions/session-1/ack", json=body).status_code == 200
 
 
 def test_a_finished_prompt_needs_you_until_the_next_one(user_client: TestClient) -> None:
@@ -89,6 +94,33 @@ def test_a_reminder_neither_hides_the_answer_nor_undoes_an_ack(user_client: Test
     # The ack was for that answer only.
     _finish_a_prompt(user_client)
     assert _shown(user_client) == ("ready", True, "Fixed. Deploy?")
+
+
+def test_an_ack_of_the_answer_counts_when_the_reminder_came_first(user_client: TestClient) -> None:
+    _finish_a_prompt(user_client)
+    seen = _seen(user_client)
+    post_event(user_client, hook_event_name="Notification", message="Waiting")
+
+    _ack(user_client, seen)
+    assert _shown(user_client) == ("ready", False, "Fixed. Deploy?")
+
+
+def test_an_ack_of_an_older_answer_does_not_silence_a_newer_one(user_client: TestClient) -> None:
+    _finish_a_prompt(user_client)
+    seen = _seen(user_client)
+    _finish_a_prompt(user_client)
+    post_event(user_client, hook_event_name="Notification", message="Waiting")
+
+    _ack(user_client, seen)
+    assert _shown(user_client) == ("ready", True, "Fixed. Deploy?")
+
+
+def test_a_notification_of_omp_is_never_a_reminder(user_client: TestClient) -> None:
+    post_event(user_client, tool="omp", hook_event_name="Stop", message="Fixed.")
+    _ack(user_client)
+    retrying = "omp is retrying after a provider error"
+    post_event(user_client, tool="omp", hook_event_name="Notification", message=retrying)
+    assert _shown(user_client) == ("waiting", True, retrying)
 
 
 def test_a_question_after_a_finished_prompt_still_waits(user_client: TestClient) -> None:

@@ -72,10 +72,12 @@ QUIET_STATUSES = frozenset({SessionStatus.IDLE, SessionStatus.READY, SessionStat
 
 # Claude Code repeats "waiting for your input" as a Notification some time after a Stop. It says
 # nothing a `ready` session does not say already, so it must not replace the status or the answer.
+# Only Claude Code: omp sends a Notification when it really waits (a form, a provider retry).
 REMINDER_HOOK: Final = "Notification"
+REMINDER_TOOL: Final = "claude-code"
 
-# After these an answer you acknowledged stays acknowledged: the reminder, and closing the session.
-SEEN_ANSWER_HOOKS = frozenset({REMINDER_HOOK, "SessionEnd"})
+# Closing a session says nothing new either: an alert acknowledged before it stays acknowledged.
+END_HOOK: Final = "SessionEnd"
 
 
 def status_for(hook_event_name: str | None, reported: SessionStatus) -> SessionStatus:
@@ -235,8 +237,9 @@ def is_alerting(
 
     An acknowledgement silences the session until its *next* event: any event
     received after the ack makes it count again, which is what you want when
-    a session you acked starts working and then waits again. (Ingest carries the
-    ack over the events in ``SEEN_ANSWER_HOOKS``.)
+    a session you acked starts working and then waits again. (A reminder after
+    an answer and the session's end say nothing new: the ack is carried over
+    them, by ingest or, when they came first, by ``acknowledge_session``.)
     """
     if status not in ALERT_STATUSES and not (status is SessionStatus.DONE and started_by_beacon):
         return False

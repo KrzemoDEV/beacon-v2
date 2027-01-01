@@ -127,6 +127,21 @@ def test_a_brief_is_delivered_once_on_stop(on: TestClient, settings: Settings) -
     assert [r.actor_kind for r in audit] == ["system"]
 
 
+def test_a_stop_that_carries_a_brief_is_not_your_turn_yet(on: TestClient) -> None:
+    def shown() -> tuple[str, bool]:
+        session = on.get("/api/sessions/session-1").json()
+        return session["status"], session["alerting"]
+
+    hook(on, "UserPromptSubmit", caps=None)
+    assign_new(on)
+    assert hook(on, "Stop")[0] == 200
+    assert shown() == ("working", False)
+
+    # The turn the brief started ends: nothing continues this Stop.
+    assert hook(on, "Stop", stop_hook_active=True)[0] == 204
+    assert shown() == ("ready", True)
+
+
 def test_session_start_carries_a_brief_too(on: TestClient) -> None:
     hook(on, "UserPromptSubmit", caps=None)
     assign_new(on)

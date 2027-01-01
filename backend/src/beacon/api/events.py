@@ -31,6 +31,7 @@ from beacon.auth.principals import Principal, authenticate_ingest
 from beacon.board import task_starts
 from beacon.clock import utcnow
 from beacon.config import Settings
+from beacon.domain.status import SessionStatus
 from beacon.hookout.compose import HookContext, compose, parse_capabilities
 from beacon.hookout.render import can_answer, response_body
 from beacon.ingest.event import IngestEvent
@@ -89,6 +90,14 @@ async def ingest_event(
             # so Postgres sends it only if the commit succeeds: a state the
             # database does not hold is never announced.
             row = await db.get_one(AgentSession, stored.session_id, populate_existing=True)
+            # An answer to a Stop keeps the session going, and no prompt event follows: it
+            # works on what it was just given, so it is not your turn yet.
+            if (
+                body is not None
+                and stored.hook_event_name == "Stop"
+                and row.status is SessionStatus.READY
+            ):
+                row.status = SessionStatus.WORKING
             await announce(db, row, settings)
             await db.commit()
             return _answer(body)

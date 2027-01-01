@@ -212,7 +212,8 @@ would take for a file.
   omp session, because a brief changes what the session works on and you should see it. With
   notes and digests only, they are hidden from you; the model still gets them. How the `Stop`
   continuation looks is up to omp.
-- Nothing is ever added when a turn ends without settling (an interrupted turn).
+- Nothing is ever added when a turn ends without settling (an interrupted turn): a brief or a reply
+  then waits for your next prompt.
 
 ## Replies reach an idle session
 

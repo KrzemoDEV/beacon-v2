@@ -124,7 +124,8 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
   claims is used only for a hook the server does not know.
 - **Your turn** (`ready`) means the session finished its prompt and is still open: read the answer
   and reply, or close it. It stands out on the board until you acknowledge it or send the next
-  prompt. A session that has only started is *idle*; one that was closed is *ended* (`done`).
+  prompt. A turn that Beacon continues with a task brief or a reply stays *working*. A session that
+  has only started is *idle*; one that was closed is *ended* (`done`).
 - **Needs you** means `ready`, `waiting` or `error` and not acknowledged since the session's last
   event. **Ack** silences a session only until its next event; Claude Code's "waiting for your
   input" reminder and closing the session do not undo it. A session you close yourself asks for

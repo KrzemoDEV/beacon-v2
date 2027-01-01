@@ -727,30 +727,55 @@ def test_open_sessions_that_finished_a_prompt_become_ready_and_seen(settings: Se
     run_migrations(settings.database_url, "0057", downgrade=True)
     try:
         execute(settings, OLD_PROJECT)
-        for session_id, hooks in {
-            "answered": ["SessionStart", "Stop"],
-            "restarted": ["Stop", "SessionStart"],
-            "silent": [],
-        }.items():
+        # Per session: its tool and old status, and its hooks in the order they were received,
+        # each with the minute it happened.
+        for session_id, tool, status, hooks in [
+            ("answered", "claude-code", "idle", [("SessionStart", 0), ("Stop", 1)]),
+            ("asked", "claude-code", "waiting", [("Stop", 0), ("PermissionRequest", 1)]),
+            ("late-stop", "claude-code", "idle", [("SessionStart", 2), ("Stop", 1)]),
+            ("late-tool", "claude-code", "idle", [("Stop", 2), ("PostToolUse", 1)]),
+            ("omp-retry", "omp", "waiting", [("Stop", 0), ("Notification", 1)]),
+            ("reminded", "claude-code", "waiting", [("Stop", 0), ("Notification", 1)]),
+            ("restarted", "claude-code", "idle", [("Stop", 0), ("SessionStart", 1)]),
+            ("silent", "claude-code", "idle", []),
+        ]:
             execute(settings, _old_session(session_id))
-            for minute, hook in enumerate(hooks):
-                received = f"'2026-11-30 12:0{minute}:00+00'"
+            for order, (hook, minute) in enumerate(hooks):
+                received = f"'2026-11-30 12:1{order}:00+00'"
                 event = _old_event(
-                    f"{session_id}-{hook}", session_id, hook, None, minute, received=received
+                    f"{session_id}-{hook}", session_id, hook, hook, minute, received=received
                 )
                 execute(settings, event)
+            execute(
+                settings,
+                f"UPDATE sessions SET tool = '{tool}', status = '{status}', last_message = 'old' "
+                f"WHERE session_id = '{session_id}'",
+            )
+            execute(
+                settings,
+                f"UPDATE events SET tool = '{tool}' WHERE session_id = '{session_id}'",
+            )
 
         run_migrations(settings.database_url, "head")
 
-        query = "SELECT session_id, status, acked_at IS NOT NULL FROM sessions ORDER BY session_id"
+        query = (
+            "SELECT session_id, status, last_message, acked_at IS NOT NULL "
+            "FROM sessions ORDER BY session_id"
+        )
         assert [tuple(row) for row in fetch(settings, query)] == [
-            ("answered", "ready", True),
-            ("restarted", "idle", False),
-            ("silent", "idle", False),
+            ("answered", "ready", "Stop", True),
+            ("asked", "waiting", "old", False),
+            ("late-stop", "idle", "old", False),
+            ("late-tool", "ready", "Stop", True),
+            ("omp-retry", "waiting", "old", False),
+            ("reminded", "ready", "Stop", True),
+            ("restarted", "idle", "old", False),
+            ("silent", "idle", "old", False),
         ]
 
         run_migrations(settings.database_url, "0057", downgrade=True)
-        assert {row.status for row in fetch(settings, "SELECT status FROM sessions")} == {"idle"}
+        statuses = {row.status for row in fetch(settings, "SELECT status FROM sessions")}
+        assert statuses == {"idle", "waiting"}
     finally:
         run_migrations(settings.database_url, "head")
 

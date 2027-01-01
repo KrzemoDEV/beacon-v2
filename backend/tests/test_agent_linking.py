@@ -61,21 +61,25 @@ async def _seed(settings: Settings, machine_name: str, *, enrolled: bool = False
         await engine.dispose()
 
 
-@pytest.mark.parametrize("acked", [False, True])
-def test_the_end_of_a_session_beacon_started_needs_you_unless_its_answer_was_seen(
-    user_client: TestClient, settings: Settings, acked: bool
+@pytest.mark.parametrize("hook", ["Stop", "StopFailure", "PermissionRequest"])
+@pytest.mark.parametrize("acked", ["never", "before the end", "after the end"])
+def test_the_end_of_a_session_beacon_started_needs_you_unless_its_alert_was_seen(
+    user_client: TestClient, settings: Settings, hook: str, acked: str
 ) -> None:
-    post_event(user_client, session_id=SESSION, hook_event_name="Stop", message="Built.")
-    if acked:
-        seen = user_client.get(f"/api/sessions/{SESSION}").json()["last_event_received_at"]
-        user_client.post(f"/api/sessions/{SESSION}/ack", json={"seen_event_received_at": seen})
-
+    post_event(user_client, session_id=SESSION, hook_event_name=hook, message="Built.")
+    seen = user_client.get(f"/api/sessions/{SESSION}").json()["last_event_received_at"]
+    ack = {"seen_event_received_at": seen}
+    if acked == "before the end":
+        user_client.post(f"/api/sessions/{SESSION}/ack", json=ack)
     post_event(user_client, session_id=SESSION, hook_event_name="SessionEnd", message=None)
     asyncio.run(_seed(settings, "mac-mini"))
+    if acked == "after the end":  # of what was on the screen before it
+        user_client.post(f"/api/sessions/{SESSION}/ack", json=ack)
 
     session = user_client.get(f"/api/sessions/{SESSION}").json()
-    assert (session["status"], session["alerting"]) == ("done", not acked)
-    assert user_client.get("/api/sessions/stats").json()["alerting"] == (0 if acked else 1)
+    needs_you = acked == "never"
+    assert (session["status"], session["alerting"]) == ("done", needs_you)
+    assert user_client.get("/api/sessions/stats").json()["alerting"] == int(needs_you)
 
 
 def test_a_session_from_the_agents_machine_is_started_by_beacon(

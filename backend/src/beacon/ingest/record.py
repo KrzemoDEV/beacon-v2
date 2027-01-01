@@ -26,8 +26,10 @@ from beacon.auth.principals import Principal
 from beacon.db import violated_constraint
 from beacon.domain.remotes import normalize_remote
 from beacon.domain.status import (
+    ALERT_STATUSES,
+    END_HOOK,
     REMINDER_HOOK,
-    SEEN_ANSWER_HOOKS,
+    REMINDER_TOOL,
     SessionStatus,
     status_for,
     turn_kind_for,
@@ -183,7 +185,8 @@ def _upsert_session(
         index_elements=[AgentSession.session_id],
         set_=_update_columns(
             upsert,
-            hook=event.hook_event_name,
+            may_remind=event.hook_event_name == REMINDER_HOOK and event.tool == REMINDER_TOOL,
+            is_end=event.hook_event_name == END_HOOK,
             is_turn=is_turn,
             has_remote=git_remote is not None,
         ),
@@ -195,9 +198,10 @@ def _upsert_session(
 
 
 def _update_columns(
-    upsert: Insert, *, hook: str | None, is_turn: bool, has_remote: bool
+    upsert: Insert, *, may_remind: bool, is_end: bool, is_turn: bool, has_remote: bool
 ) -> dict[str, Any]:
-    """What an existing session takes from the event."""
+    """What an existing session takes from the event. ``may_remind``: after an
+    answer this event only repeats that the session waits for a prompt."""
     excluded = upsert.excluded  # Postgres's name for the row we tried to insert
 
     # Each column takes the new value only if this event is not older than
@@ -217,7 +221,7 @@ def _update_columns(
         )
     }
     answered = AgentSession.status == SessionStatus.READY
-    if hook == REMINDER_HOOK:
+    if may_remind:
         for column in ("status", "last_message"):
             set_[column] = case((answered, getattr(AgentSession, column)), else_=set_[column])
     # The turn columns move together, and only for a turn event that is not
@@ -237,8 +241,9 @@ def _update_columns(
     set_["last_event_received_at"] = func.greatest(
         AgentSession.last_event_received_at, excluded.last_event_received_at
     )
-    if hook in SEEN_ANSWER_HOOKS:
-        seen = and_(answered, AgentSession.acked_at >= AgentSession.last_event_received_at)
+    if may_remind or is_end:
+        alerted = AgentSession.status.in_(ALERT_STATUSES) if is_end else answered
+        seen = and_(alerted, AgentSession.acked_at >= AgentSession.last_event_received_at)
         set_["acked_at"] = case((seen, set_["last_event_received_at"]), else_=AgentSession.acked_at)
     # Git fields: an event without git info (an older reporter, a hook that
     # skipped the lookup) keeps what the session already has.

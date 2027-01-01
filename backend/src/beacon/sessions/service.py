@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select, true
+from sqlalchemy import and_, func, not_, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, project_counts
@@ -23,9 +23,19 @@ from beacon.board.messages import reply_blocked
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.agents import AgentActionKind
-from beacon.domain.status import WAITING_LOOKBACK, SessionStatus, WaitingFor, waiting_for
+from beacon.domain.status import (
+    ALERT_STATUSES,
+    END_HOOK,
+    REMINDER_HOOK,
+    REMINDER_TOOL,
+    WAITING_LOOKBACK,
+    SessionStatus,
+    WaitingFor,
+    waiting_for,
+)
 from beacon.domain.tasks import AssignmentOutcome, TaskStatus
 from beacon.errors import Conflict, Invalid, NotFound
+from beacon.ingest.event import MAX_CLOCK_SKEW
 from beacon.models import AgentSession, Assignment, Event, Machine
 from beacon.realtime.bus import notify
 from beacon.sessions.views import KillOutcome, SessionSummary
@@ -110,18 +120,46 @@ async def acknowledge_session(
     """Silence this session's alert until an event newer than
     ``seen_event_received_at`` (the one the human saw). Idempotent; the
     caller commits."""
-    row = await db.get(AgentSession, session_id)
+    # Locked: an event stored between this read and the write would be missed below.
+    row = await db.get(
+        AgentSession, session_id, with_for_update={"key_share": True}, populate_existing=True
+    )
     if row is None:
         raise NotFound("unknown session")
     now = utcnow()
     # Never in the future (that would silence events not yet received), and
     # never moving an earlier acknowledgement backwards.
     acked_at = min(seen_event_received_at, now)
+    if acked_at < row.last_event_received_at and await _nothing_new_since(db, row, acked_at):
+        acked_at = row.last_event_received_at
     if row.acked_at is None or row.acked_at < acked_at:
         row.acked_at = acked_at
     await db.flush()
     await announce(db, row, settings)
     return row
+
+
+async def _nothing_new_since(db: AsyncSession, row: AgentSession, seen: datetime) -> bool:
+    """True when all that came after ``seen`` is Claude Code's reminder or the session's end: the
+    alert the human saw is still the newest thing the session said. The same rule as ingest's,
+    for an ack that arrives after them."""
+    if row.status not in (SessionStatus.READY, SessionStatus.DONE):
+        return False
+    hook = func.coalesce(Event.hook_event_name, "")
+    says_nothing = or_(hook == END_HOOK, and_(hook == REMINDER_HOOK, Event.tool == REMINDER_TOOL))
+    newest = (
+        await db.execute(
+            select(Event.status, Event.received_at)
+            .where(Event.session_id == row.session_id, not_(says_nothing))
+            # The order ingest applies events in: a late, older event does not count as newer.
+            .order_by(
+                func.least(Event.event_at, Event.received_at + MAX_CLOCK_SKEW).desc(),
+                Event.received_at.desc(),
+            )
+            .limit(1)
+        )
+    ).first()
+    return newest is not None and newest.status in ALERT_STATUSES and newest.received_at <= seen
 
 
 @dataclass(slots=True)
