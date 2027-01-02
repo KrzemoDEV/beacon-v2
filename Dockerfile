@@ -2,7 +2,9 @@
 # One image: the FastAPI backend serving the built React panel.
 
 # --- Stage 1: build the panel -------------------------------------------------
-FROM node:22-alpine AS panel
+# On the builder's own platform: the output is static files, the same for every architecture, and
+# `npm ci` hangs under QEMU when the release builds the arm64 image on an amd64 runner.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS panel
 WORKDIR /panel
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
